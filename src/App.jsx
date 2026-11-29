@@ -6,8 +6,12 @@ import Auth from './pages/Auth';
 import Beranda from './pages/Beranda';
 import Jadwal from './pages/Jadwal';
 import Matkul from './pages/Matkul';
+import Tugas from './pages/Tugas';
 import Kegiatan from './pages/Kegiatan';
+import KasKelas from './pages/KasKelas';
+import Anggota from './pages/Anggota';
 import Randomizer from './pages/Randomizer';
+import Profil from './pages/Profil';
 import AdminPanel from './pages/AdminPanel';
 
 const ADMIN_EMAIL = 'admin@sifp013.com';
@@ -85,12 +89,20 @@ export default function App() {
       />
 
       <main className="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8">
-        {activeTab === 'beranda' && (<Beranda userEmail={userEmail} isAdmin={isAdmin} setActiveTab={handleTabChange} />)}
+        {activeTab === 'beranda' && (
+          <Beranda userEmail={userEmail} isAdmin={isAdmin} setActiveTab={handleTabChange} />
+        )}
         {activeTab === 'jadwal' && <Jadwal />}
         {activeTab === 'matkul' && <Matkul />}
+        {activeTab === 'tugas' && <Tugas userEmail={userEmail} />}
         {activeTab === 'kegiatan' && <Kegiatan />}
+        {activeTab === 'kas' && <KasKelas />}
+        {activeTab === 'anggota' && <Anggota />}
         {activeTab === 'randomlist' && (
           <Randomizer isAdmin={isAdmin} showAlert={showAlert} showConfirm={showConfirm} />
+        )}
+        {activeTab === 'profil' && (
+          <Profil userEmail={userEmail} isAdmin={isAdmin} showAlert={showAlert} />
         )}
         {activeTab === 'admin-panel' && isAdmin && (
           <AdminPanel showAlert={showAlert} showConfirm={showConfirm} />

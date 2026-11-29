@@ -1,181 +1,176 @@
-import { useState, useRef, useEffect } from 'react';
-import { Menu, X, ChevronDown, Dices, ShieldAlert, LogOut } from 'lucide-react';
+import { useState } from 'react';
+import { Menu, X, LogOut, ChevronDown } from 'lucide-react';
 
 export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, onLogout }) {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const dropdownRef = useRef(null);
+  const [moreOpen, setMoreOpen] = useState(false);
 
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
-        setDropdownOpen(false);
-      }
-    };
-    window.addEventListener('click', handleClickOutside);
-    return () => window.removeEventListener('click', handleClickOutside);
-  }, []);
-
-  const navItems = [
+  const primaryMenus = [
     { id: 'beranda', label: 'Beranda' },
     { id: 'jadwal', label: 'Jadwal' },
     { id: 'matkul', label: 'Mata Kuliah' },
+    { id: 'tugas', label: 'Tugas' },
     { id: 'kegiatan', label: 'Kegiatan' },
   ];
 
-  const handleSelectTab = (id) => {
+  const secondaryMenus = [
+    { id: 'kas', label: 'Kas Kelas' },
+    { id: 'anggota', label: 'Anggota Kelas' },
+    { id: 'randomlist', label: 'Randomizer' },
+    { id: 'profil', label: 'Profil & OTP' },
+  ];
+
+  const handleNav = (id) => {
     setActiveTab(id);
     setMobileOpen(false);
-    setDropdownOpen(false);
+    setMoreOpen(false);
   };
 
   return (
-    <nav className="unpam-blue shadow-lg text-white sticky top-0 z-40">
+    <nav className="unpam-blue text-white shadow-md sticky top-0 z-40">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between items-center h-16">
-          {/* Logo & Badge */}
-          <div
-            onClick={() => handleSelectTab('beranda')}
-            className="flex items-center gap-2 cursor-pointer"
+        <div className="flex items-center justify-between h-16">
+          {/* Brand Kelas SIFP013 */}
+          <button
+            onClick={() => handleNav('beranda')}
+            className="flex items-center gap-2.5 text-left cursor-pointer"
           >
-            <span className="font-bold text-xl tracking-wider text-white">SIFP013</span>
-            <span className="text-xs unpam-yellow px-2 py-0.5 rounded font-bold">UNPAM</span>
-          </div>
+            <div className="w-9 h-9 rounded-xl unpam-yellow flex items-center justify-center font-extrabold text-sm shadow-sm">
+              SI
+            </div>
+            <div>
+              <span className="font-extrabold text-base tracking-wide block leading-none">
+                PORTAL SIFP013
+              </span>
+              <span className="text-[11px] text-blue-200 block mt-0.5">
+                Sistem Informasi • UNPAM
+              </span>
+            </div>
+          </button>
 
-          {/* Tombol Hamburger Mobile */}
-          <div className="flex items-center md:hidden">
-            <button
-              onClick={() => setMobileOpen(!mobileOpen)}
-              className="text-white p-2 rounded-lg bg-blue-900 hover:bg-blue-800 transition"
-            >
-              {mobileOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
-            </button>
-          </div>
-
-          {/* Menu Desktop */}
-          <div className="hidden md:flex items-center space-x-2">
-            {navItems.map((item) => (
+          {/* Desktop Navigation */}
+          <div className="hidden md:flex items-center space-x-1">
+            {primaryMenus.map((m) => (
               <button
-                key={item.id}
-                onClick={() => handleSelectTab(item.id)}
-                className={`px-3 py-2 text-sm transition cursor-pointer ${
-                  activeTab === item.id
-                    ? 'border-b-2 border-white font-bold text-white'
-                    : 'text-blue-200 hover:text-white'
+                key={m.id}
+                onClick={() => handleNav(m.id)}
+                className={`px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  activeTab === m.id
+                    ? 'bg-white text-blue-950 shadow-sm'
+                    : 'text-blue-100 hover:bg-white/10'
                 }`}
               >
-                {item.label}
+                {m.label}
               </button>
             ))}
 
             {/* Dropdown Lainnya */}
-            <div className="relative" ref={dropdownRef}>
+            <div className="relative">
               <button
-                onClick={() => setDropdownOpen(!dropdownOpen)}
-                className={`px-3 py-2 text-sm transition flex items-center gap-1 cursor-pointer ${
-                  activeTab === 'randomlist'
-                    ? 'border-b-2 border-white font-bold text-white'
-                    : 'text-blue-200 hover:text-white'
+                onClick={() => setMoreOpen(!moreOpen)}
+                className={`px-3 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-1 cursor-pointer ${
+                  secondaryMenus.some((s) => s.id === activeTab)
+                    ? 'bg-white text-blue-950 shadow-sm'
+                    : 'text-blue-100 hover:bg-white/10'
                 }`}
               >
                 <span>Lainnya</span>
-                <ChevronDown className="w-4 h-4" />
+                <ChevronDown className="w-3.5 h-3.5" />
               </button>
 
-              {dropdownOpen && (
-                <div className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-xl py-1.5 text-gray-800 border border-gray-100 z-50">
-                  <button
-                    onClick={() => handleSelectTab('randomlist')}
-                    className="w-full text-left px-4 py-2.5 text-sm hover:bg-purple-50 text-purple-700 font-bold flex items-center gap-2 cursor-pointer"
-                  >
-                    <Dices className="w-4 h-4" />
-                    <span>Randomizer</span>
-                  </button>
+              {moreOpen && (
+                <div className="absolute right-0 mt-2 w-44 bg-white rounded-xl shadow-xl border border-gray-100 py-1.5 z-50 text-gray-800">
+                  {secondaryMenus.map((s) => (
+                    <button
+                      key={s.id}
+                      onClick={() => handleNav(s.id)}
+                      className={`w-full text-left px-4 py-2 text-xs font-bold transition cursor-pointer ${
+                        activeTab === s.id
+                          ? 'bg-blue-50 text-blue-800'
+                          : 'hover:bg-gray-50 text-gray-700'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
 
             {isAdmin && (
               <button
-                onClick={() => handleSelectTab('admin-panel')}
-                className={`px-3 py-2 text-sm transition font-bold flex items-center gap-1.5 cursor-pointer ${
+                onClick={() => handleNav('admin-panel')}
+                className={`px-3 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer ${
                   activeTab === 'admin-panel'
-                    ? 'border-b-2 border-red-400 text-white'
-                    : 'text-red-300 hover:text-white'
+                    ? 'bg-red-600 text-white shadow-sm'
+                    : 'bg-red-900/70 text-red-100 hover:bg-red-700'
                 }`}
               >
-                <ShieldAlert className="w-4 h-4" />
-                <span>Admin Panel</span>
+                Admin Panel
               </button>
             )}
 
-            {/* Info User & Logout */}
-            <div className="ml-4 pl-4 border-l border-blue-800 flex items-center gap-3">
-              <span className="text-xs text-blue-200 max-w-[160px] truncate">{userEmail}</span>
-              <button
-                onClick={onLogout}
-                className="text-xs bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg font-medium transition flex items-center gap-1.5 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Keluar</span>
-              </button>
-            </div>
+            <button
+              onClick={onLogout}
+              title={`Keluar (${userEmail})`}
+              className="ml-2 p-2 rounded-xl bg-white/10 hover:bg-red-600 text-white transition cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Mobile Menu Button */}
+          <div className="md:hidden">
+            <button
+              onClick={() => setMobileOpen(!mobileOpen)}
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+            >
+              {mobileOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+            </button>
           </div>
         </div>
-
-        {/* Menu Dropdown Mobile */}
-        {mobileOpen && (
-          <div className="md:hidden pb-4 space-y-1 border-t border-blue-800 pt-3 animate-fade-in">
-            {navItems.map((item) => (
-              <button
-                key={item.id}
-                onClick={() => handleSelectTab(item.id)}
-                className={`block w-full text-left px-3 py-2 rounded-lg text-sm transition ${
-                  activeTab === item.id
-                    ? 'bg-blue-800 font-bold text-white'
-                    : 'text-blue-100 hover:bg-blue-800'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-
-            <div className="border-t border-blue-800/60 my-1 pt-1">
-              <p className="px-3 py-1 text-[11px] font-bold text-yellow-400 uppercase tracking-wider">
-                Lainnya
-              </p>
-              <button
-                onClick={() => handleSelectTab('randomlist')}
-                className="w-full text-left px-3 py-2 rounded-lg text-sm text-purple-200 hover:bg-blue-800 transition flex items-center gap-2"
-              >
-                <Dices className="w-4 h-4" />
-                <span>Randomizer Kelompok</span>
-              </button>
-            </div>
-
-            {isAdmin && (
-              <button
-                onClick={() => handleSelectTab('admin-panel')}
-                className="w-full text-left px-3 py-2 rounded-lg text-sm text-red-300 font-bold hover:bg-blue-800 transition flex items-center gap-2"
-              >
-                <ShieldAlert className="w-4 h-4" />
-                <span>Admin Panel</span>
-              </button>
-            )}
-
-            <div className="border-t border-blue-800 pt-3 mt-2 flex justify-between items-center px-3">
-              <span className="text-xs text-blue-300 truncate max-w-[190px]">{userEmail}</span>
-              <button
-                onClick={onLogout}
-                className="text-xs bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg font-medium transition flex items-center gap-1"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Keluar</span>
-              </button>
-            </div>
-          </div>
-        )}
       </div>
+
+      {/* Mobile Dropdown */}
+      {mobileOpen && (
+        <div className="md:hidden px-4 pt-2 pb-4 space-y-1.5 bg-blue-950 border-t border-blue-800">
+          {[...primaryMenus, ...secondaryMenus].map((item) => (
+            <button
+              key={item.id}
+              onClick={() => handleNav(item.id)}
+              className={`block w-full text-left px-3.5 py-2.5 rounded-xl text-sm font-bold transition ${
+                activeTab === item.id
+                  ? 'bg-white text-blue-950'
+                  : 'text-blue-100 hover:bg-white/10'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+
+          {isAdmin && (
+            <button
+              onClick={() => handleNav('admin-panel')}
+              className={`block w-full text-left px-3.5 py-2.5 rounded-xl text-sm font-extrabold ${
+                activeTab === 'admin-panel' ? 'bg-red-600 text-white' : 'bg-red-900/70 text-red-100'
+              }`}
+            >
+              Admin Panel
+            </button>
+          )}
+
+          <div className="pt-2 border-t border-blue-800 flex items-center justify-between px-2">
+            <span className="text-xs text-blue-300 truncate">{userEmail}</span>
+            <button
+              onClick={onLogout}
+              className="text-xs font-bold bg-red-600 text-white px-3 py-1.5 rounded-lg inline-flex items-center gap-1"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Keluar</span>
+            </button>
+          </div>
+        </div>
+      )}
     </nav>
   );
 }

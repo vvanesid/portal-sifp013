@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import html2pdf from 'html2pdf.js';
-import { Dices, FileDown, Trash2, Loader2 } from 'lucide-react';
+import { Dices, FileDown, Trash2, Loader2, Copy, Check } from 'lucide-react';
 
 export default function Randomizer({ isAdmin, showAlert, showConfirm }) {
   const [historyList, setHistoryList] = useState([]);
@@ -10,6 +10,7 @@ export default function Randomizer({ isAdmin, showAlert, showConfirm }) {
   const [jumlahKelompok, setJumlahKelompok] = useState(5);
   const [generating, setGenerating] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [copiedWa, setCopiedWa] = useState(false);
 
   const printAreaRef = useRef(null);
 
@@ -34,7 +35,7 @@ export default function Randomizer({ isAdmin, showAlert, showConfirm }) {
     const setupChannel = () =>
       supabase
         .channel(`public-randomizer-${Date.now()}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'riwayat_randomizer' }, () => fetchHistory())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'riwayat_randomizer' }, fetchHistory)
         .subscribe();
 
     let channel = setupChannel();
@@ -116,6 +117,23 @@ export default function Randomizer({ isAdmin, showAlert, showConfirm }) {
 
   const selectedData = historyList.find((h) => h.id === selectedId);
 
+  const handleCopyWhatsApp = () => {
+    if (!selectedData) return;
+
+    const lines = [`*PEMBAGIAN KELOMPOK SIFP013*`, `📌 *${selectedData.judul}*\n`];
+    (selectedData.groups || []).forEach((g) => {
+      lines.push(`*${g.namaKelompok}*`);
+      (g.anggota || []).forEach((m, idx) => {
+        lines.push(`${idx + 1}. ${m.nama}`);
+      });
+      lines.push('');
+    });
+
+    navigator.clipboard.writeText(lines.join('\n').trim());
+    setCopiedWa(true);
+    setTimeout(() => setCopiedWa(false), 2500);
+  };
+
   const handleDeleteHistory = () => {
     if (!selectedData) return;
 
@@ -169,7 +187,6 @@ export default function Randomizer({ isAdmin, showAlert, showConfirm }) {
         Daftar Pembagian Kelompok
       </h2>
 
-      {/* Kontrol Admin */}
       {isAdmin && (
         <div className="bg-purple-50 p-4 rounded-xl border border-purple-200 mb-6 flex flex-col sm:flex-row gap-4 items-end">
           <div className="flex-1 w-full">
@@ -208,7 +225,7 @@ export default function Randomizer({ isAdmin, showAlert, showConfirm }) {
         </div>
       )}
 
-      {/* Dropdown Riwayat, Export PDF & Hapus */}
+      {/* Dropdown Riwayat, Salin WA, Export PDF & Hapus */}
       <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gray-50 p-3.5 rounded-xl border border-gray-200">
         <div className="flex items-center gap-3 w-full">
           <label className="font-bold text-gray-700 text-sm whitespace-nowrap">Riwayat Acak:</label>
@@ -237,22 +254,34 @@ export default function Randomizer({ isAdmin, showAlert, showConfirm }) {
           </select>
         </div>
 
-        {isAdmin && selectedData && (
-          <div className="flex items-center gap-2 w-full sm:w-auto">
+        {selectedData && (
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
-              onClick={handleExportPDF}
-              className="flex-1 sm:flex-initial bg-blue-700 hover:bg-blue-800 text-white font-bold px-4 py-2 rounded-xl transition shadow-sm flex items-center justify-center gap-2 text-sm whitespace-nowrap h-[38px] cursor-pointer"
+              onClick={handleCopyWhatsApp}
+              className="flex-1 sm:flex-initial bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3.5 py-2 rounded-xl transition shadow-sm flex items-center justify-center gap-1.5 text-sm whitespace-nowrap h-[38px] cursor-pointer"
             >
-              <FileDown className="w-4 h-4" />
-              <span>Export PDF</span>
+              {copiedWa ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              <span>{copiedWa ? 'Tersalin!' : 'Salin WA'}</span>
             </button>
-            <button
-              onClick={handleDeleteHistory}
-              className="flex-1 sm:flex-initial bg-red-600 hover:bg-red-700 text-white font-bold px-4 py-2 rounded-xl transition shadow-sm flex items-center justify-center gap-2 text-sm whitespace-nowrap h-[38px] cursor-pointer"
-            >
-              <Trash2 className="w-4 h-4" />
-              <span>Hapus</span>
-            </button>
+
+            {isAdmin && (
+              <>
+                <button
+                  onClick={handleExportPDF}
+                  className="flex-1 sm:flex-initial bg-blue-700 hover:bg-blue-800 text-white font-bold px-3.5 py-2 rounded-xl transition shadow-sm flex items-center justify-center gap-1.5 text-sm whitespace-nowrap h-[38px] cursor-pointer"
+                >
+                  <FileDown className="w-4 h-4" />
+                  <span>PDF</span>
+                </button>
+                <button
+                  onClick={handleDeleteHistory}
+                  className="flex-1 sm:flex-initial bg-red-600 hover:bg-red-700 text-white font-bold px-3.5 py-2 rounded-xl transition shadow-sm flex items-center justify-center gap-1.5 text-sm whitespace-nowrap h-[38px] cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Hapus</span>
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -265,7 +294,7 @@ export default function Randomizer({ isAdmin, showAlert, showConfirm }) {
               Daftar Kelompok: {selectedData.judul}
             </h2>
             <p className="text-sm text-gray-500 mt-1">
-              Kelas 03SIFP013 — Sistem Informasi Universitas Pamulang
+              Kelas SIFP013 — Sistem Informasi Universitas Pamulang
             </p>
           </div>
         )}

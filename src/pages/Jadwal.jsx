@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { Calendar, Clock, MapPin, User } from 'lucide-react';
+import { Calendar, Clock, MapPin, User, Copy, Check } from 'lucide-react';
 
 const URUTAN_HARI = { Senin: 1, Selasa: 2, Rabu: 3, Kamis: 4, Jumat: 5, Sabtu: 6 };
 
@@ -9,6 +9,7 @@ export default function Jadwal() {
   const [selectedSmt, setSelectedSmt] = useState(3);
   const [jadwalList, setJadwalList] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [copied, setCopied] = useState(false);
 
   const fetchJadwal = async () => {
     const [{ data: settingData }, { data: jadwalData }] = await Promise.all([
@@ -23,9 +24,7 @@ export default function Jadwal() {
       setSelectedSmt((prev) => (list.includes(prev) ? prev : aktif));
     }
 
-    if (jadwalData) {
-      setJadwalList(jadwalData);
-    }
+    if (jadwalData) setJadwalList(jadwalData);
     setLoading(false);
   };
 
@@ -35,8 +34,8 @@ export default function Jadwal() {
     const setupChannel = () =>
       supabase
         .channel(`public-jadwal-${Date.now()}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'jadwal_kuliah' }, () => fetchJadwal())
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, () => fetchJadwal())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'jadwal_kuliah' }, fetchJadwal)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchJadwal)
         .subscribe();
 
     let channel = setupChannel();
@@ -67,12 +66,29 @@ export default function Jadwal() {
       return (a.jam || '').localeCompare(b.jam || '');
     });
 
-  // Kelompokkan berdasarkan hari
   const groupedByHari = jadwalFiltered.reduce((acc, item) => {
     if (!acc[item.hari]) acc[item.hari] = [];
     acc[item.hari].push(item);
     return acc;
   }, {});
+
+  const handleCopyWhatsApp = () => {
+    if (Object.keys(groupedByHari).length === 0) return;
+
+    const lines = [`*JADWAL PERKULIAHAN SIFP013 - SEMESTER ${selectedSmt}*\n`];
+    Object.entries(groupedByHari).forEach(([hari, items]) => {
+      lines.push(`📅 *${hari.toUpperCase()}*`);
+      items.forEach((it) => {
+        lines.push(`• ${it.jam} | *${it.matkul}*`);
+        lines.push(`  Ruang: ${it.ruang || '-'} (${it.dosen || '-'})`);
+      });
+      lines.push('');
+    });
+
+    navigator.clipboard.writeText(lines.join('\n').trim());
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2500);
+  };
 
   return (
     <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 animate-fade-in">
@@ -81,21 +97,32 @@ export default function Jadwal() {
           Jadwal Perkuliahan
         </h2>
 
-        {/* Pemilih Semester */}
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          {daftarSemester.map((smt) => (
+        <div className="flex flex-wrap items-center gap-2">
+          {Object.keys(groupedByHari).length > 0 && (
             <button
-              key={smt}
-              onClick={() => setSelectedSmt(smt)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                Number(selectedSmt) === Number(smt)
-                  ? 'bg-indigo-700 text-white shadow-sm'
-                  : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
-              }`}
+              onClick={handleCopyWhatsApp}
+              className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
             >
-              Semester {smt}
+              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copied ? 'Tersalin!' : 'Salin Format WA'}</span>
             </button>
-          ))}
+          )}
+
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {daftarSemester.map((smt) => (
+              <button
+                key={smt}
+                onClick={() => setSelectedSmt(smt)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                  Number(selectedSmt) === Number(smt)
+                    ? 'bg-indigo-700 text-white shadow-sm'
+                    : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                }`}
+              >
+                Semester {smt}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

@@ -16,6 +16,8 @@ import {
   Edit3,
   Check,
   X,
+  CheckSquare,
+  Wallet,
 } from 'lucide-react';
 
 const NAMA_HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -36,6 +38,16 @@ function normalizeStatus(status) {
   return status || 'On Progress';
 }
 
+function getDeadlineBadge(deadlineStr) {
+  const now = new Date();
+  const target = new Date(deadlineStr);
+  const diffDays = Math.ceil((target - now) / (1000 * 60 * 60 * 24));
+  if (diffDays < 0) return { text: 'Terlewat', cls: 'bg-red-100 text-red-700' };
+  if (diffDays === 0) return { text: 'Hari Ini', cls: 'bg-amber-100 text-amber-800' };
+  if (diffDays === 1) return { text: 'Besok', cls: 'bg-orange-100 text-orange-800' };
+  return { text: `H-${diffDays}`, cls: 'bg-blue-100 text-blue-800' };
+}
+
 export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
   const [loading, setLoading] = useState(true);
   const [profilMhs, setProfilMhs] = useState(null);
@@ -46,6 +58,8 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
   const [makrabStats, setMakrabStats] = useState({ total: 0, lunas: 0, dp: 0 });
   const [makrabStatus, setMakrabStatus] = useState('On Progress');
   const [latestRandom, setLatestRandom] = useState(null);
+  const [upcomingTugas, setUpcomingTugas] = useState([]);
+  const [saldoKas, setSaldoKas] = useState(0);
 
   // State Papan Pengumuman
   const [pengumuman, setPengumuman] = useState({
@@ -59,21 +73,36 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
   const [savingInfo, setSavingInfo] = useState(false);
 
   const fetchDashboard = async () => {
-    const [mhsRes, setSmtRes, setInfoRes, setMakrabRes, jadwalRes, kegRes, makrabRes, randRes] =
-      await Promise.all([
-        supabase.from('mahasiswa').select('id, nim, nama, email'),
-        supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
-        supabase.from('pengaturan').select('data').eq('id', 'pengumuman_kelas').maybeSingle(),
-        supabase.from('pengaturan').select('data').eq('id', 'makrab_info').maybeSingle(),
-        supabase.from('jadwal_kuliah').select('*'),
-        supabase.from('kegiatan').select('*').order('created_at', { ascending: false }),
-        supabase.from('makrab').select('status'),
-        supabase
-          .from('riwayat_randomizer')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(1),
-      ]);
+    const [
+      mhsRes,
+      setSmtRes,
+      setInfoRes,
+      setMakrabRes,
+      jadwalRes,
+      kegRes,
+      makrabRes,
+      randRes,
+      tugasRes,
+      kasRes,
+    ] = await Promise.all([
+      supabase.from('mahasiswa').select('id, nim, nama, email'),
+      supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
+      supabase.from('pengaturan').select('data').eq('id', 'pengumuman_kelas').maybeSingle(),
+      supabase.from('pengaturan').select('data').eq('id', 'makrab_info').maybeSingle(),
+      supabase.from('jadwal_kuliah').select('*'),
+      supabase.from('kegiatan').select('*').order('created_at', { ascending: false }),
+      supabase.from('makrab').select('status'),
+      supabase
+        .from('riwayat_randomizer')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(1),
+      supabase.from('tugas_kuliah').select('*').order('deadline', { ascending: true }),
+      supabase.from('kas_transaksi').select('tipe, nominal'),
+    ]);
+
+    const currentSmt = Number(setSmtRes.data?.data?.aktif) || 3;
+    setAktifSmt(currentSmt);
 
     if (mhsRes.data) {
       setTotalMahasiswa(mhsRes.data.length);
@@ -83,40 +112,44 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
       setProfilMhs(found || null);
     }
 
-    if (setSmtRes.data?.data?.aktif) {
-      setAktifSmt(Number(setSmtRes.data.data.aktif));
-    }
-
-    if (setInfoRes.data?.data) {
-      setPengumuman(setInfoRes.data.data);
-    }
-
+    if (setInfoRes.data?.data) setPengumuman(setInfoRes.data.data);
     if (setMakrabRes.data?.data?.status) {
       setMakrabStatus(normalizeStatus(setMakrabRes.data.data.status));
-    } else {
-      setMakrabStatus('On Progress');
     }
 
     if (jadwalRes.data) setJadwalList(jadwalRes.data);
 
     if (kegRes.data) {
-      const onlyOnProgress = kegRes.data.filter(
-        (k) => normalizeStatus(k.status) === 'On Progress'
+      setOnProgressKegiatan(
+        kegRes.data.filter((k) => normalizeStatus(k.status) === 'On Progress')
       );
-      setOnProgressKegiatan(onlyOnProgress);
     }
 
     if (makrabRes.data) {
-      const total = makrabRes.data.length;
-      const lunas = makrabRes.data.filter((m) => m.status === 'LUNAS').length;
-      const dp = makrabRes.data.filter((m) => m.status === 'DP 50%').length;
-      setMakrabStats({ total, lunas, dp });
+      setMakrabStats({
+        total: makrabRes.data.length,
+        lunas: makrabRes.data.filter((m) => m.status === 'LUNAS').length,
+        dp: makrabRes.data.filter((m) => m.status === 'DP 50%').length,
+      });
     }
 
-    if (randRes.data && randRes.data.length > 0) {
-      setLatestRandom(randRes.data[0]);
-    } else {
-      setLatestRandom(null);
+    if (randRes.data && randRes.data.length > 0) setLatestRandom(randRes.data[0]);
+    else setLatestRandom(null);
+
+    if (tugasRes.data) {
+      const doneIds = JSON.parse(localStorage.getItem(`tugas_done_${userEmail}`) || '[]');
+      const filteredTugas = tugasRes.data
+        .filter((t) => Number(t.semester) === currentSmt && !doneIds.includes(t.id))
+        .slice(0, 3);
+      setUpcomingTugas(filteredTugas);
+    }
+
+    if (kasRes.data) {
+      const total = kasRes.data.reduce(
+        (acc, row) => (row.tipe === 'masuk' ? acc + Number(row.nominal) : acc - Number(row.nominal)),
+        0
+      );
+      setSaldoKas(total);
     }
 
     setLoading(false);
@@ -134,6 +167,8 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'makrab' }, fetchDashboard)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'riwayat_randomizer' }, fetchDashboard)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'mahasiswa' }, fetchDashboard)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'tugas_kuliah' }, fetchDashboard)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'kas_transaksi' }, fetchDashboard)
         .subscribe();
 
     let channel = setupChannel();
@@ -182,6 +217,9 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
     }
   };
 
+  // Kode kelas dinamis mengikuti semester aktif (contoh: 03SIFP013, 04SIFP013)
+  const kodeKelasDinamis = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
+
   // Penentuan Jadwal Hari Ini vs Besok
   const now = new Date();
   const todayIdx = now.getDay();
@@ -216,7 +254,6 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
       .sort((a, b) => (a.jam || '').localeCompare(b.jam || ''));
   }
 
-  // Cek posisi kelompok user di randomizer terbaru
   const myGroup =
     latestRandom && profilMhs
       ? (latestRandom.groups || []).find((g) =>
@@ -242,13 +279,13 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* 1. HEADER SAPAAN PERSONAL */}
+      {/* 1. HEADER SAPAAN PERSONAL DENGAN KODE SEMESTER SYNC */}
       <div className="unpam-blue rounded-2xl p-6 sm:p-8 text-white shadow-md relative overflow-hidden">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className="unpam-yellow text-xs px-2.5 py-1 rounded-md font-extrabold tracking-wide">
-                SIFP013 • SEMESTER {aktifSmt}
+                {kodeKelasDinamis} • SEMESTER {aktifSmt}
               </span>
               {profilMhs?.nim && (
                 <span className="bg-blue-950/80 border border-blue-700 text-blue-200 text-xs px-2.5 py-1 rounded-md font-mono">
@@ -265,27 +302,29 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
               Halo, {displayName}!
             </h1>
             <p className="text-blue-200 text-sm mt-1">
-              Sistem Informasi — Universitas Pamulang. Pantau jadwal kuliah, modul, dan agenda kelas di sini.
+              Kelas SIFP013 — Sistem Informasi Universitas Pamulang.
             </p>
           </div>
 
-          {isAdmin ? (
-            <button
-              onClick={() => setActiveTab('admin-panel')}
-              className="bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-3 rounded-xl shadow-md transition flex items-center justify-center gap-2 text-sm whitespace-nowrap w-fit cursor-pointer"
-            >
-              <ShieldCheck className="w-4 h-4" />
-              <span>Buka Admin Panel</span>
-            </button>
-          ) : (
-            <button
-              onClick={() => setActiveTab('matkul')}
-              className="bg-white/15 hover:bg-white/25 border border-white/20 text-white font-bold px-4 py-2.5 rounded-xl transition flex items-center gap-2 text-sm whitespace-nowrap w-fit cursor-pointer"
-            >
-              <BookOpen className="w-4 h-4 text-yellow-300" />
-              <span>Buka Modul Kuliah</span>
-            </button>
-          )}
+          <div className="flex flex-wrap gap-2">
+            {isAdmin ? (
+              <button
+                onClick={() => setActiveTab('admin-panel')}
+                className="bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-3 rounded-xl shadow-md transition flex items-center justify-center gap-2 text-sm whitespace-nowrap cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Admin Panel</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => setActiveTab('profil')}
+                className="bg-white/15 hover:bg-white/25 border border-white/20 text-white font-bold px-4 py-2.5 rounded-xl transition flex items-center gap-2 text-sm whitespace-nowrap cursor-pointer"
+              >
+                <User className="w-4 h-4 text-yellow-300" />
+                <span>Profil Saya</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -366,11 +405,11 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
         </div>
       </div>
 
-      {/* GRID UTAMA: JADWAL & MAIN EVENT ON PROGRESS */}
+      {/* GRID UTAMA: JADWAL & SIDEBAR RINGKASAN */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* 3. KARTU JADWAL HARI INI / BESOK */}
-        <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex flex-col justify-between">
-          <div>
+        {/* 3. KARTU JADWAL HARI INI / BESOK + TRACKER TUGAS */}
+        <div className="lg:col-span-2 space-y-6">
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
               <div>
                 <span
@@ -406,9 +445,6 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
                 <p className="font-bold text-gray-700 text-sm">
                   Tidak ada jadwal kuliah di hari {targetDayName}
                 </p>
-                <p className="text-xs text-gray-500 mt-1">
-                  Cek jadwal hari lainnya pada menu Jadwal Kuliah.
-                </p>
               </div>
             ) : (
               <div className="space-y-3">
@@ -440,32 +476,107 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
               </div>
             )}
           </div>
+
+          {/* WIDGET DEADLINE TUGAS TERDEKAT */}
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-bold text-gray-800 text-base flex items-center gap-2">
+                <CheckSquare className="w-5 h-5 text-orange-600" />
+                <span>Deadline Tugas Terdekat</span>
+              </h3>
+              <button
+                onClick={() => setActiveTab('tugas')}
+                className="text-xs font-bold text-orange-700 bg-orange-50 hover:bg-orange-100 px-3 py-1.5 rounded-xl inline-flex items-center gap-1 transition cursor-pointer"
+              >
+                <span>Semua Tugas</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {upcomingTugas.length === 0 ? (
+              <p className="text-xs text-gray-400 bg-gray-50 p-4 rounded-xl border border-dashed text-center">
+                Tidak ada tanggungan tugas aktif saat ini.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {upcomingTugas.map((t) => {
+                  const badge = getDeadlineBadge(t.deadline);
+                  return (
+                    <div
+                      key={t.id}
+                      onClick={() => setActiveTab('tugas')}
+                      className="p-3.5 rounded-xl border border-gray-200 hover:border-orange-300 bg-gray-50/60 flex items-center justify-between gap-3 cursor-pointer transition"
+                    >
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-bold text-orange-700 block truncate">
+                          {t.matkul}
+                        </span>
+                        <h4 className="font-bold text-gray-800 text-sm truncate">{t.judul}</h4>
+                      </div>
+                      <span
+                        className={`text-xs font-extrabold px-2.5 py-1 rounded-lg shrink-0 ${badge.cls}`}
+                      >
+                        {badge.text}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* KOLOM KANAN: MAIN EVENT ON PROGRESS & PINTASAN CEPAT */}
+        {/* KOLOM KANAN: SALDO KAS, EVENT ON PROGRESS & PINTASAN */}
         <div className="space-y-6">
-          {/* 4. HANYA MENAMPILKAN MAIN EVENT YANG SEDANG ON PROGRESS */}
+          {/* KARTU SALDO KAS & ANGGOTA */}
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-bold text-gray-800 text-base flex items-center gap-2">
+                <Wallet className="w-5 h-5 text-emerald-600" />
+                <span>Kas Kelas SIFP013</span>
+              </h3>
+              <button
+                onClick={() => setActiveTab('anggota')}
+                className="text-xs font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 px-2.5 py-1 rounded-lg inline-flex items-center gap-1 transition cursor-pointer"
+              >
+                <Users className="w-3.5 h-3.5" />
+                {totalMahasiswa} Mhs
+              </button>
+            </div>
+
+            <div className="p-3.5 bg-emerald-50/70 border border-emerald-100 rounded-xl mb-3">
+              <span className="text-xs text-emerald-800 block font-medium">Total Saldo Kas</span>
+              <span className="text-xl font-extrabold text-emerald-900">
+                Rp {saldoKas.toLocaleString('id-ID')}
+              </span>
+            </div>
+
+            <button
+              onClick={() => setActiveTab('kas')}
+              className="w-full py-2 px-3 bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold rounded-xl text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>Laporan & Transparansi Kas</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* 4. MAIN EVENT ON PROGRESS */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-bold text-gray-800 text-base flex items-center gap-2">
                 <Tent className="w-5 h-5 text-blue-600" />
                 <span>Event On Progress</span>
               </h3>
-              <span className="text-xs font-bold bg-blue-50 text-blue-700 px-2.5 py-1 rounded-lg inline-flex items-center gap-1">
-                <Users className="w-3.5 h-3.5" />
-                {totalMahasiswa} Mhs
-              </span>
             </div>
 
             {!hasActiveEvents ? (
               <div className="p-4 bg-gray-50 border border-dashed border-gray-200 rounded-xl text-center mb-3">
                 <p className="text-xs font-semibold text-gray-500">
-                  Belum ada main event yang sedang On Progress saat ini.
+                  Belum ada main event yang sedang On Progress.
                 </p>
               </div>
             ) : (
               <div className="space-y-3 mb-3">
-                {/* Main Event Makrab jika On Progress */}
                 {isMakrabOnProgress && (
                   <div className="p-3.5 bg-blue-50/70 border border-blue-100 rounded-xl">
                     <div className="flex justify-between items-center text-xs font-bold text-blue-900 mb-1.5">
@@ -485,13 +596,11 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
                       />
                     </div>
                     <p className="text-xs text-blue-800">
-                      <b>{makrabStats.lunas}</b> Lunas • <b>{makrabStats.dp}</b> DP 50% (dari{' '}
-                      {makrabStats.total} peserta)
+                      <b>{makrabStats.lunas}</b> Lunas • <b>{makrabStats.dp}</b> DP 50%
                     </p>
                   </div>
                 )}
 
-                {/* Kegiatan Lain yang On Progress */}
                 {onProgressKegiatan.map((keg) => (
                   <div
                     key={keg.id}
