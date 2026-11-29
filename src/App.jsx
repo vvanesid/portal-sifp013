@@ -7,6 +7,8 @@ import Beranda from './pages/Beranda';
 import Jadwal from './pages/Jadwal';
 import Matkul from './pages/Matkul';
 import Tugas from './pages/Tugas';
+import Forum from './pages/Forum';
+import Presensi from './pages/Presensi';
 import Kegiatan from './pages/Kegiatan';
 import KasKelas from './pages/KasKelas';
 import Anggota from './pages/Anggota';
@@ -95,6 +97,15 @@ export default function App() {
         {activeTab === 'jadwal' && <Jadwal />}
         {activeTab === 'matkul' && <Matkul />}
         {activeTab === 'tugas' && <Tugas userEmail={userEmail} />}
+        {activeTab === 'forum' && (
+          <Forum
+            userEmail={userEmail}
+            isAdmin={isAdmin}
+            showAlert={showAlert}
+            showConfirm={showConfirm}
+          />
+        )}
+        {activeTab === 'presensi' && <Presensi userEmail={userEmail} />}
         {activeTab === 'kegiatan' && <Kegiatan />}
         {activeTab === 'kas' && <KasKelas />}
         {activeTab === 'anggota' && <Anggota />}

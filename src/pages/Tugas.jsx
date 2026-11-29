@@ -95,6 +95,7 @@ export default function Tugas({ userEmail }) {
     const next = doneIds.includes(id) ? doneIds.filter((x) => x !== id) : [...doneIds, id];
     setDoneIds(next);
     localStorage.setItem(`tugas_done_${userEmail}`, JSON.stringify(next));
+    window.dispatchEvent(new Event('tugas-status-changed'));
   };
 
   const bySemester = tugasList.filter((t) => Number(t.semester) === Number(selectedSmt));
