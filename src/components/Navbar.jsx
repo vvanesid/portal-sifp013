@@ -73,10 +73,10 @@ export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, on
     { id: 'beranda', label: 'Beranda' },
     { id: 'jadwal', label: 'Jadwal' },
     { id: 'kegiatan', label: 'Kegiatan' },
+    { id: 'forum', label: 'Forum' },
   ];
 
   const secondaryMenus = [
-    { id: 'forum', label: 'Forum & Kisi-Kisi' },
     { id: 'tugas', label: 'Tugas & Deadline', badge: pendingTugasCount },
     { id: 'presensi', label: 'Tracker Presensi' },
     { id: 'matkul', label: 'Mata Kuliah' },

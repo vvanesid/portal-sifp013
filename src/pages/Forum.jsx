@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import {
   ArrowBigUp,
@@ -33,11 +33,14 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
   const [threads, setThreads] = useState([]);
   const [comments, setComments] = useState([]);
   const [matkulList, setMatkulList] = useState([]);
+  const [daftarSemester, setDaftarSemester] = useState([1, 2, 3]);
+  const [aktifSmt, setAktifSmt] = useState(3);
   const [currentUserName, setCurrentUserName] = useState('');
   const [loading, setLoading] = useState(true);
 
   // Filter & Sort
   const [filterKategori, setFilterKategori] = useState('Semua');
+  const [filterSemester, setFilterSemester] = useState('Semua');
   const [filterMatkul, setFilterMatkul] = useState('Semua');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('terbaru'); // 'terbaru' | 'populer'
@@ -45,6 +48,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
   // Form Buat Thread Baru
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newKategori, setNewKategori] = useState('Kisi-Kisi');
+  const [newSemester, setNewSemester] = useState(3);
   const [newMatkul, setNewMatkul] = useState('Umum');
   const [newJudul, setNewJudul] = useState('');
   const [newKonten, setNewKonten] = useState('');
@@ -56,11 +60,12 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
   const [commentInputs, setCommentInputs] = useState({});
 
   const fetchForumData = async () => {
-    const [mhsRes, matkulRes, threadRes, commentRes] = await Promise.all([
+    const [mhsRes, setSmtRes, matkulRes, threadRes, commentRes] = await Promise.all([
       isAdmin
         ? Promise.resolve({ data: null })
         : supabase.from('mahasiswa').select('nama').ilike('email', userEmail.trim()).maybeSingle(),
-      supabase.from('matkul').select('nama, semester').order('semester', { ascending: false }),
+      supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
+      supabase.from('matkul').select('id, nama, semester').order('nama', { ascending: true }),
       supabase.from('forum_threads').select('*').order('created_at', { ascending: false }),
       supabase.from('forum_comments').select('*').order('created_at', { ascending: true }),
     ]);
@@ -73,10 +78,15 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
       setCurrentUserName(userEmail.split('@')[0]);
     }
 
-    if (matkulRes.data) {
-      const uniqueNames = Array.from(new Set(matkulRes.data.map((m) => m.nama)));
-      setMatkulList(uniqueNames);
+    if (setSmtRes.data?.data) {
+      const list = setSmtRes.data.data.list || [1, 2, 3];
+      const aktif = Number(setSmtRes.data.data.aktif) || list[list.length - 1];
+      setDaftarSemester(list);
+      setAktifSmt(aktif);
+      setNewSemester((prev) => (list.includes(Number(prev)) ? prev : aktif));
     }
+
+    if (matkulRes.data) setMatkulList(matkulRes.data);
     if (threadRes.data) setThreads(threadRes.data);
     if (commentRes.data) setComments(commentRes.data);
     setLoading(false);
@@ -90,6 +100,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
         .channel(`public-forum-${Date.now()}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'forum_threads' }, fetchForumData)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'forum_comments' }, fetchForumData)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'matkul' }, fetchForumData)
         .subscribe();
 
     let channel = setupChannel();
@@ -112,6 +123,26 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
     };
   }, [userEmail, isAdmin]);
 
+  // Matkul di form pembuatan thread menyesuaikan semester yang dipilih
+  const matkulFormOptions = useMemo(() => {
+    return matkulList.filter((m) => Number(m.semester) === Number(newSemester));
+  }, [matkulList, newSemester]);
+
+  // Matkul di bar filter menyesuaikan filter semester
+  const matkulFilterOptions = useMemo(() => {
+    const base =
+      filterSemester === 'Semua'
+        ? matkulList
+        : matkulList.filter((m) => Number(m.semester) === Number(filterSemester));
+    return Array.from(new Set(base.map((m) => m.nama)));
+  }, [matkulList, filterSemester]);
+
+  const handleChangeNewSemester = (smtVal) => {
+    const num = Number(smtVal);
+    setNewSemester(num);
+    setNewMatkul('Umum');
+  };
+
   const handleCreateThread = async (e) => {
     e.preventDefault();
     if (!newJudul.trim() || !newKonten.trim()) {
@@ -124,6 +155,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
         author_email: userEmail,
         author_name: currentUserName || userEmail.split('@')[0],
         kategori: newKategori,
+        semester: Number(newSemester),
         matkul: newMatkul || 'Umum',
         judul: newJudul.trim(),
         konten: newKonten.trim(),
@@ -138,6 +170,8 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
     setNewJudul('');
     setNewKonten('');
     setNewLink('');
+    setNewMatkul('Umum');
+    setNewSemester(aktifSmt);
     setShowCreateForm(false);
     fetchForumData();
     showAlert('Postingan berhasil diterbitkan ke forum kelas!', 'sukses');
@@ -150,7 +184,6 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
       ? currentUpvotes.filter((e) => e !== userEmail)
       : [...currentUpvotes, userEmail];
 
-    // Optimistic update
     setThreads((prev) =>
       prev.map((t) => (t.id === thread.id ? { ...t, upvotes: nextUpvotes } : t))
     );
@@ -200,6 +233,8 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
   const filteredThreads = threads
     .filter((t) => {
       const matchKat = filterKategori === 'Semua' || t.kategori === filterKategori;
+      const threadSmt = Number(t.semester) || 3;
+      const matchSmt = filterSemester === 'Semua' || threadSmt === Number(filterSemester);
       const matchMatkul = filterMatkul === 'Semua' || t.matkul === filterMatkul;
       const q = searchQuery.trim().toLowerCase();
       const matchSearch =
@@ -208,10 +243,9 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
         t.konten.toLowerCase().includes(q) ||
         (t.matkul || '').toLowerCase().includes(q) ||
         (t.author_name || '').toLowerCase().includes(q);
-      return matchKat && matchMatkul && matchSearch;
+      return matchKat && matchSmt && matchMatkul && matchSearch;
     })
     .sort((a, b) => {
-      // Thread yang di-pin Admin selalu paling atas
       if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
       if (sortBy === 'populer') {
         const upA = (a.upvotes || []).length;
@@ -228,10 +262,10 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 className="text-2xl font-bold text-gray-800 border-l-4 border-rose-500 pl-3">
-              Forum Kisi-Kisi & Catatan Kelas
+              Forum Kelas SIFP013
             </h2>
             <p className="text-xs text-gray-500 mt-1 pl-4">
-              Berbagi rangkuman materi, kisi-kisi UTS/UAS, dan tanya jawab antar mahasiswa SIFP013.
+              Berbagi rangkuman materi, kisi-kisi UTS/UAS, dan tanya jawab antar mahasiswa.
             </p>
           </div>
 
@@ -250,7 +284,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
             onSubmit={handleCreateThread}
             className="mt-5 p-5 bg-gray-50 rounded-2xl border border-gray-200 space-y-3.5 animate-fade-in"
           >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">Kategori</label>
                 <select
@@ -267,16 +301,33 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Mata Kuliah</label>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Semester</label>
+                <select
+                  value={newSemester}
+                  onChange={(e) => handleChangeNewSemester(e.target.value)}
+                  className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm font-bold text-indigo-900"
+                >
+                  {daftarSemester.map((smt) => (
+                    <option key={smt} value={smt}>
+                      Semester {smt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Mata Kuliah (SMT {newSemester})
+                </label>
                 <select
                   value={newMatkul}
                   onChange={(e) => setNewMatkul(e.target.value)}
                   className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm font-medium"
                 >
                   <option value="Umum">Umum / Lintas Matkul</option>
-                  {matkulList.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
+                  {matkulFormOptions.map((m) => (
+                    <option key={m.id} value={m.nama}>
+                      {m.nama}
                     </option>
                   ))}
                 </select>
@@ -353,15 +404,31 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
 
           <div className="flex flex-wrap items-center gap-2">
             <select
+              value={filterSemester}
+              onChange={(e) => {
+                setFilterSemester(e.target.value);
+                setFilterMatkul('Semua');
+              }}
+              className="px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-indigo-900"
+            >
+              <option value="Semua">Semua SMT</option>
+              {daftarSemester.map((smt) => (
+                <option key={smt} value={smt}>
+                  SMT {smt}
+                </option>
+              ))}
+            </select>
+
+            <select
               value={filterMatkul}
               onChange={(e) => setFilterMatkul(e.target.value)}
-              className="px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 max-w-[180px]"
+              className="px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 max-w-[175px]"
             >
               <option value="Semua">Semua Matkul</option>
               <option value="Umum">Umum</option>
-              {matkulList.map((m) => (
-                <option key={m} value={m}>
-                  {m}
+              {matkulFilterOptions.map((nama) => (
+                <option key={nama} value={nama}>
+                  {nama}
                 </option>
               ))}
             </select>
@@ -387,7 +454,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
               </button>
             </div>
 
-            <div className="relative flex-1 sm:w-52">
+            <div className="relative flex-1 sm:w-48">
               <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -428,7 +495,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                 }`}
               >
                 <div className="p-5 flex gap-4">
-                  {/* Kolom Upvote Ala Reddit */}
+                  {/* Kolom Upvote */}
                   <div className="flex flex-col items-center shrink-0">
                     <button
                       onClick={() => handleToggleUpvote(thread)}
@@ -452,7 +519,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
 
                   {/* Konten Utama Thread */}
                   <div className="flex-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
                       {thread.is_pinned && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-extrabold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full">
                           <Pin className="w-3 h-3" />
@@ -466,11 +533,14 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                       >
                         {thread.kategori}
                       </span>
+                      <span className="text-[11px] font-extrabold bg-indigo-100 text-indigo-800 px-2.5 py-0.5 rounded-full">
+                        SMT {thread.semester || 3}
+                      </span>
                       <span className="text-[11px] font-bold bg-gray-100 text-gray-700 px-2.5 py-0.5 rounded-full">
                         {thread.matkul || 'Umum'}
                       </span>
                       <span className="text-xs text-gray-400">
-                        • Diposting oleh <b className="text-gray-600">{thread.author_name}</b> •{' '}
+                        • oleh <b className="text-gray-600">{thread.author_name}</b> •{' '}
                         {new Date(thread.created_at).toLocaleDateString('id-ID', {
                           day: 'numeric',
                           month: 'short',
@@ -503,15 +573,11 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                     {/* Action Bar Bawah Thread */}
                     <div className="mt-4 pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2">
                       <button
-                        onClick={() =>
-                          setExpandedThreadId(isExpanded ? null : thread.id)
-                        }
+                        onClick={() => setExpandedThreadId(isExpanded ? null : thread.id)}
                         className="text-xs font-bold text-gray-600 hover:text-blue-800 bg-gray-100 hover:bg-blue-50 px-3 py-1.5 rounded-xl inline-flex items-center gap-1.5 transition cursor-pointer"
                       >
                         <MessageSquare className="w-3.5 h-3.5" />
-                        <span>
-                          {threadComments.length} Jawaban / Komentar
-                        </span>
+                        <span>{threadComments.length} Jawaban / Komentar</span>
                       </button>
 
                       <div className="flex items-center gap-2">
@@ -538,7 +604,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                   </div>
                 </div>
 
-                {/* Kolom Komentar / Jawaban (Expandable) */}
+                {/* Kolom Komentar / Jawaban */}
                 {isExpanded && (
                   <div className="bg-gray-50 px-5 py-4 border-t border-gray-200 space-y-3 animate-fade-in">
                     {threadComments.length === 0 ? (
@@ -588,7 +654,6 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                       </div>
                     )}
 
-                    {/* Form Tulis Komentar */}
                     <form
                       onSubmit={(e) => handleAddComment(e, thread.id)}
                       className="flex gap-2 pt-1"

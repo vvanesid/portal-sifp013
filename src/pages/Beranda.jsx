@@ -12,12 +12,14 @@ import {
   Dices,
   ShieldCheck,
   ArrowRight,
-  BookOpen,
   Edit3,
   Check,
   X,
   CheckSquare,
   Wallet,
+  MessageSquare,
+  ArrowBigUp,
+  Flame,
 } from 'lucide-react';
 
 const NAMA_HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -61,6 +63,11 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
   const [upcomingTugas, setUpcomingTugas] = useState([]);
   const [saldoKas, setSaldoKas] = useState(0);
 
+  // State Forum Live
+  const [threadTerbaru, setThreadTerbaru] = useState([]);
+  const [threadPopuler, setThreadPopuler] = useState([]);
+  const [commentCounts, setCommentCounts] = useState({});
+
   // State Papan Pengumuman
   const [pengumuman, setPengumuman] = useState({
     judul: 'Info Perkuliahan SIFP013',
@@ -84,6 +91,8 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
       randRes,
       tugasRes,
       kasRes,
+      forumRes,
+      commentRes,
     ] = await Promise.all([
       supabase.from('mahasiswa').select('id, nim, nama, email'),
       supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
@@ -99,6 +108,8 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
         .limit(1),
       supabase.from('tugas_kuliah').select('*').order('deadline', { ascending: true }),
       supabase.from('kas_transaksi').select('tipe, nominal'),
+      supabase.from('forum_threads').select('*').order('created_at', { ascending: false }),
+      supabase.from('forum_comments').select('thread_id'),
     ]);
 
     const currentSmt = Number(setSmtRes.data?.data?.aktif) || 3;
@@ -152,6 +163,27 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
       setSaldoKas(total);
     }
 
+    if (forumRes.data) {
+      setThreadTerbaru(forumRes.data.slice(0, 3));
+      const sortedPopuler = [...forumRes.data]
+        .sort((a, b) => {
+          const upA = Array.isArray(a.upvotes) ? a.upvotes.length : 0;
+          const upB = Array.isArray(b.upvotes) ? b.upvotes.length : 0;
+          if (upB !== upA) return upB - upA;
+          return new Date(b.created_at) - new Date(a.created_at);
+        })
+        .slice(0, 3);
+      setThreadPopuler(sortedPopuler);
+    }
+
+    if (commentRes.data) {
+      const counts = commentRes.data.reduce((acc, c) => {
+        acc[c.thread_id] = (acc[c.thread_id] || 0) + 1;
+        return acc;
+      }, {});
+      setCommentCounts(counts);
+    }
+
     setLoading(false);
   };
 
@@ -169,6 +201,8 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'mahasiswa' }, fetchDashboard)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'tugas_kuliah' }, fetchDashboard)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'kas_transaksi' }, fetchDashboard)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'forum_threads' }, fetchDashboard)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'forum_comments' }, fetchDashboard)
         .subscribe();
 
     let channel = setupChannel();
@@ -217,10 +251,8 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
     }
   };
 
-  // Kode kelas dinamis mengikuti semester aktif (contoh: 03SIFP013, 04SIFP013)
   const kodeKelasDinamis = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
 
-  // Penentuan Jadwal Hari Ini vs Besok
   const now = new Date();
   const todayIdx = now.getDay();
   const todayName = NAMA_HARI[todayIdx];
@@ -276,6 +308,44 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
 
   const isMakrabOnProgress = makrabStatus === 'On Progress';
   const hasActiveEvents = isMakrabOnProgress || onProgressKegiatan.length > 0;
+
+  const renderThreadMiniCard = (t) => {
+    const upvotesCount = Array.isArray(t.upvotes) ? t.upvotes.length : 0;
+    const replyCount = commentCounts[t.id] || 0;
+
+    return (
+      <div
+        key={t.id}
+        onClick={() => setActiveTab('forum')}
+        className="p-3.5 rounded-xl border border-gray-200 hover:border-blue-400 bg-gray-50/60 hover:bg-blue-50/40 transition cursor-pointer flex items-start justify-between gap-3"
+      >
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5 mb-1">
+            <span className="text-[10px] font-extrabold bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded">
+              SMT {t.semester || 3}
+            </span>
+            <span className="text-[10px] font-bold bg-gray-200/80 text-gray-700 px-1.5 py-0.5 rounded truncate max-w-[140px]">
+              {t.matkul || 'Umum'}
+            </span>
+            <span className="text-[10px] font-bold text-rose-700">{t.kategori}</span>
+          </div>
+          <h4 className="font-bold text-gray-800 text-sm truncate">{t.judul}</h4>
+          <p className="text-[11px] text-gray-500 mt-0.5 truncate">oleh {t.author_name}</p>
+        </div>
+
+        <div className="flex flex-col items-end gap-1 shrink-0 text-[11px] font-bold text-gray-600">
+          <span className="inline-flex items-center gap-0.5 text-orange-600 bg-orange-50 px-2 py-0.5 rounded-md">
+            <ArrowBigUp className="w-3.5 h-3.5 fill-orange-500" />
+            {upvotesCount}
+          </span>
+          <span className="inline-flex items-center gap-1 text-gray-500">
+            <MessageSquare className="w-3 h-3" />
+            {replyCount}
+          </span>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -405,9 +475,9 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
         </div>
       </div>
 
-      {/* GRID UTAMA: JADWAL & SIDEBAR RINGKASAN */}
+      {/* GRID UTAMA: JADWAL, TUGAS & SIDEBAR RINGKASAN */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* 3. KARTU JADWAL HARI INI / BESOK + TRACKER TUGAS */}
+        {/* KOLOM KIRI: JADWAL & DEADLINE TUGAS */}
         <div className="lg:col-span-2 space-y-6">
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
@@ -536,7 +606,6 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
 
         {/* KOLOM KANAN: SALDO KAS, EVENT ON PROGRESS & PINTASAN */}
         <div className="space-y-6">
-          {/* KARTU SALDO KAS & ANGGOTA */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-bold text-gray-800 text-base flex items-center gap-2">
@@ -568,7 +637,6 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
             </button>
           </div>
 
-          {/* 4. MAIN EVENT ON PROGRESS */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-bold text-gray-800 text-base flex items-center gap-2">
@@ -635,7 +703,6 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
             </button>
           </div>
 
-          {/* 5. PINTASAN CEPAT UNPAM */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
             <h3 className="font-bold text-gray-800 text-base mb-3">Pintasan Portal UNPAM</h3>
             <div className="grid grid-cols-2 gap-2.5">
@@ -669,7 +736,64 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
         </div>
       </div>
 
-      {/* 6. PREVIEW PEMBAGIAN KELOMPOK TERBARU */}
+      {/* WIDGET LIVE FORUM KELAS: THREAD POPULER & TERBARU */}
+      <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-rose-100 text-rose-700 rounded-xl">
+              <MessageSquare className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-gray-800 text-base flex items-center gap-2">
+                <span>Forum Kisi-Kisi & Diskusi</span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                  LIVE
+                </span>
+              </h3>
+              <p className="text-xs text-gray-500">
+                Pantau kisi-kisi paling banyak di-upvote dan postingan terbaru dari teman sekelas
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={() => setActiveTab('forum')}
+            className="text-xs font-bold text-rose-700 hover:text-rose-900 bg-rose-50 hover:bg-rose-100 px-3.5 py-2 rounded-xl inline-flex items-center gap-1 w-fit transition cursor-pointer"
+          >
+            <span>Buka Forum</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {threadTerbaru.length === 0 ? (
+          <p className="text-xs text-gray-400 bg-gray-50 p-5 rounded-xl border border-dashed text-center">
+            Belum ada thread di forum. Klik &quot;Buka Forum&quot; untuk membuat postingan pertama!
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* Thread Populer */}
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-orange-700 uppercase tracking-wide">
+                <Flame className="w-4 h-4" />
+                <span>Thread Populer</span>
+              </div>
+              <div className="space-y-2">{threadPopuler.map(renderThreadMiniCard)}</div>
+            </div>
+
+            {/* Thread Terbaru */}
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-blue-800 uppercase tracking-wide">
+                <Clock className="w-4 h-4" />
+                <span>Thread Terbaru</span>
+              </div>
+              <div className="space-y-2">{threadTerbaru.map(renderThreadMiniCard)}</div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* PREVIEW PEMBAGIAN KELOMPOK TERBARU */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2.5">
