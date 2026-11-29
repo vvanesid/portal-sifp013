@@ -278,7 +278,7 @@ export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, on
           </div>
 
           <div className="text-[11px] font-bold uppercase tracking-wider text-blue-300 px-2 pt-2">
-            Akademik & Komunitas
+            Akademik & Fitur Lainnya
           </div>
           <div className="space-y-1">
             {secondaryMenus.map((item) => (
@@ -322,7 +322,7 @@ export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, on
               <div className="min-w-0">
                 <span className="text-xs font-bold text-white block truncate">{userLabel}</span>
                 <span className="text-[10px] text-blue-300 block truncate">
-                  Profil & Ubah Data (OTP)
+                  Profil
                 </span>
               </div>
             </button>
