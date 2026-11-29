@@ -28,12 +28,14 @@ import {
   CornerDownRight,
   UserCheck,
   RotateCcw,
+  FilePlus2,
 } from 'lucide-react';
 
 const ADMIN_EMAIL = 'admin@sifp013.com';
 const KATEGORI_FORUM = ['Semua', 'Kisi-Kisi', 'Catatan Materi', 'Tanya Tugas', 'Diskusi'];
 const DRAFT_STORAGE_KEY = 'sifp013_forum_draft_v1';
 const LOCAL_SOLUTIONS_KEY = 'sifp013_forum_solutions_v1';
+const EDIT_WINDOW_MS = 10 * 60 * 1000; // 10 menit
 
 const UPLOAD_PLATFORMS = [
   {
@@ -431,6 +433,7 @@ export default function Forum({
   const [aktifSmt, setAktifSmt] = useState(3);
   const [currentUserName, setCurrentUserName] = useState('');
   const [loading, setLoading] = useState(true);
+  const [nowTs, setNowTs] = useState(() => Date.now());
 
   // Cadangan lokal pilihan komentar terbaik per thread
   const [localSolutions, setLocalSolutions] = useState(() => {
@@ -475,6 +478,12 @@ export default function Forum({
   const [editKonten, setEditKonten] = useState('');
   const [editLink, setEditLink] = useState('');
 
+  // State Edit / Tambah Teks Komentar Sendiri
+  const [editingCommentId, setEditingCommentId] = useState(null);
+  const [editCommentMode, setEditCommentMode] = useState('full'); // 'full' (<=10 menit) | 'append' (>10 menit)
+  const [editCommentText, setEditCommentText] = useState('');
+  const [savingCommentEdit, setSavingCommentEdit] = useState(false);
+
   // State Modal Detail Thread & Reply Antar Komentar
   const [activeThreadId, setActiveThreadId] = useState(null);
   const [commentInputs, setCommentInputs] = useState({});
@@ -485,6 +494,24 @@ export default function Forum({
   const commentRefs = useRef({});
 
   const hasDraft = Boolean(newJudul.trim() || newKonten.trim() || newLink.trim());
+
+  // Perbarui jam setiap 15 detik agar batas edit 10 menit komentar berjalan real-time
+  useEffect(() => {
+    const timer = setInterval(() => setNowTs(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Paksa Service Worker PWA memeriksa update terbaru agar tampilan HP tidak nyangkut versi lama
+  useEffect(() => {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => {
+          regs.forEach((reg) => reg.update().catch(() => {}));
+        })
+        .catch(() => {});
+    }
+  }, []);
 
   // Gabungkan status is_solution dari database dengan cadangan localStorage
   const isCommentPicked = (comment) => {
@@ -529,6 +556,8 @@ export default function Forum({
   const closeThreadModal = () => {
     setActiveThreadId(null);
     setEditingThreadId(null);
+    setEditingCommentId(null);
+    setEditCommentText('');
     setReplyToComment(null);
     setHighlightedCommentId(null);
   };
@@ -622,16 +651,20 @@ export default function Forum({
     if (!focusedThreadId || loading) return;
     setActiveThreadId(focusedThreadId);
     setEditingThreadId(null);
+    setEditingCommentId(null);
     setReplyToComment(null);
     if (onClearFocusedThread) onClearFocusedThread();
   }, [focusedThreadId, loading]);
 
-  // Tutup modal atau batalkan reply dengan tombol Escape
+  // Tutup modal atau batalkan reply/edit dengan tombol Escape
   useEffect(() => {
     if (!activeThreadId) return;
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (replyToComment) {
+        if (editingCommentId) {
+          setEditingCommentId(null);
+          setEditCommentText('');
+        } else if (replyToComment) {
           setReplyToComment(null);
         } else {
           closeThreadModal();
@@ -640,7 +673,7 @@ export default function Forum({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeThreadId, replyToComment]);
+  }, [activeThreadId, replyToComment, editingCommentId]);
 
   const matkulFormOptions = useMemo(() => {
     return matkulList.filter((m) => Number(m.semester) === Number(newSemester));
@@ -797,6 +830,8 @@ export default function Forum({
   const handleOpenThreadModal = (thread, autoFocusReply = false) => {
     setActiveThreadId(thread.id);
     setEditingThreadId(null);
+    setEditingCommentId(null);
+    setEditCommentText('');
     setReplyToComment(null);
     if (autoFocusReply) {
       if (isGuest) {
@@ -832,6 +867,11 @@ export default function Forum({
 
   const handleToggleSolution = async (e, comment, thread) => {
     e?.stopPropagation();
+    if (isGuest) {
+      closeThreadModal();
+      return requireLogin?.('forum', 'Silakan login untuk menyetujui opini ini.');
+    }
+
     const currentlyPicked = isCommentPicked(comment);
     const nextState = !currentlyPicked;
 
@@ -877,6 +917,70 @@ export default function Forum({
     }
   };
 
+  // Mulai edit penuh (<= 10 menit) atau tambah catatan baru (> 10 menit) pada komentar sendiri
+  const startEditComment = (comment) => {
+    const createdTime = new Date(comment.created_at).getTime();
+    const isWithin10Min = Date.now() - createdTime <= EDIT_WINDOW_MS;
+
+    setEditingCommentId(comment.id);
+    if (isWithin10Min) {
+      setEditCommentMode('full');
+      setEditCommentText(comment.konten || '');
+    } else {
+      setEditCommentMode('append');
+      setEditCommentText('');
+    }
+  };
+
+  const cancelEditComment = () => {
+    setEditingCommentId(null);
+    setEditCommentText('');
+  };
+
+  const handleSaveEditComment = async (comment) => {
+    const trimmed = editCommentText.trim();
+    if (!trimmed) {
+      return showAlert(
+        editCommentMode === 'full'
+          ? 'Isi komentar tidak boleh kosong!'
+          : 'Teks tambahan tidak boleh kosong!',
+        'error'
+      );
+    }
+
+    // Cek ulang waktu saat tombol simpan ditekan: kalau udah lewat 10 menit, otomatis ubah jadi tambahan
+    const createdTime = new Date(comment.created_at).getTime();
+    const stillWithin10Min = Date.now() - createdTime <= EDIT_WINDOW_MS;
+
+    let finalContent = trimmed;
+    if (editCommentMode === 'append' || !stillWithin10Min) {
+      finalContent = `${comment.konten}\n\n[Tambahan]: ${trimmed}`;
+    }
+
+    setSavingCommentEdit(true);
+    const { error } = await supabase
+      .from('forum_comments')
+      .update({ konten: finalContent })
+      .eq('id', comment.id);
+    setSavingCommentEdit(false);
+
+    if (error) {
+      return showAlert('Gagal menyimpan perubahan komentar: ' + error.message, 'error');
+    }
+
+    setComments((prev) =>
+      prev.map((c) => (c.id === comment.id ? { ...c, konten: finalContent } : c))
+    );
+    cancelEditComment();
+    fetchForumData();
+    showAlert(
+      editCommentMode === 'full' && stillWithin10Min
+        ? 'Komentar berhasil diperbarui!'
+        : 'Teks tambahan berhasil ditambahkan ke komentarmu!',
+      'sukses'
+    );
+  };
+
   const handleAddComment = async (e, thread) => {
     e.preventDefault();
     if (isGuest) return requireLogin?.('forum');
@@ -909,6 +1013,9 @@ export default function Forum({
     await supabase.from('forum_comments').delete().eq('id', commentId);
     if (replyToComment?.id === commentId) {
       setReplyToComment(null);
+    }
+    if (editingCommentId === commentId) {
+      cancelEditComment();
     }
     fetchForumData();
   };
@@ -1227,15 +1334,24 @@ export default function Forum({
                 ) : (
                   <div className="space-y-2.5">
                     {activeThreadComments.map((c) => {
-                      const canDelComment =
-                        isAdmin ||
-                        (!isGuest && c.author_email?.toLowerCase() === userEmail?.toLowerCase());
+                      const isCommentOwner =
+                        !isGuest && c.author_email?.toLowerCase() === userEmail?.toLowerCase();
+                      const canDelComment = isAdmin || isCommentOwner;
                       const isCommentAdmin = c.author_email?.toLowerCase() === ADMIN_EMAIL;
                       const commentAuthor = resolveAuthorProfile(c.author_email, c.author_name);
                       const canReplyComment = !activeThread.is_locked || isAdmin;
                       const isBeingReplied = replyToComment?.id === c.id;
                       const isHighlighted = highlightedCommentId === c.id;
                       const isPicked = isCommentPicked(c);
+                      const isEditingThisComment = editingCommentId === c.id;
+
+                      // Hitung sisa waktu edit 10 menit untuk komentar milik sendiri
+                      const elapsedMs = nowTs - new Date(c.created_at).getTime();
+                      const isWithinEditWindow = elapsedMs <= EDIT_WINDOW_MS;
+                      const remainingMins = Math.max(
+                        1,
+                        Math.ceil((EDIT_WINDOW_MS - elapsedMs) / 60000)
+                      );
 
                       const parentComment = c.parent_id ? activeCommentMap[c.parent_id] : null;
                       const parentAuthor = parentComment
@@ -1342,57 +1458,141 @@ export default function Forum({
                                 </span>
                               </div>
 
-                              {/* Isi Komentar */}
-                              <div className="text-gray-700 mt-1 whitespace-pre-line leading-relaxed break-words">
-                                <FormattedText text={c.konten} maxChars={240} />
-                              </div>
-
-                              {/* Baris Tombol Aksi di Bawah Komentar (Responsif untuk Mobile & Desktop) */}
-                              {(canManage || canReplyComment || canDelComment) && (
-                                <div className="mt-2.5 pt-2 border-t border-gray-200/60 flex flex-wrap items-center gap-1.5">
-                                  {canManage && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => handleToggleSolution(e, c, activeThread)}
-                                      title={
-                                        isPicked
-                                          ? 'Batalkan pilihan paling pas'
-                                          : 'Tandai opini ini sebagai yang paling pas'
-                                      }
-                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 border transition cursor-pointer shrink-0 ${
-                                        isPicked
-                                          ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700 shadow-2xs'
-                                          : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                      }`}
-                                    >
-                                      <CheckCircle2 className="w-3.5 h-3.5" />
-                                      <span>{isPicked ? 'Paling Pas ✓' : 'Setuju'}</span>
-                                    </button>
+                              {/* Isi Komentar atau Form Edit / Tambah Teks */}
+                              {!isEditingThisComment ? (
+                                <div className="text-gray-700 mt-1 whitespace-pre-line leading-relaxed break-words">
+                                  <FormattedText text={c.konten} maxChars={240} />
+                                </div>
+                              ) : (
+                                <div className="mt-2 p-2.5 bg-white rounded-xl border border-blue-200 space-y-2">
+                                  {editCommentMode === 'append' && (
+                                    <div className="p-2 rounded-lg bg-gray-50 border border-gray-200 text-[11px] text-gray-500 whitespace-pre-line">
+                                      <span className="font-bold text-gray-700 block mb-0.5">
+                                        Komentar awal (terkunci setelah 10 menit):
+                                      </span>
+                                      {c.konten}
+                                    </div>
                                   )}
 
-                                  {canReplyComment && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSelectReplyComment(c)}
-                                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 inline-flex items-center gap-1 transition cursor-pointer shrink-0"
-                                    >
-                                      <Reply className="w-3.5 h-3.5" />
-                                      <span>Balas</span>
-                                    </button>
-                                  )}
+                                  <textarea
+                                    rows="3"
+                                    value={editCommentText}
+                                    onChange={(e) => setEditCommentText(e.target.value)}
+                                    placeholder={
+                                      editCommentMode === 'full'
+                                        ? 'Edit isi komentarmu...'
+                                        : 'Tulis teks tambahan di bawah komentar ini...'
+                                    }
+                                    className="w-full p-2.5 bg-gray-50 focus:bg-white border border-gray-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                  />
 
-                                  {canDelComment && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteComment(c.id)}
-                                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 inline-flex items-center gap-1 transition cursor-pointer shrink-0"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                      <span>Hapus</span>
-                                    </button>
-                                  )}
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-[10px] text-gray-500">
+                                      {editCommentMode === 'full'
+                                        ? `Bisa edit penuh (${remainingMins} menit tersisa)`
+                                        : 'Mode tambah catatan (teks lama tetap utuh)'}
+                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={savingCommentEdit}
+                                        onClick={() => handleSaveEditComment(c)}
+                                        className="px-2.5 py-1 rounded-lg bg-blue-800 hover:bg-blue-900 disabled:opacity-60 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Check className="w-3 h-3" />
+                                        <span>
+                                          {savingCommentEdit
+                                            ? 'Menyimpan...'
+                                            : editCommentMode === 'full'
+                                            ? 'Simpan'
+                                            : 'Tambahkan'}
+                                        </span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={cancelEditComment}
+                                        className="px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <X className="w-3 h-3" />
+                                        <span>Batal</span>
+                                      </button>
+                                    </div>
+                                  </div>
                                 </div>
                               )}
+
+                              {/* Baris Tombol Aksi di Bawah Komentar (Responsif untuk Mobile & PWA) */}
+                              {!isEditingThisComment &&
+                                (!isGuest || canReplyComment || isCommentOwner || canDelComment) && (
+                                  <div className="mt-2.5 pt-2 border-t border-gray-200/60 flex flex-wrap items-center gap-1.5">
+                                    {!isGuest && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => handleToggleSolution(e, c, activeThread)}
+                                        title={
+                                          isPicked
+                                            ? 'Batalkan pilihan paling pas'
+                                            : 'Setujui opini ini sebagai yang paling pas'
+                                        }
+                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 border transition cursor-pointer shrink-0 ${
+                                          isPicked
+                                            ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700 shadow-2xs'
+                                            : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                        }`}
+                                      >
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                        <span>{isPicked ? 'Paling Pas ✓' : 'Setuju'}</span>
+                                      </button>
+                                    )}
+
+                                    {canReplyComment && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSelectReplyComment(c)}
+                                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+                                      >
+                                        <Reply className="w-3.5 h-3.5" />
+                                        <span>Balas</span>
+                                      </button>
+                                    )}
+
+                                    {isCommentOwner && (
+                                      <button
+                                        type="button"
+                                        onClick={() => startEditComment(c)}
+                                        title={
+                                          isWithinEditWindow
+                                            ? `Edit komentar (sisa ${remainingMins} menit)`
+                                            : 'Tambah teks tambahan di komentar ini'
+                                        }
+                                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+                                      >
+                                        {isWithinEditWindow ? (
+                                          <>
+                                            <Edit3 className="w-3.5 h-3.5" />
+                                            <span>Edit ({remainingMins}m)</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <FilePlus2 className="w-3.5 h-3.5" />
+                                            <span>Tambah</span>
+                                          </>
+                                        )}
+                                      </button>
+                                    )}
+
+                                    {canDelComment && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteComment(c.id)}
+                                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <span>Hapus</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
                             </div>
                           </div>
                         </div>
