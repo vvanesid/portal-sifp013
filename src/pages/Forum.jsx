@@ -1783,7 +1783,7 @@ export default function Forum({
                                         }`}
                                       >
                                         <CheckCircle2 className="w-3 h-3" />
-                                        <span>{isSolution ? 'Terverifikasi' : 'Solusi'}</span>
+                                        <span>{isSolution ? 'Terverifikasi' : 'Setuju'}</span>
                                       </button>
                                     )}
 
