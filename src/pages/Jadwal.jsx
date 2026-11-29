@@ -31,16 +31,30 @@ export default function Jadwal() {
 
   useEffect(() => {
     fetchJadwal();
-    window.addEventListener('focus', fetchJadwal);
 
-    const channel = supabase
-      .channel('public-jadwal-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'jadwal_kuliah' }, () => fetchJadwal())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, () => fetchJadwal())
-      .subscribe();
+    const setupChannel = () =>
+      supabase
+        .channel(`public-jadwal-${Date.now()}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'jadwal_kuliah' }, () => fetchJadwal())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, () => fetchJadwal())
+        .subscribe();
+
+    let channel = setupChannel();
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        fetchJadwal();
+        supabase.removeChannel(channel);
+        channel = setupChannel();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('pageshow', handleResume);
 
     return () => {
-      window.removeEventListener('focus', fetchJadwal);
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('pageshow', handleResume);
       supabase.removeChannel(channel);
     };
   }, []);
