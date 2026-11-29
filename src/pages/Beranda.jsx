@@ -552,7 +552,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
             <div className="flex items-center justify-between mb-4">
               <h3 className="font-bold text-gray-800 text-base flex items-center gap-2">
                 <CheckSquare className="w-5 h-5 text-orange-600" />
-                <span>Deadline Tugas Terdekat</span>
+                <span>Deadline Tugas</span>
               </h3>
               <button
                 onClick={() => setActiveTab('tugas')}
@@ -745,7 +745,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
             </div>
             <div>
               <h3 className="font-bold text-gray-800 text-base flex items-center gap-2">
-                <span>Forum Kisi-Kisi & Diskusi</span>
+                <span>Forum</span>
                 <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
                   LIVE
