@@ -12,9 +12,40 @@ import {
   X,
   Flame,
   Clock,
+  UploadCloud,
+  FileText,
+  Film,
+  Image as ImageIcon,
 } from 'lucide-react';
 
 const KATEGORI_FORUM = ['Semua', 'Kisi-Kisi', 'Catatan Materi', 'Tanya Tugas', 'Diskusi'];
+
+const UPLOAD_PLATFORMS = [
+  {
+    name: 'Pixeldrain',
+    url: 'https://pixeldrain.com/',
+    desc: 'Foto / Video / PDF',
+    badgeCls: 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100',
+  },
+  {
+    name: 'Catbox.moe',
+    url: 'https://catbox.moe/',
+    desc: 'Tanpa Akun • Max 200MB',
+    badgeCls: 'bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100',
+  },
+  {
+    name: 'Google Drive',
+    url: 'https://drive.google.com/',
+    desc: 'Dokumen / PPT / Word',
+    badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100',
+  },
+  {
+    name: 'YouTube',
+    url: 'https://studio.youtube.com/',
+    desc: 'Video Panjang',
+    badgeCls: 'bg-red-50 text-red-800 border-red-200 hover:bg-red-100',
+  },
+];
 
 function getKategoriStyle(kat) {
   switch (kat) {
@@ -27,6 +58,160 @@ function getKategoriStyle(kat) {
     default:
       return 'bg-emerald-100 text-emerald-800 border-emerald-200';
   }
+}
+
+function parseMediaInfo(rawUrl) {
+  if (!rawUrl) return null;
+  const url = rawUrl.trim();
+
+  // 1. YouTube
+  const ytMatch = url.match(
+    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+  );
+  if (ytMatch) {
+    return {
+      type: 'youtube',
+      embedUrl: `https://www.youtube.com/embed/${ytMatch[1]}`,
+      originalUrl: url,
+    };
+  }
+
+  // 2. Google Drive
+  const driveMatch = url.match(
+    /drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([a-zA-Z0-9_-]+)/
+  );
+  if (driveMatch) {
+    return {
+      type: 'gdrive',
+      embedUrl: `https://drive.google.com/file/d/${driveMatch[1]}/preview`,
+      originalUrl: url,
+    };
+  }
+
+  // 3. Pixeldrain (/u/ID -> /api/file/ID)
+  const pdMatch = url.match(/pixeldrain\.com\/(?:u|api\/file)\/([a-zA-Z0-9_-]+)/);
+  const directUrl = pdMatch ? `https://pixeldrain.com/api/file/${pdMatch[1]}` : url;
+
+  if (/\.(jpg|jpeg|png|gif|webp|svg)(\?.*)?$/i.test(directUrl)) {
+    return { type: 'image', embedUrl: directUrl, originalUrl: url };
+  }
+  if (/\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(directUrl)) {
+    return { type: 'video', embedUrl: directUrl, originalUrl: url };
+  }
+  if (/\.pdf(\?.*)?$/i.test(directUrl)) {
+    return { type: 'pdf', embedUrl: directUrl, originalUrl: url };
+  }
+  if (/\.(doc|docx|ppt|pptx|xls|xlsx)(\?.*)?$/i.test(directUrl)) {
+    return {
+      type: 'office',
+      embedUrl: `https://docs.google.com/gview?url=${encodeURIComponent(directUrl)}&embedded=true`,
+      originalUrl: url,
+    };
+  }
+
+  // Pixeldrain tanpa ekstensi: mulai deteksi dari gambar -> video -> dokumen
+  if (pdMatch) {
+    return { type: 'pixeldrain-auto', embedUrl: directUrl, originalUrl: url };
+  }
+
+  return { type: 'link', embedUrl: url, originalUrl: url };
+}
+
+function MediaEmbed({ url }) {
+  const info = useMemo(() => parseMediaInfo(url), [url]);
+  const [pdStage, setPdStage] = useState('image'); // 'image' -> 'video' -> 'pdf'
+
+  useEffect(() => {
+    setPdStage('image');
+  }, [url]);
+
+  if (!info) return null;
+
+  const activeType = info.type === 'pixeldrain-auto' ? pdStage : info.type;
+
+  return (
+    <div className="mt-3 space-y-2">
+      {activeType === 'youtube' && (
+        <div className="relative w-full aspect-video rounded-xl overflow-hidden border border-gray-200 bg-black">
+          <iframe
+            src={info.embedUrl}
+            title="YouTube Video Player"
+            className="w-full h-full"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allowFullScreen
+          />
+        </div>
+      )}
+
+      {activeType === 'image' && (
+        <div className="rounded-xl overflow-hidden border border-gray-200 bg-gray-50 max-w-xl">
+          <a href={info.originalUrl} target="_blank" rel="noreferrer" title="Klik untuk ukuran penuh">
+            <img
+              src={info.embedUrl}
+              alt="Lampiran gambar thread"
+              className="w-full max-h-96 object-contain bg-gray-900/5 hover:opacity-95 transition"
+              onError={() => {
+                if (info.type === 'pixeldrain-auto') setPdStage('video');
+              }}
+            />
+          </a>
+        </div>
+      )}
+
+      {activeType === 'video' && (
+        <div className="rounded-xl overflow-hidden border border-gray-200 bg-black max-w-2xl">
+          <video
+            src={info.embedUrl}
+            controls
+            preload="metadata"
+            className="w-full max-h-96"
+            onError={() => {
+              if (info.type === 'pixeldrain-auto') setPdStage('pdf');
+            }}
+          />
+        </div>
+      )}
+
+      {(activeType === 'gdrive' || activeType === 'pdf' || activeType === 'office') && (
+        <div className="rounded-xl overflow-hidden border border-gray-200 bg-gray-50">
+          <div className="px-3.5 py-2 bg-gray-100 border-b border-gray-200 flex items-center justify-between text-xs">
+            <span className="font-bold text-gray-700 inline-flex items-center gap-1.5">
+              <FileText className="w-3.5 h-3.5 text-blue-700" />
+              <span>Preview Dokumen</span>
+            </span>
+            <a
+              href={info.originalUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="font-bold text-blue-700 hover:underline inline-flex items-center gap-1"
+            >
+              <span>Buka Tab Baru</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+          <iframe
+            src={info.embedUrl}
+            title="Document Preview"
+            className="w-full h-80 bg-white"
+            loading="lazy"
+          />
+        </div>
+      )}
+
+      {/* Tombol Link Asli Selalu Tersedia */}
+      <div>
+        <a
+          href={info.originalUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1.5 text-xs font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 py-1.5 rounded-xl border border-blue-200 transition"
+        >
+          <ExternalLink className="w-3.5 h-3.5" />
+          <span>Buka Tautan Lampiran</span>
+        </a>
+      </div>
+    </div>
+  );
 }
 
 export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
@@ -43,7 +228,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
   const [filterSemester, setFilterSemester] = useState('Semua');
   const [filterMatkul, setFilterMatkul] = useState('Semua');
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState('terbaru'); // 'terbaru' | 'populer'
+  const [sortBy, setSortBy] = useState('terbaru');
 
   // Form Buat Thread Baru
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -123,12 +308,10 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
     };
   }, [userEmail, isAdmin]);
 
-  // Matkul di form pembuatan thread menyesuaikan semester yang dipilih
   const matkulFormOptions = useMemo(() => {
     return matkulList.filter((m) => Number(m.semester) === Number(newSemester));
   }, [matkulList, newSemester]);
 
-  // Matkul di bar filter menyesuaikan filter semester
   const matkulFilterOptions = useMemo(() => {
     const base =
       filterSemester === 'Semua'
@@ -138,8 +321,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
   }, [matkulList, filterSemester]);
 
   const handleChangeNewSemester = (smtVal) => {
-    const num = Number(smtVal);
-    setNewSemester(num);
+    setNewSemester(Number(smtVal));
     setNewMatkul('Umum');
   };
 
@@ -265,7 +447,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
               Forum Kelas SIFP013
             </h2>
             <p className="text-xs text-gray-500 mt-1 pl-4">
-              Berbagi rangkuman materi, kisi-kisi UTS/UAS, dan tanya jawab antar mahasiswa.
+              Berbagi rangkuman materi, kisi-kisi UTS/UAS, video penjelasan, dan tanya jawab kelas.
             </p>
           </div>
 
@@ -282,7 +464,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
         {showCreateForm && (
           <form
             onSubmit={handleCreateThread}
-            className="mt-5 p-5 bg-gray-50 rounded-2xl border border-gray-200 space-y-3.5 animate-fade-in"
+            className="mt-5 p-5 bg-gray-50 rounded-2xl border border-gray-200 space-y-4 animate-fade-in"
           >
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
@@ -360,17 +542,71 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1">
-                Link Lampiran GDrive / Docs / PDF (Opsional)
-              </label>
+            {/* Bagian Lampiran Media & Rekomendasi Upload Pihak Ke-3 */}
+            <div className="p-4 bg-white rounded-xl border border-gray-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                  <UploadCloud className="w-4 h-4 text-blue-700" />
+                  <span>Lampiran Foto, Video, atau Dokumen (Opsional)</span>
+                </label>
+                <div className="flex items-center gap-2 text-[11px] text-gray-500">
+                  <span className="inline-flex items-center gap-1">
+                    <ImageIcon className="w-3 h-3" /> Foto
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Film className="w-3 h-3" /> Video
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <FileText className="w-3 h-3" /> PDF/Docs
+                  </span>
+                </div>
+              </div>
+
+              {/* Tombol Pintasan Platform Upload */}
+              <div>
+                <p className="text-[11px] text-gray-500 mb-2">
+                  Upload file dulu ke salah satu platform gratis di bawah, lalu tempel link-nya:
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {UPLOAD_PLATFORMS.map((plat) => (
+                    <a
+                      key={plat.name}
+                      href={plat.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition ${plat.badgeCls}`}
+                    >
+                      <span>{plat.name}</span>
+                      <span className="text-[10px] font-medium opacity-80">({plat.desc})</span>
+                      <ExternalLink className="w-3 h-3 opacity-75" />
+                    </a>
+                  ))}
+                </div>
+              </div>
+
               <input
                 type="url"
                 value={newLink}
                 onChange={(e) => setNewLink(e.target.value)}
-                placeholder="https://drive.google.com/..."
-                className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
+                placeholder="Tempel link Pixeldrain, Catbox, Google Drive, atau YouTube di sini..."
+                className="w-full px-3.5 py-2 bg-gray-50 focus:bg-white border border-gray-300 rounded-xl text-sm"
               />
+
+              <p className="text-[11px] text-gray-400">
+                *Khusus Google Drive, pastikan akses file diatur ke{' '}
+                <b className="text-gray-600">Siapa saja yang memiliki link</b> agar preview
+                muncul.
+              </p>
+
+              {/* Live Preview Langsung di Form */}
+              {newLink.trim() && (
+                <div className="pt-2 border-t border-gray-100">
+                  <span className="text-[11px] font-bold text-gray-500 block">
+                    Preview Tampilan Lampiran:
+                  </span>
+                  <MediaEmbed url={newLink.trim()} />
+                </div>
+              )}
             </div>
 
             <button
@@ -558,17 +794,8 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                       {thread.konten}
                     </p>
 
-                    {thread.link_lampiran && (
-                      <a
-                        href={thread.link_lampiran}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 py-1.5 rounded-xl border border-blue-200 transition"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Buka Dokumen / Lampiran</span>
-                      </a>
-                    )}
+                    {/* Auto-Embed Media (Video, Foto, Dokumen) */}
+                    {thread.link_lampiran && <MediaEmbed url={thread.link_lampiran} />}
 
                     {/* Action Bar Bawah Thread */}
                     <div className="mt-4 pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2">
