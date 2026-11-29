@@ -27,7 +27,7 @@ export default function Beranda() {
       <div className="unpam-blue p-8 sm:p-12 text-center text-white">
         <h1 className="text-3xl sm:text-4xl font-bold mb-3">Selamat Datang di Portal Kelas</h1>
         <p className="text-base sm:text-lg text-blue-100 max-w-2xl mx-auto">
-          Sistem Informasi Manajemen Kelas 03SIFP013 — Universitas Pamulang.
+          Sistem Informasi Manajemen Kelas SIFP013 — Universitas Pamulang.
         </p>
       </div>
       <div className="p-6 sm:p-8 grid grid-cols-1 sm:grid-cols-3 gap-6 text-center">
