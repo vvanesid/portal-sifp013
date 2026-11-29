@@ -34,7 +34,7 @@ import {
 const ADMIN_EMAIL = 'admin@sifp013.com';
 const KATEGORI_FORUM = ['Semua', 'Kisi-Kisi', 'Catatan Materi', 'Tanya Tugas', 'Diskusi'];
 const DRAFT_STORAGE_KEY = 'sifp013_forum_draft_v1';
-const LOCAL_SOLUTIONS_KEY = 'sifp013_forum_solutions_v1';
+const LOCAL_AGREES_KEY = 'sifp013_forum_agrees_v2';
 const EDIT_WINDOW_MS = 10 * 60 * 1000; // 10 menit
 
 const UPLOAD_PLATFORMS = [
@@ -97,7 +97,6 @@ function formatTimeShort(dateStr) {
   });
 }
 
-// Validasi agar media hanya berupa URL eksternal pihak ke-3 (bukan data/base64 atau Supabase Storage)
 function validateThirdPartyMediaUrl(rawUrl) {
   const trimmed = (rawUrl || '').trim();
   if (!trimmed) return { valid: true, url: null };
@@ -415,6 +414,34 @@ function MediaEmbed({ url }) {
   );
 }
 
+// Normalisasi daftar email yang klik Setuju pada satu komentar
+function normalizeAgreeEmails(comment, localAgreesMap) {
+  const set = new Set();
+
+  if (Array.isArray(comment?.agrees)) {
+    comment.agrees.forEach((em) => {
+      if (typeof em === 'string' && em.trim()) {
+        set.add(em.trim().toLowerCase());
+      }
+    });
+  }
+
+  // Gabungkan cadangan lokal perangkat jika kolom DB belum aktif
+  const localEntry = localAgreesMap?.[String(comment?.thread_id)];
+  if (localEntry && Array.isArray(localEntry.emails)) {
+    localEntry.emails.forEach((em) => {
+      const lowerEm = em.trim().toLowerCase();
+      if (String(localEntry.commentId) === String(comment.id)) {
+        set.add(lowerEm);
+      } else {
+        set.delete(lowerEm);
+      }
+    });
+  }
+
+  return Array.from(set);
+}
+
 export default function Forum({
   userEmail,
   isAdmin,
@@ -425,6 +452,7 @@ export default function Forum({
   onClearFocusedThread,
 }) {
   const isGuest = !userEmail;
+  const normalizedUserEmail = (userEmail || '').trim().toLowerCase();
   const [threads, setThreads] = useState([]);
   const [comments, setComments] = useState([]);
   const [matkulList, setMatkulList] = useState([]);
@@ -434,11 +462,12 @@ export default function Forum({
   const [currentUserName, setCurrentUserName] = useState('');
   const [loading, setLoading] = useState(true);
   const [nowTs, setNowTs] = useState(() => Date.now());
+  const [votingThreadId, setVotingThreadId] = useState(null);
 
-  // Cadangan lokal pilihan komentar terbaik per thread
-  const [localSolutions, setLocalSolutions] = useState(() => {
+  // Cadangan lokal per thread: { [threadId]: { commentId, emails: [userEmail] } }
+  const [localAgrees, setLocalAgrees] = useState(() => {
     try {
-      const raw = localStorage.getItem(LOCAL_SOLUTIONS_KEY);
+      const raw = localStorage.getItem(LOCAL_AGREES_KEY);
       return raw ? JSON.parse(raw) : {};
     } catch {
       return {};
@@ -501,7 +530,7 @@ export default function Forum({
     return () => clearInterval(timer);
   }, []);
 
-  // Paksa Service Worker PWA memeriksa update terbaru agar tampilan HP tidak nyangkut versi lama
+  // Paksa Service Worker PWA memeriksa update terbaru
   useEffect(() => {
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
@@ -513,13 +542,40 @@ export default function Forum({
     }
   }, []);
 
-  // Gabungkan status is_solution dari database dengan cadangan localStorage
-  const isCommentPicked = (comment) => {
-    if (!comment) return false;
-    if (Boolean(comment.is_solution)) return true;
-    const savedId = localSolutions[String(comment.thread_id)];
-    return savedId !== undefined && savedId !== null && String(savedId) === String(comment.id);
-  };
+  // Hitung pemenang "Paling Pas" berdasarkan total user yang klik Setuju terbanyak per thread
+  const topCommentIdByThread = useMemo(() => {
+    const grouped = {};
+    comments.forEach((c) => {
+      const tid = String(c.thread_id);
+      if (!grouped[tid]) grouped[tid] = [];
+      grouped[tid].push(c);
+    });
+
+    const winners = {};
+    Object.entries(grouped).forEach(([tid, list]) => {
+      let bestId = null;
+      let bestScore = 0;
+
+      // Urutkan kronologis dulu sehingga jika jumlah suara seri, komentar lebih awal tetap di atas
+      const sortedChrono = [...list].sort(
+        (a, b) => new Date(a.created_at) - new Date(b.created_at)
+      );
+
+      sortedChrono.forEach((c) => {
+        const count = normalizeAgreeEmails(c, localAgrees).length;
+        if (count > bestScore) {
+          bestScore = count;
+          bestId = c.id;
+        }
+      });
+
+      if (bestScore > 0 && bestId !== null) {
+        winners[tid] = bestId;
+      }
+    });
+
+    return winners;
+  }, [comments, localAgrees]);
 
   // Auto-save draft ke localStorage setiap kali input form berubah
   useEffect(() => {
@@ -689,9 +745,8 @@ export default function Forum({
 
   const myThreadsCount = useMemo(() => {
     if (isGuest) return 0;
-    const lower = userEmail.trim().toLowerCase();
-    return threads.filter((t) => t.author_email?.trim().toLowerCase() === lower).length;
-  }, [threads, userEmail, isGuest]);
+    return threads.filter((t) => t.author_email?.trim().toLowerCase() === normalizedUserEmail).length;
+  }, [threads, normalizedUserEmail, isGuest]);
 
   const handleChangeNewSemester = (smtVal) => {
     setNewSemester(Number(smtVal));
@@ -865,55 +920,83 @@ export default function Forum({
     }, 1600);
   };
 
-  const handleToggleSolution = async (e, comment, thread) => {
+  // Voting Setuju: 1 user hanya bisa pilih 1 opini per thread + anti spam click
+  const handleToggleAgree = async (e, targetComment, thread) => {
     e?.stopPropagation();
     if (isGuest) {
       closeThreadModal();
       return requireLogin?.('forum', 'Silakan login untuk menyetujui opini ini.');
     }
 
-    const currentlyPicked = isCommentPicked(comment);
-    const nextState = !currentlyPicked;
+    // Cegah spam click saat proses penyimpanan sedang berjalan
+    if (votingThreadId === thread.id) return;
+    setVotingThreadId(thread.id);
 
-    // Simpan ke localStorage sebagai cadangan agar langsung aktif meski RLS/kolom DB terbatas
-    setLocalSolutions((prev) => {
-      const updated = { ...prev };
-      if (nextState) {
-        updated[String(thread.id)] = comment.id;
-      } else {
-        delete updated[String(thread.id)];
-      }
-      try {
-        localStorage.setItem(LOCAL_SOLUTIONS_KEY, JSON.stringify(updated));
-      } catch {
-        // Abaikan jika storage diblokir
-      }
-      return updated;
-    });
+    try {
+      const targetAgrees = normalizeAgreeEmails(targetComment, localAgrees);
+      const alreadyAgreedHere = targetAgrees.includes(normalizedUserEmail);
+      const nextSelectedId = alreadyAgreedHere ? null : targetComment.id;
 
-    // Optimistic UI update: hanya 1 opini "Paling Pas" per thread
-    setComments((prev) =>
-      prev.map((c) => {
+      // Update localStorage sebagai cadangan agar langsung responsif
+      setLocalAgrees((prev) => {
+        const updated = { ...prev };
+        if (nextSelectedId !== null) {
+          updated[String(thread.id)] = {
+            commentId: nextSelectedId,
+            emails: [normalizedUserEmail],
+          };
+        } else {
+          delete updated[String(thread.id)];
+        }
+        try {
+          localStorage.setItem(LOCAL_AGREES_KEY, JSON.stringify(updated));
+        } catch {
+          // Abaikan jika storage diblokir
+        }
+        return updated;
+      });
+
+      // Hitung array agrees baru untuk semua komentar di thread ini (pastikan email user cuma ada di maks 1 komentar)
+      const threadCommentsList = comments.filter((c) => c.thread_id === thread.id);
+      const updatesToPersist = [];
+
+      const nextCommentsState = comments.map((c) => {
         if (c.thread_id !== thread.id) return c;
-        if (c.id === comment.id) return { ...c, is_solution: nextState };
-        return nextState ? { ...c, is_solution: false } : c;
-      })
-    );
+        const currentList = normalizeAgreeEmails(c, localAgrees);
+        const withoutMe = currentList.filter((em) => em !== normalizedUserEmail);
+        const updatedList =
+          c.id === nextSelectedId ? [...withoutMe, normalizedUserEmail] : withoutMe;
 
-    if (nextState) {
-      await supabase
-        .from('forum_comments')
-        .update({ is_solution: false })
-        .eq('thread_id', thread.id);
-    }
+        // Catat hanya komentar yang berubah untuk di-update ke DB
+        if (
+          updatedList.length !== currentList.length ||
+          updatedList.some((v, idx) => v !== currentList[idx])
+        ) {
+          updatesToPersist.push({ id: c.id, agrees: updatedList });
+        }
 
-    const { error } = await supabase
-      .from('forum_comments')
-      .update({ is_solution: nextState })
-      .eq('id', comment.id);
+        return { ...c, agrees: updatedList };
+      });
 
-    if (!error) {
-      fetchForumData();
+      setComments(nextCommentsState);
+
+      // Sinkronkan ke Supabase secara berurutan agar tidak race condition saat spam click
+      let hasDbError = false;
+      for (const item of updatesToPersist) {
+        const { error } = await supabase
+          .from('forum_comments')
+          .update({ agrees: item.agrees })
+          .eq('id', item.id);
+        if (error) {
+          hasDbError = true;
+        }
+      }
+
+      if (!hasDbError && threadCommentsList.length > 0) {
+        await fetchForumData();
+      }
+    } finally {
+      setVotingThreadId(null);
     }
   };
 
@@ -948,7 +1031,6 @@ export default function Forum({
       );
     }
 
-    // Cek ulang waktu saat tombol simpan ditekan: kalau udah lewat 10 menit, otomatis ubah jadi tambahan
     const createdTime = new Date(comment.created_at).getTime();
     const stillWithin10Min = Date.now() - createdTime <= EDIT_WINDOW_MS;
 
@@ -999,6 +1081,7 @@ export default function Forum({
         author_email: userEmail,
         author_name: currentUserName || userEmail.split('@')[0],
         konten: text,
+        agrees: [],
       },
     ]);
     setSendingCommentId(null);
@@ -1023,7 +1106,7 @@ export default function Forum({
   const filteredThreads = threads
     .filter((t) => {
       if (onlyMyThreads && !isGuest) {
-        if (t.author_email?.trim().toLowerCase() !== userEmail.trim().toLowerCase()) {
+        if (t.author_email?.trim().toLowerCase() !== normalizedUserEmail) {
           return false;
         }
       }
@@ -1057,20 +1140,25 @@ export default function Forum({
     [threads, activeThreadId]
   );
 
-  // Urutkan komentar: Opini "Paling Pas" paling atas, lalu kronologis
+  // Urutkan komentar: Opini dengan suara Setuju terbanyak ("Paling Pas") di atas, lalu urutan waktu
   const activeThreadComments = useMemo(() => {
     if (!activeThread) return [];
+    const winnerId = topCommentIdByThread[String(activeThread.id)] || null;
+
     return comments
       .filter((c) => c.thread_id === activeThread.id)
       .sort((a, b) => {
-        const aPicked = isCommentPicked(a);
-        const bPicked = isCommentPicked(b);
-        if (aPicked !== bPicked) {
-          return aPicked ? -1 : 1;
-        }
+        const aIsTop = winnerId !== null && a.id === winnerId;
+        const bIsTop = winnerId !== null && b.id === winnerId;
+        if (aIsTop !== bIsTop) return aIsTop ? -1 : 1;
+
+        const aCount = normalizeAgreeEmails(a, localAgrees).length;
+        const bCount = normalizeAgreeEmails(b, localAgrees).length;
+        if (bCount !== aCount) return bCount - aCount;
+
         return new Date(a.created_at) - new Date(b.created_at);
       });
-  }, [comments, activeThread, localSolutions]);
+  }, [comments, activeThread, topCommentIdByThread, localAgrees]);
 
   const activeCommentMap = useMemo(() => {
     const map = {};
@@ -1087,10 +1175,12 @@ export default function Forum({
       const upvoteList = Array.isArray(activeThread.upvotes) ? activeThread.upvotes : [];
       const isUpvoted = !isGuest && upvoteList.includes(userEmail);
       const isAuthor =
-        !isGuest && activeThread.author_email?.toLowerCase() === userEmail?.toLowerCase();
+        !isGuest && activeThread.author_email?.toLowerCase() === normalizedUserEmail;
       const isAuthorAdmin = activeThread.author_email?.toLowerCase() === ADMIN_EMAIL;
       const canManage = isAdmin || isAuthor;
       const isEditing = editingThreadId === activeThread.id;
+      const winnerCommentId = topCommentIdByThread[String(activeThread.id)] || null;
+      const isVotingLocked = votingThreadId === activeThread.id;
       const authorInfo = resolveAuthorProfile(
         activeThread.author_email,
         activeThread.author_name
@@ -1323,9 +1413,16 @@ export default function Forum({
 
               {/* Daftar Balasan Ala Discord Chat */}
               <div className="pt-3.5 border-t border-gray-200 space-y-2.5">
-                <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-gray-500">
-                  Diskusi & Balasan ({activeThreadComments.length})
-                </h4>
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-gray-500">
+                    Diskusi & Balasan ({activeThreadComments.length})
+                  </h4>
+                  {!isGuest && activeThreadComments.length > 0 && (
+                    <span className="text-[10px] text-gray-400">
+                      Pilih 1 opini terbaikmu dengan klik Setuju
+                    </span>
+                  )}
+                </div>
 
                 {activeThreadComments.length === 0 ? (
                   <div className="p-4 rounded-xl bg-gray-50 border border-dashed border-gray-200 text-center text-xs text-gray-400">
@@ -1335,15 +1432,19 @@ export default function Forum({
                   <div className="space-y-2.5">
                     {activeThreadComments.map((c) => {
                       const isCommentOwner =
-                        !isGuest && c.author_email?.toLowerCase() === userEmail?.toLowerCase();
+                        !isGuest && c.author_email?.toLowerCase() === normalizedUserEmail;
                       const canDelComment = isAdmin || isCommentOwner;
                       const isCommentAdmin = c.author_email?.toLowerCase() === ADMIN_EMAIL;
                       const commentAuthor = resolveAuthorProfile(c.author_email, c.author_name);
                       const canReplyComment = !activeThread.is_locked || isAdmin;
                       const isBeingReplied = replyToComment?.id === c.id;
                       const isHighlighted = highlightedCommentId === c.id;
-                      const isPicked = isCommentPicked(c);
                       const isEditingThisComment = editingCommentId === c.id;
+
+                      const agreeList = normalizeAgreeEmails(c, localAgrees);
+                      const agreeCount = agreeList.length;
+                      const userAgreedThis = !isGuest && agreeList.includes(normalizedUserEmail);
+                      const isTopWinner = winnerCommentId !== null && c.id === winnerCommentId;
 
                       // Hitung sisa waktu edit 10 menit untuk komentar milik sendiri
                       const elapsedMs = nowTs - new Date(c.created_at).getTime();
@@ -1372,16 +1473,16 @@ export default function Forum({
                               ? 'bg-blue-50/70 border-blue-300 ring-1 ring-blue-200'
                               : isHighlighted
                               ? 'bg-amber-50 border-amber-300 ring-2 ring-amber-200'
-                              : isPicked
+                              : isTopWinner
                               ? 'bg-emerald-50/80 border-emerald-300 ring-1 ring-emerald-200'
                               : 'bg-gray-50 hover:bg-gray-100/80 border-gray-200/70'
                           }`}
                         >
-                          {/* Badge Paling Pas (Kasual) */}
-                          {isPicked && (
+                          {/* Badge Paling Pas (Berdasarkan Total User Klik Setuju Terbanyak) */}
+                          {isTopWinner && (
                             <div className="mb-2 inline-flex items-center gap-1.5 text-[11px] font-extrabold bg-emerald-600 text-white px-2.5 py-0.5 rounded-md shadow-2xs">
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Paling Pas</span>
+                              <span>Paling Pas ({agreeCount} Setuju)</span>
                             </div>
                           )}
 
@@ -1522,77 +1623,77 @@ export default function Forum({
                               )}
 
                               {/* Baris Tombol Aksi di Bawah Komentar (Responsif untuk Mobile & PWA) */}
-                              {!isEditingThisComment &&
-                                (!isGuest || canReplyComment || isCommentOwner || canDelComment) && (
-                                  <div className="mt-2.5 pt-2 border-t border-gray-200/60 flex flex-wrap items-center gap-1.5">
-                                    {!isGuest && (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => handleToggleSolution(e, c, activeThread)}
-                                        title={
-                                          isPicked
-                                            ? 'Batalkan pilihan paling pas'
-                                            : 'Setujui opini ini sebagai yang paling pas'
-                                        }
-                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 border transition cursor-pointer shrink-0 ${
-                                          isPicked
-                                            ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700 shadow-2xs'
-                                            : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                        }`}
-                                      >
-                                        <CheckCircle2 className="w-3.5 h-3.5" />
-                                        <span>{isPicked ? 'Paling Pas ✓' : 'Setuju'}</span>
-                                      </button>
-                                    )}
+                              {!isEditingThisComment && (
+                                <div className="mt-2.5 pt-2 border-t border-gray-200/60 flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isVotingLocked}
+                                    onClick={(e) => handleToggleAgree(e, c, activeThread)}
+                                    title={
+                                      userAgreedThis
+                                        ? 'Batalkan persetujuanmu pada opini ini'
+                                        : 'Setujui opini ini (1 pilihan per thread)'
+                                    }
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 border transition cursor-pointer shrink-0 disabled:opacity-60 disabled:cursor-not-allowed ${
+                                      userAgreedThis
+                                        ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700 shadow-2xs'
+                                        : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                    }`}
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    <span>
+                                      {userAgreedThis ? 'Disetujui' : 'Setuju'} ({agreeCount})
+                                    </span>
+                                  </button>
 
-                                    {canReplyComment && (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleSelectReplyComment(c)}
-                                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 inline-flex items-center gap-1 transition cursor-pointer shrink-0"
-                                      >
-                                        <Reply className="w-3.5 h-3.5" />
-                                        <span>Balas</span>
-                                      </button>
-                                    )}
+                                  {canReplyComment && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSelectReplyComment(c)}
+                                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+                                    >
+                                      <Reply className="w-3.5 h-3.5" />
+                                      <span>Balas</span>
+                                    </button>
+                                  )}
 
-                                    {isCommentOwner && (
-                                      <button
-                                        type="button"
-                                        onClick={() => startEditComment(c)}
-                                        title={
-                                          isWithinEditWindow
-                                            ? `Edit komentar (sisa ${remainingMins} menit)`
-                                            : 'Tambah teks tambahan di komentar ini'
-                                        }
-                                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 inline-flex items-center gap-1 transition cursor-pointer shrink-0"
-                                      >
-                                        {isWithinEditWindow ? (
-                                          <>
-                                            <Edit3 className="w-3.5 h-3.5" />
-                                            <span>Edit ({remainingMins}m)</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <FilePlus2 className="w-3.5 h-3.5" />
-                                            <span>Tambah</span>
-                                          </>
-                                        )}
-                                      </button>
-                                    )}
+                                  {isCommentOwner && (
+                                    <button
+                                      type="button"
+                                      onClick={() => startEditComment(c)}
+                                      title={
+                                        isWithinEditWindow
+                                          ? `Edit komentar (sisa ${remainingMins} menit)`
+                                          : 'Tambah teks tambahan di komentar ini'
+                                      }
+                                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+                                    >
+                                      {isWithinEditWindow ? (
+                                        <>
+                                          <Edit3 className="w-3.5 h-3.5" />
+                                          <span>Edit ({remainingMins}m)</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <FilePlus2 className="w-3.5 h-3.5" />
+                                          <span>Tambah</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
 
-                                    {canDelComment && (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleDeleteComment(c.id)}
-                                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 inline-flex items-center gap-1 transition cursor-pointer shrink-0"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                        <span>Hapus</span>
-                                      </button>
-                                    )}
-                                  </div>
-                                )}
+                                  {canDelComment && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteComment(c.id)}
+                                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <span>Hapus</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -2009,7 +2110,7 @@ export default function Forum({
             const upvoteList = Array.isArray(thread.upvotes) ? thread.upvotes : [];
             const isUpvoted = !isGuest && upvoteList.includes(userEmail);
             const threadComments = comments.filter((c) => c.thread_id === thread.id);
-            const hasPicked = threadComments.some((c) => isCommentPicked(c));
+            const hasPicked = Boolean(topCommentIdByThread[String(thread.id)]);
             const isAuthorAdmin = thread.author_email?.toLowerCase() === ADMIN_EMAIL;
             const authorInfo = resolveAuthorProfile(thread.author_email, thread.author_name);
 
