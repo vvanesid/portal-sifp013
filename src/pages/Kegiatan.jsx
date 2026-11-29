@@ -1,6 +1,16 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { ArrowLeft, Tent, Wallet, Utensils, Users, MapPin, Calendar } from 'lucide-react';
+import {
+  ArrowLeft,
+  Tent,
+  Wallet,
+  Utensils,
+  Users,
+  MapPin,
+  Calendar,
+  Search,
+  X,
+} from 'lucide-react';
 
 function normalizeStatus(status) {
   if (status === 'Sedang Aktif') return 'On Progress';
@@ -26,6 +36,9 @@ function getBadgeStyle(status) {
 
 export default function Kegiatan() {
   const [view, setView] = useState('list'); // 'list' | 'makrab-menu' | 'pembayaran' | 'konsumsi' | 'koordinator' | 'lokasi'
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('Semua');
+
   const [kegiatanList, setKegiatanList] = useState([]);
   const [makrabList, setMakrabList] = useState([]);
   const [konsumsiList, setKonsumsiList] = useState([]);
@@ -353,13 +366,87 @@ export default function Kegiatan() {
     );
   }
 
-  // PENGELOMPOKAN KATEGORI KEGIATAN
+  // LOGIKA PENCARIAN & FILTER STATUS
   const makrabNormStatus = normalizeStatus(makrabInfo.status);
+  const query = searchQuery.trim().toLowerCase();
 
-  const onProgressList = kegiatanList.filter((k) => normalizeStatus(k.status) === 'On Progress');
-  const comingSoonList = kegiatanList.filter((k) => normalizeStatus(k.status) === 'Coming Soon');
-  const selesaiList = kegiatanList.filter((k) => normalizeStatus(k.status) === 'Selesai');
-  const cancelledList = kegiatanList.filter((k) => normalizeStatus(k.status) === 'Cancelled');
+  const isMakrabMatchSearch =
+    !query ||
+    'malam keakraban (makrab)'.includes(query) ||
+    'pusat informasi pembayaran, konsumsi, koordinator, dan jadwal kegiatan.'.includes(query);
+
+  const searchedKegiatan = kegiatanList.filter((item) => {
+    if (!query) return true;
+    const nama = (item.nama || '').toLowerCase();
+    const desk = (item.deskripsi || '').toLowerCase();
+    return nama.includes(query) || desk.includes(query);
+  });
+
+  const onProgressList = searchedKegiatan.filter((k) => normalizeStatus(k.status) === 'On Progress');
+  const comingSoonList = searchedKegiatan.filter((k) => normalizeStatus(k.status) === 'Coming Soon');
+  const selesaiList = searchedKegiatan.filter((k) => normalizeStatus(k.status) === 'Selesai');
+  const cancelledList = searchedKegiatan.filter((k) => normalizeStatus(k.status) === 'Cancelled');
+
+  // Hitung total keseluruhan per kategori untuk badge tombol filter
+  const filterTabs = [
+    { id: 'Semua', label: 'Semua', count: 1 + kegiatanList.length },
+    {
+      id: 'On Progress',
+      label: 'On Progress',
+      count:
+        (makrabNormStatus === 'On Progress' ? 1 : 0) +
+        kegiatanList.filter((k) => normalizeStatus(k.status) === 'On Progress').length,
+    },
+    {
+      id: 'Coming Soon',
+      label: 'Coming Soon',
+      count:
+        (makrabNormStatus === 'Coming Soon' ? 1 : 0) +
+        kegiatanList.filter((k) => normalizeStatus(k.status) === 'Coming Soon').length,
+    },
+    {
+      id: 'Selesai',
+      label: 'Selesai',
+      count:
+        (makrabNormStatus === 'Selesai' ? 1 : 0) +
+        kegiatanList.filter((k) => normalizeStatus(k.status) === 'Selesai').length,
+    },
+    {
+      id: 'Cancelled',
+      label: 'Cancelled',
+      count:
+        (makrabNormStatus === 'Cancelled' ? 1 : 0) +
+        kegiatanList.filter((k) => normalizeStatus(k.status) === 'Cancelled').length,
+    },
+  ];
+
+  const hasOnProgressItems =
+    (isMakrabMatchSearch && makrabNormStatus === 'On Progress') || onProgressList.length > 0;
+  const hasComingSoonItems =
+    (isMakrabMatchSearch && makrabNormStatus === 'Coming Soon') || comingSoonList.length > 0;
+  const hasSelesaiItems =
+    (isMakrabMatchSearch && makrabNormStatus === 'Selesai') || selesaiList.length > 0;
+  const hasCancelledItems =
+    (isMakrabMatchSearch && makrabNormStatus === 'Cancelled') || cancelledList.length > 0;
+
+  const showOnProgressSection =
+    (statusFilter === 'Semua' || statusFilter === 'On Progress') &&
+    (!query || hasOnProgressItems);
+  const showComingSoonSection =
+    (statusFilter === 'Semua' || statusFilter === 'Coming Soon') &&
+    (!query || hasComingSoonItems);
+  const showSelesaiSection =
+    (statusFilter === 'Selesai' || (statusFilter === 'Semua' && hasSelesaiItems)) &&
+    (!query || hasSelesaiItems);
+  const showCancelledSection =
+    (statusFilter === 'Semua' || statusFilter === 'Cancelled') &&
+    (!query || hasCancelledItems);
+
+  const hasAnySearchResult =
+    (showOnProgressSection && hasOnProgressItems) ||
+    (showComingSoonSection && hasComingSoonItems) ||
+    (showSelesaiSection && hasSelesaiItems) ||
+    (showCancelledSection && hasCancelledItems);
 
   const renderMakrabCard = () => {
     const isCancelled = makrabNormStatus === 'Cancelled';
@@ -434,78 +521,162 @@ export default function Kegiatan() {
 
   // VIEW UTAMA: DAFTAR KEGIATAN PER KATEGORI
   return (
-    <div className="space-y-8 animate-fade-in">
+    <div className="space-y-6 animate-fade-in">
       <h2 className="text-2xl font-bold text-gray-800 border-l-4 border-yellow-400 pl-3">
         Daftar Kegiatan Kelas
       </h2>
 
-      {/* KATEGORI 1: ON PROGRESS */}
-      <section>
-        <div className="flex items-center gap-2 mb-4">
-          <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse" />
-          <h3 className="font-bold text-lg text-gray-800">On Progress</h3>
+      {/* BAR PENCARIAN & FILTER STATUS */}
+      <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 space-y-3.5">
+        <div className="relative">
+          <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari nama kegiatan atau keterangan acara..."
+            className="w-full pl-10 pr-9 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 transition"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              aria-label="Hapus pencarian"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
-        {makrabNormStatus !== 'On Progress' && onProgressList.length === 0 ? (
-          <p className="text-sm text-gray-400 bg-white p-5 rounded-2xl border border-dashed border-gray-200">
-            Belum ada kegiatan yang sedang berlangsung saat ini.
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {makrabNormStatus === 'On Progress' && renderMakrabCard()}
-            {onProgressList.map(renderKegiatanCard)}
-          </div>
-        )}
-      </section>
 
-      {/* KATEGORI 2: COMING SOON */}
-      <section>
-        <div className="flex items-center gap-2 mb-4">
-          <span className="w-2.5 h-2.5 rounded-full bg-yellow-500" />
-          <h3 className="font-bold text-lg text-gray-800">Coming Soon</h3>
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {filterTabs.map((tab) => {
+            const active = statusFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setStatusFilter(tab.id)}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer ${
+                  active
+                    ? 'bg-blue-900 text-white shadow-sm'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] ${
+                    active ? 'bg-white/20 text-white' : 'bg-white text-gray-700'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
-        {makrabNormStatus !== 'Coming Soon' && comingSoonList.length === 0 ? (
-          <p className="text-sm text-gray-400 bg-white p-5 rounded-2xl border border-dashed border-gray-200">
-            Belum ada agenda kegiatan yang akan datang.
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {makrabNormStatus === 'Coming Soon' && renderMakrabCard()}
-            {comingSoonList.map(renderKegiatanCard)}
-          </div>
-        )}
-      </section>
+      </div>
 
-      {/* KATEGORI 3: SELESAI (MUNCUL JIKA ADA) */}
-      {(makrabNormStatus === 'Selesai' || selesaiList.length > 0) && (
-        <section>
-          <div className="flex items-center gap-2 mb-4">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
-            <h3 className="font-bold text-lg text-gray-800">Selesai</h3>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {makrabNormStatus === 'Selesai' && renderMakrabCard()}
-            {selesaiList.map(renderKegiatanCard)}
-          </div>
-        </section>
+      {/* EMPTY STATE JIKA PENCARIAN TIDAK DITEMUKAN */}
+      {query && !hasAnySearchResult ? (
+        <div className="bg-white p-10 rounded-2xl border border-dashed border-gray-300 text-center">
+          <p className="font-bold text-gray-700 text-sm">
+            Tidak ada kegiatan yang cocok dengan "{searchQuery}"
+          </p>
+          <p className="text-xs text-gray-500 mt-1">
+            Coba gunakan kata kunci lain atau atur ulang filter status.
+          </p>
+          <button
+            onClick={() => {
+              setSearchQuery('');
+              setStatusFilter('Semua');
+            }}
+            className="mt-4 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer"
+          >
+            Reset Pencarian & Filter
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-8">
+          {/* KATEGORI 1: ON PROGRESS */}
+          {showOnProgressSection && (
+            <section>
+              <div className="flex items-center gap-2 mb-4">
+                <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse" />
+                <h3 className="font-bold text-lg text-gray-800">On Progress</h3>
+              </div>
+              {!hasOnProgressItems ? (
+                <p className="text-sm text-gray-400 bg-white p-5 rounded-2xl border border-dashed border-gray-200">
+                  Belum ada kegiatan yang sedang berlangsung saat ini.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {isMakrabMatchSearch && makrabNormStatus === 'On Progress' && renderMakrabCard()}
+                  {onProgressList.map(renderKegiatanCard)}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* KATEGORI 2: COMING SOON */}
+          {showComingSoonSection && (
+            <section>
+              <div className="flex items-center gap-2 mb-4">
+                <span className="w-2.5 h-2.5 rounded-full bg-yellow-500" />
+                <h3 className="font-bold text-lg text-gray-800">Coming Soon</h3>
+              </div>
+              {!hasComingSoonItems ? (
+                <p className="text-sm text-gray-400 bg-white p-5 rounded-2xl border border-dashed border-gray-200">
+                  Belum ada agenda kegiatan yang akan datang.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {isMakrabMatchSearch && makrabNormStatus === 'Coming Soon' && renderMakrabCard()}
+                  {comingSoonList.map(renderKegiatanCard)}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* KATEGORI 3: SELESAI */}
+          {showSelesaiSection && (
+            <section>
+              <div className="flex items-center gap-2 mb-4">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
+                <h3 className="font-bold text-lg text-gray-800">Selesai</h3>
+              </div>
+              {!hasSelesaiItems ? (
+                <p className="text-sm text-gray-400 bg-white p-5 rounded-2xl border border-dashed border-gray-200">
+                  Belum ada kegiatan yang selesai.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {isMakrabMatchSearch && makrabNormStatus === 'Selesai' && renderMakrabCard()}
+                  {selesaiList.map(renderKegiatanCard)}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* KATEGORI 4: CANCELLED */}
+          {showCancelledSection && (
+            <section>
+              <div className="flex items-center gap-2 mb-4">
+                <span className="w-2.5 h-2.5 rounded-full bg-red-600" />
+                <h3 className="font-bold text-lg text-gray-800">Cancelled</h3>
+              </div>
+              {!hasCancelledItems ? (
+                <p className="text-sm text-gray-400 bg-white p-5 rounded-2xl border border-dashed border-gray-200">
+                  Tidak ada kegiatan yang dibatalkan.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {isMakrabMatchSearch && makrabNormStatus === 'Cancelled' && renderMakrabCard()}
+                  {cancelledList.map(renderKegiatanCard)}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
       )}
-
-      {/* KATEGORI 4: CANCELLED */}
-      <section>
-        <div className="flex items-center gap-2 mb-4">
-          <span className="w-2.5 h-2.5 rounded-full bg-red-600" />
-          <h3 className="font-bold text-lg text-gray-800">Cancelled</h3>
-        </div>
-        {makrabNormStatus !== 'Cancelled' && cancelledList.length === 0 ? (
-          <p className="text-sm text-gray-400 bg-white p-5 rounded-2xl border border-dashed border-gray-200">
-            Tidak ada kegiatan yang dibatalkan.
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {makrabNormStatus === 'Cancelled' && renderMakrabCard()}
-            {cancelledList.map(renderKegiatanCard)}
-          </div>
-        )}
-      </section>
     </div>
   );
 }

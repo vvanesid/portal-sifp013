@@ -49,7 +49,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
 
   // State Papan Pengumuman
   const [pengumuman, setPengumuman] = useState({
-    judul: 'Info Perkuliahan 03SIFP013',
+    judul: 'Info Perkuliahan SIFP013',
     isi: 'Belum ada pengumuman terbaru. Pantau terus jadwal kuliah dan modul materi di portal.',
     updatedAt: null,
   });
@@ -165,7 +165,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
   const handleSaveInfo = async () => {
     setSavingInfo(true);
     const payload = {
-      judul: editJudul.trim() || 'Info Perkuliahan 03SIFP013',
+      judul: editJudul.trim() || 'Info Perkuliahan SIFP013',
       isi: editIsi.trim() || 'Belum ada pengumuman terbaru.',
       updatedAt: new Date().toISOString(),
     };
@@ -248,7 +248,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
           <div>
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className="unpam-yellow text-xs px-2.5 py-1 rounded-md font-extrabold tracking-wide">
-                03SIFP013 • SEMESTER {aktifSmt}
+                SIFP013 • SEMESTER {aktifSmt}
               </span>
               {profilMhs?.nim && (
                 <span className="bg-blue-950/80 border border-blue-700 text-blue-200 text-xs px-2.5 py-1 rounded-md font-mono">
