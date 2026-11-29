@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import Navbar from './components/Navbar';
@@ -19,14 +19,76 @@ import AdminPanel from './pages/AdminPanel';
 
 const ADMIN_EMAIL = 'admin@sifp013.com';
 
+const VALID_TABS = [
+  'beranda',
+  'jadwal',
+  'matkul',
+  'tugas',
+  'forum',
+  'presensi',
+  'kegiatan',
+  'kas',
+  'anggota',
+  'randomlist',
+  'profil',
+  'admin-panel',
+];
+
+const HISTORY_TABS = [...VALID_TABS, 'login'];
+
+const getInitialTab = () => {
+  const hashTab = window.location.hash.replace('#', '');
+  if (VALID_TABS.includes(hashTab)) return hashTab;
+  const savedTab = localStorage.getItem('activeTab');
+  return VALID_TABS.includes(savedTab) ? savedTab : 'beranda';
+};
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [initializing, setInitializing] = useState(true);
-  const [activeTab, setActiveTab] = useState(() => localStorage.getItem('activeTab') || 'beranda');
+  const [activeTab, setActiveTab] = useState(getInitialTab);
   const [pendingTab, setPendingTab] = useState(null);
   const [userRoles, setUserRoles] = useState([]);
   const [focusedThreadId, setFocusedThreadId] = useState(null);
   const [modal, setModal] = useState(null);
+
+  const pendingTabRef = useRef(null);
+  const sessionRef = useRef(null);
+
+  useEffect(() => {
+    pendingTabRef.current = pendingTab;
+  }, [pendingTab]);
+
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+
+  // Sinkronisasi riwayat navigasi browser (tombol Back / Forward / Mouse 3 & 4)
+  useEffect(() => {
+    const initial = getInitialTab();
+    window.history.replaceState({ tab: initial }, '', `#${initial}`);
+
+    const handlePopState = (event) => {
+      const hashTab = window.location.hash.replace('#', '');
+      let targetTab =
+        event.state?.tab || (HISTORY_TABS.includes(hashTab) ? hashTab : 'beranda');
+
+      // Cegah layar kosong jika menekan Back ke #login saat sudah login
+      if (targetTab === 'login' && sessionRef.current) {
+        targetTab = 'beranda';
+        window.history.replaceState({ tab: 'beranda' }, '', '#beranda');
+      }
+
+      setActiveTab(targetTab);
+      if (targetTab !== 'login') {
+        localStorage.setItem('activeTab', targetTab);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -42,8 +104,9 @@ export default function App() {
       if (nextSession) {
         setActiveTab((prev) => {
           if (prev === 'login') {
-            const target = pendingTab || 'beranda';
+            const target = pendingTabRef.current || 'beranda';
             localStorage.setItem('activeTab', target);
+            window.history.replaceState({ tab: target }, '', `#${target}`);
             return target;
           }
           return prev;
@@ -53,7 +116,7 @@ export default function App() {
     });
 
     return () => subscription.unsubscribe();
-  }, [pendingTab]);
+  }, []);
 
   const userEmail = session?.user?.email || '';
   const userId = session?.user?.id || null;
@@ -104,10 +167,13 @@ export default function App() {
   }, [session, isAdmin, userEmail]);
 
   const handleTabChange = (tabId) => {
+    if (tabId === activeTab) return;
     setActiveTab(tabId);
     if (tabId !== 'login') {
       localStorage.setItem('activeTab', tabId);
     }
+    window.history.pushState({ tab: tabId }, '', `#${tabId}`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const requireLogin = (targetTab = activeTab, customMessage) => {
@@ -115,7 +181,7 @@ export default function App() {
     if (customMessage) {
       showAlert(customMessage, 'info');
     }
-    setActiveTab('login');
+    handleTabChange('login');
   };
 
   const handleOpenForumThread = (threadId) => {
@@ -136,6 +202,7 @@ export default function App() {
     setUserRoles([]);
     localStorage.removeItem('activeTab');
     setActiveTab('beranda');
+    window.history.replaceState({ tab: 'beranda' }, '', '#beranda');
   };
 
   if (initializing) {
@@ -271,14 +338,21 @@ export default function App() {
               'profil'
             )
           ))}
-        {activeTab === 'admin-panel' && hasAdminAccess && (
-          <AdminPanel
-            isAdmin={isAdmin}
-            userRoles={userRoles}
-            showAlert={showAlert}
-            showConfirm={showConfirm}
-          />
-        )}
+        {activeTab === 'admin-panel' &&
+          (hasAdminAccess ? (
+            <AdminPanel
+              isAdmin={isAdmin}
+              userRoles={userRoles}
+              showAlert={showAlert}
+              showConfirm={showConfirm}
+            />
+          ) : !session ? (
+            renderLoginRequiredCard(
+              'Akses Admin & Pengurus',
+              'Silakan login terlebih dahulu untuk mengakses panel pengelolaan kelas.',
+              'admin-panel'
+            )
+          ) : null)}
       </main>
 
       <Modal modal={modal} onClose={() => setModal(null)} />
