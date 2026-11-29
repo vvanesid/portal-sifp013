@@ -234,7 +234,7 @@ export default function Profil({ userEmail, isAdmin, showAlert, onPasswordChange
 
     setOtpSent(true);
     showAlert(
-      `Kode OTP 6-digit telah dikirim ke ${userEmail}. Silakan cek kotak masuk atau folder spam.`,
+      `Kode OTP 8-digit telah dikirim ke ${userEmail}. Silakan cek kotak masuk atau folder spam.`,
       'sukses'
     );
   };
@@ -242,8 +242,8 @@ export default function Profil({ userEmail, isAdmin, showAlert, onPasswordChange
   const handleVerifyAndSaveSecurity = async (e) => {
     e.preventDefault();
     const otpClean = otpCode.trim();
-    if (!otpClean || otpClean.length < 6) {
-      return showAlert('Masukkan 6 digit kode OTP dari email kamu!', 'error');
+    if (!otpClean || otpClean.length < 8) {
+      return showAlert('Masukkan 8 digit kode OTP dari email kamu!', 'error');
     }
 
     setVerifying(true);
