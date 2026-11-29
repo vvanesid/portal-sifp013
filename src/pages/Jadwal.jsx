@@ -31,14 +31,16 @@ export default function Jadwal() {
 
   useEffect(() => {
     fetchJadwal();
+    window.addEventListener('focus', fetchJadwal);
 
     const channel = supabase
       .channel('public-jadwal-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'jadwal_kuliah' }, fetchJadwal)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchJadwal)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'jadwal_kuliah' }, () => fetchJadwal())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, () => fetchJadwal())
       .subscribe();
 
     return () => {
+      window.removeEventListener('focus', fetchJadwal);
       supabase.removeChannel(channel);
     };
   }, []);
