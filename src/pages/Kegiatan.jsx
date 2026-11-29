@@ -32,16 +32,32 @@ export default function Kegiatan() {
   useEffect(() => {
     fetchAllKegiatan();
 
-    const channel = supabase
-      .channel('public-kegiatan-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'kegiatan' }, fetchAllKegiatan)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'makrab' }, fetchAllKegiatan)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'konsumsi_makrab' }, fetchAllKegiatan)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'koordinator_makrab' }, fetchAllKegiatan)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchAllKegiatan)
-      .subscribe();
+    const setupChannel = () =>
+      supabase
+        .channel(`public-kegiatan-${Date.now()}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'kegiatan' }, () => fetchAllKegiatan())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'makrab' }, () => fetchAllKegiatan())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'konsumsi_makrab' }, () => fetchAllKegiatan())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'koordinator_makrab' }, () => fetchAllKegiatan())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, () => fetchAllKegiatan())
+        .subscribe();
+
+    let channel = setupChannel();
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        fetchAllKegiatan();
+        supabase.removeChannel(channel);
+        channel = setupChannel();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('pageshow', handleResume);
 
     return () => {
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('pageshow', handleResume);
       supabase.removeChannel(channel);
     };
   }, []);

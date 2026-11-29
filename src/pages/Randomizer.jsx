@@ -31,12 +31,28 @@ export default function Randomizer({ isAdmin, showAlert, showConfirm }) {
   useEffect(() => {
     fetchHistory();
 
-    const channel = supabase
-      .channel('public-randomizer-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'riwayat_randomizer' }, fetchHistory)
-      .subscribe();
+    const setupChannel = () =>
+      supabase
+        .channel(`public-randomizer-${Date.now()}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'riwayat_randomizer' }, () => fetchHistory())
+        .subscribe();
+
+    let channel = setupChannel();
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        fetchHistory();
+        supabase.removeChannel(channel);
+        channel = setupChannel();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('pageshow', handleResume);
 
     return () => {
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('pageshow', handleResume);
       supabase.removeChannel(channel);
     };
   }, []);

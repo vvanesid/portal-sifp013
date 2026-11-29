@@ -16,12 +16,28 @@ export default function Matkul() {
   useEffect(() => {
     fetchMatkul();
 
-    const channel = supabase
-      .channel('public-matkul-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'matkul' }, fetchMatkul)
-      .subscribe();
+    const setupChannel = () =>
+      supabase
+        .channel(`public-matkul-${Date.now()}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'matkul' }, () => fetchMatkul())
+        .subscribe();
+
+    let channel = setupChannel();
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        fetchMatkul();
+        supabase.removeChannel(channel);
+        channel = setupChannel();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('pageshow', handleResume);
 
     return () => {
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('pageshow', handleResume);
       supabase.removeChannel(channel);
     };
   }, []);
