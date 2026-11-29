@@ -18,9 +18,7 @@ import {
   Save,
 } from 'lucide-react';
 
-const IMGBB_API_KEY = import.meta.env.VITE_IMGBB_API_KEY || '';
-
-function resizeImageFile(file, maxSize = 400, quality = 0.85) {
+function compressImageToBase64(file, maxSize = 400, quality = 0.85) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (ev) => {
@@ -44,14 +42,8 @@ function resizeImageFile(file, maxSize = 400, quality = 0.85) {
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
 
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) return reject(new Error('Gagal memproses gambar.'));
-            resolve(blob);
-          },
-          'image/jpeg',
-          quality
-        );
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        resolve(dataUrl);
       };
       img.onerror = () => reject(new Error('File gambar tidak valid.'));
       img.src = ev.target.result;
@@ -122,14 +114,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!IMGBB_API_KEY) {
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      return showAlert(
-        'API Key ImgBB (VITE_IMGBB_API_KEY) belum diatur di file .env project.',
-        'error'
-      );
-    }
-
     if (!file.type.startsWith('image/')) {
       return showAlert('Pilih file gambar (JPG, PNG, atau WebP).', 'error');
     }
@@ -139,22 +123,31 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
 
     setUploadingAvatar(true);
     try {
-      const compressedBlob = await resizeImageFile(file, 400, 0.85);
-      const formData = new FormData();
-      formData.append('image', compressedBlob, `avatar-${Date.now()}.jpg`);
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
 
-      const response = await fetch(`https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`, {
+      if (!session?.access_token) {
+        throw new Error('Sesi login tidak ditemukan. Silakan login ulang.');
+      }
+
+      const compressedDataUrl = await compressImageToBase64(file, 400, 0.85);
+
+      const response = await fetch('/api/upload-avatar', {
         method: 'POST',
-        body: formData,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ image: compressedDataUrl }),
       });
 
       const result = await response.json();
-      if (!response.ok || !result.success) {
-        throw new Error(result?.error?.message || 'Gagal mengunggah foto ke ImgBB.');
+      if (!response.ok || !result.url) {
+        throw new Error(result?.error || 'Gagal mengunggah foto profil.');
       }
 
-      const uploadedUrl = result.data.display_url || result.data.url;
-      setAvatarUrl(uploadedUrl);
+      setAvatarUrl(result.url);
     } catch (err) {
       showAlert(err.message || 'Gagal mengunggah foto profil.', 'error');
     } finally {
@@ -173,7 +166,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
 
     setSavingProfil(true);
     try {
-      // 1. Simpan ke Supabase Auth user_metadata
       const { error: metaErr } = await supabase.auth.updateUser({
         data: {
           nickname: cleanNick || null,
@@ -182,7 +174,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
       });
       if (metaErr) throw metaErr;
 
-      // 2. Sinkronkan URL ImgBB & nickname ke tabel mahasiswa
       if (profil) {
         const { error: dbErr } = await supabase
           .from('mahasiswa')
@@ -268,7 +259,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
 
     setVerifying(true);
     try {
-      // 1. Verifikasi OTP Email Terdaftar
       const { error: otpError } = await supabase.auth.verifyOtp({
         email: userEmail,
         token: otpCode.trim(),
@@ -276,7 +266,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
       });
       if (otpError) throw new Error('Kode OTP salah atau sudah kedaluwarsa.');
 
-      // 2. Perbarui Nomor Telepon / WhatsApp di tabel mahasiswa
       if (profil) {
         const { error: updateMhsErr } = await supabase
           .from('mahasiswa')
@@ -285,7 +274,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
         if (updateMhsErr) throw updateMhsErr;
       }
 
-      // 3. Perbarui Password jika diisi
       if (passwordBaru.trim()) {
         const { error: passErr } = await supabase.auth.updateUser({
           password: passwordBaru.trim(),
@@ -293,7 +281,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
         if (passErr) throw passErr;
       }
 
-      // 4. Perbarui Email jika diisi & berbeda
       const cleanEmail = emailBaru.trim().toLowerCase();
       let emailNotice = '';
       if (cleanEmail && cleanEmail !== userEmail.trim().toLowerCase()) {
@@ -340,7 +327,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
 
   return (
     <div className="max-w-2xl mx-auto space-y-5 animate-fade-in">
-      {/* Header & Navigasi 2 Tab */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
           <div>
@@ -352,7 +338,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
             </p>
           </div>
 
-          {/* Switch 2 Tab */}
           <div className="grid grid-cols-2 bg-gray-100 p-1 rounded-xl w-full sm:w-auto">
             <button
               type="button"
@@ -381,12 +366,9 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
           </div>
         </div>
 
-        {/* ============================================================== */}
-        {/* TAB 1: PROFIL (KUSTOMISASI FOTO PROFIL & NICKNAME / USERNAME) */}
-        {/* ============================================================== */}
+        {/* TAB 1: PROFIL */}
         {activeSubTab === 'profil' && (
           <form onSubmit={handleSaveCustomization} className="space-y-6 animate-fade-in">
-            {/* Kartu Preview Tampilan User */}
             <div className="p-5 rounded-2xl bg-gradient-to-r from-blue-950 to-indigo-900 text-white flex flex-col sm:flex-row items-center gap-4 shadow-sm">
               <div className="relative shrink-0">
                 {avatarUrl ? (
@@ -439,12 +421,11 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
               </div>
             </div>
 
-            {/* Kontrol Upload / Hapus Foto Profil */}
             <div className="p-4 bg-gray-50 rounded-xl border border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <span className="text-xs font-bold text-gray-800 block">Foto Profil</span>
                 <span className="text-[11px] text-gray-500">
-                  Format JPG, PNG, atau WebP (maks. 10 MB, otomatis dikompres & diunggah ke ImgBB).
+                  Format JPG, PNG, atau WebP (maks. 10 MB, otomatis dikompres).
                 </span>
               </div>
 
@@ -479,7 +460,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
               </div>
             </div>
 
-            {/* Input Nickname / Username */}
             <div>
               <label className="text-xs font-bold text-gray-700 mb-1 flex items-center gap-1.5">
                 <AtSign className="w-3.5 h-3.5 text-blue-700" />
@@ -499,7 +479,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
               </p>
             </div>
 
-            {/* Data Identitas Akademik (Read-only) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-gray-50 p-4 rounded-xl border border-gray-200 text-sm">
               <div>
                 <span className="text-xs text-gray-500 block">Nama Lengkap (Data Kelas)</span>
@@ -526,12 +505,9 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
           </form>
         )}
 
-        {/* ============================================================== */}
-        {/* TAB 2: PENGATURAN AKUN (KEAMANAN: PASSWORD, EMAIL, NO TELEPON) */}
-        {/* ============================================================== */}
+        {/* TAB 2: PENGATURAN AKUN */}
         {activeSubTab === 'pengaturan' && (
           <div className="space-y-5 animate-fade-in">
-            {/* Info Email Aktif saat ini */}
             <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-100 flex items-center justify-between gap-3 text-sm">
               <div>
                 <span className="text-xs text-blue-800 flex items-center gap-1 font-medium">
@@ -545,7 +521,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
             </div>
 
             <form onSubmit={handleRequestOtp} className="space-y-4">
-              {/* Nomor Telepon / WhatsApp */}
               {profil && (
                 <div>
                   <label className="text-xs font-bold text-gray-700 mb-1 flex items-center gap-1.5">
@@ -563,7 +538,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
                 </div>
               )}
 
-              {/* Ganti Email */}
               <div>
                 <label className="text-xs font-bold text-gray-700 mb-1 flex items-center gap-1.5">
                   <Mail className="w-3.5 h-3.5 text-blue-600" />
@@ -579,7 +553,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
                 />
               </div>
 
-              {/* Ganti Password */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold text-gray-700 mb-1 flex items-center gap-1.5">
@@ -637,7 +610,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
               )}
             </form>
 
-            {/* Langkah Verifikasi Kode OTP */}
             {otpSent && (
               <form
                 onSubmit={handleVerifyAndSaveSecurity}
