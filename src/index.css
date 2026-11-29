@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #f3f4f6;
+  }
+}
+
+.unpam-blue {
+  background-color: #002B5B;
+}
+
+.unpam-yellow {
+  background-color: #FFD600;
+  color: #002B5B;
+}
+
+.unpam-text-blue {
+  color: #002B5B;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.25s ease-out forwards;
+}
