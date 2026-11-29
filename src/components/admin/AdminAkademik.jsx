@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../lib/supabase';
-import { ArrowLeft, Plus, Trash2, ExternalLink } from 'lucide-react';
+import { ArrowLeft, Plus, Trash2, Upload, Loader2, ExternalLink } from 'lucide-react';
 
 const URUTAN_HARI = { Senin: 1, Selasa: 2, Rabu: 3, Kamis: 4, Jumat: 5, Sabtu: 6 };
 
@@ -11,6 +11,87 @@ const TEMPLATE_JAM = [
   '13:00 - 14:40',
   '14:40 - 16:20',
 ];
+function BulkImportJadwal({ semesterAktif, onSuccess, showAlert }) {
+  const [rawText, setRawText] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleBulkImport = async (e) => {
+    e.preventDefault();
+    const lines = rawText
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    if (lines.length === 0) {
+      return showAlert('Tempel minimal 1 baris jadwal dulu!', 'error');
+    }
+
+    const payload = [];
+    for (let i = 0; i < lines.length; i++) {
+      const parts = lines[i].split('|').map((p) => p.trim());
+      if (parts.length < 3) {
+        return showAlert(
+          `Format baris ke-${i + 1} salah. Gunakan: Hari | Jam | Mata Kuliah | Dosen | Ruang`,
+          'error'
+        );
+      }
+
+      payload.push({
+        semester: Number(semesterAktif),
+        hari: parts[0],
+        jam: parts[1],
+        matkul: parts[2],
+        dosen: parts[3] || '-',
+        ruang: parts[4] || '-',
+      });
+    }
+
+    setLoading(true);
+    const { error } = await supabase.from('jadwal_kuliah').insert(payload);
+    setLoading(false);
+
+    if (error) {
+      return showAlert('Gagal impor jadwal: ' + error.message, 'error');
+    }
+
+    setRawText('');
+    showAlert(`${payload.length} jadwal berhasil diimpor ke Semester ${semesterAktif}!`, 'sukses');
+    if (onSuccess) onSuccess();
+  };
+
+  return (
+    <form
+      onSubmit={handleBulkImport}
+      className="bg-indigo-50/70 p-4 rounded-2xl border border-indigo-200 mb-6 space-y-3"
+    >
+      <div className="flex items-center justify-between">
+        <h4 className="font-bold text-indigo-950 text-sm">
+          Impor Jadwal Massal (Semester {semesterAktif})
+        </h4>
+        <span className="text-[11px] font-semibold text-indigo-700">
+          1 baris = 1 mata kuliah
+        </span>
+      </div>
+
+      <textarea
+        rows="4"
+        value={rawText}
+        onChange={(e) => setRawText(e.target.value)}
+        placeholder={`Format: Hari | Jam | Mata Kuliah | Dosen | Ruang\nContoh:\nSenin | 08.50 - 10.30 | Rekayasa Web | Santosa Wijayanto | V.1034`}
+        className="w-full p-3 bg-white border border-indigo-200 rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+      />
+
+      <button
+        type="submit"
+        disabled={loading}
+        className="bg-indigo-700 hover:bg-indigo-800 text-white font-bold px-4 py-2 rounded-xl text-xs inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60"
+      >
+        {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+        <span>Impor Semua Baris</span>
+      </button>
+    </form>
+  );
+}
 
 export default function AdminAkademik({ initialView, onBack, showAlert, showConfirm }) {
   const [view, setView] = useState(initialView); // 'matkul' | 'modul' | 'jadwal'
@@ -504,6 +585,13 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
         </button>
       </form>
 
+      {/* Impor Jadwal Massal */}
+      <BulkImportJadwal
+        semesterAktif={jadwalSmt}
+        onSuccess={fetchData}
+        showAlert={showAlert}
+      />
+      
       {/* Tambah Jadwal */}
       <form
         onSubmit={handleTambahJadwal}
