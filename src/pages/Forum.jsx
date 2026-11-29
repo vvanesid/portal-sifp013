@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import {
   ArrowBigUp,
   MessageSquare,
+  Reply,
   Pin,
   Plus,
   Search,
@@ -250,10 +251,12 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
   // State Komentar Aktif
   const [expandedThreadId, setExpandedThreadId] = useState(null);
   const [commentInputs, setCommentInputs] = useState({});
+  const [sendingCommentId, setSendingCommentId] = useState(null);
+  const commentInputRefs = useRef({});
 
   const fetchForumData = async () => {
     const [mhsRes, setSmtRes, matkulRes, threadRes, commentRes] = await Promise.all([
-      isAdmin
+      isAdmin || !userEmail
         ? Promise.resolve({ data: null })
         : supabase.from('mahasiswa').select('nama').ilike('email', userEmail.trim()).maybeSingle(),
       supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
@@ -266,7 +269,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
       setCurrentUserName('Admin SIFP013');
     } else if (mhsRes.data?.nama) {
       setCurrentUserName(mhsRes.data.nama);
-    } else {
+    } else if (userEmail) {
       setCurrentUserName(userEmail.split('@')[0]);
     }
 
@@ -431,6 +434,17 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
     });
   };
 
+  const handleOpenCommentInput = (thread) => {
+    setExpandedThreadId(thread.id);
+    setTimeout(() => {
+      const inputEl = commentInputRefs.current[thread.id];
+      if (inputEl) {
+        inputEl.focus();
+        inputEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }, 60);
+  };
+
   const handleAddComment = async (e, thread) => {
     e.preventDefault();
     if (thread.is_locked && !isAdmin) {
@@ -438,8 +452,9 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
     }
 
     const text = (commentInputs[thread.id] || '').trim();
-    if (!text) return;
+    if (!text || sendingCommentId === thread.id) return;
 
+    setSendingCommentId(thread.id);
     const { error } = await supabase.from('forum_comments').insert([
       {
         thread_id: thread.id,
@@ -448,6 +463,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
         konten: text,
       },
     ]);
+    setSendingCommentId(null);
 
     if (error) return showAlert('Gagal mengirim balasan: ' + error.message, 'error');
     setCommentInputs((prev) => ({ ...prev, [thread.id]: '' }));
@@ -499,6 +515,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
           </div>
 
           <button
+            type="button"
             onClick={() => setShowCreateForm((prev) => !prev)}
             className="bg-blue-900 hover:bg-blue-950 text-white font-bold px-4 py-2.5 rounded-xl text-xs inline-flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer w-fit"
           >
@@ -671,6 +688,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
             {KATEGORI_FORUM.map((kat) => (
               <button
                 key={kat}
+                type="button"
                 onClick={() => setFilterKategori(kat)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
                   filterKategori === kat
@@ -716,6 +734,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
 
             <div className="flex bg-gray-100 p-1 rounded-xl">
               <button
+                type="button"
                 onClick={() => setSortBy('terbaru')}
                 className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${
                   sortBy === 'terbaru' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'
@@ -725,6 +744,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                 <span>Terbaru</span>
               </button>
               <button
+                type="button"
                 onClick={() => setSortBy('populer')}
                 className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${
                   sortBy === 'populer' ? 'bg-white text-orange-600 shadow-sm' : 'text-gray-500'
@@ -783,6 +803,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                   {/* Kolom Upvote */}
                   <div className="flex flex-col items-center shrink-0">
                     <button
+                      type="button"
                       onClick={() => handleToggleUpvote(thread)}
                       title="Bermanfaat / Upvote"
                       className={`p-2 rounded-xl border transition cursor-pointer ${
@@ -888,6 +909,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                         />
                         <div className="flex gap-2">
                           <button
+                            type="button"
                             onClick={() => handleSaveEditThread(thread.id)}
                             className="bg-blue-800 hover:bg-blue-900 text-white text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
                           >
@@ -895,6 +917,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                             <span>Simpan</span>
                           </button>
                           <button
+                            type="button"
                             onClick={() => setEditingThreadId(null)}
                             className="bg-white border border-gray-300 text-gray-700 text-xs font-bold px-3 py-1.5 rounded-lg inline-flex items-center gap-1 hover:bg-gray-100 cursor-pointer"
                           >
@@ -907,18 +930,33 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
 
                     {/* Action Bar Bawah Thread */}
                     <div className="mt-4 pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        onClick={() => setExpandedThreadId(isExpanded ? null : thread.id)}
-                        className="text-xs font-bold text-gray-600 hover:text-blue-800 bg-gray-100 hover:bg-blue-50 px-3 py-1.5 rounded-xl inline-flex items-center gap-1.5 transition cursor-pointer"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                        <span>{threadComments.length} Jawaban / Komentar</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedThreadId(isExpanded ? null : thread.id)}
+                          className="text-xs font-bold text-gray-600 hover:text-blue-800 bg-gray-100 hover:bg-blue-50 px-3 py-1.5 rounded-xl inline-flex items-center gap-1.5 transition cursor-pointer"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                          <span>{threadComments.length} Jawaban / Komentar</span>
+                        </button>
+
+                        {(!thread.is_locked || isAdmin) && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenCommentInput(thread)}
+                            className="text-xs font-bold text-blue-700 hover:text-white bg-blue-50 hover:bg-blue-800 border border-blue-200 hover:border-blue-800 px-3 py-1.5 rounded-xl inline-flex items-center gap-1.5 transition cursor-pointer"
+                          >
+                            <Reply className="w-3.5 h-3.5" />
+                            <span>Komentar</span>
+                          </button>
+                        )}
+                      </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
                         {isAdmin && (
                           <>
                             <button
+                              type="button"
                               onClick={() => handleTogglePin(thread)}
                               className="text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
                             >
@@ -926,6 +964,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                               <span>{thread.is_pinned ? 'Lepas Pin' : 'Pin'}</span>
                             </button>
                             <button
+                              type="button"
                               onClick={() => handleToggleLock(thread)}
                               className="text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
                             >
@@ -945,6 +984,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                         )}
                         {canManage && !isEditing && (
                           <button
+                            type="button"
                             onClick={() => startEditThread(thread)}
                             className="text-xs font-bold text-blue-700 hover:bg-blue-50 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
                           >
@@ -954,6 +994,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                         )}
                         {canManage && (
                           <button
+                            type="button"
                             onClick={() => handleDeleteThread(thread)}
                             className="text-xs font-bold text-red-600 hover:bg-red-50 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
                           >
@@ -1008,6 +1049,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                                 </span>
                                 {canDelComment && (
                                   <button
+                                    type="button"
                                     onClick={() => handleDeleteComment(c.id)}
                                     className="text-red-500 hover:underline font-bold cursor-pointer"
                                   >
@@ -1032,10 +1074,13 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                       </div>
                     ) : (
                       <form
-                        onSubmit={(e) => handleAddComment(e, thread.id)}
+                        onSubmit={(e) => handleAddComment(e, thread)}
                         className="flex gap-2 pt-1"
                       >
                         <input
+                          ref={(el) => {
+                            commentInputRefs.current[thread.id] = el;
+                          }}
                           type="text"
                           value={commentInputs[thread.id] || ''}
                           onChange={(e) =>
@@ -1053,10 +1098,11 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                         />
                         <button
                           type="submit"
-                          className="bg-blue-800 hover:bg-blue-900 text-white font-bold px-4 py-2 rounded-xl text-xs inline-flex items-center gap-1 cursor-pointer"
+                          disabled={sendingCommentId === thread.id}
+                          className="bg-blue-800 hover:bg-blue-900 disabled:opacity-60 text-white font-bold px-4 py-2 rounded-xl text-xs inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Send className="w-3.5 h-3.5" />
-                          <span>Kirim</span>
+                          <span>{sendingCommentId === thread.id ? 'Mengirim...' : 'Kirim'}</span>
                         </button>
                       </form>
                     )}
