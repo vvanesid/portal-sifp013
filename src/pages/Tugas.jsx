@@ -1,10 +1,43 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { CheckSquare, Square, ExternalLink, Clock, BookOpen } from 'lucide-react';
+import { CheckSquare, Square, ExternalLink, Clock, BookOpen, Tag } from 'lucide-react';
+
+const KATEGORI_TABS = ['Semua', 'MENTARI', 'Mandiri', 'Kelompok'];
+const LABEL_FILTERS = ['Semua', 'Project', 'Tulis', 'Digital/Online', 'MENTARI'];
+
+function getKategoriBadge(kategori) {
+  switch (kategori) {
+    case 'MENTARI':
+      return 'bg-blue-100 text-blue-800';
+    case 'Mandiri':
+      return 'bg-purple-100 text-purple-800';
+    case 'Kelompok':
+      return 'bg-teal-100 text-teal-800';
+    default:
+      return 'bg-gray-100 text-gray-700';
+  }
+}
+
+function getLabelBadge(label) {
+  switch (label) {
+    case 'Project':
+      return 'bg-indigo-100 text-indigo-800';
+    case 'Tulis':
+      return 'bg-amber-100 text-amber-800';
+    case 'Digital/Online':
+      return 'bg-cyan-100 text-cyan-800';
+    case 'MENTARI':
+      return 'bg-orange-100 text-orange-800';
+    default:
+      return 'bg-gray-100 text-gray-700';
+  }
+}
 
 export default function Tugas({ userEmail }) {
   const [daftarSemester, setDaftarSemester] = useState([1, 2, 3]);
   const [selectedSmt, setSelectedSmt] = useState(3);
+  const [selectedKategori, setSelectedKategori] = useState('Semua');
+  const [selectedLabel, setSelectedLabel] = useState('Semua');
   const [tugasList, setTugasList] = useState([]);
   const [doneIds, setDoneIds] = useState(() =>
     JSON.parse(localStorage.getItem(`tugas_done_${userEmail}`) || '[]')
@@ -35,6 +68,7 @@ export default function Tugas({ userEmail }) {
       supabase
         .channel(`public-tugas-${Date.now()}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'tugas_kuliah' }, fetchTugas)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchTugas)
         .subscribe();
 
     let channel = setupChannel();
@@ -63,7 +97,15 @@ export default function Tugas({ userEmail }) {
     localStorage.setItem(`tugas_done_${userEmail}`, JSON.stringify(next));
   };
 
-  const filtered = tugasList.filter((t) => Number(t.semester) === Number(selectedSmt));
+  const bySemester = tugasList.filter((t) => Number(t.semester) === Number(selectedSmt));
+
+  const filtered = bySemester.filter((t) => {
+    const kat = t.kategori || 'MENTARI';
+    const lbl = t.label || 'Digital/Online';
+    const matchKat = selectedKategori === 'Semua' || kat === selectedKategori;
+    const matchLbl = selectedLabel === 'Semua' || lbl === selectedLabel;
+    return matchKat && matchLbl;
+  });
 
   const getCountdown = (deadlineStr) => {
     const now = new Date();
@@ -77,13 +119,14 @@ export default function Tugas({ userEmail }) {
 
   return (
     <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 animate-fade-in">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+      {/* Header & Pilih Semester */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
         <div>
           <h2 className="text-2xl font-bold text-gray-800 border-l-4 border-orange-500 pl-3">
             Tracker Tugas & Deadline
           </h2>
           <p className="text-xs text-gray-500 mt-1 pl-4">
-            Centang tugas yang sudah kamu kumpulkan (tersimpan otomatis di perangkatmu).
+            Centang tugas yang sudah dikumpulkan (tersimpan otomatis di perangkatmu).
           </p>
         </div>
 
@@ -104,18 +147,95 @@ export default function Tugas({ userEmail }) {
         </div>
       </div>
 
+      {/* Filter Kategori & Label Bentuk Tugas */}
+      <div className="bg-gray-50 p-3.5 rounded-2xl border border-gray-200 mb-6 space-y-3">
+        {/* Kategori: Mentari, Mandiri, Kelompok */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-gray-500 mr-1">Kategori:</span>
+          {KATEGORI_TABS.map((kat) => {
+            const count =
+              kat === 'Semua'
+                ? bySemester.length
+                : bySemester.filter((t) => (t.kategori || 'Mentari') === kat).length;
+            const active = selectedKategori === kat;
+
+            return (
+              <button
+                key={kat}
+                onClick={() => setSelectedKategori(kat)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 cursor-pointer ${
+                  active
+                    ? 'bg-blue-900 text-white shadow-sm'
+                    : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-100'
+                }`}
+              >
+                <span>{kat}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] ${
+                    active ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Label Bentuk: Project, Tulis, Digital/Online */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-200">
+          <span className="text-xs font-bold text-gray-500 mr-1 inline-flex items-center gap-1">
+            <Tag className="w-3.5 h-3.5" />
+            <span>Bentuk:</span>
+          </span>
+          {LABEL_FILTERS.map((lbl) => {
+            const active = selectedLabel === lbl;
+            return (
+              <button
+                key={lbl}
+                onClick={() => setSelectedLabel(lbl)}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  active
+                    ? 'bg-indigo-700 text-white shadow-sm'
+                    : 'bg-white border border-gray-200 text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                {lbl}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Daftar Tugas */}
       {loading ? (
         <p className="text-sm text-gray-400 text-center py-8">Memuat daftar tugas...</p>
       ) : filtered.length === 0 ? (
         <div className="p-8 bg-gray-50 border-2 border-dashed border-gray-200 rounded-xl text-center">
           <BookOpen className="w-9 h-9 text-gray-400 mx-auto mb-2" />
-          <p className="font-bold text-gray-700 text-sm">Belum ada tugas di Semester {selectedSmt}</p>
+          <p className="font-bold text-gray-700 text-sm">
+            Tidak ada tugas untuk filter ini di Semester {selectedSmt}
+          </p>
+          {(selectedKategori !== 'Semua' || selectedLabel !== 'Semua') && (
+            <button
+              onClick={() => {
+                setSelectedKategori('Semua');
+                setSelectedLabel('Semua');
+              }}
+              className="mt-3 text-xs font-bold text-orange-700 bg-orange-100 hover:bg-orange-200 px-3.5 py-1.5 rounded-xl transition cursor-pointer"
+            >
+              Tampilkan Semua Tugas
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-3">
           {filtered.map((item) => {
             const isDone = doneIds.includes(item.id);
             const countdown = getCountdown(item.deadline);
+            const kategori = item.kategori || 'Mentari';
+            const label = item.label || 'Digital/Online';
+
             const deadlineFormatted = new Date(item.deadline).toLocaleDateString('id-ID', {
               weekday: 'short',
               day: 'numeric',
@@ -147,9 +267,23 @@ export default function Tugas({ userEmail }) {
                   </button>
 
                   <div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-xs font-extrabold text-orange-700 bg-orange-50 px-2 py-0.5 rounded">
                         {item.matkul}
+                      </span>
+                      <span
+                        className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${getKategoriBadge(
+                          kategori
+                        )}`}
+                      >
+                        {kategori}
+                      </span>
+                      <span
+                        className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${getLabelBadge(
+                          label
+                        )}`}
+                      >
+                        {label}
                       </span>
                       <span
                         className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
@@ -159,18 +293,21 @@ export default function Tugas({ userEmail }) {
                         {isDone ? 'Selesai' : countdown.label}
                       </span>
                     </div>
+
                     <h4
-                      className={`font-bold text-base mt-1 ${
+                      className={`font-bold text-base mt-1.5 ${
                         isDone ? 'line-through text-gray-400' : 'text-gray-800'
                       }`}
                     >
                       {item.judul}
                     </h4>
+
                     {item.deskripsi && (
                       <p className="text-xs text-gray-500 mt-1 whitespace-pre-line">
                         {item.deskripsi}
                       </p>
                     )}
+
                     <p className="text-xs text-gray-500 mt-2 flex items-center gap-1 font-medium">
                       <Clock className="w-3.5 h-3.5 text-gray-400" />
                       <span>Batas Kumpul: {deadlineFormatted}</span>

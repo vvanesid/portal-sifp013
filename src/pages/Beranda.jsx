@@ -508,9 +508,17 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
                       className="p-3.5 rounded-xl border border-gray-200 hover:border-orange-300 bg-gray-50/60 flex items-center justify-between gap-3 cursor-pointer transition"
                     >
                       <div className="min-w-0">
-                        <span className="text-[11px] font-bold text-orange-700 block truncate">
-                          {t.matkul}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                          <span className="text-[11px] font-bold text-orange-700 truncate">
+                            {t.matkul}
+                          </span>
+                          <span className="text-[10px] font-bold bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded">
+                            {t.kategori || 'Mentari'}
+                          </span>
+                          <span className="text-[10px] font-bold bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded">
+                            {t.label || 'Digital/Online'}
+                          </span>
+                        </div>
                         <h4 className="font-bold text-gray-800 text-sm truncate">{t.judul}</h4>
                       </div>
                       <span

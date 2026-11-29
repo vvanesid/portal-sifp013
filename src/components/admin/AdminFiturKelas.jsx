@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { ArrowLeft, Plus, Trash2, Download } from 'lucide-react';
 
+const KATEGORI_TUGAS = ['MENTARI', 'Mandiri', 'Kelompok'];
+const LABEL_TUGAS = ['Project', 'Tulis', 'Digital/Online', 'MENTARI'];
+
 export default function AdminFiturKelas({ initialView, onBack, showAlert, showConfirm }) {
   // 'tugas' | 'kas' | 'pengurus'
   const [daftarSemester, setDaftarSemester] = useState([1, 2, 3]);
@@ -12,6 +15,8 @@ export default function AdminFiturKelas({ initialView, onBack, showAlert, showCo
   const [tugasList, setTugasList] = useState([]);
   const [tSmt, setTSmt] = useState(3);
   const [tMatkul, setTMatkul] = useState('');
+  const [tKategori, setTKategori] = useState('Mentari');
+  const [tLabel, setTLabel] = useState('Digital/Online');
   const [tJudul, setTJudul] = useState('');
   const [tDesk, setTDesk] = useState('');
   const [tDeadline, setTDeadline] = useState('');
@@ -71,6 +76,8 @@ export default function AdminFiturKelas({ initialView, onBack, showAlert, showCo
       {
         semester: Number(tSmt),
         matkul: tMatkul.trim(),
+        kategori: tKategori,
+        label: tLabel,
         judul: tJudul.trim(),
         deskripsi: tDesk.trim(),
         deadline: new Date(tDeadline).toISOString(),
@@ -211,20 +218,68 @@ export default function AdminFiturKelas({ initialView, onBack, showAlert, showCo
           className="bg-gray-50 p-5 rounded-2xl border border-gray-200 mb-6 space-y-3"
         >
           <h3 className="font-bold text-gray-800 text-sm">Tambah Tugas & Deadline Baru</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <select
-              value={tSmt}
-              onChange={(e) => setTSmt(e.target.value)}
-              className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm font-bold"
-            >
-              {daftarSemester.map((s) => (
-                <option key={s} value={s}>
-                  Semester {s}
-                </option>
-              ))}
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold text-gray-600 mb-1">Semester</label>
+              <select
+                value={tSmt}
+                onChange={(e) => setTSmt(e.target.value)}
+                className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm font-bold"
+              >
+                {daftarSemester.map((s) => (
+                  <option key={s} value={s}>
+                    Semester {s}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <div>
+              <label className="block text-[11px] font-bold text-gray-600 mb-1">
+                Kategori Tugas
+              </label>
+              <select
+                value={tKategori}
+                onChange={(e) => setTKategori(e.target.value)}
+                className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm font-bold text-blue-900"
+              >
+                {KATEGORI_TUGAS.map((kat) => (
+                  <option key={kat} value={kat}>
+                    {kat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-gray-600 mb-1">
+                Label Bentuk Tugas
+              </label>
+              <select
+                value={tLabel}
+                onChange={(e) => setTLabel(e.target.value)}
+                className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm font-bold text-indigo-900"
+              >
+                {LABEL_TUGAS.map((lbl) => (
+                  <option key={lbl} value={lbl}>
+                    {lbl}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-gray-600 mb-1">Deadline</label>
+              <input
+                type="datetime-local"
+                value={tDeadline}
+                onChange={(e) => setTDeadline(e.target.value)}
+                className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-bold text-gray-600 mb-1">Mata Kuliah</label>
               <input
                 type="text"
                 list="matkul-tugas-list"
@@ -240,37 +295,44 @@ export default function AdminFiturKelas({ initialView, onBack, showAlert, showCo
               </datalist>
             </div>
 
-            <input
-              type="text"
-              value={tJudul}
-              onChange={(e) => setTJudul(e.target.value)}
-              placeholder="Judul Tugas (mis: Makalah ERD Kelompok)"
-              className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
-            />
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-bold text-gray-600 mb-1">Judul Tugas</label>
+              <input
+                type="text"
+                value={tJudul}
+                onChange={(e) => setTJudul(e.target.value)}
+                placeholder="mis: Forum Diskusi Pertemuan 14 / Makalah ERD"
+                className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
+              />
+            </div>
 
-            <input
-              type="datetime-local"
-              value={tDeadline}
-              onChange={(e) => setTDeadline(e.target.value)}
-              className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
-            />
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-bold text-gray-600 mb-1">
+                Catatan / Ketentuan (Opsional)
+              </label>
+              <input
+                type="text"
+                value={tDesk}
+                onChange={(e) => setTDesk(e.target.value)}
+                placeholder="Ketentuan format file, minimal halaman, dll..."
+                className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
+              />
+            </div>
 
-            <input
-              type="text"
-              value={tDesk}
-              onChange={(e) => setTDesk(e.target.value)}
-              placeholder="Catatan / ketentuan tugas (opsional)..."
-              className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
-            />
-
-            <input
-              type="url"
-              value={tLink}
-              onChange={(e) => setTLink(e.target.value)}
-              placeholder="Link Pengumpulan Mentari / GForm (opsional)..."
-              className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
-            />
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-bold text-gray-600 mb-1">
+                Link Pengumpulan (Opsional)
+              </label>
+              <input
+                type="url"
+                value={tLink}
+                onChange={(e) => setTLink(e.target.value)}
+                placeholder="https://mentari.unpam.ac.id/... atau GForm"
+                className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
+              />
+            </div>
           </div>
+
           <button
             type="submit"
             className="bg-orange-600 hover:bg-orange-700 text-white font-bold px-5 py-2 rounded-xl text-sm inline-flex items-center gap-1.5 cursor-pointer"
@@ -287,9 +349,17 @@ export default function AdminFiturKelas({ initialView, onBack, showAlert, showCo
               className="p-4 bg-white border border-gray-200 rounded-xl flex items-center justify-between gap-3"
             >
               <div>
-                <span className="text-xs font-bold text-orange-700">
-                  SMT {t.semester} • {t.matkul}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                  <span className="text-xs font-bold text-orange-700">
+                    SMT {t.semester} • {t.matkul}
+                  </span>
+                  <span className="text-[11px] font-bold bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full">
+                    {t.kategori || 'Mentari'}
+                  </span>
+                  <span className="text-[11px] font-bold bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded-full">
+                    {t.label || 'Digital/Online'}
+                  </span>
+                </div>
                 <h4 className="font-bold text-gray-800 text-sm">{t.judul}</h4>
                 <p className="text-xs text-gray-500">
                   Deadline: {new Date(t.deadline).toLocaleString('id-ID')}
@@ -320,7 +390,6 @@ export default function AdminFiturKelas({ initialView, onBack, showAlert, showCo
           <span>Kembali ke Menu Admin</span>
         </button>
 
-        {/* Form Mutasi Kas */}
         <form
           onSubmit={handleTambahTransaksi}
           className="bg-gray-50 p-5 rounded-2xl border border-gray-200 space-y-3"
@@ -365,7 +434,6 @@ export default function AdminFiturKelas({ initialView, onBack, showAlert, showCo
           </button>
         </form>
 
-        {/* Riwayat Transaksi */}
         <div className="space-y-2">
           <h4 className="font-bold text-gray-800 text-sm">Riwayat Mutasi Kas</h4>
           {transaksiList.map((t) => (
@@ -396,7 +464,6 @@ export default function AdminFiturKelas({ initialView, onBack, showAlert, showCo
           ))}
         </div>
 
-        {/* Kelola Tagihan Iuran Anggota */}
         <div className="bg-gray-50 p-5 rounded-2xl border border-gray-200 space-y-4">
           <h4 className="font-bold text-gray-800 text-sm">Kelola Status Iuran Mahasiswa</h4>
           <div className="flex flex-col sm:flex-row gap-2">
