@@ -63,7 +63,6 @@ export default function App() {
     sessionRef.current = session;
   }, [session]);
 
-  // Sinkronisasi riwayat navigasi browser (tombol Back / Forward / Mouse 3 & 4)
   useEffect(() => {
     const initial = getInitialTab();
     window.history.replaceState({ tab: initial }, '', `#${initial}`);
@@ -73,7 +72,6 @@ export default function App() {
       let targetTab =
         event.state?.tab || (HISTORY_TABS.includes(hashTab) ? hashTab : 'beranda');
 
-      // Cegah layar kosong jika menekan Back ke #login saat sudah login
       if (targetTab === 'login' && sessionRef.current) {
         targetTab = 'beranda';
         window.history.replaceState({ tab: 'beranda' }, '', '#beranda');
@@ -122,7 +120,6 @@ export default function App() {
   const userId = session?.user?.id || null;
   const isAdmin = userEmail.trim().toLowerCase() === ADMIN_EMAIL;
 
-  // Ambil daftar role & relasi kegiatan untuk user yang sedang login
   useEffect(() => {
     if (!session || isAdmin || !userEmail) {
       setUserRoles([]);
@@ -203,6 +200,18 @@ export default function App() {
     localStorage.removeItem('activeTab');
     setActiveTab('beranda');
     window.history.replaceState({ tab: 'beranda' }, '', '#beranda');
+  };
+
+  const handleForceRelogin = async (message) => {
+    await supabase.auth.signOut();
+    setUserRoles([]);
+    setPendingTab('beranda');
+    localStorage.removeItem('activeTab');
+    setActiveTab('login');
+    window.history.replaceState({ tab: 'login' }, '', '#login');
+    if (message) {
+      showAlert(message, 'sukses');
+    }
   };
 
   if (initializing) {
@@ -330,7 +339,12 @@ export default function App() {
         )}
         {activeTab === 'profil' &&
           (session ? (
-            <Profil userEmail={userEmail} isAdmin={isAdmin} showAlert={showAlert} />
+            <Profil
+              userEmail={userEmail}
+              isAdmin={isAdmin}
+              showAlert={showAlert}
+              onPasswordChanged={handleForceRelogin}
+            />
           ) : (
             renderLoginRequiredCard(
               'Profil Mahasiswa',

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import {
   User,
-  Phone,
   Mail,
   Lock,
   KeyRound,
@@ -60,7 +59,7 @@ function getInitials(name) {
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
-export default function Profil({ userEmail, isAdmin, showAlert }) {
+export default function Profil({ userEmail, isAdmin, showAlert, onPasswordChanged }) {
   const [activeSubTab, setActiveSubTab] = useState('profil'); // 'profil' | 'pengaturan'
   const [profil, setProfil] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -73,13 +72,12 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
   const fileInputRef = useRef(null);
 
   // State Tab 2: Pengaturan Keamanan Akun
-  const [noHpBaru, setNoHpBaru] = useState('');
   const [emailBaru, setEmailBaru] = useState('');
   const [passwordBaru, setPasswordBaru] = useState('');
   const [konfirmasiPassword, setKonfirmasiPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
 
-  // State OTP
+  // State OTP Reauthentication
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [sendingOtp, setSendingOtp] = useState(false);
@@ -95,7 +93,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
 
     if (mhsData) {
       setProfil(mhsData);
-      setNoHpBaru(mhsData.noHp && mhsData.noHp !== '-' ? mhsData.noHp : '');
       setNickname(mhsData.nickname || meta.nickname || '');
       setAvatarUrl(mhsData.avatar_url || meta.avatar_url || '');
     } else {
@@ -204,20 +201,14 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
       return showAlert('Data mahasiswa tidak tertaut dengan akun ini.', 'error');
     }
 
-    const cleanHp = noHpBaru.trim();
     const cleanEmail = emailBaru.trim().toLowerCase();
     const cleanPass = passwordBaru.trim();
-    const currentHp = profil?.noHp && profil.noHp !== '-' ? profil.noHp : '';
 
-    const isHpChanged = profil && cleanHp !== currentHp;
     const isEmailChanged = cleanEmail && cleanEmail !== userEmail.trim().toLowerCase();
     const isPassChanged = Boolean(cleanPass);
 
-    if (!isHpChanged && !isEmailChanged && !isPassChanged) {
-      return showAlert(
-        'Belum ada perubahan pada Nomor Telepon, Email, atau Password.',
-        'error'
-      );
+    if (!isEmailChanged && !isPassChanged) {
+      return showAlert('Belum ada perubahan pada Email atau Password.', 'error');
     }
 
     if (isEmailChanged && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -234,10 +225,7 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
     }
 
     setSendingOtp(true);
-    const { error } = await supabase.auth.signInWithOtp({
-      email: userEmail,
-      options: { shouldCreateUser: false },
-    });
+    const { error } = await supabase.auth.reauthenticate();
     setSendingOtp(false);
 
     if (error) {
@@ -253,43 +241,39 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
 
   const handleVerifyAndSaveSecurity = async (e) => {
     e.preventDefault();
-    if (!otpCode.trim() || otpCode.trim().length < 6) {
+    const otpClean = otpCode.trim();
+    if (!otpClean || otpClean.length < 6) {
       return showAlert('Masukkan 6 digit kode OTP dari email kamu!', 'error');
     }
 
     setVerifying(true);
     try {
-      const { error: otpError } = await supabase.auth.verifyOtp({
-        email: userEmail,
-        token: otpCode.trim(),
-        type: 'email',
-      });
-      if (otpError) throw new Error('Kode OTP salah atau sudah kedaluwarsa.');
-
-      if (profil) {
-        const { error: updateMhsErr } = await supabase
-          .from('mahasiswa')
-          .update({ noHp: noHpBaru.trim() || '-' })
-          .eq('id', profil.id);
-        if (updateMhsErr) throw updateMhsErr;
-      }
-
-      if (passwordBaru.trim()) {
-        const { error: passErr } = await supabase.auth.updateUser({
-          password: passwordBaru.trim(),
-        });
-        if (passErr) throw passErr;
-      }
-
       const cleanEmail = emailBaru.trim().toLowerCase();
-      let emailNotice = '';
-      if (cleanEmail && cleanEmail !== userEmail.trim().toLowerCase()) {
-        const { data: emailUpdateData, error: emailErr } = await supabase.auth.updateUser({
-          email: cleanEmail,
-        });
-        if (emailErr) throw emailErr;
+      const cleanPass = passwordBaru.trim();
+      const isPassChanged = Boolean(cleanPass);
+      const isEmailChanged = Boolean(cleanEmail && cleanEmail !== userEmail.trim().toLowerCase());
 
-        if (emailUpdateData?.user?.email?.toLowerCase() === cleanEmail && profil) {
+      const updatePayload = { nonce: otpClean };
+      if (isPassChanged) updatePayload.password = cleanPass;
+      if (isEmailChanged) updatePayload.email = cleanEmail;
+
+      const { data: updateData, error: updateErr } = await supabase.auth.updateUser(updatePayload);
+      if (updateErr) {
+        const msg = updateErr.message?.toLowerCase() || '';
+        if (
+          msg.includes('nonce') ||
+          msg.includes('reauthentication') ||
+          msg.includes('expired') ||
+          msg.includes('invalid')
+        ) {
+          throw new Error('Kode OTP salah atau sudah kedaluwarsa. Silakan minta kode baru.');
+        }
+        throw updateErr;
+      }
+
+      let emailNotice = '';
+      if (isEmailChanged) {
+        if (updateData?.user?.email?.toLowerCase() === cleanEmail && profil) {
           await supabase.from('mahasiswa').update({ email: cleanEmail }).eq('id', profil.id);
         } else {
           emailNotice = ` Link konfirmasi perubahan email telah dikirim ke ${cleanEmail}.`;
@@ -301,10 +285,24 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
       setPasswordBaru('');
       setKonfirmasiPassword('');
       setEmailBaru('');
+
+      if (isPassChanged) {
+        const logoutMsg =
+          'Password berhasil diubah! Demi keamanan, akun Anda otomatis keluar. Silakan login ulang menggunakan password baru.' +
+          emailNotice;
+        if (onPasswordChanged) {
+          await onPasswordChanged(logoutMsg);
+        } else {
+          await supabase.auth.signOut();
+          showAlert(logoutMsg, 'sukses');
+        }
+        return;
+      }
+
       await fetchProfil();
       window.dispatchEvent(new Event('profil-updated'));
       showAlert(
-        'Verifikasi OTP berhasil! Pengaturan keamanan akun telah diperbarui.' + emailNotice,
+        'Verifikasi OTP berhasil! Email akun telah diperbarui.' + emailNotice,
         'sukses'
       );
     } catch (err) {
@@ -521,23 +519,6 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
             </div>
 
             <form onSubmit={handleRequestOtp} className="space-y-4">
-              {profil && (
-                <div>
-                  <label className="text-xs font-bold text-gray-700 mb-1 flex items-center gap-1.5">
-                    <Phone className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Nomor Telepon / WhatsApp Aktif</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={noHpBaru}
-                    onChange={(e) => setNoHpBaru(e.target.value)}
-                    disabled={otpSent}
-                    placeholder="Contoh: 081234567890"
-                    className="w-full px-3.5 py-2.5 bg-white border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
-                  />
-                </div>
-              )}
-
               <div>
                 <label className="text-xs font-bold text-gray-700 mb-1 flex items-center gap-1.5">
                   <Mail className="w-3.5 h-3.5 text-blue-600" />
@@ -593,6 +574,11 @@ export default function Profil({ userEmail, isAdmin, showAlert }) {
                   />
                 </div>
               </div>
+
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl">
+                Setelah password berhasil diganti, sesi kamu akan otomatis keluar dan wajib login
+                kembali menggunakan password baru.
+              </p>
 
               {!otpSent && (
                 <button
