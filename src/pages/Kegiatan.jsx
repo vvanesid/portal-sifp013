@@ -354,9 +354,12 @@ export default function Kegiatan() {
 
         {/* Kegiatan Tambahan dari Supabase */}
         {kegiatanList.map((item) => {
+          const statusLabel = item.status === 'Sedang Aktif' ? 'On Progress' : item.status;
           let badgeClass = 'bg-gray-100 text-gray-600';
-          if (item.status === 'Sedang Aktif') badgeClass = 'bg-green-100 text-green-800';
-          if (item.status === 'Akan Datang') badgeClass = 'bg-yellow-100 text-yellow-800';
+          if (statusLabel === 'On Progress') badgeClass = 'bg-blue-100 text-blue-800';
+          if (statusLabel === 'Akan Datang') badgeClass = 'bg-yellow-100 text-yellow-800';
+          if (statusLabel === 'Selesai') badgeClass = 'bg-emerald-100 text-emerald-800';
+          if (statusLabel === 'Dibatalkan') badgeClass = 'bg-red-100 text-red-700';
 
           return (
             <div
@@ -366,10 +369,16 @@ export default function Kegiatan() {
               <div className="flex justify-between items-start mb-4">
                 <span className="text-3xl">{item.ikon || '📌'}</span>
                 <span className={`inline-block ${badgeClass} text-xs px-2.5 py-1 rounded-lg font-bold`}>
-                  {item.status}
+                  {statusLabel}
                 </span>
               </div>
-              <h3 className="font-bold text-lg text-gray-800">{item.nama}</h3>
+              <h3
+                className={`font-bold text-lg ${
+                  statusLabel === 'Dibatalkan' ? 'line-through text-gray-400' : 'text-gray-800'
+                }`}
+              >
+                {item.nama}
+              </h3>
               <p className="text-sm text-gray-500 mt-2">{item.deskripsi}</p>
             </div>
           );

@@ -11,6 +11,24 @@ import {
   Plus,
 } from 'lucide-react';
 
+const STATUS_OPTIONS = ['On Progress', 'Akan Datang', 'Selesai', 'Dibatalkan'];
+
+function getStatusBadgeClass(status) {
+  switch (status) {
+    case 'On Progress':
+    case 'Sedang Aktif':
+      return 'bg-blue-100 text-blue-800 border-blue-200';
+    case 'Akan Datang':
+      return 'bg-yellow-100 text-yellow-800 border-yellow-200';
+    case 'Selesai':
+      return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+    case 'Dibatalkan':
+      return 'bg-red-100 text-red-700 border-red-200';
+    default:
+      return 'bg-gray-100 text-gray-700 border-gray-200';
+  }
+}
+
 export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
   const [subView, setSubView] = useState('kegiatan-list'); // 'kegiatan-list' | 'makrab-menu' | 'makrab-pembayaran' | 'makrab-info'
 
@@ -18,7 +36,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
   const [kegiatanList, setKegiatanList] = useState([]);
   const [kegNama, setKegNama] = useState('');
   const [kegIkon, setKegIkon] = useState('');
-  const [kegStatus, setKegStatus] = useState('Akan Datang');
+  const [kegStatus, setKegStatus] = useState('On Progress');
   const [kegDesk, setKegDesk] = useState('');
 
   // State Pembayaran Makrab
@@ -29,6 +47,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
   // State Info, Konsumsi & Koordinator
   const [infoWaktu, setInfoWaktu] = useState('');
   const [infoLokasi, setInfoLokasi] = useState('');
+  const [makrabStatus, setMakrabStatus] = useState('On Progress');
   const [konsumsiList, setKonsumsiList] = useState([]);
   const [menuNama, setMenuNama] = useState('');
   const [koordinatorList, setKoordinatorList] = useState([]);
@@ -37,7 +56,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
 
   const fetchData = async () => {
     const [kegRes, makrabRes, mhsRes, infoRes, konsRes, koordRes] = await Promise.all([
-      supabase.from('kegiatan').select('*'),
+      supabase.from('kegiatan').select('*').order('created_at', { ascending: false }),
       supabase.from('makrab').select('*').order('nama', { ascending: true }),
       supabase.from('mahasiswa').select('nama').order('no', { ascending: true }),
       supabase.from('pengaturan').select('data').eq('id', 'makrab_info').maybeSingle(),
@@ -51,6 +70,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
     if (infoRes.data?.data) {
       setInfoWaktu(infoRes.data.data.waktu || '');
       setInfoLokasi(infoRes.data.data.lokasi || '');
+      setMakrabStatus(infoRes.data.data.status || 'On Progress');
     }
     if (konsRes.data) setKonsumsiList(konsRes.data);
     if (koordRes.data) setKoordinatorList(koordRes.data);
@@ -80,8 +100,35 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
     setKegNama('');
     setKegIkon('');
     setKegDesk('');
+    setKegStatus('On Progress');
     fetchData();
     showAlert('Kegiatan baru berhasil ditambahkan!', 'sukses');
+  };
+
+  const handleUbahStatusKegiatan = async (id, statusBaru) => {
+    const { error } = await supabase
+      .from('kegiatan')
+      .update({ status: statusBaru })
+      .eq('id', id);
+
+    if (error) return showAlert('Gagal mengubah status: ' + error.message, 'error');
+    fetchData();
+    showAlert(`Status kegiatan diubah menjadi "${statusBaru}" dan tampil di Beranda!`, 'sukses');
+  };
+
+  const handleUbahStatusMakrab = async (statusBaru) => {
+    setMakrabStatus(statusBaru);
+    const { error } = await supabase.from('pengaturan').upsert({
+      id: 'makrab_info',
+      data: {
+        waktu: infoWaktu.trim() || 'Sabtu - Minggu, (Jadwal Menyesuaikan)',
+        lokasi: infoLokasi.trim() || 'Kawasan Wisata / Vila',
+        status: statusBaru,
+      },
+    });
+
+    if (error) return showAlert('Gagal mengubah status Makrab: ' + error.message, 'error');
+    showAlert(`Status Malam Keakraban diubah menjadi "${statusBaru}"!`, 'sukses');
   };
 
   const handleHapusKegiatan = (id, nama) => {
@@ -134,7 +181,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
     );
   };
 
-  const handleUbahStatusMakrab = async (id, statusBaru) => {
+  const handleUbahStatusBayarMakrab = async (id, statusBaru) => {
     const { error } = await supabase.from('makrab').update({ status: statusBaru }).eq('id', id);
     if (error) return showAlert('Gagal memperbarui status: ' + error.message, 'error');
     fetchData();
@@ -154,6 +201,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
       data: {
         waktu: infoWaktu.trim() || 'Sabtu - Minggu, (Jadwal Menyesuaikan)',
         lokasi: infoLokasi.trim() || 'Kawasan Wisata / Vila',
+        status: makrabStatus,
       },
     });
 
@@ -295,7 +343,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
                     <td className="px-4 py-3 whitespace-nowrap text-right space-x-1">
                       {item.status !== 'DP 50%' && item.status !== 'LUNAS' && (
                         <button
-                          onClick={() => handleUbahStatusMakrab(item.id, 'DP 50%')}
+                          onClick={() => handleUbahStatusBayarMakrab(item.id, 'DP 50%')}
                           className="text-xs bg-yellow-100 text-yellow-800 font-bold px-2.5 py-1.5 rounded-lg hover:bg-yellow-200 transition cursor-pointer"
                         >
                           DP 50%
@@ -303,7 +351,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
                       )}
                       {item.status !== 'LUNAS' && (
                         <button
-                          onClick={() => handleUbahStatusMakrab(item.id, 'LUNAS')}
+                          onClick={() => handleUbahStatusBayarMakrab(item.id, 'LUNAS')}
                           className="text-xs bg-blue-100 text-blue-800 font-bold px-2.5 py-1.5 rounded-lg hover:bg-blue-200 transition cursor-pointer"
                         >
                           {item.status === 'DP 50%' ? 'Pelunasan' : 'LUNAS'}
@@ -311,7 +359,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
                       )}
                       {(item.status === 'LUNAS' || item.status === 'DP 50%') && (
                         <button
-                          onClick={() => handleUbahStatusMakrab(item.id, '-')}
+                          onClick={() => handleUbahStatusBayarMakrab(item.id, '-')}
                           className="text-xs bg-red-100 text-red-700 font-bold px-2.5 py-1.5 rounded-lg hover:bg-red-200 transition cursor-pointer"
                         >
                           Batalkan
@@ -545,9 +593,11 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
             onChange={(e) => setKegStatus(e.target.value)}
             className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm font-bold"
           >
-            <option value="Akan Datang">Akan Datang</option>
-            <option value="Sedang Aktif">Sedang Aktif</option>
-            <option value="Selesai">Selesai</option>
+            {STATUS_OPTIONS.map((st) => (
+              <option key={st} value={st}>
+                {st}
+              </option>
+            ))}
           </select>
           <input
             type="text"
@@ -567,51 +617,104 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
       </form>
 
       <h3 className="font-bold text-gray-800 mb-4 border-l-4 border-green-500 pl-3">
-        Daftar Agenda & Kegiatan
+        Daftar Agenda & Kegiatan (Ubah Status Live)
       </h3>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Card Event Utama Makrab */}
-        <div
-          onClick={() => setSubView('makrab-menu')}
-          className="bg-white p-5 border border-gray-200 rounded-2xl shadow-sm hover:shadow-md hover:border-blue-500 cursor-pointer transition flex items-center justify-between group"
-        >
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-blue-50 text-blue-700 rounded-xl group-hover:scale-110 transition">
-              <Tent className="w-7 h-7" />
+        <div className="bg-white p-5 border border-gray-200 rounded-2xl shadow-sm hover:border-blue-400 transition flex flex-col justify-between gap-4">
+          <div
+            onClick={() => setSubView('makrab-menu')}
+            className="flex items-center justify-between cursor-pointer group"
+          >
+            <div className="flex items-center gap-4">
+              <div className="p-3 bg-blue-50 text-blue-700 rounded-xl group-hover:scale-110 transition">
+                <Tent className="w-7 h-7" />
+              </div>
+              <div>
+                <h4 className="font-bold text-gray-800 text-base group-hover:text-blue-700 transition">
+                  Malam Keakraban
+                </h4>
+                <p className="text-xs text-gray-500 mt-0.5">Klik untuk kelola pembayaran & panitia</p>
+              </div>
             </div>
-            <div>
-              <h4 className="font-bold text-gray-800 text-base">Malam Keakraban</h4>
-              <p className="text-xs text-gray-500 mt-0.5">Sistem Inti: Kelola Makrab</p>
-            </div>
+            <span className="text-xs font-bold text-white bg-blue-600 px-2.5 py-1 rounded-lg">
+              Sistem
+            </span>
           </div>
-          <span className="text-xs font-bold text-white bg-blue-600 px-2.5 py-1 rounded-lg">
-            Sistem
-          </span>
+
+          <div className="pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-gray-500">Status Event:</span>
+            <select
+              value={makrabStatus}
+              onChange={(e) => handleUbahStatusMakrab(e.target.value)}
+              className={`text-xs font-bold px-3 py-1.5 rounded-lg border cursor-pointer focus:outline-none ${getStatusBadgeClass(
+                makrabStatus
+              )}`}
+            >
+              {STATUS_OPTIONS.map((st) => (
+                <option key={st} value={st} className="bg-white text-gray-800">
+                  {st}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         {/* Kegiatan Dinamis */}
-        {kegiatanList.map((item) => (
-          <div
-            key={item.id}
-            className="bg-white p-5 border border-gray-200 rounded-2xl shadow-sm flex items-center justify-between"
-          >
-            <div className="flex items-center gap-4">
-              <div className="text-3xl bg-gray-50 p-3 rounded-xl">{item.ikon || '📌'}</div>
-              <div>
-                <h4 className="font-bold text-gray-800 text-base">{item.nama}</h4>
-                <p className="text-xs text-gray-500 mt-0.5">Status: {item.status}</p>
+        {kegiatanList.map((item) => {
+          const normalizedStatus =
+            item.status === 'Sedang Aktif' ? 'On Progress' : item.status || 'On Progress';
+
+          return (
+            <div
+              key={item.id}
+              className="bg-white p-5 border border-gray-200 rounded-2xl shadow-sm flex flex-col justify-between gap-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3.5">
+                  <div className="text-3xl bg-gray-50 p-3 rounded-xl shrink-0">
+                    {item.ikon || '📌'}
+                  </div>
+                  <div>
+                    <h4
+                      className={`font-bold text-gray-800 text-base ${
+                        normalizedStatus === 'Dibatalkan' ? 'line-through text-gray-400' : ''
+                      }`}
+                    >
+                      {item.nama}
+                    </h4>
+                    <p className="text-xs text-gray-500 mt-0.5 line-clamp-2">{item.deskripsi}</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
+                <select
+                  value={normalizedStatus}
+                  onChange={(e) => handleUbahStatusKegiatan(item.id, e.target.value)}
+                  className={`text-xs font-bold px-3 py-1.5 rounded-lg border cursor-pointer focus:outline-none ${getStatusBadgeClass(
+                    normalizedStatus
+                  )}`}
+                >
+                  {STATUS_OPTIONS.map((st) => (
+                    <option key={st} value={st} className="bg-white text-gray-800">
+                      {st}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  onClick={() => handleHapusKegiatan(item.id, item.nama)}
+                  className="text-xs bg-red-50 text-red-700 font-bold px-3 py-1.5 rounded-lg hover:bg-red-600 hover:text-white transition inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Hapus</span>
+                </button>
               </div>
             </div>
-            <button
-              onClick={() => handleHapusKegiatan(item.id, item.nama)}
-              className="text-xs bg-red-100 text-red-700 font-bold px-3 py-1.5 rounded-lg hover:bg-red-200 transition inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Hapus</span>
-            </button>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
