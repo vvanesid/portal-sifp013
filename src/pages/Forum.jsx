@@ -494,7 +494,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
               Forum Kelas SIFP013
             </h2>
             <p className="text-xs text-gray-500 mt-1 pl-4">
-              Berbagi rangkuman materi, kisi-kisi UTS/UAS, video penjelasan, dan tanya jawab kelas.
+              Tempatnya Berbagi Informasi, Kisi-Kisi, Catatan Materi, dan Diskusi!
             </p>
           </div>
 
