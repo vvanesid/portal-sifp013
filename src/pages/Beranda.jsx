@@ -752,7 +752,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
                 </span>
               </h3>
               <p className="text-xs text-gray-500">
-                Pantau kisi-kisi paling banyak di-upvote dan postingan terbaru dari teman sekelas
+                Pantau Aktivitas Forum Kelas SIFP013!
               </p>
             </div>
           </div>
