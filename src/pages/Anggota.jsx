@@ -1,15 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { Users, Award, Search, MessageCircle } from 'lucide-react';
-
-function formatWaLink(noHp) {
-  if (!noHp || noHp === '-') return null;
-  let cleaned = noHp.replace(/\D/g, '');
-  if (!cleaned) return null;
-  if (cleaned.startsWith('0')) cleaned = '62' + cleaned.slice(1);
-  else if (!cleaned.startsWith('62')) cleaned = '62' + cleaned;
-  return `https://wa.me/${cleaned}`;
-}
+import { Users, Award, Search } from 'lucide-react';
 
 function getInitials(name) {
   if (!name) return 'SI';
@@ -141,14 +132,10 @@ export default function Anggota() {
                   <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">
                     Nama Lengkap
                   </th>
-                  <th className="px-4 py-3 text-right text-xs font-bold text-gray-700 uppercase">
-                    Kontak WA
-                  </th>
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
                 {filteredMhs.map((m) => {
-                  const waUrl = formatWaLink(m.noHp);
                   const jabatanPengurus = pengurusList.find(
                     (p) => p.nama?.trim().toLowerCase() === m.nama?.trim().toLowerCase()
                   );
@@ -187,21 +174,6 @@ export default function Anggota() {
                             )}
                           </div>
                         </div>
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-right">
-                        {waUrl ? (
-                          <a
-                            href={waUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-xs font-bold bg-emerald-100 hover:bg-emerald-200 text-emerald-800 px-3 py-1.5 rounded-lg transition"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                            <span>Chat WA</span>
-                          </a>
-                        ) : (
-                          <span className="text-xs text-gray-400">-</span>
-                        )}
                       </td>
                     </tr>
                   );

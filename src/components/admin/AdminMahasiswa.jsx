@@ -8,7 +8,6 @@ export default function AdminMahasiswa({ initialView, onBack, showAlert, showCon
   // State Tambah Mahasiswa
   const [nimBaru, setNimBaru] = useState('');
   const [namaBaru, setNamaBaru] = useState('');
-  const [hpBaru, setHpBaru] = useState('');
 
   // State Modal Edit Mahasiswa
   const [editItem, setEditItem] = useState(null);
@@ -47,14 +46,12 @@ export default function AdminMahasiswa({ initialView, onBack, showAlert, showCon
         no: maxNo + 1,
         nim: nimBaru.trim(),
         nama: namaBaru.trim().toUpperCase(),
-        noHp: hpBaru.trim() || '-',
       },
     ]);
 
     if (error) return showAlert('Gagal menambah mahasiswa: ' + error.message, 'error');
     setNimBaru('');
     setNamaBaru('');
-    setHpBaru('');
     fetchData();
     showAlert('Mahasiswa baru berhasil ditambahkan!', 'sukses');
   };
@@ -70,7 +67,6 @@ export default function AdminMahasiswa({ initialView, onBack, showAlert, showCon
       .update({
         nim: editItem.nim.trim(),
         nama: editItem.nama.trim().toUpperCase(),
-        noHp: editItem.noHp?.trim() || '-',
       })
       .eq('id', editItem.id);
 
@@ -286,7 +282,7 @@ export default function AdminMahasiswa({ initialView, onBack, showAlert, showCon
         onSubmit={handleTambahMahasiswa}
         className="mb-6 bg-gray-50 p-4 rounded-xl border border-gray-200 flex flex-col sm:flex-row gap-3 items-end"
       >
-        <div className="flex-1 w-full grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="flex-1 w-full grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-bold text-gray-700 mb-1">NIM</label>
             <input
@@ -305,16 +301,6 @@ export default function AdminMahasiswa({ initialView, onBack, showAlert, showCon
               onChange={(e) => setNamaBaru(e.target.value)}
               className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm uppercase"
               placeholder="Nama mahasiswa..."
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-bold text-gray-700 mb-1">No. WhatsApp</label>
-            <input
-              type="text"
-              value={hpBaru}
-              onChange={(e) => setHpBaru(e.target.value)}
-              className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
-              placeholder="Contoh: 0812..."
             />
           </div>
         </div>
@@ -337,7 +323,6 @@ export default function AdminMahasiswa({ initialView, onBack, showAlert, showCon
               <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase w-14">No</th>
               <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">NIM</th>
               <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">Nama Lengkap</th>
-              <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">No. HP</th>
               <th className="px-4 py-3 text-right text-xs font-bold text-gray-700 uppercase">Aksi</th>
             </tr>
           </thead>
@@ -350,9 +335,6 @@ export default function AdminMahasiswa({ initialView, onBack, showAlert, showCon
                 </td>
                 <td className="px-4 py-3 whitespace-nowrap text-sm font-bold text-gray-900">
                   {item.nama}
-                </td>
-                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
-                  {item.noHp || '-'}
                 </td>
                 <td className="px-4 py-3 whitespace-nowrap text-right space-x-1">
                   <button
@@ -401,15 +383,6 @@ export default function AdminMahasiswa({ initialView, onBack, showAlert, showCon
                   value={editItem.nama || ''}
                   onChange={(e) => setEditItem({ ...editItem, nama: e.target.value })}
                   className="w-full px-3.5 py-2 bg-gray-50 border border-gray-300 rounded-xl text-sm uppercase"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">No. WhatsApp</label>
-                <input
-                  type="text"
-                  value={editItem.noHp || ''}
-                  onChange={(e) => setEditItem({ ...editItem, noHp: e.target.value })}
-                  className="w-full px-3.5 py-2 bg-gray-50 border border-gray-300 rounded-xl text-sm"
                 />
               </div>
             </div>
