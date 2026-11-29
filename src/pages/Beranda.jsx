@@ -92,6 +92,7 @@ export default function Beranda({ userEmail, userId, isAdmin, setActiveTab, onOp
 
   const [loading, setLoading] = useState(!initialCache);
   const [profilMhs, setProfilMhs] = useState(null);
+  const [authMeta, setAuthMeta] = useState({});
   const [totalMahasiswa, setTotalMahasiswa] = useState(initialCache?.totalMahasiswa || 0);
   const [aktifSmt, setAktifSmt] = useState(initialCache?.aktifSmt || 3);
   const [jadwalList, setJadwalList] = useState(initialCache?.jadwalList || []);
@@ -139,7 +140,6 @@ export default function Beranda({ userEmail, userId, isAdmin, setActiveTab, onOp
     }
   };
 
-  // --- GRANULAR FETCHERS PER GRUP TABEL ---
   const fetchScheduleAndSettings = async () => {
     const [setSmtRes, setInfoRes, setMakrabRes, jadwalRes] = await Promise.all([
       supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
@@ -173,14 +173,21 @@ export default function Beranda({ userEmail, userId, isAdmin, setActiveTab, onOp
   };
 
   const fetchMhsAndRandom = async () => {
-    const [mhsRes, randRes] = await Promise.all([
-      supabase.from('mahasiswa').select('id, nim, nama, email'),
+    const [mhsRes, randRes, authRes] = await Promise.all([
+      supabase.from('mahasiswa').select('*'),
       supabase
         .from('riwayat_randomizer')
         .select('*')
         .order('created_at', { ascending: false })
         .limit(1),
+      userEmail ? supabase.auth.getUser() : Promise.resolve({ data: null }),
     ]);
+
+    if (authRes?.data?.user?.user_metadata) {
+      setAuthMeta(authRes.data.user.user_metadata);
+    } else {
+      setAuthMeta({});
+    }
 
     const patch = {};
     if (mhsRes.data) {
@@ -313,7 +320,6 @@ export default function Beranda({ userEmail, userId, isAdmin, setActiveTab, onOp
   useEffect(() => {
     fetchAllInitial();
 
-    // Granular Realtime: hanya fetch ulang bagian yang berubah
     const setupChannel = () =>
       supabase
         .channel(`public-beranda-${Date.now()}`)
@@ -343,15 +349,18 @@ export default function Beranda({ userEmail, userId, isAdmin, setActiveTab, onOp
     };
 
     const handleTugasChanged = () => fetchTugasAndKas();
+    const handleProfilUpdated = () => fetchMhsAndRandom();
 
     document.addEventListener('visibilitychange', handleResume);
     window.addEventListener('pageshow', handleResume);
     window.addEventListener('tugas-status-changed', handleTugasChanged);
+    window.addEventListener('profil-updated', handleProfilUpdated);
 
     return () => {
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('pageshow', handleResume);
       window.removeEventListener('tugas-status-changed', handleTugasChanged);
+      window.removeEventListener('profil-updated', handleProfilUpdated);
       supabase.removeChannel(channel);
     };
   }, [userEmail, userId]);
@@ -434,9 +443,14 @@ export default function Beranda({ userEmail, userId, isAdmin, setActiveTab, onOp
       ? Math.round(((makrabStats.lunas + makrabStats.dp) / makrabStats.total) * 100)
       : 0;
 
-  const displayName = isAdmin
-    ? 'Administrator'
-    : profilMhs?.nama || (userEmail ? userEmail.split('@')[0] : 'Tamu SIFP013');
+  const customNickname = profilMhs?.nickname || authMeta?.nickname || '';
+  const customAvatar = profilMhs?.avatar_url || authMeta?.avatar_url || '';
+
+  const displayName =
+    customNickname ||
+    (isAdmin
+      ? 'Administrator'
+      : profilMhs?.nama || (userEmail ? userEmail.split('@')[0] : 'Tamu SIFP013'));
 
   const isMakrabOnProgress = makrabStatus === 'On Progress';
   const hasActiveEvents = isMakrabOnProgress || onProgressKegiatan.length > 0;
@@ -484,28 +498,37 @@ export default function Beranda({ userEmail, userId, isAdmin, setActiveTab, onOp
       {/* 1. HEADER SAPAAN PERSONAL DENGAN KODE SEMESTER SYNC */}
       <div className="unpam-blue rounded-2xl p-6 sm:p-8 text-white shadow-md relative overflow-hidden">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2 mb-2">
-              <span className="unpam-yellow text-xs px-2.5 py-1 rounded-md font-extrabold tracking-wide">
-                {kodeKelasDinamis} • SEMESTER {aktifSmt}
-              </span>
-              {profilMhs?.nim && (
-                <span className="bg-blue-950/80 border border-blue-700 text-blue-200 text-xs px-2.5 py-1 rounded-md font-mono">
-                  NIM: {profilMhs.nim}
+          <div className="flex items-center gap-4">
+            {!isGuest && customAvatar && (
+              <img
+                src={customAvatar}
+                alt={displayName}
+                className="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover border-2 border-yellow-400 shadow-md shrink-0 bg-white"
+              />
+            )}
+            <div>
+              <div className="flex flex-wrap items-center gap-2 mb-2">
+                <span className="unpam-yellow text-xs px-2.5 py-1 rounded-md font-extrabold tracking-wide">
+                  {kodeKelasDinamis} • SEMESTER {aktifSmt}
                 </span>
-              )}
-              {isAdmin && (
-                <span className="bg-red-600 text-white text-xs px-2.5 py-1 rounded-md font-bold">
-                  ADMIN MODE
-                </span>
-              )}
+                {profilMhs?.nim && (
+                  <span className="bg-blue-950/80 border border-blue-700 text-blue-200 text-xs px-2.5 py-1 rounded-md font-mono">
+                    NIM: {profilMhs.nim}
+                  </span>
+                )}
+                {isAdmin && (
+                  <span className="bg-red-600 text-white text-xs px-2.5 py-1 rounded-md font-bold">
+                    ADMIN MODE
+                  </span>
+                )}
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                Halo, {displayName}!
+              </h1>
+              <p className="text-blue-200 text-sm mt-1">
+                Kelas SIFP013 — Sistem Informasi Universitas Pamulang.
+              </p>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              Halo, {displayName}!
-            </h1>
-            <p className="text-blue-200 text-sm mt-1">
-              Kelas SIFP013 — Sistem Informasi Universitas Pamulang.
-            </p>
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -672,24 +695,16 @@ export default function Beranda({ userEmail, userId, isAdmin, setActiveTab, onOp
                           : 'border-gray-200 hover:border-indigo-300 bg-gray-50/60'
                       }`}
                     >
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h4
-                            className={`font-bold text-base ${
-                              item.status_kelas === 'Diliburkan'
-                                ? 'line-through text-gray-400'
-                                : 'text-gray-800'
-                            }`}
-                          >
-                            {item.matkul}
-                          </h4>
-                          <span
-                            className={`text-[11px] font-bold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 ${statusBadge.cls}`}
-                          >
-                            {statusBadge.icon}
-                            <span>{statusBadge.label}</span>
-                          </span>
-                        </div>
+                      <div className="space-y-1 flex-1 min-w-0">
+                        <h4
+                          className={`font-bold text-base ${
+                            item.status_kelas === 'Diliburkan'
+                              ? 'line-through text-gray-400'
+                              : 'text-gray-800'
+                          }`}
+                        >
+                          {item.matkul}
+                        </h4>
 
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-600">
                           <span className="flex items-center gap-1">
@@ -723,9 +738,19 @@ export default function Beranda({ userEmail, userId, isAdmin, setActiveTab, onOp
                         )}
                       </div>
 
-                      <div className="bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap w-fit flex items-center gap-1.5 shadow-sm shrink-0">
-                        <Clock className="w-3.5 h-3.5" />
-                        <span>{item.jam}</span>
+                      {/* Posisi Statis Badge Status & Jam */}
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`text-xs font-bold px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1 min-w-[92px] ${statusBadge.cls}`}
+                        >
+                          {statusBadge.icon}
+                          <span>{statusBadge.label}</span>
+                        </span>
+
+                        <div className="bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap flex items-center gap-1.5 shadow-sm">
+                          <Clock className="w-3.5 h-3.5" />
+                          <span>{item.jam}</span>
+                        </div>
                       </div>
                     </div>
                   );

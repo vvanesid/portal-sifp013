@@ -26,15 +26,17 @@ export default function Navbar({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [displayName, setDisplayName] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
   const [pendingTugasCount, setPendingTugasCount] = useState(0);
   const dropdownRef = useRef(null);
 
   const fetchUserAndBadges = async () => {
-    const [{ data: mhsData }, { data: setSmt }, { data: tugasData }, cloudDoneRes] =
+    const [{ data: authData }, { data: mhsData }, { data: setSmt }, { data: tugasData }, cloudDoneRes] =
       await Promise.all([
+        isGuest ? Promise.resolve({ data: null }) : supabase.auth.getUser(),
         isAdmin || isGuest
           ? Promise.resolve({ data: null })
-          : supabase.from('mahasiswa').select('nama').ilike('email', userEmail.trim()).maybeSingle(),
+          : supabase.from('mahasiswa').select('*').ilike('email', userEmail.trim()).maybeSingle(),
         supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
         supabase.from('tugas_kuliah').select('id, semester'),
         userId
@@ -42,7 +44,14 @@ export default function Navbar({
           : Promise.resolve({ data: null }),
       ]);
 
-    if (isAdmin) {
+    const meta = authData?.user?.user_metadata || {};
+    const customNick = mhsData?.nickname || meta.nickname || '';
+    const customAvatar = mhsData?.avatar_url || meta.avatar_url || '';
+    setAvatarUrl(customAvatar);
+
+    if (customNick) {
+      setDisplayName(customNick);
+    } else if (isAdmin) {
       setDisplayName('Admin');
     } else if (mhsData?.nama) {
       const shortName = mhsData.nama.trim().split(/\s+/).slice(0, 2).join(' ');
@@ -79,7 +88,8 @@ export default function Navbar({
     let channel = supabase
       .channel(`navbar-badges-${Date.now()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tugas_kuliah' }, fetchUserAndBadges)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchUserAndBadges);
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchUserAndBadges)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'mahasiswa' }, fetchUserAndBadges);
 
     if (userId) {
       channel = channel.on(
@@ -92,10 +102,13 @@ export default function Navbar({
     channel.subscribe();
 
     const handleTugasChanged = () => fetchUserAndBadges();
+    const handleProfilUpdated = () => fetchUserAndBadges();
     window.addEventListener('tugas-status-changed', handleTugasChanged);
+    window.addEventListener('profil-updated', handleProfilUpdated);
 
     return () => {
       window.removeEventListener('tugas-status-changed', handleTugasChanged);
+      window.removeEventListener('profil-updated', handleProfilUpdated);
       supabase.removeChannel(channel);
     };
   }, [userEmail, userId, isAdmin]);
@@ -270,7 +283,15 @@ export default function Navbar({
                       : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
                   }`}
                 >
-                  <UserCircle2 className="w-4 h-4 shrink-0" />
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={userLabel}
+                      className="w-5 h-5 rounded-full object-cover shrink-0 bg-white"
+                    />
+                  ) : (
+                    <UserCircle2 className="w-4 h-4 shrink-0" />
+                  )}
                   <span className="max-w-[120px] truncate">{userLabel}</span>
                   <span
                     className={`text-[10px] px-1.5 py-0.5 rounded font-extrabold ${
@@ -313,7 +334,15 @@ export default function Navbar({
                     : 'bg-white/10 text-white border border-white/15'
                 }`}
               >
-                <UserCircle2 className="w-4 h-4" />
+                {avatarUrl ? (
+                  <img
+                    src={avatarUrl}
+                    alt={userLabel}
+                    className="w-5 h-5 rounded-full object-cover bg-white"
+                  />
+                ) : (
+                  <UserCircle2 className="w-4 h-4" />
+                )}
                 <span className="max-w-[90px] truncate">{userLabel}</span>
               </button>
             )}
@@ -419,10 +448,20 @@ export default function Navbar({
                 onClick={() => handleNav('profil')}
                 className="flex items-center gap-2 text-left min-w-0 flex-1 bg-white/10 hover:bg-white/15 px-3 py-2 rounded-xl"
               >
-                <UserCircle2 className="w-5 h-5 text-yellow-300 shrink-0" />
+                {avatarUrl ? (
+                  <img
+                    src={avatarUrl}
+                    alt={userLabel}
+                    className="w-6 h-6 rounded-full object-cover shrink-0 bg-white"
+                  />
+                ) : (
+                  <UserCircle2 className="w-5 h-5 text-yellow-300 shrink-0" />
+                )}
                 <div className="min-w-0">
                   <span className="text-xs font-bold text-white block truncate">{userLabel}</span>
-                  <span className="text-[10px] text-blue-300 block truncate">Profil</span>
+                  <span className="text-[10px] text-blue-300 block truncate">
+                    Profil & Pengaturan Akun
+                  </span>
                 </div>
               </button>
 

@@ -142,7 +142,8 @@ export default function Jadwal() {
     Object.entries(groupedByHari).forEach(([hari, items]) => {
       lines.push(`📅 *${hari.toUpperCase()}*`);
       items.forEach((it) => {
-        const statusTxt = it.status_kelas && it.status_kelas !== 'Offline' ? ` [${it.status_kelas}]` : '';
+        const statusTxt =
+          it.status_kelas && it.status_kelas !== 'Offline' ? ` [${it.status_kelas}]` : '';
         lines.push(`• ${it.jam} | *${it.matkul}*${statusTxt}`);
         lines.push(`  Ruang: ${it.ruang || '-'} (${it.dosen || '-'})`);
         if (it.catatan_kelas) lines.push(`  Info: ${it.catatan_kelas}`);
@@ -297,24 +298,16 @@ export default function Jadwal() {
                         item.status_kelas === 'Diliburkan' ? 'bg-red-50/40' : 'hover:bg-gray-50'
                       }`}
                     >
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h4
-                            className={`font-bold text-base sm:text-lg ${
-                              item.status_kelas === 'Diliburkan'
-                                ? 'line-through text-gray-400'
-                                : 'text-gray-800'
-                            }`}
-                          >
-                            {item.matkul}
-                          </h4>
-                          <span
-                            className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1 ${statusBadge.cls}`}
-                          >
-                            {statusBadge.icon}
-                            <span>{statusBadge.label}</span>
-                          </span>
-                        </div>
+                      <div className="space-y-1 flex-1 min-w-0">
+                        <h4
+                          className={`font-bold text-base sm:text-lg ${
+                            item.status_kelas === 'Diliburkan'
+                              ? 'line-through text-gray-400'
+                              : 'text-gray-800'
+                          }`}
+                        >
+                          {item.matkul}
+                        </h4>
 
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-gray-600">
                           <span className="flex items-center gap-1">
@@ -348,9 +341,19 @@ export default function Jadwal() {
                         )}
                       </div>
 
-                      <div className="bg-indigo-100 text-indigo-800 px-3 py-1.5 rounded-lg font-bold text-xs sm:text-sm whitespace-nowrap w-fit flex items-center gap-1.5 shrink-0">
-                        <Clock className="w-4 h-4" />
-                        <span>{item.jam}</span>
+                      {/* Posisi Statis Badge Status & Jam */}
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`text-xs font-bold px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1 min-w-[92px] ${statusBadge.cls}`}
+                        >
+                          {statusBadge.icon}
+                          <span>{statusBadge.label}</span>
+                        </span>
+
+                        <div className="bg-indigo-100 text-indigo-800 px-3 py-1.5 rounded-lg font-bold text-xs sm:text-sm whitespace-nowrap flex items-center gap-1.5">
+                          <Clock className="w-4 h-4" />
+                          <span>{item.jam}</span>
+                        </div>
                       </div>
                     </div>
                   );

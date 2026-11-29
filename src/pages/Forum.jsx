@@ -54,6 +54,13 @@ const UPLOAD_PLATFORMS = [
   },
 ];
 
+function getInitials(name) {
+  if (!name) return 'SI';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
 function getKategoriStyle(kat) {
   switch (kat) {
     case 'Kisi-Kisi':
@@ -216,10 +223,20 @@ function MediaEmbed({ url }) {
   );
 }
 
-export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
+export default function Forum({
+  userEmail,
+  isAdmin,
+  showAlert,
+  showConfirm,
+  requireLogin,
+  focusedThreadId,
+  onClearFocusedThread,
+}) {
+  const isGuest = !userEmail;
   const [threads, setThreads] = useState([]);
   const [comments, setComments] = useState([]);
   const [matkulList, setMatkulList] = useState([]);
+  const [mahasiswaMap, setMahasiswaMap] = useState({});
   const [daftarSemester, setDaftarSemester] = useState([1, 2, 3]);
   const [aktifSmt, setAktifSmt] = useState(3);
   const [currentUserName, setCurrentUserName] = useState('');
@@ -253,22 +270,36 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
   const [commentInputs, setCommentInputs] = useState({});
   const [sendingCommentId, setSendingCommentId] = useState(null);
   const commentInputRefs = useRef({});
+  const threadRefs = useRef({});
 
   const fetchForumData = async () => {
-    const [mhsRes, setSmtRes, matkulRes, threadRes, commentRes] = await Promise.all([
-      isAdmin || !userEmail
-        ? Promise.resolve({ data: null })
-        : supabase.from('mahasiswa').select('nama').ilike('email', userEmail.trim()).maybeSingle(),
+    const [mhsAllRes, authRes, setSmtRes, matkulRes, threadRes, commentRes] = await Promise.all([
+      supabase.from('mahasiswa').select('*'),
+      isGuest ? Promise.resolve({ data: null }) : supabase.auth.getUser(),
       supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
       supabase.from('matkul').select('id, nama, semester').order('nama', { ascending: true }),
       supabase.from('forum_threads').select('*').order('created_at', { ascending: false }),
       supabase.from('forum_comments').select('*').order('created_at', { ascending: true }),
     ]);
 
-    if (isAdmin) {
+    const mapByEmail = {};
+    if (mhsAllRes.data) {
+      mhsAllRes.data.forEach((m) => {
+        if (m.email) mapByEmail[m.email.trim().toLowerCase()] = m;
+      });
+    }
+    setMahasiswaMap(mapByEmail);
+
+    const meta = authRes?.data?.user?.user_metadata || {};
+    const myMhs = userEmail ? mapByEmail[userEmail.trim().toLowerCase()] : null;
+    const myNick = myMhs?.nickname || meta.nickname || '';
+
+    if (myNick) {
+      setCurrentUserName(myNick);
+    } else if (isAdmin) {
       setCurrentUserName('Admin SIFP013');
-    } else if (mhsRes.data?.nama) {
-      setCurrentUserName(mhsRes.data.nama);
+    } else if (myMhs?.nama) {
+      setCurrentUserName(myMhs.nama);
     } else if (userEmail) {
       setCurrentUserName(userEmail.split('@')[0]);
     }
@@ -296,6 +327,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'forum_threads' }, fetchForumData)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'forum_comments' }, fetchForumData)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'matkul' }, fetchForumData)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'mahasiswa' }, fetchForumData)
         .subscribe();
 
     let channel = setupChannel();
@@ -308,15 +340,30 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
       }
     };
 
+    const handleProfilUpdated = () => fetchForumData();
+
     document.addEventListener('visibilitychange', handleResume);
     window.addEventListener('pageshow', handleResume);
+    window.addEventListener('profil-updated', handleProfilUpdated);
 
     return () => {
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('pageshow', handleResume);
+      window.removeEventListener('profil-updated', handleProfilUpdated);
       supabase.removeChannel(channel);
     };
   }, [userEmail, isAdmin]);
+
+  // Buka otomatis thread yang diklik dari widget Beranda
+  useEffect(() => {
+    if (!focusedThreadId || loading) return;
+    setExpandedThreadId(focusedThreadId);
+    setTimeout(() => {
+      const el = threadRefs.current[focusedThreadId];
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (onClearFocusedThread) onClearFocusedThread();
+    }, 100);
+  }, [focusedThreadId, loading]);
 
   const matkulFormOptions = useMemo(() => {
     return matkulList.filter((m) => Number(m.semester) === Number(newSemester));
@@ -335,8 +382,24 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
     setNewMatkul('Umum');
   };
 
+  const resolveAuthorProfile = (email, fallbackName) => {
+    const key = email?.trim().toLowerCase();
+    const mhs = key ? mahasiswaMap[key] : null;
+    const displayName = mhs?.nickname || fallbackName || mhs?.nama || 'Anggota';
+    const avatarUrl = mhs?.avatar_url || null;
+    return { displayName, avatarUrl };
+  };
+
+  const handleOpenCreateForm = () => {
+    if (isGuest) {
+      return requireLogin?.('forum', 'Silakan login terlebih dahulu untuk membuat thread baru.');
+    }
+    setShowCreateForm((prev) => !prev);
+  };
+
   const handleCreateThread = async (e) => {
     e.preventDefault();
+    if (isGuest) return requireLogin?.('forum');
     if (!newJudul.trim() || !newKonten.trim()) {
       return showAlert('Judul dan isi postingan wajib diisi!', 'error');
     }
@@ -398,6 +461,10 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
   };
 
   const handleToggleUpvote = async (thread) => {
+    if (isGuest) {
+      return requireLogin?.('forum', 'Silakan login untuk memberikan upvote pada thread.');
+    }
+
     const currentUpvotes = Array.isArray(thread.upvotes) ? thread.upvotes : [];
     const hasVoted = currentUpvotes.includes(userEmail);
     const nextUpvotes = hasVoted
@@ -435,6 +502,9 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
   };
 
   const handleOpenCommentInput = (thread) => {
+    if (isGuest) {
+      return requireLogin?.('forum', 'Silakan login terlebih dahulu untuk menulis komentar.');
+    }
     setExpandedThreadId(thread.id);
     setTimeout(() => {
       const inputEl = commentInputRefs.current[thread.id];
@@ -447,6 +517,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
 
   const handleAddComment = async (e, thread) => {
     e.preventDefault();
+    if (isGuest) return requireLogin?.('forum');
     if (thread.is_locked && !isAdmin) {
       return showAlert('Komentar untuk thread ini telah dikunci oleh Admin.', 'error');
     }
@@ -482,12 +553,14 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
       const matchSmt = filterSemester === 'Semua' || threadSmt === Number(filterSemester);
       const matchMatkul = filterMatkul === 'Semua' || t.matkul === filterMatkul;
       const q = searchQuery.trim().toLowerCase();
+      const authorInfo = resolveAuthorProfile(t.author_email, t.author_name);
       const matchSearch =
         !q ||
         t.judul.toLowerCase().includes(q) ||
         t.konten.toLowerCase().includes(q) ||
         (t.matkul || '').toLowerCase().includes(q) ||
-        (t.author_name || '').toLowerCase().includes(q);
+        (t.author_name || '').toLowerCase().includes(q) ||
+        authorInfo.displayName.toLowerCase().includes(q);
       return matchKat && matchSmt && matchMatkul && matchSearch;
     })
     .sort((a, b) => {
@@ -516,7 +589,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
 
           <button
             type="button"
-            onClick={() => setShowCreateForm((prev) => !prev)}
+            onClick={handleOpenCreateForm}
             className="bg-blue-900 hover:bg-blue-950 text-white font-bold px-4 py-2.5 rounded-xl text-xs inline-flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer w-fit"
           >
             {showCreateForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
@@ -525,7 +598,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
         </div>
 
         {/* Form Buat Thread Baru */}
-        {showCreateForm && (
+        {showCreateForm && !isGuest && (
           <form
             onSubmit={handleCreateThread}
             className="mt-5 p-5 bg-gray-50 rounded-2xl border border-gray-200 space-y-4 animate-fade-in"
@@ -782,19 +855,22 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
         <div className="space-y-4">
           {filteredThreads.map((thread) => {
             const upvoteList = Array.isArray(thread.upvotes) ? thread.upvotes : [];
-            const isUpvoted = upvoteList.includes(userEmail);
+            const isUpvoted = !isGuest && upvoteList.includes(userEmail);
             const threadComments = comments.filter((c) => c.thread_id === thread.id);
             const isExpanded = expandedThreadId === thread.id;
             const isAuthor =
-              thread.author_email?.toLowerCase() === userEmail?.toLowerCase();
-            const isAuthorAdmin =
-              thread.author_email?.toLowerCase() === ADMIN_EMAIL;
+              !isGuest && thread.author_email?.toLowerCase() === userEmail?.toLowerCase();
+            const isAuthorAdmin = thread.author_email?.toLowerCase() === ADMIN_EMAIL;
             const canManage = isAdmin || isAuthor;
             const isEditing = editingThreadId === thread.id;
+            const authorInfo = resolveAuthorProfile(thread.author_email, thread.author_name);
 
             return (
               <div
                 key={thread.id}
+                ref={(el) => {
+                  threadRefs.current[thread.id] = el;
+                }}
                 className={`bg-white rounded-2xl shadow-sm border transition overflow-hidden ${
                   thread.is_pinned ? 'border-amber-300 ring-1 ring-amber-200' : 'border-gray-100'
                 }`}
@@ -825,7 +901,7 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
 
                   {/* Konten Utama Thread */}
                   <div className="flex-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 mb-2">
                       {thread.is_pinned && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-extrabold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full">
                           <Pin className="w-3 h-3" />
@@ -851,9 +927,21 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                       <span className="text-[11px] font-bold bg-gray-100 text-gray-700 px-2.5 py-0.5 rounded-full">
                         {thread.matkul || 'Umum'}
                       </span>
-                      <span className="text-xs text-gray-400 inline-flex flex-wrap items-center gap-1">
-                        <span>• oleh</span>
-                        <b className="text-gray-700">{thread.author_name}</b>
+
+                      <span className="text-xs text-gray-400 inline-flex flex-wrap items-center gap-1.5">
+                        <span>•</span>
+                        {authorInfo.avatarUrl ? (
+                          <img
+                            src={authorInfo.avatarUrl}
+                            alt={authorInfo.displayName}
+                            className="w-5 h-5 rounded-full object-cover border border-gray-200 bg-white"
+                          />
+                        ) : (
+                          <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-900 text-[9px] font-extrabold inline-flex items-center justify-center">
+                            {getInitials(authorInfo.displayName)}
+                          </span>
+                        )}
+                        <b className="text-gray-700">{authorInfo.displayName}</b>
                         {isAuthorAdmin && (
                           <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold bg-red-100 text-red-700 px-1.5 py-0.2 rounded">
                             <ShieldCheck className="w-3 h-3" />
@@ -1019,9 +1107,12 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                         {threadComments.map((c) => {
                           const canDelComment =
                             isAdmin ||
-                            c.author_email?.toLowerCase() === userEmail?.toLowerCase();
-                          const isCommentAdmin =
-                            c.author_email?.toLowerCase() === ADMIN_EMAIL;
+                            (!isGuest && c.author_email?.toLowerCase() === userEmail?.toLowerCase());
+                          const isCommentAdmin = c.author_email?.toLowerCase() === ADMIN_EMAIL;
+                          const commentAuthor = resolveAuthorProfile(
+                            c.author_email,
+                            c.author_name
+                          );
 
                           return (
                             <div
@@ -1030,7 +1121,18 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                             >
                               <div className="flex items-center justify-between gap-2 mb-1">
                                 <span className="font-bold text-gray-800 inline-flex items-center gap-1.5">
-                                  <span>{c.author_name}</span>
+                                  {commentAuthor.avatarUrl ? (
+                                    <img
+                                      src={commentAuthor.avatarUrl}
+                                      alt={commentAuthor.displayName}
+                                      className="w-5 h-5 rounded-full object-cover border border-gray-200 bg-white"
+                                    />
+                                  ) : (
+                                    <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-900 text-[9px] font-extrabold inline-flex items-center justify-center">
+                                      {getInitials(commentAuthor.displayName)}
+                                    </span>
+                                  )}
+                                  <span>{commentAuthor.displayName}</span>
                                   {isCommentAdmin && (
                                     <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold bg-red-100 text-red-700 px-1.5 py-0.2 rounded">
                                       <ShieldCheck className="w-3 h-3" />
@@ -1067,7 +1169,18 @@ export default function Forum({ userEmail, isAdmin, showAlert, showConfirm }) {
                     )}
 
                     {/* Form Tulis Komentar atau Pesan Terkunci */}
-                    {thread.is_locked && !isAdmin ? (
+                    {isGuest ? (
+                      <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 font-semibold flex items-center justify-between gap-2">
+                        <span>Login dengan akun mahasiswa untuk ikut membalas diskusi ini.</span>
+                        <button
+                          type="button"
+                          onClick={() => requireLogin?.('forum')}
+                          className="bg-blue-900 text-white px-3 py-1.5 rounded-lg font-bold shrink-0 cursor-pointer"
+                        >
+                          Masuk
+                        </button>
+                      </div>
+                    ) : thread.is_locked && !isAdmin ? (
                       <div className="p-3 bg-gray-200/70 rounded-xl text-xs text-gray-600 font-semibold flex items-center justify-center gap-1.5">
                         <Lock className="w-3.5 h-3.5 text-gray-500" />
                         <span>Komentar untuk thread ini telah dikunci oleh Admin.</span>

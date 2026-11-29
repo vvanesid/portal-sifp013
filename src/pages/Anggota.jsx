@@ -11,6 +11,13 @@ function formatWaLink(noHp) {
   return `https://wa.me/${cleaned}`;
 }
 
+function getInitials(name) {
+  if (!name) return 'SI';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
 export default function Anggota() {
   const [mahasiswaList, setMahasiswaList] = useState([]);
   const [pengurusList, setPengurusList] = useState([]);
@@ -62,7 +69,9 @@ export default function Anggota() {
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
-      (m.nama || '').toLowerCase().includes(q) || (m.nim || '').toLowerCase().includes(q)
+      (m.nama || '').toLowerCase().includes(q) ||
+      (m.nim || '').toLowerCase().includes(q) ||
+      (m.nickname || '').toLowerCase().includes(q)
     );
   });
 
@@ -110,7 +119,7 @@ export default function Anggota() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari nama atau NIM..."
+              placeholder="Cari nama, nickname, atau NIM..."
               className="w-full pl-9 pr-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
@@ -151,12 +160,33 @@ export default function Anggota() {
                         {m.nim}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap text-sm font-bold text-gray-900">
-                        <span>{m.nama}</span>
-                        {jabatanPengurus && (
-                          <span className="ml-2 text-[10px] bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-extrabold">
-                            {jabatanPengurus.jabatan}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-2.5">
+                          {m.avatar_url ? (
+                            <img
+                              src={m.avatar_url}
+                              alt={m.nama}
+                              className="w-8 h-8 rounded-full object-cover border border-gray-200 shrink-0 bg-white"
+                            />
+                          ) : (
+                            <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-900 text-xs font-extrabold flex items-center justify-center shrink-0">
+                              {getInitials(m.nickname || m.nama)}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{m.nama}</span>
+                            {m.nickname && (
+                              <span className="text-[11px] bg-gray-100 text-gray-700 px-2 py-0.5 rounded-full font-semibold">
+                                @{m.nickname}
+                              </span>
+                            )}
+                            {jabatanPengurus && (
+                              <span className="text-[10px] bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-extrabold">
+                                {jabatanPengurus.jabatan}
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap text-right">
                         {waUrl ? (
