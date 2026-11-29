@@ -28,7 +28,6 @@ import {
   CornerDownRight,
   UserCheck,
   RotateCcw,
-  FilePlus2,
 } from 'lucide-react';
 
 const ADMIN_EMAIL = 'admin@sifp013.com';
@@ -426,7 +425,6 @@ function normalizeAgreeEmails(comment, localAgreesMap) {
     });
   }
 
-  // Gabungkan cadangan lokal perangkat jika kolom DB belum aktif
   const localEntry = localAgreesMap?.[String(comment?.thread_id)];
   if (localEntry && Array.isArray(localEntry.emails)) {
     localEntry.emails.forEach((em) => {
@@ -463,6 +461,13 @@ export default function Forum({
   const [loading, setLoading] = useState(true);
   const [nowTs, setNowTs] = useState(() => Date.now());
   const [votingThreadId, setVotingThreadId] = useState(null);
+
+  // Pop-up notif simple yang otomatis menghilang sendiri
+  const [autoToast, setAutoToast] = useState('');
+
+  // Konfirmasi hapus komentar sederhana (untuk pemilik komentar & admin)
+  const [commentToDelete, setCommentToDelete] = useState(null);
+  const [deletingComment, setDeletingComment] = useState(false);
 
   // Cadangan lokal per thread: { [threadId]: { commentId, emails: [userEmail] } }
   const [localAgrees, setLocalAgrees] = useState(() => {
@@ -507,9 +512,9 @@ export default function Forum({
   const [editKonten, setEditKonten] = useState('');
   const [editLink, setEditLink] = useState('');
 
-  // State Edit / Tambah Teks Komentar Sendiri
+  // State Edit Komentar Sendiri (<=10 menit edit penuh; >10 menit tambah dengan "[edit] : ")
   const [editingCommentId, setEditingCommentId] = useState(null);
-  const [editCommentMode, setEditCommentMode] = useState('full'); // 'full' (<=10 menit) | 'append' (>10 menit)
+  const [editCommentMode, setEditCommentMode] = useState('full');
   const [editCommentText, setEditCommentText] = useState('');
   const [savingCommentEdit, setSavingCommentEdit] = useState(false);
 
@@ -523,6 +528,19 @@ export default function Forum({
   const commentRefs = useRef({});
 
   const hasDraft = Boolean(newJudul.trim() || newKonten.trim() || newLink.trim());
+
+  const triggerAutoToast = (msg) => {
+    setAutoToast(msg);
+  };
+
+  // Auto-dismiss pop-up notifikasi setelah 2.5 detik
+  useEffect(() => {
+    if (!autoToast) return;
+    const timer = setTimeout(() => {
+      setAutoToast('');
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [autoToast]);
 
   // Perbarui jam setiap 15 detik agar batas edit 10 menit komentar berjalan real-time
   useEffect(() => {
@@ -556,7 +574,6 @@ export default function Forum({
       let bestId = null;
       let bestScore = 0;
 
-      // Urutkan kronologis dulu sehingga jika jumlah suara seri, komentar lebih awal tetap di atas
       const sortedChrono = [...list].sort(
         (a, b) => new Date(a.created_at) - new Date(b.created_at)
       );
@@ -616,6 +633,7 @@ export default function Forum({
     setEditCommentText('');
     setReplyToComment(null);
     setHighlightedCommentId(null);
+    setCommentToDelete(null);
   };
 
   const fetchForumData = async () => {
@@ -712,12 +730,14 @@ export default function Forum({
     if (onClearFocusedThread) onClearFocusedThread();
   }, [focusedThreadId, loading]);
 
-  // Tutup modal atau batalkan reply/edit dengan tombol Escape
+  // Tutup pop-up/modal dengan tombol Escape
   useEffect(() => {
-    if (!activeThreadId) return;
+    if (!activeThreadId && !commentToDelete) return;
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (editingCommentId) {
+        if (commentToDelete) {
+          setCommentToDelete(null);
+        } else if (editingCommentId) {
           setEditingCommentId(null);
           setEditCommentText('');
         } else if (replyToComment) {
@@ -729,7 +749,7 @@ export default function Forum({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeThreadId, replyToComment, editingCommentId]);
+  }, [activeThreadId, replyToComment, editingCommentId, commentToDelete]);
 
   const matkulFormOptions = useMemo(() => {
     return matkulList.filter((m) => Number(m.semester) === Number(newSemester));
@@ -928,7 +948,6 @@ export default function Forum({
       return requireLogin?.('forum', 'Silakan login untuk menyetujui opini ini.');
     }
 
-    // Cegah spam click saat proses penyimpanan sedang berjalan
     if (votingThreadId === thread.id) return;
     setVotingThreadId(thread.id);
 
@@ -937,7 +956,6 @@ export default function Forum({
       const alreadyAgreedHere = targetAgrees.includes(normalizedUserEmail);
       const nextSelectedId = alreadyAgreedHere ? null : targetComment.id;
 
-      // Update localStorage sebagai cadangan agar langsung responsif
       setLocalAgrees((prev) => {
         const updated = { ...prev };
         if (nextSelectedId !== null) {
@@ -956,7 +974,6 @@ export default function Forum({
         return updated;
       });
 
-      // Hitung array agrees baru untuk semua komentar di thread ini (pastikan email user cuma ada di maks 1 komentar)
       const threadCommentsList = comments.filter((c) => c.thread_id === thread.id);
       const updatesToPersist = [];
 
@@ -967,7 +984,6 @@ export default function Forum({
         const updatedList =
           c.id === nextSelectedId ? [...withoutMe, normalizedUserEmail] : withoutMe;
 
-        // Catat hanya komentar yang berubah untuk di-update ke DB
         if (
           updatedList.length !== currentList.length ||
           updatedList.some((v, idx) => v !== currentList[idx])
@@ -980,7 +996,6 @@ export default function Forum({
 
       setComments(nextCommentsState);
 
-      // Sinkronkan ke Supabase secara berurutan agar tidak race condition saat spam click
       let hasDbError = false;
       for (const item of updatesToPersist) {
         const { error } = await supabase
@@ -1000,7 +1015,7 @@ export default function Forum({
     }
   };
 
-  // Mulai edit penuh (<= 10 menit) atau tambah catatan baru (> 10 menit) pada komentar sendiri
+  // Mulai edit penuh (<= 10 menit) atau tambah catatan "[edit] : " (> 10 menit)
   const startEditComment = (comment) => {
     const createdTime = new Date(comment.created_at).getTime();
     const isWithin10Min = Date.now() - createdTime <= EDIT_WINDOW_MS;
@@ -1023,12 +1038,7 @@ export default function Forum({
   const handleSaveEditComment = async (comment) => {
     const trimmed = editCommentText.trim();
     if (!trimmed) {
-      return showAlert(
-        editCommentMode === 'full'
-          ? 'Isi komentar tidak boleh kosong!'
-          : 'Teks tambahan tidak boleh kosong!',
-        'error'
-      );
+      return showAlert('Teks komentar tidak boleh kosong!', 'error');
     }
 
     const createdTime = new Date(comment.created_at).getTime();
@@ -1036,7 +1046,7 @@ export default function Forum({
 
     let finalContent = trimmed;
     if (editCommentMode === 'append' || !stillWithin10Min) {
-      finalContent = `${comment.konten}\n\n[Tambahan]: ${trimmed}`;
+      finalContent = `${comment.konten}\n[edit] : ${trimmed}`;
     }
 
     setSavingCommentEdit(true);
@@ -1047,7 +1057,7 @@ export default function Forum({
     setSavingCommentEdit(false);
 
     if (error) {
-      return showAlert('Gagal menyimpan perubahan komentar: ' + error.message, 'error');
+      return showAlert('Gagal menyimpan komentar: ' + error.message, 'error');
     }
 
     setComments((prev) =>
@@ -1055,12 +1065,7 @@ export default function Forum({
     );
     cancelEditComment();
     fetchForumData();
-    showAlert(
-      editCommentMode === 'full' && stillWithin10Min
-        ? 'Komentar berhasil diperbarui!'
-        : 'Teks tambahan berhasil ditambahkan ke komentarmu!',
-      'sukses'
-    );
+    triggerAutoToast('Komentar berhasil diedit');
   };
 
   const handleAddComment = async (e, thread) => {
@@ -1092,15 +1097,35 @@ export default function Forum({
     fetchForumData();
   };
 
-  const handleDeleteComment = async (commentId) => {
-    await supabase.from('forum_comments').delete().eq('id', commentId);
-    if (replyToComment?.id === commentId) {
+  // Buka pop-up konfirmasi hapus komentar
+  const handleRequestDeleteComment = (comment) => {
+    setCommentToDelete(comment);
+  };
+
+  // Eksekusi hapus komentar setelah dikonfirmasi
+  const handleConfirmDeleteComment = async () => {
+    if (!commentToDelete || deletingComment) return;
+    const targetId = commentToDelete.id;
+
+    setDeletingComment(true);
+    const { error } = await supabase.from('forum_comments').delete().eq('id', targetId);
+    setDeletingComment(false);
+
+    if (error) {
+      setCommentToDelete(null);
+      return showAlert('Gagal menghapus komentar: ' + error.message, 'error');
+    }
+
+    setComments((prev) => prev.filter((c) => c.id !== targetId));
+    if (replyToComment?.id === targetId) {
       setReplyToComment(null);
     }
-    if (editingCommentId === commentId) {
+    if (editingCommentId === targetId) {
       cancelEditComment();
     }
+    setCommentToDelete(null);
     fetchForumData();
+    triggerAutoToast('Komentar dihapus');
   };
 
   const filteredThreads = threads
@@ -1167,6 +1192,60 @@ export default function Forum({
     });
     return map;
   }, [activeThreadComments]);
+
+  // Pop-up konfirmasi hapus komentar sederhana (pemilik komentar & admin)
+  const deleteCommentPopup =
+    commentToDelete &&
+    createPortal(
+      <div
+        onClick={() => !deletingComment && setCommentToDelete(null)}
+        className="fixed inset-0 z-[10000] bg-black/50 flex items-center justify-center p-4 animate-fade-in"
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-sm p-5 space-y-4"
+        >
+          <div className="space-y-1.5">
+            <h4 className="text-sm font-extrabold text-gray-900">Hapus Komentar?</h4>
+            <p className="text-xs text-gray-500 line-clamp-2 bg-gray-50 p-2.5 rounded-xl border border-gray-100">
+              "{commentToDelete.konten}"
+            </p>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={deletingComment}
+              onClick={() => setCommentToDelete(null)}
+              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-700 transition cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={deletingComment}
+              onClick={handleConfirmDeleteComment}
+              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white transition cursor-pointer"
+            >
+              {deletingComment ? 'Menghapus...' : 'Hapus'}
+            </button>
+          </div>
+        </div>
+      </div>,
+      document.body
+    );
+
+  // Pop-up notifikasi simple yang otomatis menghilang sendiri
+  const toastPopup =
+    autoToast &&
+    createPortal(
+      <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[10001] pointer-events-none animate-fade-in">
+        <div className="bg-gray-900 text-white text-xs font-bold px-4 py-2 rounded-full shadow-lg inline-flex items-center gap-1.5">
+          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <span>{autoToast}</span>
+        </div>
+      </div>,
+      document.body
+    );
 
   // Render Modal Detail Thread via Portal agar tidak tertindih Navbar atas
   const threadModal =
@@ -1446,7 +1525,6 @@ export default function Forum({
                       const userAgreedThis = !isGuest && agreeList.includes(normalizedUserEmail);
                       const isTopWinner = winnerCommentId !== null && c.id === winnerCommentId;
 
-                      // Hitung sisa waktu edit 10 menit untuk komentar milik sendiri
                       const elapsedMs = nowTs - new Date(c.created_at).getTime();
                       const isWithinEditWindow = elapsedMs <= EDIT_WINDOW_MS;
                       const remainingMins = Math.max(
@@ -1559,7 +1637,7 @@ export default function Forum({
                                 </span>
                               </div>
 
-                              {/* Isi Komentar atau Form Edit / Tambah Teks */}
+                              {/* Isi Komentar atau Form Edit */}
                               {!isEditingThisComment ? (
                                 <div className="text-gray-700 mt-1 whitespace-pre-line leading-relaxed break-words">
                                   <FormattedText text={c.konten} maxChars={240} />
@@ -1569,7 +1647,7 @@ export default function Forum({
                                   {editCommentMode === 'append' && (
                                     <div className="p-2 rounded-lg bg-gray-50 border border-gray-200 text-[11px] text-gray-500 whitespace-pre-line">
                                       <span className="font-bold text-gray-700 block mb-0.5">
-                                        Komentar awal (terkunci setelah 10 menit):
+                                        Komentar awal:
                                       </span>
                                       {c.konten}
                                     </div>
@@ -1582,7 +1660,7 @@ export default function Forum({
                                     placeholder={
                                       editCommentMode === 'full'
                                         ? 'Edit isi komentarmu...'
-                                        : 'Tulis teks tambahan di bawah komentar ini...'
+                                        : 'Tulis editanmu (otomatis ditambahkan sebagai [edit] : )...'
                                     }
                                     className="w-full p-2.5 bg-gray-50 focus:bg-white border border-gray-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
                                   />
@@ -1590,8 +1668,8 @@ export default function Forum({
                                   <div className="flex flex-wrap items-center justify-between gap-2">
                                     <span className="text-[10px] text-gray-500">
                                       {editCommentMode === 'full'
-                                        ? `Bisa edit penuh (${remainingMins} menit tersisa)`
-                                        : 'Mode tambah catatan (teks lama tetap utuh)'}
+                                        ? `Edit penuh (${remainingMins} menit tersisa)`
+                                        : 'Akan ditambahkan dengan format [edit] : '}
                                     </span>
                                     <div className="flex items-center gap-1.5">
                                       <button
@@ -1601,13 +1679,7 @@ export default function Forum({
                                         className="px-2.5 py-1 rounded-lg bg-blue-800 hover:bg-blue-900 disabled:opacity-60 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                                       >
                                         <Check className="w-3 h-3" />
-                                        <span>
-                                          {savingCommentEdit
-                                            ? 'Menyimpan...'
-                                            : editCommentMode === 'full'
-                                            ? 'Simpan'
-                                            : 'Tambahkan'}
-                                        </span>
+                                        <span>{savingCommentEdit ? 'Menyimpan...' : 'Simpan'}</span>
                                       </button>
                                       <button
                                         type="button"
@@ -1664,28 +1736,21 @@ export default function Forum({
                                       title={
                                         isWithinEditWindow
                                           ? `Edit komentar (sisa ${remainingMins} menit)`
-                                          : 'Tambah teks tambahan di komentar ini'
+                                          : 'Edit komentar (ditambahkan sebagai [edit] : )'
                                       }
                                       className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 inline-flex items-center gap-1 transition cursor-pointer shrink-0"
                                     >
-                                      {isWithinEditWindow ? (
-                                        <>
-                                          <Edit3 className="w-3.5 h-3.5" />
-                                          <span>Edit ({remainingMins}m)</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <FilePlus2 className="w-3.5 h-3.5" />
-                                          <span>Tambah</span>
-                                        </>
-                                      )}
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                      <span>
+                                        {isWithinEditWindow ? `Edit (${remainingMins}m)` : 'Edit'}
+                                      </span>
                                     </button>
                                   )}
 
                                   {canDelComment && (
                                     <button
                                       type="button"
-                                      onClick={() => handleDeleteComment(c.id)}
+                                      onClick={() => handleRequestDeleteComment(c)}
                                       className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 inline-flex items-center gap-1 transition cursor-pointer shrink-0"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
@@ -2275,8 +2340,10 @@ export default function Forum({
         </div>
       )}
 
-      {/* Modal Detail Thread di-render ke document.body via Portal */}
+      {/* Modal Detail Thread, Konfirmasi Hapus, & Toast Otomatis */}
       {threadModal}
+      {deleteCommentPopup}
+      {toastPopup}
     </div>
   );
 }
