@@ -22,6 +22,9 @@ import {
   ShieldCheck,
   Edit3,
   Check,
+  Play,
+  ChevronRight,
+  CornerDownRight,
 } from 'lucide-react';
 
 const ADMIN_EMAIL = 'admin@sifp013.com';
@@ -74,6 +77,21 @@ function getKategoriStyle(kat) {
   }
 }
 
+function formatTimeShort(dateStr) {
+  if (!dateStr) return '';
+  const date = new Date(dateStr);
+  const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (diffSec < 60) return 'Baru saja';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m lalu`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}j lalu`;
+  return date.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 function parseMediaInfo(rawUrl) {
   if (!rawUrl) return null;
   const url = rawUrl.trim();
@@ -85,6 +103,7 @@ function parseMediaInfo(rawUrl) {
     return {
       type: 'youtube',
       embedUrl: `https://www.youtube.com/embed/${ytMatch[1]}`,
+      thumbUrl: `https://img.youtube.com/vi/${ytMatch[1]}/mqdefault.jpg`,
       originalUrl: url,
     };
   }
@@ -104,7 +123,7 @@ function parseMediaInfo(rawUrl) {
   const directUrl = pdMatch ? `https://pixeldrain.com/api/file/${pdMatch[1]}` : url;
 
   if (/\.(jpg|jpeg|png|gif|webp|svg)(\?.*)?$/i.test(directUrl)) {
-    return { type: 'image', embedUrl: directUrl, originalUrl: url };
+    return { type: 'image', embedUrl: directUrl, thumbUrl: directUrl, originalUrl: url };
   }
   if (/\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(directUrl)) {
     return { type: 'video', embedUrl: directUrl, originalUrl: url };
@@ -121,10 +140,70 @@ function parseMediaInfo(rawUrl) {
   }
 
   if (pdMatch) {
-    return { type: 'pixeldrain-auto', embedUrl: directUrl, originalUrl: url };
+    return {
+      type: 'pixeldrain-auto',
+      embedUrl: directUrl,
+      thumbUrl: `https://pixeldrain.com/api/file/${pdMatch[1]}/thumbnail`,
+      originalUrl: url,
+    };
   }
 
   return { type: 'link', embedUrl: url, originalUrl: url };
+}
+
+function CardMediaThumbnail({ url }) {
+  const info = useMemo(() => parseMediaInfo(url), [url]);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [url]);
+
+  if (!info) return null;
+
+  if (info.thumbUrl && !imgFailed) {
+    return (
+      <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden border border-gray-200 bg-gray-100 shrink-0">
+        <img
+          src={info.thumbUrl}
+          alt="Preview lampiran"
+          className="w-full h-full object-cover"
+          onError={() => setImgFailed(true)}
+        />
+        {info.type === 'youtube' && (
+          <div className="absolute inset-0 bg-black/35 flex items-center justify-center">
+            <div className="w-7 h-7 rounded-full bg-red-600 text-white flex items-center justify-center shadow">
+              <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const isVideo = info.type === 'video';
+  const isDoc = info.type === 'gdrive' || info.type === 'pdf' || info.type === 'office';
+
+  return (
+    <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl border border-gray-200 bg-slate-50 flex flex-col items-center justify-center gap-1 shrink-0 text-center p-2">
+      {isVideo ? (
+        <>
+          <Film className="w-6 h-6 text-purple-600" />
+          <span className="text-[10px] font-bold text-gray-600 leading-tight">Video</span>
+        </>
+      ) : isDoc ? (
+        <>
+          <FileText className="w-6 h-6 text-blue-600" />
+          <span className="text-[10px] font-bold text-gray-600 leading-tight">Dokumen</span>
+        </>
+      ) : (
+        <>
+          <ExternalLink className="w-6 h-6 text-teal-600" />
+          <span className="text-[10px] font-bold text-gray-600 leading-tight">Lampiran</span>
+        </>
+      )}
+    </div>
+  );
 }
 
 function MediaEmbed({ url }) {
@@ -265,12 +344,21 @@ export default function Forum({
   const [editKonten, setEditKonten] = useState('');
   const [editLink, setEditLink] = useState('');
 
-  // State Komentar Aktif
-  const [expandedThreadId, setExpandedThreadId] = useState(null);
+  // State Modal Detail Thread & Reply Antar Komentar
+  const [activeThreadId, setActiveThreadId] = useState(null);
   const [commentInputs, setCommentInputs] = useState({});
+  const [replyToComment, setReplyToComment] = useState(null);
+  const [highlightedCommentId, setHighlightedCommentId] = useState(null);
   const [sendingCommentId, setSendingCommentId] = useState(null);
-  const commentInputRefs = useRef({});
-  const threadRefs = useRef({});
+  const modalCommentInputRef = useRef(null);
+  const commentRefs = useRef({});
+
+  const closeThreadModal = () => {
+    setActiveThreadId(null);
+    setEditingThreadId(null);
+    setReplyToComment(null);
+    setHighlightedCommentId(null);
+  };
 
   const fetchForumData = async () => {
     const [mhsAllRes, authRes, setSmtRes, matkulRes, threadRes, commentRes] = await Promise.all([
@@ -354,16 +442,30 @@ export default function Forum({
     };
   }, [userEmail, isAdmin]);
 
-  // Buka otomatis thread yang diklik dari widget Beranda
+  // Buka otomatis modal thread yang diklik dari widget Beranda
   useEffect(() => {
     if (!focusedThreadId || loading) return;
-    setExpandedThreadId(focusedThreadId);
-    setTimeout(() => {
-      const el = threadRefs.current[focusedThreadId];
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      if (onClearFocusedThread) onClearFocusedThread();
-    }, 100);
+    setActiveThreadId(focusedThreadId);
+    setEditingThreadId(null);
+    setReplyToComment(null);
+    if (onClearFocusedThread) onClearFocusedThread();
   }, [focusedThreadId, loading]);
+
+  // Tutup modal atau batalkan reply dengan tombol Escape
+  useEffect(() => {
+    if (!activeThreadId) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (replyToComment) {
+          setReplyToComment(null);
+        } else {
+          closeThreadModal();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeThreadId, replyToComment]);
 
   const matkulFormOptions = useMemo(() => {
     return matkulList.filter((m) => Number(m.semester) === Number(newSemester));
@@ -460,7 +562,8 @@ export default function Forum({
     showAlert('Perubahan postingan berhasil disimpan!', 'sukses');
   };
 
-  const handleToggleUpvote = async (thread) => {
+  const handleToggleUpvote = async (e, thread) => {
+    e?.stopPropagation();
     if (isGuest) {
       return requireLogin?.('forum', 'Silakan login untuk memberikan upvote pada thread.');
     }
@@ -468,7 +571,7 @@ export default function Forum({
     const currentUpvotes = Array.isArray(thread.upvotes) ? thread.upvotes : [];
     const hasVoted = currentUpvotes.includes(userEmail);
     const nextUpvotes = hasVoted
-      ? currentUpvotes.filter((e) => e !== userEmail)
+      ? currentUpvotes.filter((em) => em !== userEmail)
       : [...currentUpvotes, userEmail];
 
     setThreads((prev) =>
@@ -497,22 +600,47 @@ export default function Forum({
   const handleDeleteThread = (thread) => {
     showConfirm(`Yakin ingin menghapus thread "${thread.judul}"?`, async () => {
       await supabase.from('forum_threads').delete().eq('id', thread.id);
+      if (activeThreadId === thread.id) {
+        closeThreadModal();
+      }
       fetchForumData();
     });
   };
 
-  const handleOpenCommentInput = (thread) => {
-    if (isGuest) {
-      return requireLogin?.('forum', 'Silakan login terlebih dahulu untuk menulis komentar.');
-    }
-    setExpandedThreadId(thread.id);
-    setTimeout(() => {
-      const inputEl = commentInputRefs.current[thread.id];
-      if (inputEl) {
-        inputEl.focus();
-        inputEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  const handleOpenThreadModal = (thread, autoFocusReply = false) => {
+    setActiveThreadId(thread.id);
+    setEditingThreadId(null);
+    setReplyToComment(null);
+    if (autoFocusReply) {
+      if (isGuest) {
+        closeThreadModal();
+        return requireLogin?.('forum', 'Silakan login terlebih dahulu untuk menulis komentar.');
       }
-    }, 60);
+      setTimeout(() => {
+        modalCommentInputRef.current?.focus();
+      }, 80);
+    }
+  };
+
+  const handleSelectReplyComment = (comment) => {
+    if (isGuest) {
+      closeThreadModal();
+      return requireLogin?.('forum', 'Silakan login terlebih dahulu untuk membalas komentar.');
+    }
+    setReplyToComment(comment);
+    setTimeout(() => {
+      modalCommentInputRef.current?.focus();
+    }, 50);
+  };
+
+  const handleJumpToComment = (commentId) => {
+    const el = commentRefs.current[commentId];
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedCommentId(commentId);
+    setTimeout(() => {
+      setHighlightedCommentId((prev) => (prev === commentId ? null : prev));
+    }, 1600);
   };
 
   const handleAddComment = async (e, thread) => {
@@ -529,6 +657,7 @@ export default function Forum({
     const { error } = await supabase.from('forum_comments').insert([
       {
         thread_id: thread.id,
+        parent_id: replyToComment?.id || null,
         author_email: userEmail,
         author_name: currentUserName || userEmail.split('@')[0],
         konten: text,
@@ -538,11 +667,15 @@ export default function Forum({
 
     if (error) return showAlert('Gagal mengirim balasan: ' + error.message, 'error');
     setCommentInputs((prev) => ({ ...prev, [thread.id]: '' }));
+    setReplyToComment(null);
     fetchForumData();
   };
 
   const handleDeleteComment = async (commentId) => {
     await supabase.from('forum_comments').delete().eq('id', commentId);
+    if (replyToComment?.id === commentId) {
+      setReplyToComment(null);
+    }
     fetchForumData();
   };
 
@@ -572,6 +705,24 @@ export default function Forum({
       }
       return new Date(b.created_at) - new Date(a.created_at);
     });
+
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeThreadId) || null,
+    [threads, activeThreadId]
+  );
+
+  const activeThreadComments = useMemo(
+    () => (activeThread ? comments.filter((c) => c.thread_id === activeThread.id) : []),
+    [comments, activeThread]
+  );
+
+  const activeCommentMap = useMemo(() => {
+    const map = {};
+    activeThreadComments.forEach((c) => {
+      map[c.id] = c;
+    });
+    return map;
+  }, [activeThreadComments]);
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -842,7 +993,7 @@ export default function Forum({
         </div>
       </div>
 
-      {/* Feed Daftar Thread */}
+      {/* GRID KARTU THREAD ALA DISCORD FORUM */}
       {loading ? (
         <div className="bg-white rounded-2xl p-8 text-center text-sm text-gray-400">
           Memuat diskusi kelas...
@@ -852,380 +1003,642 @@ export default function Forum({
           Belum ada postingan untuk filter ini. Jadilah yang pertama berbagi catatan atau kisi-kisi!
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredThreads.map((thread) => {
             const upvoteList = Array.isArray(thread.upvotes) ? thread.upvotes : [];
             const isUpvoted = !isGuest && upvoteList.includes(userEmail);
             const threadComments = comments.filter((c) => c.thread_id === thread.id);
-            const isExpanded = expandedThreadId === thread.id;
-            const isAuthor =
-              !isGuest && thread.author_email?.toLowerCase() === userEmail?.toLowerCase();
+            const latestComment = threadComments[threadComments.length - 1] || null;
             const isAuthorAdmin = thread.author_email?.toLowerCase() === ADMIN_EMAIL;
-            const canManage = isAdmin || isAuthor;
-            const isEditing = editingThreadId === thread.id;
             const authorInfo = resolveAuthorProfile(thread.author_email, thread.author_name);
 
             return (
               <div
                 key={thread.id}
-                ref={(el) => {
-                  threadRefs.current[thread.id] = el;
-                }}
-                className={`bg-white rounded-2xl shadow-sm border transition overflow-hidden ${
-                  thread.is_pinned ? 'border-amber-300 ring-1 ring-amber-200' : 'border-gray-100'
+                onClick={() => handleOpenThreadModal(thread, false)}
+                className={`group bg-white rounded-2xl border p-5 flex flex-col justify-between transition-all duration-150 cursor-pointer hover:-translate-y-0.5 hover:shadow-md ${
+                  thread.is_pinned
+                    ? 'border-amber-300 ring-1 ring-amber-200/80 hover:border-amber-400'
+                    : 'border-gray-200/90 hover:border-blue-400'
                 }`}
               >
-                <div className="p-5 flex gap-4">
-                  {/* Kolom Upvote */}
-                  <div className="flex flex-col items-center shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleUpvote(thread)}
-                      title="Bermanfaat / Upvote"
-                      className={`p-2 rounded-xl border transition cursor-pointer ${
-                        isUpvoted
-                          ? 'bg-orange-50 border-orange-300 text-orange-600'
-                          : 'bg-gray-50 border-gray-200 text-gray-500 hover:bg-gray-100'
-                      }`}
-                    >
-                      <ArrowBigUp className={`w-5 h-5 ${isUpvoted ? 'fill-orange-500' : ''}`} />
-                    </button>
+                <div>
+                  {/* Baris Tag / Forum Pills */}
+                  <div className="flex flex-wrap items-center gap-1.5 mb-3">
+                    {thread.is_pinned && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-md">
+                        <Pin className="w-3 h-3" />
+                        Disematkan
+                      </span>
+                    )}
+                    {thread.is_locked && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-gray-200 text-gray-700 px-2 py-0.5 rounded-md">
+                        <Lock className="w-3 h-3" />
+                        Dikunci
+                      </span>
+                    )}
                     <span
-                      className={`text-xs font-extrabold mt-1 ${
-                        isUpvoted ? 'text-orange-600' : 'text-gray-700'
-                      }`}
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${getKategoriStyle(
+                        thread.kategori
+                      )}`}
                     >
-                      {upvoteList.length}
+                      {thread.kategori}
+                    </span>
+                    <span className="text-[10px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200 px-2 py-0.5 rounded-md">
+                      SMT {thread.semester || 3}
+                    </span>
+                    <span className="text-[10px] font-bold bg-gray-100 text-gray-700 px-2 py-0.5 rounded-md truncate max-w-[160px]">
+                      {thread.matkul || 'Umum'}
                     </span>
                   </div>
 
-                  {/* Konten Utama Thread */}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5 mb-2">
-                      {thread.is_pinned && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-extrabold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full">
-                          <Pin className="w-3 h-3" />
-                          Disematkan
-                        </span>
-                      )}
-                      {thread.is_locked && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-extrabold bg-gray-200 text-gray-800 px-2 py-0.5 rounded-full">
-                          <Lock className="w-3 h-3" />
-                          Dikunci
-                        </span>
-                      )}
-                      <span
-                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${getKategoriStyle(
-                          thread.kategori
-                        )}`}
-                      >
-                        {thread.kategori}
-                      </span>
-                      <span className="text-[11px] font-extrabold bg-indigo-100 text-indigo-800 px-2.5 py-0.5 rounded-full">
-                        SMT {thread.semester || 3}
-                      </span>
-                      <span className="text-[11px] font-bold bg-gray-100 text-gray-700 px-2.5 py-0.5 rounded-full">
-                        {thread.matkul || 'Umum'}
-                      </span>
+                  {/* Isi Utama Kartu + Thumbnail Media Kanan */}
+                  <div className="flex items-start justify-between gap-3.5">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-base sm:text-lg font-extrabold text-gray-900 group-hover:text-blue-900 transition line-clamp-2 leading-snug">
+                        {thread.judul}
+                      </h3>
 
-                      <span className="text-xs text-gray-400 inline-flex flex-wrap items-center gap-1.5">
-                        <span>•</span>
+                      {/* Info Pembuat Thread */}
+                      <div className="flex items-center gap-2 mt-2">
                         {authorInfo.avatarUrl ? (
                           <img
                             src={authorInfo.avatarUrl}
                             alt={authorInfo.displayName}
-                            className="w-5 h-5 rounded-full object-cover border border-gray-200 bg-white"
+                            className="w-5 h-5 rounded-full object-cover border border-gray-200 shrink-0 bg-white"
                           />
                         ) : (
-                          <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-900 text-[9px] font-extrabold inline-flex items-center justify-center">
+                          <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-900 text-[9px] font-extrabold inline-flex items-center justify-center shrink-0">
                             {getInitials(authorInfo.displayName)}
                           </span>
                         )}
-                        <b className="text-gray-700">{authorInfo.displayName}</b>
+                        <span className="text-xs font-bold text-gray-700 truncate">
+                          {authorInfo.displayName}
+                        </span>
                         {isAuthorAdmin && (
-                          <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold bg-red-100 text-red-700 px-1.5 py-0.2 rounded">
-                            <ShieldCheck className="w-3 h-3" />
+                          <span className="inline-flex items-center gap-0.5 text-[9px] font-extrabold bg-red-100 text-red-700 px-1.5 py-0.2 rounded shrink-0">
+                            <ShieldCheck className="w-2.5 h-2.5" />
                             Admin
                           </span>
                         )}
-                        <span>
-                          •{' '}
-                          {new Date(thread.created_at).toLocaleDateString('id-ID', {
-                            day: 'numeric',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
+                        <span className="text-[11px] text-gray-400 shrink-0">
+                          • {formatTimeShort(thread.created_at)}
                         </span>
-                      </span>
+                      </div>
+
+                      {/* Cuplikan Konten */}
+                      <p className="text-xs text-gray-600 mt-2.5 line-clamp-3 leading-relaxed">
+                        {thread.konten}
+                      </p>
                     </div>
 
-                    {!isEditing ? (
-                      <>
-                        <h3 className="text-lg font-bold text-gray-900 leading-snug">
-                          {thread.judul}
-                        </h3>
-
-                        <p className="text-sm text-gray-700 mt-2 whitespace-pre-line leading-relaxed">
-                          {thread.konten}
-                        </p>
-
-                        {thread.link_lampiran && <MediaEmbed url={thread.link_lampiran} />}
-                      </>
-                    ) : (
-                      <div className="mt-2 p-4 bg-gray-50 rounded-xl border border-gray-200 space-y-2.5">
-                        <input
-                          type="text"
-                          value={editJudul}
-                          onChange={(e) => setEditJudul(e.target.value)}
-                          className="w-full px-3 py-1.5 bg-white border border-gray-300 rounded-xl text-sm font-bold"
-                          placeholder="Judul postingan..."
-                        />
-                        <textarea
-                          rows="3"
-                          value={editKonten}
-                          onChange={(e) => setEditKonten(e.target.value)}
-                          className="w-full p-3 bg-white border border-gray-300 rounded-xl text-sm"
-                          placeholder="Isi catatan..."
-                        />
-                        <input
-                          type="url"
-                          value={editLink}
-                          onChange={(e) => setEditLink(e.target.value)}
-                          className="w-full px-3 py-1.5 bg-white border border-gray-300 rounded-xl text-xs"
-                          placeholder="Link lampiran (opsional)..."
-                        />
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleSaveEditThread(thread.id)}
-                            className="bg-blue-800 hover:bg-blue-900 text-white text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Simpan</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingThreadId(null)}
-                            className="bg-white border border-gray-300 text-gray-700 text-xs font-bold px-3 py-1.5 rounded-lg inline-flex items-center gap-1 hover:bg-gray-100 cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                            <span>Batal</span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Action Bar Bawah Thread */}
-                    <div className="mt-4 pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setExpandedThreadId(isExpanded ? null : thread.id)}
-                          className="text-xs font-bold text-gray-600 hover:text-blue-800 bg-gray-100 hover:bg-blue-50 px-3 py-1.5 rounded-xl inline-flex items-center gap-1.5 transition cursor-pointer"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5" />
-                          <span>{threadComments.length} Jawaban / Komentar</span>
-                        </button>
-
-                        {(!thread.is_locked || isAdmin) && (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenCommentInput(thread)}
-                            className="text-xs font-bold text-blue-700 hover:text-white bg-blue-50 hover:bg-blue-800 border border-blue-200 hover:border-blue-800 px-3 py-1.5 rounded-xl inline-flex items-center gap-1.5 transition cursor-pointer"
-                          >
-                            <Reply className="w-3.5 h-3.5" />
-                            <span>Komentar</span>
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {isAdmin && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleTogglePin(thread)}
-                              className="text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Pin className="w-3.5 h-3.5" />
-                              <span>{thread.is_pinned ? 'Lepas Pin' : 'Pin'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleLock(thread)}
-                              className="text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              {thread.is_locked ? (
-                                <>
-                                  <Unlock className="w-3.5 h-3.5" />
-                                  <span>Buka Kunci</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Lock className="w-3.5 h-3.5" />
-                                  <span>Kunci</span>
-                                </>
-                              )}
-                            </button>
-                          </>
-                        )}
-                        {canManage && !isEditing && (
-                          <button
-                            type="button"
-                            onClick={() => startEditThread(thread)}
-                            className="text-xs font-bold text-blue-700 hover:bg-blue-50 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>Edit</span>
-                          </button>
-                        )}
-                        {canManage && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteThread(thread)}
-                            className="text-xs font-bold text-red-600 hover:bg-red-50 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Hapus</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                    {/* Thumbnail Preview Media Ala Discord Card */}
+                    {thread.link_lampiran && <CardMediaThumbnail url={thread.link_lampiran} />}
                   </div>
                 </div>
 
-                {/* Kolom Komentar / Jawaban */}
-                {isExpanded && (
-                  <div className="bg-gray-50 px-5 py-4 border-t border-gray-200 space-y-3 animate-fade-in">
-                    {threadComments.length === 0 ? (
-                      <p className="text-xs text-gray-400 text-center py-2">
-                        Belum ada jawaban atau komentar di thread ini.
-                      </p>
-                    ) : (
-                      <div className="space-y-2.5">
-                        {threadComments.map((c) => {
-                          const canDelComment =
-                            isAdmin ||
-                            (!isGuest && c.author_email?.toLowerCase() === userEmail?.toLowerCase());
-                          const isCommentAdmin = c.author_email?.toLowerCase() === ADMIN_EMAIL;
-                          const commentAuthor = resolveAuthorProfile(
-                            c.author_email,
-                            c.author_name
-                          );
+                {/* Footer Kartu: Reaction Pill + Komentar + Balas */}
+                <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {/* Discord-style Upvote Reaction Pill */}
+                    <button
+                      type="button"
+                      onClick={(e) => handleToggleUpvote(e, thread)}
+                      title="Bermanfaat / Upvote"
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-extrabold border transition cursor-pointer shrink-0 ${
+                        isUpvoted
+                          ? 'bg-orange-50 border-orange-300 text-orange-600'
+                          : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100'
+                      }`}
+                    >
+                      <ArrowBigUp className={`w-4 h-4 ${isUpvoted ? 'fill-orange-500' : ''}`} />
+                      <span>{upvoteList.length}</span>
+                    </button>
 
-                          return (
-                            <div
-                              key={c.id}
-                              className="bg-white p-3 rounded-xl border border-gray-200 text-xs"
-                            >
-                              <div className="flex items-center justify-between gap-2 mb-1">
-                                <span className="font-bold text-gray-800 inline-flex items-center gap-1.5">
-                                  {commentAuthor.avatarUrl ? (
-                                    <img
-                                      src={commentAuthor.avatarUrl}
-                                      alt={commentAuthor.displayName}
-                                      className="w-5 h-5 rounded-full object-cover border border-gray-200 bg-white"
-                                    />
-                                  ) : (
-                                    <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-900 text-[9px] font-extrabold inline-flex items-center justify-center">
-                                      {getInitials(commentAuthor.displayName)}
-                                    </span>
-                                  )}
-                                  <span>{commentAuthor.displayName}</span>
-                                  {isCommentAdmin && (
-                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold bg-red-100 text-red-700 px-1.5 py-0.2 rounded">
-                                      <ShieldCheck className="w-3 h-3" />
-                                      Admin
-                                    </span>
-                                  )}
-                                  <span className="font-normal text-gray-400">
-                                    •{' '}
-                                    {new Date(c.created_at).toLocaleDateString('id-ID', {
-                                      day: 'numeric',
-                                      month: 'short',
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                    })}
-                                  </span>
-                                </span>
-                                {canDelComment && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteComment(c.id)}
-                                    className="text-red-500 hover:underline font-bold cursor-pointer"
-                                  >
-                                    Hapus
-                                  </button>
-                                )}
-                              </div>
-                              <p className="text-gray-700 whitespace-pre-line leading-relaxed">
-                                {c.konten}
-                              </p>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                    {/* Pill Jumlah Komentar */}
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-gray-50 text-gray-600 border border-gray-200/80 shrink-0">
+                      <MessageSquare className="w-3.5 h-3.5 text-gray-500" />
+                      <span>{threadComments.length}</span>
+                    </span>
 
-                    {/* Form Tulis Komentar atau Pesan Terkunci */}
-                    {isGuest ? (
-                      <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 font-semibold flex items-center justify-between gap-2">
-                        <span>Login dengan akun mahasiswa untuk ikut membalas diskusi ini.</span>
-                        <button
-                          type="button"
-                          onClick={() => requireLogin?.('forum')}
-                          className="bg-blue-900 text-white px-3 py-1.5 rounded-lg font-bold shrink-0 cursor-pointer"
-                        >
-                          Masuk
-                        </button>
-                      </div>
-                    ) : thread.is_locked && !isAdmin ? (
-                      <div className="p-3 bg-gray-200/70 rounded-xl text-xs text-gray-600 font-semibold flex items-center justify-center gap-1.5">
-                        <Lock className="w-3.5 h-3.5 text-gray-500" />
-                        <span>Komentar untuk thread ini telah dikunci oleh Admin.</span>
-                      </div>
-                    ) : (
-                      <form
-                        onSubmit={(e) => handleAddComment(e, thread)}
-                        className="flex gap-2 pt-1"
-                      >
-                        <input
-                          ref={(el) => {
-                            commentInputRefs.current[thread.id] = el;
-                          }}
-                          type="text"
-                          value={commentInputs[thread.id] || ''}
-                          onChange={(e) =>
-                            setCommentInputs((prev) => ({
-                              ...prev,
-                              [thread.id]: e.target.value,
-                            }))
+                    {/* Cuplikan Balasan Terakhir */}
+                    {latestComment && (
+                      <span className="text-[11px] text-gray-400 truncate hidden sm:inline">
+                        <b className="text-gray-600">
+                          {
+                            resolveAuthorProfile(
+                              latestComment.author_email,
+                              latestComment.author_name
+                            ).displayName
                           }
-                          placeholder={
-                            thread.is_locked
-                              ? 'Thread dikunci (hanya Admin yang bisa membalas)...'
-                              : 'Tulis jawaban, tambahan catatan, atau komentar...'
-                          }
-                          className="flex-1 px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
-                        <button
-                          type="submit"
-                          disabled={sendingCommentId === thread.id}
-                          className="bg-blue-800 hover:bg-blue-900 disabled:opacity-60 text-white font-bold px-4 py-2 rounded-xl text-xs inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          <span>{sendingCommentId === thread.id ? 'Mengirim...' : 'Kirim'}</span>
-                        </button>
-                      </form>
+                          :
+                        </b>{' '}
+                        {latestComment.konten}
+                      </span>
                     )}
                   </div>
-                )}
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {(!thread.is_locked || isAdmin) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenThreadModal(thread, true);
+                        }}
+                        className="text-[11px] font-bold text-blue-700 hover:text-white bg-blue-50 hover:bg-blue-800 border border-blue-200 hover:border-blue-800 px-2.5 py-1 rounded-lg inline-flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <Reply className="w-3 h-3" />
+                        <span>Balas</span>
+                      </button>
+                    )}
+                    <span className="text-[11px] font-bold text-gray-500 group-hover:text-blue-800 group-hover:translate-x-0.5 transition inline-flex items-center">
+                      <ChevronRight className="w-4 h-4" />
+                    </span>
+                  </div>
+                </div>
               </div>
             );
           })}
         </div>
       )}
+
+      {/* MODAL DETAIL THREAD & RUANG CHAT DISKUSI ALA DISCORD */}
+      {activeThread && (() => {
+        const upvoteList = Array.isArray(activeThread.upvotes) ? activeThread.upvotes : [];
+        const isUpvoted = !isGuest && upvoteList.includes(userEmail);
+        const isAuthor =
+          !isGuest && activeThread.author_email?.toLowerCase() === userEmail?.toLowerCase();
+        const isAuthorAdmin = activeThread.author_email?.toLowerCase() === ADMIN_EMAIL;
+        const canManage = isAdmin || isAuthor;
+        const isEditing = editingThreadId === activeThread.id;
+        const authorInfo = resolveAuthorProfile(
+          activeThread.author_email,
+          activeThread.author_name
+        );
+
+        const replyTargetAuthor = replyToComment
+          ? resolveAuthorProfile(replyToComment.author_email, replyToComment.author_name)
+          : null;
+
+        return (
+          <div
+            onClick={closeThreadModal}
+            className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center backdrop-blur-sm p-3 sm:p-5 animate-fade-in"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-2xl shadow-2xl border border-gray-200 w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
+            >
+              {/* Top Bar Modal */}
+              <div className="px-5 py-3.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-3 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  {activeThread.is_pinned && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-extrabold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full">
+                      <Pin className="w-3 h-3" />
+                      Disematkan
+                    </span>
+                  )}
+                  {activeThread.is_locked && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-extrabold bg-gray-200 text-gray-800 px-2 py-0.5 rounded-full">
+                      <Lock className="w-3 h-3" />
+                      Dikunci
+                    </span>
+                  )}
+                  <span
+                    className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${getKategoriStyle(
+                      activeThread.kategori
+                    )}`}
+                  >
+                    {activeThread.kategori}
+                  </span>
+                  <span className="text-[11px] font-extrabold bg-indigo-100 text-indigo-800 px-2.5 py-0.5 rounded-full">
+                    SMT {activeThread.semester || 3}
+                  </span>
+                  <span className="text-[11px] font-bold bg-gray-200/80 text-gray-700 px-2.5 py-0.5 rounded-full truncate max-w-[180px]">
+                    {activeThread.matkul || 'Umum'}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={closeThreadModal}
+                  className="p-1.5 rounded-xl text-gray-500 hover:text-gray-900 hover:bg-gray-200/70 transition cursor-pointer shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Area Konten Thread + Feed Komentar (Scrollable) */}
+              <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
+                {/* Postingan Pembuka (OP) */}
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                    <div className="flex items-center gap-2.5">
+                      {authorInfo.avatarUrl ? (
+                        <img
+                          src={authorInfo.avatarUrl}
+                          alt={authorInfo.displayName}
+                          className="w-9 h-9 rounded-full object-cover border border-gray-200 shrink-0 bg-white"
+                        />
+                      ) : (
+                        <span className="w-9 h-9 rounded-full bg-blue-100 text-blue-900 text-xs font-extrabold inline-flex items-center justify-center shrink-0">
+                          {getInitials(authorInfo.displayName)}
+                        </span>
+                      )}
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-bold text-gray-900">
+                            {authorInfo.displayName}
+                          </span>
+                          {isAuthorAdmin && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold bg-red-100 text-red-700 px-1.5 py-0.2 rounded">
+                              <ShieldCheck className="w-3 h-3" />
+                              Admin
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-gray-400 block">
+                          {new Date(activeThread.created_at).toLocaleDateString('id-ID', {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Tombol Aksi Moderasi Admin & Pembuat Thread */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {isAdmin && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePin(activeThread)}
+                            className="text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Pin className="w-3.5 h-3.5" />
+                            <span>{activeThread.is_pinned ? 'Lepas Pin' : 'Pin'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleLock(activeThread)}
+                            className="text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            {activeThread.is_locked ? (
+                              <>
+                                <Unlock className="w-3.5 h-3.5" />
+                                <span>Buka Kunci</span>
+                              </>
+                            ) : (
+                              <>
+                                <Lock className="w-3.5 h-3.5" />
+                                <span>Kunci</span>
+                              </>
+                            )}
+                          </button>
+                        </>
+                      )}
+                      {canManage && !isEditing && (
+                        <button
+                          type="button"
+                          onClick={() => startEditThread(activeThread)}
+                          className="text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                      )}
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteThread(activeThread)}
+                          className="text-xs font-bold text-red-600 bg-red-50 hover:bg-red-100 px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {!isEditing ? (
+                    <>
+                      <h2 className="text-xl font-extrabold text-gray-900 leading-snug">
+                        {activeThread.judul}
+                      </h2>
+                      <p className="text-sm text-gray-700 mt-2.5 whitespace-pre-line leading-relaxed">
+                        {activeThread.konten}
+                      </p>
+                      {activeThread.link_lampiran && (
+                        <MediaEmbed url={activeThread.link_lampiran} />
+                      )}
+                    </>
+                  ) : (
+                    <div className="mt-2 p-4 bg-gray-50 rounded-xl border border-gray-200 space-y-2.5">
+                      <input
+                        type="text"
+                        value={editJudul}
+                        onChange={(e) => setEditJudul(e.target.value)}
+                        className="w-full px-3 py-1.5 bg-white border border-gray-300 rounded-xl text-sm font-bold"
+                        placeholder="Judul postingan..."
+                      />
+                      <textarea
+                        rows="4"
+                        value={editKonten}
+                        onChange={(e) => setEditKonten(e.target.value)}
+                        className="w-full p-3 bg-white border border-gray-300 rounded-xl text-sm"
+                        placeholder="Isi catatan..."
+                      />
+                      <input
+                        type="url"
+                        value={editLink}
+                        onChange={(e) => setEditLink(e.target.value)}
+                        className="w-full px-3 py-1.5 bg-white border border-gray-300 rounded-xl text-xs"
+                        placeholder="Link lampiran (opsional)..."
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleSaveEditThread(activeThread.id)}
+                          className="bg-blue-800 hover:bg-blue-900 text-white text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Simpan</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingThreadId(null)}
+                          className="bg-white border border-gray-300 text-gray-700 text-xs font-bold px-3 py-1.5 rounded-lg inline-flex items-center gap-1 hover:bg-gray-100 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Batal</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Reaction Bar Bawah Postingan Utama */}
+                  <div className="mt-4 pt-3 border-t border-gray-100 flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={(e) => handleToggleUpvote(e, activeThread)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
+                        isUpvoted
+                          ? 'bg-orange-50 border-orange-300 text-orange-600'
+                          : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100'
+                      }`}
+                    >
+                      <ArrowBigUp className={`w-4 h-4 ${isUpvoted ? 'fill-orange-500' : ''}`} />
+                      <span>{upvoteList.length} Bermanfaat</span>
+                    </button>
+
+                    <span className="text-xs font-bold text-gray-500 inline-flex items-center gap-1.5 px-2.5 py-1.5">
+                      <MessageSquare className="w-4 h-4" />
+                      <span>{activeThreadComments.length} Jawaban / Komentar</span>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Daftar Balasan Ala Discord Chat */}
+                <div className="pt-4 border-t border-gray-200 space-y-3">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-gray-500">
+                    Diskusi & Balasan ({activeThreadComments.length})
+                  </h4>
+
+                  {activeThreadComments.length === 0 ? (
+                    <div className="p-6 rounded-xl bg-gray-50 border border-dashed border-gray-200 text-center text-xs text-gray-400">
+                      Belum ada jawaban atau komentar di thread ini.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {activeThreadComments.map((c) => {
+                        const canDelComment =
+                          isAdmin ||
+                          (!isGuest && c.author_email?.toLowerCase() === userEmail?.toLowerCase());
+                        const isCommentAdmin = c.author_email?.toLowerCase() === ADMIN_EMAIL;
+                        const commentAuthor = resolveAuthorProfile(c.author_email, c.author_name);
+                        const canReplyComment = !activeThread.is_locked || isAdmin;
+                        const isBeingReplied = replyToComment?.id === c.id;
+                        const isHighlighted = highlightedCommentId === c.id;
+
+                        const parentComment = c.parent_id ? activeCommentMap[c.parent_id] : null;
+                        const parentAuthor = parentComment
+                          ? resolveAuthorProfile(
+                              parentComment.author_email,
+                              parentComment.author_name
+                            )
+                          : null;
+
+                        return (
+                          <div
+                            key={c.id}
+                            ref={(el) => {
+                              commentRefs.current[c.id] = el;
+                            }}
+                            className={`p-3 rounded-xl border transition-all duration-300 text-xs ${
+                              isBeingReplied
+                                ? 'bg-blue-50/70 border-blue-300 ring-1 ring-blue-200'
+                                : isHighlighted
+                                ? 'bg-amber-50 border-amber-300 ring-2 ring-amber-200'
+                                : 'bg-gray-50 hover:bg-gray-100/80 border-gray-200/70'
+                            }`}
+                          >
+                            {/* Kutipan Komentar yang Dibalas (Ala Discord Reply) */}
+                            {c.parent_id && (
+                              <div className="mb-2 pl-2 flex items-center gap-1.5 text-[11px] text-gray-500">
+                                <CornerDownRight className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                                {parentComment ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleJumpToComment(parentComment.id)}
+                                    title="Lihat komentar yang dibalas"
+                                    className="inline-flex items-center gap-1.5 min-w-0 text-left hover:text-blue-700 transition cursor-pointer"
+                                  >
+                                    {parentAuthor?.avatarUrl ? (
+                                      <img
+                                        src={parentAuthor.avatarUrl}
+                                        alt={parentAuthor.displayName}
+                                        className="w-4 h-4 rounded-full object-cover border border-gray-200 shrink-0"
+                                      />
+                                    ) : (
+                                      <span className="w-4 h-4 rounded-full bg-gray-200 text-gray-700 text-[8px] font-extrabold inline-flex items-center justify-center shrink-0">
+                                        {getInitials(parentAuthor?.displayName)}
+                                      </span>
+                                    )}
+                                    <span className="font-bold text-gray-700 shrink-0">
+                                      @{parentAuthor?.displayName}
+                                    </span>
+                                    <span className="truncate text-gray-500">
+                                      {parentComment.konten}
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <span className="italic text-gray-400">
+                                    Komentar asli telah dihapus
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            <div className="flex items-start gap-2.5">
+                              {commentAuthor.avatarUrl ? (
+                                <img
+                                  src={commentAuthor.avatarUrl}
+                                  alt={commentAuthor.displayName}
+                                  className="w-7 h-7 rounded-full object-cover border border-gray-200 shrink-0 mt-0.5 bg-white"
+                                />
+                              ) : (
+                                <span className="w-7 h-7 rounded-full bg-blue-100 text-blue-900 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
+                                  {getInitials(commentAuthor.displayName)}
+                                </span>
+                              )}
+
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-bold text-gray-800 inline-flex flex-wrap items-center gap-1.5">
+                                    <span>{commentAuthor.displayName}</span>
+                                    {isCommentAdmin && (
+                                      <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold bg-red-100 text-red-700 px-1.5 py-0.2 rounded">
+                                        <ShieldCheck className="w-3 h-3" />
+                                        Admin
+                                      </span>
+                                    )}
+                                    <span className="font-normal text-gray-400">
+                                      •{' '}
+                                      {new Date(c.created_at).toLocaleDateString('id-ID', {
+                                        day: 'numeric',
+                                        month: 'short',
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                      })}
+                                    </span>
+                                  </span>
+
+                                  <div className="flex items-center gap-2.5 shrink-0">
+                                    {canReplyComment && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleSelectReplyComment(c)}
+                                        className="text-blue-700 hover:underline font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                                      >
+                                        <Reply className="w-3 h-3" />
+                                        <span>Balas</span>
+                                      </button>
+                                    )}
+                                    {canDelComment && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteComment(c.id)}
+                                        className="text-red-500 hover:underline font-bold cursor-pointer"
+                                      >
+                                        Hapus
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                <p className="text-gray-700 mt-1 whitespace-pre-line leading-relaxed">
+                                  {c.konten}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Sticky Input Balasan di Bagian Bawah Modal */}
+              <div className="px-5 py-3.5 bg-gray-50 border-t border-gray-200 shrink-0">
+                {isGuest ? (
+                  <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 font-semibold flex items-center justify-between gap-2">
+                    <span>Login dengan akun mahasiswa untuk ikut membalas diskusi ini.</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeThreadModal();
+                        requireLogin?.('forum');
+                      }}
+                      className="bg-blue-900 text-white px-3 py-1.5 rounded-lg font-bold shrink-0 cursor-pointer"
+                    >
+                      Masuk
+                    </button>
+                  </div>
+                ) : activeThread.is_locked && !isAdmin ? (
+                  <div className="p-2.5 bg-gray-200/70 rounded-xl text-xs text-gray-600 font-semibold flex items-center justify-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-gray-500" />
+                    <span>Komentar untuk thread ini telah dikunci oleh Admin.</span>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {/* Banner Target Reply Komentar (Ala Discord) */}
+                    {replyToComment && (
+                      <div className="px-3 py-1.5 bg-blue-50 border border-blue-200 rounded-xl flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-1.5 min-w-0 text-blue-900">
+                          <CornerDownRight className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                          <span className="shrink-0">
+                            Membalas <b>@{replyTargetAuthor?.displayName}</b>:
+                          </span>
+                          <span className="truncate text-blue-700/80">
+                            {replyToComment.konten}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setReplyToComment(null)}
+                          title="Batalkan balasan komentar"
+                          className="p-1 rounded-lg text-blue-700 hover:bg-blue-100 transition cursor-pointer shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    <form
+                      onSubmit={(e) => handleAddComment(e, activeThread)}
+                      className="flex gap-2"
+                    >
+                      <input
+                        ref={modalCommentInputRef}
+                        type="text"
+                        value={commentInputs[activeThread.id] || ''}
+                        onChange={(e) =>
+                          setCommentInputs((prev) => ({
+                            ...prev,
+                            [activeThread.id]: e.target.value,
+                          }))
+                        }
+                        placeholder={
+                          replyToComment
+                            ? `Tulis balasan untuk @${replyTargetAuthor?.displayName}...`
+                            : activeThread.is_locked
+                            ? 'Thread dikunci (hanya Admin yang bisa membalas)...'
+                            : 'Tulis jawaban, tambahan catatan, atau komentar...'
+                        }
+                        className="flex-1 px-3.5 py-2.5 bg-white border border-gray-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                      <button
+                        type="submit"
+                        disabled={sendingCommentId === activeThread.id}
+                        className="bg-blue-800 hover:bg-blue-900 disabled:opacity-60 text-white font-bold px-4 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>
+                          {sendingCommentId === activeThread.id ? 'Mengirim...' : 'Kirim'}
+                        </span>
+                      </button>
+                    </form>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
