@@ -1,8 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { ArrowLeft, Plus, Trash2, ExternalLink } from 'lucide-react';
 
 const URUTAN_HARI = { Senin: 1, Selasa: 2, Rabu: 3, Kamis: 4, Jumat: 5, Sabtu: 6 };
+
+const TEMPLATE_JAM = [
+  '07:10 - 08:50',
+  '08:50 - 10:30',
+  '10:30 - 12:10',
+  '13:00 - 14:40',
+  '14:40 - 16:20',
+];
 
 export default function AdminAkademik({ initialView, onBack, showAlert, showConfirm }) {
   const [view, setView] = useState(initialView); // 'matkul' | 'modul' | 'jadwal'
@@ -25,10 +33,22 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
   const [smtBaru, setSmtBaru] = useState('');
   const [jadwalSmt, setJadwalSmt] = useState(3);
   const [jadwalHari, setJadwalHari] = useState('Senin');
-  const [jadwalJam, setJadwalJam] = useState('');
+  const [jadwalJam, setJadwalJam] = useState(TEMPLATE_JAM[0]);
+  const [isCustomJam, setIsCustomJam] = useState(false);
   const [jadwalMatkul, setJadwalMatkul] = useState('');
+  const [isCustomMatkul, setIsCustomMatkul] = useState(false);
   const [jadwalDosen, setJadwalDosen] = useState('');
-  const [jadwalRuang, setJadwalRuang] = useState('');
+  const [jadwalRuang, setJadwalRuang] = useState('V. 001');
+
+  // Generate daftar ruangan V. 001 s/d V. 1100
+  const daftarRuangan = useMemo(
+    () =>
+      Array.from({ length: 1100 }, (_, i) => {
+        const num = i + 1;
+        return `V. ${num < 1000 ? String(num).padStart(3, '0') : num}`;
+      }),
+    []
+  );
 
   const fetchData = async () => {
     const [setRes, matkulRes, jadwalRes] = await Promise.all([
@@ -53,6 +73,61 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
   useEffect(() => {
     fetchData();
   }, []);
+
+  // Filter matkul sesuai semester yang dipilih di form jadwal
+  const matkulPerSemester = useMemo(
+    () => matkulList.filter((m) => Number(m.semester) === Number(jadwalSmt)),
+    [matkulList, jadwalSmt]
+  );
+
+  // Kumpulan nama dosen unik untuk opsi dropdown dosen
+  const daftarDosenUnik = useMemo(() => {
+    const setDosen = new Set(
+      matkulList
+        .map((m) => (m.dosen || '').trim())
+        .filter((d) => d && d !== 'Belum ditentukan')
+    );
+    return Array.from(setDosen);
+  }, [matkulList]);
+
+  // Sinkronkan pilihan matkul & dosen otomatis saat semester jadwal berubah
+  useEffect(() => {
+    if (matkulPerSemester.length > 0) {
+      setIsCustomMatkul(false);
+      setJadwalMatkul(matkulPerSemester[0].nama);
+      setJadwalDosen(matkulPerSemester[0].dosen || '');
+    } else {
+      setIsCustomMatkul(true);
+      setJadwalMatkul('');
+      setJadwalDosen('');
+    }
+  }, [jadwalSmt, matkulPerSemester]);
+
+  const handleSelectMatkulDropdown = (val) => {
+    if (val === '__MANUAL__') {
+      setIsCustomMatkul(true);
+      setJadwalMatkul('');
+      setJadwalDosen('');
+      return;
+    }
+
+    setIsCustomMatkul(false);
+    setJadwalMatkul(val);
+    const found = matkulPerSemester.find((m) => m.nama === val);
+    if (found) {
+      setJadwalDosen(found.dosen || '');
+    }
+  };
+
+  const handleSelectJamDropdown = (val) => {
+    if (val === '__MANUAL__') {
+      setIsCustomJam(true);
+      setJadwalJam('');
+    } else {
+      setIsCustomJam(false);
+      setJadwalJam(val);
+    }
+  };
 
   // --- CRUD MATKUL & MODUL ---
   const handleTambahMatkul = async (e) => {
@@ -164,11 +239,9 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
     ]);
 
     if (error) return showAlert('Gagal: ' + error.message, 'error');
-    setJadwalJam('');
-    setJadwalMatkul('');
-    setJadwalDosen('');
-    setJadwalRuang('');
+    if (isCustomMatkul) setJadwalMatkul('');
     fetchData();
+    showAlert('Jadwal berhasil ditambahkan!', 'sukses');
   };
 
   const handleHapusJadwal = (id) => {
@@ -434,68 +507,178 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
       {/* Tambah Jadwal */}
       <form
         onSubmit={handleTambahJadwal}
-        className="mb-6 bg-gray-50 p-4 rounded-xl border border-gray-200"
+        className="mb-6 bg-gray-50 p-5 rounded-2xl border border-gray-200"
       >
-        <h4 className="font-bold text-gray-700 mb-3 text-sm">Tambah Jadwal Mata Kuliah</h4>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
-          <select
-            value={jadwalSmt}
-            onChange={(e) => setJadwalSmt(e.target.value)}
-            className="px-3.5 py-2 border border-gray-300 bg-white rounded-xl text-sm font-bold"
-          >
-            {daftarSemester.map((smt) => (
-              <option key={smt} value={smt}>
-                Semester {smt}
-              </option>
-            ))}
-          </select>
+        <h4 className="font-bold text-gray-800 mb-4 text-sm">Tambah Jadwal Mata Kuliah</h4>
 
-          <select
-            value={jadwalHari}
-            onChange={(e) => setJadwalHari(e.target.value)}
-            className="px-3.5 py-2 border border-gray-300 bg-white rounded-xl text-sm"
-          >
-            {Object.keys(URUTAN_HARI).map((h) => (
-              <option key={h} value={h}>
-                {h}
-              </option>
-            ))}
-          </select>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4">
+          {/* Semester */}
+          <div>
+            <label className="block text-xs font-bold text-gray-600 mb-1">Semester</label>
+            <select
+              value={jadwalSmt}
+              onChange={(e) => setJadwalSmt(e.target.value)}
+              className="w-full px-3.5 py-2 border border-gray-300 bg-white rounded-xl text-sm font-bold"
+            >
+              {daftarSemester.map((smt) => (
+                <option key={smt} value={smt}>
+                  Semester {smt}
+                </option>
+              ))}
+            </select>
+          </div>
 
-          <input
-            type="text"
-            value={jadwalJam}
-            onChange={(e) => setJadwalJam(e.target.value)}
-            className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm sm:col-span-2"
-            placeholder="Jam (mis: 08:00 - 10:30)"
-          />
-          <input
-            type="text"
-            value={jadwalMatkul}
-            onChange={(e) => setJadwalMatkul(e.target.value)}
-            className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm sm:col-span-2"
-            placeholder="Mata Kuliah"
-          />
-          <input
-            type="text"
-            value={jadwalDosen}
-            onChange={(e) => setJadwalDosen(e.target.value)}
-            className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
-            placeholder="Dosen Pengampu"
-          />
-          <input
-            type="text"
-            value={jadwalRuang}
-            onChange={(e) => setJadwalRuang(e.target.value)}
-            className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
-            placeholder="Ruangan (mis: V.441)"
-          />
+          {/* Hari */}
+          <div>
+            <label className="block text-xs font-bold text-gray-600 mb-1">Hari</label>
+            <select
+              value={jadwalHari}
+              onChange={(e) => setJadwalHari(e.target.value)}
+              className="w-full px-3.5 py-2 border border-gray-300 bg-white rounded-xl text-sm font-medium"
+            >
+              {Object.keys(URUTAN_HARI).map((h) => (
+                <option key={h} value={h}>
+                  {h}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Jam Kuliah (Template 100 Menit) */}
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-bold text-gray-600 mb-1">
+              Jam Kuliah (Sesi 100 Menit • 12:10–13:00 Istirahat)
+            </label>
+            {!isCustomJam ? (
+              <select
+                value={jadwalJam}
+                onChange={(e) => handleSelectJamDropdown(e.target.value)}
+                className="w-full px-3.5 py-2 border border-gray-300 bg-white rounded-xl text-sm font-medium"
+              >
+                {TEMPLATE_JAM.map((slot) => (
+                  <option key={slot} value={slot}>
+                    {slot}
+                  </option>
+                ))}
+                <option value="__MANUAL__">+ Ketik Jam Manual...</option>
+              </select>
+            ) : (
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={jadwalJam}
+                  onChange={(e) => setJadwalJam(e.target.value)}
+                  className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
+                  placeholder="mis: 16:20 - 18:00"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsCustomJam(false);
+                    setJadwalJam(TEMPLATE_JAM[0]);
+                  }}
+                  className="text-xs bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold px-3 rounded-xl whitespace-nowrap cursor-pointer"
+                >
+                  Template
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Mata Kuliah (Dari Daftar Matkul Semester) */}
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-bold text-gray-600 mb-1">
+              Mata Kuliah (Semester {jadwalSmt})
+            </label>
+            {matkulPerSemester.length > 0 && !isCustomMatkul ? (
+              <select
+                value={jadwalMatkul}
+                onChange={(e) => handleSelectMatkulDropdown(e.target.value)}
+                className="w-full px-3.5 py-2 border border-gray-300 bg-white rounded-xl text-sm font-medium"
+              >
+                {matkulPerSemester.map((m) => (
+                  <option key={m.id} value={m.nama}>
+                    {m.nama}
+                  </option>
+                ))}
+                <option value="__MANUAL__">+ Ketik Mata Kuliah Manual...</option>
+              </select>
+            ) : (
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={jadwalMatkul}
+                  onChange={(e) => setJadwalMatkul(e.target.value)}
+                  className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
+                  placeholder={
+                    matkulPerSemester.length === 0
+                      ? `Belum ada matkul di SMT ${jadwalSmt}, ketik manual...`
+                      : 'Nama Mata Kuliah...'
+                  }
+                />
+                {matkulPerSemester.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCustomMatkul(false);
+                      setJadwalMatkul(matkulPerSemester[0].nama);
+                      setJadwalDosen(matkulPerSemester[0].dosen || '');
+                    }}
+                    className="text-xs bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold px-3 rounded-xl whitespace-nowrap cursor-pointer"
+                  >
+                    Daftar
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Dosen Pengampu (Otomatis dari Matkul + Dropdown Saran) */}
+          <div>
+            <label className="block text-xs font-bold text-gray-600 mb-1">Dosen Pengampu</label>
+            <input
+              type="text"
+              list="daftar-dosen-saran"
+              value={jadwalDosen}
+              onChange={(e) => setJadwalDosen(e.target.value)}
+              className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
+              placeholder="Pilih / ketik dosen..."
+            />
+            <datalist id="daftar-dosen-saran">
+              {daftarDosenUnik.map((dosen) => (
+                <option key={dosen} value={dosen} />
+              ))}
+            </datalist>
+          </div>
+
+          {/* Ruangan (V. 001 - V. 1100) */}
+          <div>
+            <label className="block text-xs font-bold text-gray-600 mb-1">
+              Ruangan (V. 001 – V. 1100)
+            </label>
+            <input
+              type="text"
+              list="daftar-ruangan-viktor"
+              value={jadwalRuang}
+              onChange={(e) => setJadwalRuang(e.target.value)}
+              onFocus={(e) => e.target.select()}
+              className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm font-medium"
+              placeholder="Pilih / ketik ruang..."
+            />
+            <datalist id="daftar-ruangan-viktor">
+              {daftarRuangan.map((ruang) => (
+                <option key={ruang} value={ruang} />
+              ))}
+            </datalist>
+          </div>
         </div>
+
         <button
           type="submit"
-          className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-4 py-2 rounded-xl transition shadow-sm text-sm cursor-pointer"
+          className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-5 py-2.5 rounded-xl transition shadow-sm text-sm inline-flex items-center gap-1.5 cursor-pointer"
         >
-          + Tambah Jadwal
+          <Plus className="w-4 h-4" />
+          <span>Tambah Jadwal</span>
         </button>
       </form>
 
