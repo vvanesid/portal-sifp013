@@ -2,6 +2,28 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { ArrowLeft, Tent, Wallet, Utensils, Users, MapPin, Calendar } from 'lucide-react';
 
+function normalizeStatus(status) {
+  if (status === 'Sedang Aktif') return 'On Progress';
+  if (status === 'Akan Datang') return 'Coming Soon';
+  if (status === 'Dibatalkan') return 'Cancelled';
+  return status || 'On Progress';
+}
+
+function getBadgeStyle(status) {
+  switch (status) {
+    case 'On Progress':
+      return 'bg-blue-100 text-blue-800';
+    case 'Coming Soon':
+      return 'bg-yellow-100 text-yellow-800';
+    case 'Selesai':
+      return 'bg-emerald-100 text-emerald-800';
+    case 'Cancelled':
+      return 'bg-red-100 text-red-700';
+    default:
+      return 'bg-gray-100 text-gray-600';
+  }
+}
+
 export default function Kegiatan() {
   const [view, setView] = useState('list'); // 'list' | 'makrab-menu' | 'pembayaran' | 'konsumsi' | 'koordinator' | 'lokasi'
   const [kegiatanList, setKegiatanList] = useState([]);
@@ -11,11 +33,12 @@ export default function Kegiatan() {
   const [makrabInfo, setMakrabInfo] = useState({
     waktu: 'Sabtu - Minggu, (Jadwal Menyesuaikan)',
     lokasi: 'Kawasan Wisata / Vila',
+    status: 'On Progress',
   });
 
   const fetchAllKegiatan = async () => {
     const [kegRes, makrabRes, konsRes, koordRes, infoRes] = await Promise.all([
-      supabase.from('kegiatan').select('*'),
+      supabase.from('kegiatan').select('*').order('created_at', { ascending: false }),
       supabase.from('makrab').select('*').order('nama', { ascending: true }),
       supabase.from('konsumsi_makrab').select('*').order('created_at', { ascending: true }),
       supabase.from('koordinator_makrab').select('*'),
@@ -26,7 +49,13 @@ export default function Kegiatan() {
     if (makrabRes.data) setMakrabList(makrabRes.data);
     if (konsRes.data) setKonsumsiList(konsRes.data);
     if (koordRes.data) setKoordinatorList(koordRes.data);
-    if (infoRes.data?.data) setMakrabInfo(infoRes.data.data);
+    if (infoRes.data?.data) {
+      setMakrabInfo({
+        waktu: infoRes.data.data.waktu || 'Sabtu - Minggu, (Jadwal Menyesuaikan)',
+        lokasi: infoRes.data.data.lokasi || 'Kawasan Wisata / Vila',
+        status: normalizeStatus(infoRes.data.data.status),
+      });
+    }
   };
 
   useEffect(() => {
@@ -35,11 +64,11 @@ export default function Kegiatan() {
     const setupChannel = () =>
       supabase
         .channel(`public-kegiatan-${Date.now()}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'kegiatan' }, () => fetchAllKegiatan())
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'makrab' }, () => fetchAllKegiatan())
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'konsumsi_makrab' }, () => fetchAllKegiatan())
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'koordinator_makrab' }, () => fetchAllKegiatan())
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, () => fetchAllKegiatan())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'kegiatan' }, fetchAllKegiatan)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'makrab' }, fetchAllKegiatan)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'konsumsi_makrab' }, fetchAllKegiatan)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'koordinator_makrab' }, fetchAllKegiatan)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchAllKegiatan)
         .subscribe();
 
     let channel = setupChannel();
@@ -62,7 +91,6 @@ export default function Kegiatan() {
     };
   }, []);
 
-  // Hitung total dana terkumpul otomatis
   const totalDana = makrabList.reduce((sum, item) => {
     if (item.status === 'LUNAS') return sum + 200000;
     if (item.status === 'DP 50%') return sum + 100000;
@@ -261,7 +289,7 @@ export default function Kegiatan() {
         <div className="unpam-blue rounded-2xl p-6 text-white mb-6 shadow-md flex flex-col sm:flex-row justify-between items-center gap-4">
           <div>
             <span className="unpam-yellow text-xs px-2.5 py-1 rounded font-bold">
-              EVENT UTAMA SIFP013
+              MAIN EVENT SIFP013 • {makrabInfo.status.toUpperCase()}
             </span>
             <h2 className="text-2xl font-bold mt-2">Malam Keakraban Angkatan</h2>
             <p className="text-blue-200 text-sm mt-1">
@@ -325,65 +353,159 @@ export default function Kegiatan() {
     );
   }
 
-  // VIEW UTAMA: DAFTAR KEGIATAN KELAS
+  // PENGELOMPOKAN KATEGORI KEGIATAN
+  const makrabNormStatus = normalizeStatus(makrabInfo.status);
+
+  const onProgressList = kegiatanList.filter((k) => normalizeStatus(k.status) === 'On Progress');
+  const comingSoonList = kegiatanList.filter((k) => normalizeStatus(k.status) === 'Coming Soon');
+  const selesaiList = kegiatanList.filter((k) => normalizeStatus(k.status) === 'Selesai');
+  const cancelledList = kegiatanList.filter((k) => normalizeStatus(k.status) === 'Cancelled');
+
+  const renderMakrabCard = () => {
+    const isCancelled = makrabNormStatus === 'Cancelled';
+    return (
+      <div
+        key="main-event-makrab"
+        onClick={() => setView('makrab-menu')}
+        className={`bg-white p-6 rounded-2xl shadow-sm border transition cursor-pointer group ${
+          isCancelled
+            ? 'border-red-100 opacity-75 hover:opacity-100'
+            : 'border-gray-200 hover:shadow-md hover:border-blue-500'
+        }`}
+      >
+        <div className="flex justify-between items-start mb-4">
+          <div className="p-2.5 bg-blue-50 rounded-xl text-blue-700 group-hover:scale-110 transition">
+            <Tent className="w-7 h-7" />
+          </div>
+          <span
+            className={`inline-block ${getBadgeStyle(
+              makrabNormStatus
+            )} text-xs px-2.5 py-1 rounded-lg font-bold`}
+          >
+            {makrabNormStatus}
+          </span>
+        </div>
+        <h3
+          className={`font-bold text-lg ${
+            isCancelled ? 'line-through text-gray-400' : 'text-gray-800'
+          }`}
+        >
+          Malam Keakraban (Makrab)
+        </h3>
+        <p className="text-sm text-gray-500 mt-2">
+          Pusat informasi pembayaran, konsumsi, koordinator, dan jadwal kegiatan.
+        </p>
+      </div>
+    );
+  };
+
+  const renderKegiatanCard = (item) => {
+    const statusLabel = normalizeStatus(item.status);
+    const isCancelled = statusLabel === 'Cancelled';
+
+    return (
+      <div
+        key={item.id}
+        className={`bg-white p-6 rounded-2xl shadow-sm border transition ${
+          isCancelled ? 'border-red-100 opacity-75' : 'border-gray-200'
+        }`}
+      >
+        <div className="flex justify-between items-start mb-4">
+          <span className="text-3xl">{item.ikon || '📌'}</span>
+          <span
+            className={`inline-block ${getBadgeStyle(
+              statusLabel
+            )} text-xs px-2.5 py-1 rounded-lg font-bold`}
+          >
+            {statusLabel}
+          </span>
+        </div>
+        <h3
+          className={`font-bold text-lg ${
+            isCancelled ? 'line-through text-gray-400' : 'text-gray-800'
+          }`}
+        >
+          {item.nama}
+        </h3>
+        <p className="text-sm text-gray-500 mt-2">{item.deskripsi}</p>
+      </div>
+    );
+  };
+
+  // VIEW UTAMA: DAFTAR KEGIATAN PER KATEGORI
   return (
-    <div className="animate-fade-in">
-      <h2 className="text-2xl font-bold text-gray-800 mb-6 border-l-4 border-yellow-400 pl-3">
+    <div className="space-y-8 animate-fade-in">
+      <h2 className="text-2xl font-bold text-gray-800 border-l-4 border-yellow-400 pl-3">
         Daftar Kegiatan Kelas
       </h2>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {/* Card Event Utama (Makrab) */}
-        <div
-          onClick={() => setView('makrab-menu')}
-          className="bg-white p-6 rounded-2xl shadow-sm border border-gray-200 hover:shadow-md hover:border-blue-500 transition cursor-pointer group"
-        >
-          <div className="flex justify-between items-start mb-4">
-            <div className="p-2.5 bg-blue-50 rounded-xl text-blue-700 group-hover:scale-110 transition">
-              <Tent className="w-7 h-7" />
-            </div>
-            <span className="inline-block bg-blue-100 text-blue-800 text-xs px-2.5 py-1 rounded-lg font-bold">
-              Event Utama SIFP013
-            </span>
-          </div>
-          <h3 className="font-bold text-lg text-gray-800">Malam Keakraban (Makrab)</h3>
-          <p className="text-sm text-gray-500 mt-2">
-            Pusat informasi pembayaran, konsumsi, koordinator, dan jadwal kegiatan.
-          </p>
+      {/* KATEGORI 1: ON PROGRESS */}
+      <section>
+        <div className="flex items-center gap-2 mb-4">
+          <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse" />
+          <h3 className="font-bold text-lg text-gray-800">On Progress</h3>
         </div>
+        {makrabNormStatus !== 'On Progress' && onProgressList.length === 0 ? (
+          <p className="text-sm text-gray-400 bg-white p-5 rounded-2xl border border-dashed border-gray-200">
+            Belum ada kegiatan yang sedang berlangsung saat ini.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {makrabNormStatus === 'On Progress' && renderMakrabCard()}
+            {onProgressList.map(renderKegiatanCard)}
+          </div>
+        )}
+      </section>
 
-        {/* Kegiatan Tambahan dari Supabase */}
-        {kegiatanList.map((item) => {
-          const statusLabel = item.status === 'Sedang Aktif' ? 'On Progress' : item.status;
-          let badgeClass = 'bg-gray-100 text-gray-600';
-          if (statusLabel === 'On Progress') badgeClass = 'bg-blue-100 text-blue-800';
-          if (statusLabel === 'Akan Datang') badgeClass = 'bg-yellow-100 text-yellow-800';
-          if (statusLabel === 'Selesai') badgeClass = 'bg-emerald-100 text-emerald-800';
-          if (statusLabel === 'Dibatalkan') badgeClass = 'bg-red-100 text-red-700';
+      {/* KATEGORI 2: COMING SOON */}
+      <section>
+        <div className="flex items-center gap-2 mb-4">
+          <span className="w-2.5 h-2.5 rounded-full bg-yellow-500" />
+          <h3 className="font-bold text-lg text-gray-800">Coming Soon</h3>
+        </div>
+        {makrabNormStatus !== 'Coming Soon' && comingSoonList.length === 0 ? (
+          <p className="text-sm text-gray-400 bg-white p-5 rounded-2xl border border-dashed border-gray-200">
+            Belum ada agenda kegiatan yang akan datang.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {makrabNormStatus === 'Coming Soon' && renderMakrabCard()}
+            {comingSoonList.map(renderKegiatanCard)}
+          </div>
+        )}
+      </section>
 
-          return (
-            <div
-              key={item.id}
-              className="bg-white p-6 rounded-2xl shadow-sm border border-gray-200 transition"
-            >
-              <div className="flex justify-between items-start mb-4">
-                <span className="text-3xl">{item.ikon || '📌'}</span>
-                <span className={`inline-block ${badgeClass} text-xs px-2.5 py-1 rounded-lg font-bold`}>
-                  {statusLabel}
-                </span>
-              </div>
-              <h3
-                className={`font-bold text-lg ${
-                  statusLabel === 'Dibatalkan' ? 'line-through text-gray-400' : 'text-gray-800'
-                }`}
-              >
-                {item.nama}
-              </h3>
-              <p className="text-sm text-gray-500 mt-2">{item.deskripsi}</p>
-            </div>
-          );
-        })}
-      </div>
+      {/* KATEGORI 3: SELESAI (MUNCUL JIKA ADA) */}
+      {(makrabNormStatus === 'Selesai' || selesaiList.length > 0) && (
+        <section>
+          <div className="flex items-center gap-2 mb-4">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
+            <h3 className="font-bold text-lg text-gray-800">Selesai</h3>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {makrabNormStatus === 'Selesai' && renderMakrabCard()}
+            {selesaiList.map(renderKegiatanCard)}
+          </div>
+        </section>
+      )}
+
+      {/* KATEGORI 4: CANCELLED */}
+      <section>
+        <div className="flex items-center gap-2 mb-4">
+          <span className="w-2.5 h-2.5 rounded-full bg-red-600" />
+          <h3 className="font-bold text-lg text-gray-800">Cancelled</h3>
+        </div>
+        {makrabNormStatus !== 'Cancelled' && cancelledList.length === 0 ? (
+          <p className="text-sm text-gray-400 bg-white p-5 rounded-2xl border border-dashed border-gray-200">
+            Tidak ada kegiatan yang dibatalkan.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {makrabNormStatus === 'Cancelled' && renderMakrabCard()}
+            {cancelledList.map(renderKegiatanCard)}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

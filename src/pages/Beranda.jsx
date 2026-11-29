@@ -29,14 +29,22 @@ function parseEndMinutes(jamStr) {
   return parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
 }
 
+function normalizeStatus(status) {
+  if (status === 'Sedang Aktif') return 'On Progress';
+  if (status === 'Akan Datang') return 'Coming Soon';
+  if (status === 'Dibatalkan') return 'Cancelled';
+  return status || 'On Progress';
+}
+
 export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
   const [loading, setLoading] = useState(true);
   const [profilMhs, setProfilMhs] = useState(null);
   const [totalMahasiswa, setTotalMahasiswa] = useState(0);
   const [aktifSmt, setAktifSmt] = useState(3);
   const [jadwalList, setJadwalList] = useState([]);
-  const [kegiatanAktif, setKegiatanAktif] = useState([]);
+  const [onProgressKegiatan, setOnProgressKegiatan] = useState([]);
   const [makrabStats, setMakrabStats] = useState({ total: 0, lunas: 0, dp: 0 });
+  const [makrabStatus, setMakrabStatus] = useState('On Progress');
   const [latestRandom, setLatestRandom] = useState(null);
 
   // State Papan Pengumuman
@@ -51,13 +59,14 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
   const [savingInfo, setSavingInfo] = useState(false);
 
   const fetchDashboard = async () => {
-    const [mhsRes, setSmtRes, setInfoRes, jadwalRes, kegRes, makrabRes, randRes] =
+    const [mhsRes, setSmtRes, setInfoRes, setMakrabRes, jadwalRes, kegRes, makrabRes, randRes] =
       await Promise.all([
         supabase.from('mahasiswa').select('id, nim, nama, email'),
         supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
         supabase.from('pengaturan').select('data').eq('id', 'pengumuman_kelas').maybeSingle(),
+        supabase.from('pengaturan').select('data').eq('id', 'makrab_info').maybeSingle(),
         supabase.from('jadwal_kuliah').select('*'),
-        supabase.from('kegiatan').select('*'),
+        supabase.from('kegiatan').select('*').order('created_at', { ascending: false }),
         supabase.from('makrab').select('status'),
         supabase
           .from('riwayat_randomizer')
@@ -82,13 +91,19 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
       setPengumuman(setInfoRes.data.data);
     }
 
+    if (setMakrabRes.data?.data?.status) {
+      setMakrabStatus(normalizeStatus(setMakrabRes.data.data.status));
+    } else {
+      setMakrabStatus('On Progress');
+    }
+
     if (jadwalRes.data) setJadwalList(jadwalRes.data);
 
     if (kegRes.data) {
-      const filtered = kegRes.data.filter(
-        (k) => k.status === 'Sedang Aktif' || k.status === 'Akan Datang'
+      const onlyOnProgress = kegRes.data.filter(
+        (k) => normalizeStatus(k.status) === 'On Progress'
       );
-      setKegiatanAktif(filtered);
+      setOnProgressKegiatan(onlyOnProgress);
     }
 
     if (makrabRes.data) {
@@ -188,7 +203,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
       return endMin === null || endMin > currentMinutes;
     });
 
-  let scheduleMode = 'today'; // 'today' | 'tomorrow'
+  let scheduleMode = 'today';
   let targetDayName = todayName;
   let displayedSchedule = jadwalToday;
 
@@ -221,6 +236,9 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
   const displayName = isAdmin
     ? 'Administrator'
     : profilMhs?.nama || userEmail?.split('@')[0] || 'Mahasiswa';
+
+  const isMakrabOnProgress = makrabStatus === 'On Progress';
+  const hasActiveEvents = isMakrabOnProgress || onProgressKegiatan.length > 0;
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -313,7 +331,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
                   value={editIsi}
                   onChange={(e) => setEditIsi(e.target.value)}
                   className="w-full px-3 py-1.5 bg-white border border-amber-300 rounded-xl text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-amber-500"
-                  placeholder="Tulis info penting untuk kelas (misal: dosen berhalangan, pindah ruang, deadline tugas)..."
+                  placeholder="Tulis info penting untuk kelas..."
                 />
                 <div className="flex gap-2">
                   <button
@@ -348,9 +366,9 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
         </div>
       </div>
 
-      {/* GRID UTAMA: JADWAL & RINGKASAN KELAS */}
+      {/* GRID UTAMA: JADWAL & MAIN EVENT ON PROGRESS */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* 3. KARTU JADWAL HARI INI / BESOK (2 KOLOM DI DESKTOP) */}
+        {/* 3. KARTU JADWAL HARI INI / BESOK */}
         <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex flex-col justify-between">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
@@ -424,14 +442,14 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
           </div>
         </div>
 
-        {/* KOLOM KANAN: HIGHLIGHT EVENT/MAKRAB & PINTASAN CEPAT */}
+        {/* KOLOM KANAN: MAIN EVENT ON PROGRESS & PINTASAN CEPAT */}
         <div className="space-y-6">
-          {/* 4. HIGHLIGHT EVENT & PROGRES MAKRAB */}
+          {/* 4. HANYA MENAMPILKAN MAIN EVENT YANG SEDANG ON PROGRESS */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-bold text-gray-800 text-base flex items-center gap-2">
                 <Tent className="w-5 h-5 text-blue-600" />
-                <span>Event & Kas Makrab</span>
+                <span>Event On Progress</span>
               </h3>
               <span className="text-xs font-bold bg-blue-50 text-blue-700 px-2.5 py-1 rounded-lg inline-flex items-center gap-1">
                 <Users className="w-3.5 h-3.5" />
@@ -439,37 +457,52 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
               </span>
             </div>
 
-            {/* Progres Makrab */}
-            <div className="p-3.5 bg-blue-50/70 border border-blue-100 rounded-xl mb-3">
-              <div className="flex justify-between items-center text-xs font-bold text-blue-900 mb-1.5">
-                <span>Partisipasi Makrab</span>
-                <span>{makrabPersen}%</span>
+            {!hasActiveEvents ? (
+              <div className="p-4 bg-gray-50 border border-dashed border-gray-200 rounded-xl text-center mb-3">
+                <p className="text-xs font-semibold text-gray-500">
+                  Belum ada main event yang sedang On Progress saat ini.
+                </p>
               </div>
-              <div className="w-full bg-blue-200/70 rounded-full h-2 overflow-hidden mb-2">
-                <div
-                  className="bg-blue-700 h-2 rounded-full transition-all duration-500"
-                  style={{ width: `${makrabPersen}%` }}
-                />
-              </div>
-              <p className="text-xs text-blue-800">
-                <b>{makrabStats.lunas}</b> Lunas • <b>{makrabStats.dp}</b> DP 50% (dari{' '}
-                {makrabStats.total} peserta)
-              </p>
-            </div>
+            ) : (
+              <div className="space-y-3 mb-3">
+                {/* Main Event Makrab jika On Progress */}
+                {isMakrabOnProgress && (
+                  <div className="p-3.5 bg-blue-50/70 border border-blue-100 rounded-xl">
+                    <div className="flex justify-between items-center text-xs font-bold text-blue-900 mb-1.5">
+                      <span className="flex items-center gap-1.5">
+                        <span>Malam Keakraban</span>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
+                          <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
+                          On Progress
+                        </span>
+                      </span>
+                      <span>{makrabPersen}%</span>
+                    </div>
+                    <div className="w-full bg-blue-200/70 rounded-full h-2 overflow-hidden mb-2">
+                      <div
+                        className="bg-blue-700 h-2 rounded-full transition-all duration-500"
+                        style={{ width: `${makrabPersen}%` }}
+                      />
+                    </div>
+                    <p className="text-xs text-blue-800">
+                      <b>{makrabStats.lunas}</b> Lunas • <b>{makrabStats.dp}</b> DP 50% (dari{' '}
+                      {makrabStats.total} peserta)
+                    </p>
+                  </div>
+                )}
 
-            {/* Agenda Aktif */}
-            {kegiatanAktif.length > 0 && (
-              <div className="space-y-2 mb-3">
-                {kegiatanAktif.slice(0, 2).map((keg) => (
+                {/* Kegiatan Lain yang On Progress */}
+                {onProgressKegiatan.map((keg) => (
                   <div
                     key={keg.id}
-                    className="p-2.5 bg-gray-50 rounded-xl border border-gray-200 flex items-center justify-between text-xs"
+                    className="p-3 bg-gray-50 rounded-xl border border-gray-200 flex items-center justify-between gap-2 text-xs"
                   >
-                    <span className="font-bold text-gray-800 truncate pr-2">
+                    <span className="font-bold text-gray-800 truncate">
                       {keg.ikon || '📌'} {keg.nama}
                     </span>
-                    <span className="bg-green-100 text-green-800 font-bold px-2 py-0.5 rounded shrink-0">
-                      {keg.status}
+                    <span className="bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full shrink-0 inline-flex items-center gap-1 text-[11px]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
+                      On Progress
                     </span>
                   </div>
                 ))}
@@ -480,7 +513,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
               onClick={() => setActiveTab('kegiatan')}
               className="w-full py-2 px-3 bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold rounded-xl text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <span>Detail Kegiatan & Makrab</span>
+              <span>Lihat Semua Kegiatan</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>

@@ -11,18 +11,25 @@ import {
   Plus,
 } from 'lucide-react';
 
-const STATUS_OPTIONS = ['On Progress', 'Akan Datang', 'Selesai', 'Dibatalkan'];
+const STATUS_OPTIONS = ['On Progress', 'Coming Soon', 'Selesai', 'Cancelled'];
+
+function normalizeStatus(status) {
+  if (status === 'Sedang Aktif') return 'On Progress';
+  if (status === 'Akan Datang') return 'Coming Soon';
+  if (status === 'Dibatalkan') return 'Cancelled';
+  return status || 'On Progress';
+}
 
 function getStatusBadgeClass(status) {
-  switch (status) {
+  const normalized = normalizeStatus(status);
+  switch (normalized) {
     case 'On Progress':
-    case 'Sedang Aktif':
       return 'bg-blue-100 text-blue-800 border-blue-200';
-    case 'Akan Datang':
+    case 'Coming Soon':
       return 'bg-yellow-100 text-yellow-800 border-yellow-200';
     case 'Selesai':
       return 'bg-emerald-100 text-emerald-800 border-emerald-200';
-    case 'Dibatalkan':
+    case 'Cancelled':
       return 'bg-red-100 text-red-700 border-red-200';
     default:
       return 'bg-gray-100 text-gray-700 border-gray-200';
@@ -70,7 +77,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
     if (infoRes.data?.data) {
       setInfoWaktu(infoRes.data.data.waktu || '');
       setInfoLokasi(infoRes.data.data.lokasi || '');
-      setMakrabStatus(infoRes.data.data.status || 'On Progress');
+      setMakrabStatus(normalizeStatus(infoRes.data.data.status));
     }
     if (konsRes.data) setKonsumsiList(konsRes.data);
     if (koordRes.data) setKoordinatorList(koordRes.data);
@@ -113,7 +120,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
 
     if (error) return showAlert('Gagal mengubah status: ' + error.message, 'error');
     fetchData();
-    showAlert(`Status kegiatan diubah menjadi "${statusBaru}" dan tampil di Beranda!`, 'sukses');
+    showAlert(`Status kegiatan diubah menjadi "${statusBaru}"!`, 'sukses');
   };
 
   const handleUbahStatusMakrab = async (statusBaru) => {
@@ -639,7 +646,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
               </div>
             </div>
             <span className="text-xs font-bold text-white bg-blue-600 px-2.5 py-1 rounded-lg">
-              Sistem
+              Main Event
             </span>
           </div>
 
@@ -663,8 +670,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
 
         {/* Kegiatan Dinamis */}
         {kegiatanList.map((item) => {
-          const normalizedStatus =
-            item.status === 'Sedang Aktif' ? 'On Progress' : item.status || 'On Progress';
+          const normalizedStatus = normalizeStatus(item.status);
 
           return (
             <div
@@ -679,7 +685,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
                   <div>
                     <h4
                       className={`font-bold text-gray-800 text-base ${
-                        normalizedStatus === 'Dibatalkan' ? 'line-through text-gray-400' : ''
+                        normalizedStatus === 'Cancelled' ? 'line-through text-gray-400' : ''
                       }`}
                     >
                       {item.nama}
