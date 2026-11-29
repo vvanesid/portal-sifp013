@@ -56,6 +56,7 @@ export default function App() {
   }, [pendingTab]);
 
   const userEmail = session?.user?.email || '';
+  const userId = session?.user?.id || null;
   const isAdmin = userEmail.trim().toLowerCase() === ADMIN_EMAIL;
 
   // Ambil daftar role & relasi kegiatan untuk user yang sedang login
@@ -190,6 +191,7 @@ export default function App() {
         activeTab={activeTab}
         setActiveTab={handleTabChange}
         userEmail={userEmail}
+        userId={userId}
         isAdmin={isAdmin}
         userRoles={userRoles}
         hasAdminAccess={hasAdminAccess}
@@ -219,6 +221,7 @@ export default function App() {
         {activeTab === 'beranda' && (
           <Beranda
             userEmail={userEmail}
+            userId={userId}
             isAdmin={isAdmin}
             setActiveTab={handleTabChange}
             onOpenThread={handleOpenForumThread}
@@ -226,7 +229,9 @@ export default function App() {
         )}
         {activeTab === 'jadwal' && <Jadwal />}
         {activeTab === 'matkul' && <Matkul />}
-        {activeTab === 'tugas' && <Tugas userEmail={userEmail} />}
+        {activeTab === 'tugas' && (
+          <Tugas userEmail={userEmail} userId={userId} requireLogin={requireLogin} />
+        )}
         {activeTab === 'forum' && (
           <Forum
             userEmail={userEmail}
@@ -239,11 +244,7 @@ export default function App() {
           />
         )}
         {activeTab === 'presensi' && (
-          <Presensi
-            userEmail={userEmail}
-            userId={session?.user?.id || null}
-            requireLogin={requireLogin}
-          />
+          <Presensi userEmail={userEmail} userId={userId} requireLogin={requireLogin} />
         )}
         {activeTab === 'kegiatan' && <Kegiatan />}
         {activeTab === 'kas' &&

@@ -1,8 +1,71 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { Calendar, Clock, MapPin, User, Copy, Check } from 'lucide-react';
+import {
+  Calendar,
+  Clock,
+  MapPin,
+  User,
+  Copy,
+  Check,
+  CalendarPlus,
+  Wifi,
+  Ban,
+  ExternalLink,
+} from 'lucide-react';
 
 const URUTAN_HARI = { Senin: 1, Selasa: 2, Rabu: 3, Kamis: 4, Jumat: 5, Sabtu: 6 };
+const BYDAY_MAP = {
+  Senin: 'MO',
+  Selasa: 'TU',
+  Rabu: 'WE',
+  Kamis: 'TH',
+  Jumat: 'FR',
+  Sabtu: 'SA',
+};
+
+function getKelasStatusBadge(statusKelas) {
+  switch (statusKelas) {
+    case 'Online':
+      return {
+        label: 'Online',
+        cls: 'bg-sky-100 text-sky-800 border-sky-200',
+        icon: <Wifi className="w-3 h-3" />,
+      };
+    case 'Diliburkan':
+      return {
+        label: 'Diliburkan',
+        cls: 'bg-red-100 text-red-700 border-red-200',
+        icon: <Ban className="w-3 h-3" />,
+      };
+    default:
+      return {
+        label: 'Offline',
+        cls: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+        icon: null,
+      };
+  }
+}
+
+function parseTimeRange(jamStr) {
+  if (!jamStr) return null;
+  const matches = [...jamStr.matchAll(/(\d{1,2})[:.](\d{2})/g)];
+  if (matches.length < 2) return null;
+  return {
+    startH: parseInt(matches[0][1], 10),
+    startM: parseInt(matches[0][2], 10),
+    endH: parseInt(matches[1][1], 10),
+    endM: parseInt(matches[1][2], 10),
+  };
+}
+
+function formatIcsDateTime(dateObj, hours, minutes) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  const hh = String(hours).padStart(2, '0');
+  const mm = String(minutes).padStart(2, '0');
+  return `${y}${m}${d}T${hh}${mm}00`;
+}
 
 export default function Jadwal() {
   const [daftarSemester, setDaftarSemester] = useState([1, 2, 3]);
@@ -79,8 +142,10 @@ export default function Jadwal() {
     Object.entries(groupedByHari).forEach(([hari, items]) => {
       lines.push(`📅 *${hari.toUpperCase()}*`);
       items.forEach((it) => {
-        lines.push(`• ${it.jam} | *${it.matkul}*`);
+        const statusTxt = it.status_kelas && it.status_kelas !== 'Offline' ? ` [${it.status_kelas}]` : '';
+        lines.push(`• ${it.jam} | *${it.matkul}*${statusTxt}`);
         lines.push(`  Ruang: ${it.ruang || '-'} (${it.dosen || '-'})`);
+        if (it.catatan_kelas) lines.push(`  Info: ${it.catatan_kelas}`);
       });
       lines.push('');
     });
@@ -88,6 +153,71 @@ export default function Jadwal() {
     navigator.clipboard.writeText(lines.join('\n').trim());
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);
+  };
+
+  const handleExportIcs = () => {
+    if (jadwalFiltered.length === 0) return;
+
+    const now = new Date();
+    const dtStamp = now.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+    const events = [];
+
+    jadwalFiltered.forEach((item) => {
+      const targetDow = URUTAN_HARI[item.hari];
+      const parsedTime = parseTimeRange(item.jam);
+      if (!targetDow || !parsedTime) return;
+
+      const startDate = new Date(now);
+      const diffDays = (targetDow - now.getDay() + 7) % 7;
+      startDate.setDate(now.getDate() + diffDays);
+
+      const dtStart = formatIcsDateTime(startDate, parsedTime.startH, parsedTime.startM);
+      const dtEnd = formatIcsDateTime(startDate, parsedTime.endH, parsedTime.endM);
+      const byDay = BYDAY_MAP[item.hari] || 'MO';
+      const desc = `Dosen: ${item.dosen || '-'}\\nKelas: ${String(selectedSmt).padStart(
+        2,
+        '0'
+      )}SIFP013${item.catatan_kelas ? `\\nInfo: ${item.catatan_kelas}` : ''}`;
+
+      events.push(
+        [
+          'BEGIN:VEVENT',
+          `UID:sifp013-smt${selectedSmt}-${item.id}@portal.unpam`,
+          `DTSTAMP:${dtStamp}`,
+          `DTSTART;TZID=Asia/Jakarta:${dtStart}`,
+          `DTEND;TZID=Asia/Jakarta:${dtEnd}`,
+          `RRULE:FREQ=WEEKLY;COUNT=16;BYDAY=${byDay}`,
+          `SUMMARY:${item.matkul} (${item.status_kelas || 'Offline'})`,
+          `LOCATION:Ruang ${item.ruang || '-'} - UNPAM Viktor`,
+          `DESCRIPTION:${desc}`,
+          'BEGIN:VALARM',
+          'TRIGGER:-PT30M',
+          'ACTION:DISPLAY',
+          `DESCRIPTION:Kuliah ${item.matkul} dimulai 30 menit lagi`,
+          'END:VALARM',
+          'END:VEVENT',
+        ].join('\r\n')
+      );
+    });
+
+    const icsContent = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Portal SIFP013 UNPAM//Jadwal Kuliah//ID',
+      'CALSCALE:GREGORIAN',
+      ...events,
+      'END:VCALENDAR',
+    ].join('\r\n');
+
+    const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Jadwal-SIFP013-Semester-${selectedSmt}.ics`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -99,13 +229,23 @@ export default function Jadwal() {
 
         <div className="flex flex-wrap items-center gap-2">
           {Object.keys(groupedByHari).length > 0 && (
-            <button
-              onClick={handleCopyWhatsApp}
-              className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
-            >
-              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copied ? 'Tersalin!' : 'Salin Format WA'}</span>
-            </button>
+            <>
+              <button
+                onClick={handleExportIcs}
+                className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <CalendarPlus className="w-3.5 h-3.5" />
+                <span>Simpan ke Kalender (.ics)</span>
+              </button>
+
+              <button
+                onClick={handleCopyWhatsApp}
+                className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copied ? 'Tersalin!' : 'Salin Format WA'}</span>
+              </button>
+            </>
           )}
 
           <div className="flex gap-2 overflow-x-auto pb-1">
@@ -145,30 +285,76 @@ export default function Jadwal() {
                 {hari}
               </div>
               <div className="divide-y divide-gray-100">
-                {items.map((item) => (
-                  <div
-                    key={item.id}
-                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between hover:bg-gray-50 transition gap-3"
-                  >
-                    <div>
-                      <h4 className="font-bold text-gray-800 text-base sm:text-lg">{item.matkul}</h4>
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-gray-600 mt-1">
-                        <span className="flex items-center gap-1">
-                          <User className="w-3.5 h-3.5 text-indigo-600" />
-                          {item.dosen || 'Belum ditentukan'}
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <MapPin className="w-3.5 h-3.5 text-indigo-600" />
-                          Ruang: {item.ruang || '-'}
-                        </span>
+                {items.map((item) => {
+                  const statusBadge = getKelasStatusBadge(item.status_kelas);
+                  const isLinkCatatan =
+                    item.catatan_kelas && /^https?:\/\//i.test(item.catatan_kelas.trim());
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between transition gap-3 ${
+                        item.status_kelas === 'Diliburkan' ? 'bg-red-50/40' : 'hover:bg-gray-50'
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4
+                            className={`font-bold text-base sm:text-lg ${
+                              item.status_kelas === 'Diliburkan'
+                                ? 'line-through text-gray-400'
+                                : 'text-gray-800'
+                            }`}
+                          >
+                            {item.matkul}
+                          </h4>
+                          <span
+                            className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border inline-flex items-center gap-1 ${statusBadge.cls}`}
+                          >
+                            {statusBadge.icon}
+                            <span>{statusBadge.label}</span>
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-gray-600">
+                          <span className="flex items-center gap-1">
+                            <User className="w-3.5 h-3.5 text-indigo-600" />
+                            {item.dosen || 'Belum ditentukan'}
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <MapPin className="w-3.5 h-3.5 text-indigo-600" />
+                            Ruang: {item.ruang || '-'}
+                          </span>
+                        </div>
+
+                        {item.catatan_kelas && (
+                          <div className="pt-1">
+                            {isLinkCatatan ? (
+                              <a
+                                href={item.catatan_kelas.trim()}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700 hover:underline bg-sky-50 px-3 py-1 rounded-lg border border-sky-200"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                <span>Buka Link Perkuliahan</span>
+                              </a>
+                            ) : (
+                              <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 px-3 py-1 rounded-lg inline-block">
+                                Info Kelas: {item.catatan_kelas}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="bg-indigo-100 text-indigo-800 px-3 py-1.5 rounded-lg font-bold text-xs sm:text-sm whitespace-nowrap w-fit flex items-center gap-1.5 shrink-0">
+                        <Clock className="w-4 h-4" />
+                        <span>{item.jam}</span>
                       </div>
                     </div>
-                    <div className="bg-indigo-100 text-indigo-800 px-3 py-1.5 rounded-lg font-bold text-xs sm:text-sm whitespace-nowrap w-fit flex items-center gap-1.5">
-                      <Clock className="w-4 h-4" />
-                      <span>{item.jam}</span>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           ))}

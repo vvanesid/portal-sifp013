@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { CheckSquare, Square, ExternalLink, Clock, BookOpen, Tag } from 'lucide-react';
+import {
+  CheckSquare,
+  Square,
+  ExternalLink,
+  Clock,
+  BookOpen,
+  Tag,
+  Cloud,
+  CloudOff,
+} from 'lucide-react';
 
 const KATEGORI_TABS = ['Semua', 'MENTARI', 'Mandiri', 'Kelompok'];
 const LABEL_FILTERS = ['Semua', 'Project', 'Tulis', 'Digital/Online', 'MENTARI'];
@@ -33,21 +42,30 @@ function getLabelBadge(label) {
   }
 }
 
-export default function Tugas({ userEmail }) {
+export default function Tugas({ userEmail, userId, requireLogin }) {
   const [daftarSemester, setDaftarSemester] = useState([1, 2, 3]);
   const [selectedSmt, setSelectedSmt] = useState(3);
   const [selectedKategori, setSelectedKategori] = useState('Semua');
   const [selectedLabel, setSelectedLabel] = useState('Semua');
   const [tugasList, setTugasList] = useState([]);
+  const [syncStatus, setSyncStatus] = useState(userId ? 'syncing' : 'local');
+
+  const storageKey = userEmail ? `tugas_done_${userEmail}` : 'tugas_done_guest';
   const [doneIds, setDoneIds] = useState(() =>
-    JSON.parse(localStorage.getItem(`tugas_done_${userEmail}`) || '[]')
+    JSON.parse(localStorage.getItem(storageKey) || '[]')
   );
   const [loading, setLoading] = useState(true);
 
-  const fetchTugas = async () => {
-    const [{ data: setRes }, { data: tugasRes }] = await Promise.all([
+  const fetchTugasAndSync = async () => {
+    const localSnapshot = JSON.parse(localStorage.getItem(storageKey) || '[]');
+    setDoneIds(localSnapshot);
+
+    const [{ data: setRes }, { data: tugasRes }, cloudDoneRes] = await Promise.all([
       supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
       supabase.from('tugas_kuliah').select('*').order('deadline', { ascending: true }),
+      userId
+        ? supabase.from('tugas_mahasiswa').select('done_ids').eq('user_id', userId).maybeSingle()
+        : Promise.resolve({ data: null }),
     ]);
 
     if (setRes?.data) {
@@ -58,27 +76,74 @@ export default function Tugas({ userEmail }) {
     }
 
     if (tugasRes) setTugasList(tugasRes);
+
+    if (userId) {
+      const cloudIds = Array.isArray(cloudDoneRes?.data?.done_ids)
+        ? cloudDoneRes.data.done_ids
+        : null;
+
+      if (cloudIds && cloudIds.length > 0) {
+        setDoneIds(cloudIds);
+        localStorage.setItem(storageKey, JSON.stringify(cloudIds));
+        setSyncStatus('synced');
+      } else if (localSnapshot.length > 0) {
+        // Migrasi otomatis checklist lama dari perangkat ke cloud Supabase
+        await supabase.from('tugas_mahasiswa').upsert({
+          user_id: userId,
+          user_email: userEmail,
+          done_ids: localSnapshot,
+          updated_at: new Date().toISOString(),
+        });
+        setSyncStatus('synced');
+      } else {
+        setSyncStatus('synced');
+      }
+    } else {
+      setSyncStatus('local');
+    }
+
     setLoading(false);
   };
 
   useEffect(() => {
-    fetchTugas();
+    fetchTugasAndSync();
 
-    const setupChannel = () =>
-      supabase
-        .channel(`public-tugas-${Date.now()}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'tugas_kuliah' }, fetchTugas)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchTugas)
-        .subscribe();
+    let channel = supabase
+      .channel(`public-tugas-${Date.now()}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tugas_kuliah' }, fetchTugasAndSync)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchTugasAndSync);
 
-    let channel = setupChannel();
+    if (userId) {
+      channel = channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'tugas_mahasiswa', filter: `user_id=eq.${userId}` },
+        fetchTugasAndSync
+      );
+    }
+
+    channel.subscribe();
 
     const handleResume = () => {
       if (document.visibilityState === 'visible') {
-        fetchTugas();
+        fetchTugasAndSync();
         supabase.removeChannel(channel);
         channel = setupChannel();
       }
+    };
+
+    const setupChannel = () => {
+      let ch = supabase
+        .channel(`public-tugas-${Date.now()}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'tugas_kuliah' }, fetchTugasAndSync)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchTugasAndSync);
+      if (userId) {
+        ch = ch.on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'tugas_mahasiswa', filter: `user_id=eq.${userId}` },
+          fetchTugasAndSync
+        );
+      }
+      return ch.subscribe();
     };
 
     document.addEventListener('visibilitychange', handleResume);
@@ -89,22 +154,33 @@ export default function Tugas({ userEmail }) {
       window.removeEventListener('pageshow', handleResume);
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [userId, storageKey]);
 
-  const toggleDone = (id) => {
+  const toggleDone = async (id) => {
     const next = doneIds.includes(id) ? doneIds.filter((x) => x !== id) : [...doneIds, id];
     setDoneIds(next);
-    localStorage.setItem(`tugas_done_${userEmail}`, JSON.stringify(next));
+    localStorage.setItem(storageKey, JSON.stringify(next));
     window.dispatchEvent(new Event('tugas-status-changed'));
+
+    if (!userId) return;
+
+    setSyncStatus('syncing');
+    const { error } = await supabase.from('tugas_mahasiswa').upsert({
+      user_id: userId,
+      user_email: userEmail,
+      done_ids: next,
+      updated_at: new Date().toISOString(),
+    });
+    setSyncStatus(error ? 'local' : 'synced');
   };
 
   const bySemester = tugasList.filter((t) => Number(t.semester) === Number(selectedSmt));
 
   const filtered = bySemester.filter((t) => {
-    const kat = t.kategori || 'MENTARI';
-    const lbl = t.label || 'Digital/Online';
-    const matchKat = selectedKategori === 'Semua' || kat === selectedKategori;
-    const matchLbl = selectedLabel === 'Semua' || lbl === selectedLabel;
+    const kat = (t.kategori || 'MENTARI').toLowerCase();
+    const lbl = (t.label || 'Digital/Online').toLowerCase();
+    const matchKat = selectedKategori === 'Semua' || kat === selectedKategori.toLowerCase();
+    const matchLbl = selectedLabel === 'Semua' || lbl === selectedLabel.toLowerCase();
     return matchKat && matchLbl;
   });
 
@@ -123,11 +199,34 @@ export default function Tugas({ userEmail }) {
       {/* Header & Pilih Semester */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
         <div>
-          <h2 className="text-2xl font-bold text-gray-800 border-l-4 border-orange-500 pl-3">
-            Tracker Tugas & Deadline
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-2xl font-bold text-gray-800 border-l-4 border-orange-500 pl-3">
+              Tracker Tugas & Deadline
+            </h2>
+            {userId ? (
+              <span
+                className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                  syncStatus === 'syncing'
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-orange-50 text-orange-800 border border-orange-200'
+                }`}
+              >
+                <Cloud className="w-3 h-3" />
+                <span>{syncStatus === 'syncing' ? 'Menyimpan...' : 'Tersinkron ke Cloud'}</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => requireLogin?.('tugas')}
+                className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-gray-100 hover:bg-blue-50 text-gray-700 hover:text-blue-800 border border-gray-200 cursor-pointer"
+              >
+                <CloudOff className="w-3 h-3" />
+                <span>Simpan Lokal • Login untuk Cloud Sync</span>
+              </button>
+            )}
+          </div>
           <p className="text-xs text-gray-500 mt-1 pl-4">
-            Centang tugas yang sudah dikumpulkan (tersimpan otomatis di perangkatmu).
+            Centang tugas yang sudah dikumpulkan agar badge notifikasi otomatis ter-update.
           </p>
         </div>
 
@@ -150,14 +249,15 @@ export default function Tugas({ userEmail }) {
 
       {/* Filter Kategori & Label Bentuk Tugas */}
       <div className="bg-gray-50 p-3.5 rounded-2xl border border-gray-200 mb-6 space-y-3">
-        {/* Kategori: Mentari, Mandiri, Kelompok */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-bold text-gray-500 mr-1">Kategori:</span>
           {KATEGORI_TABS.map((kat) => {
             const count =
               kat === 'Semua'
                 ? bySemester.length
-                : bySemester.filter((t) => (t.kategori || 'Mentari') === kat).length;
+                : bySemester.filter(
+                    (t) => (t.kategori || 'MENTARI').toLowerCase() === kat.toLowerCase()
+                  ).length;
             const active = selectedKategori === kat;
 
             return (
@@ -183,7 +283,6 @@ export default function Tugas({ userEmail }) {
           })}
         </div>
 
-        {/* Label Bentuk: Project, Tulis, Digital/Online */}
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-200">
           <span className="text-xs font-bold text-gray-500 mr-1 inline-flex items-center gap-1">
             <Tag className="w-3.5 h-3.5" />
@@ -234,7 +333,7 @@ export default function Tugas({ userEmail }) {
           {filtered.map((item) => {
             const isDone = doneIds.includes(item.id);
             const countdown = getCountdown(item.deadline);
-            const kategori = item.kategori || 'Mentari';
+            const kategori = item.kategori || 'MENTARI';
             const label = item.label || 'Digital/Online';
 
             const deadlineFormatted = new Date(item.deadline).toLocaleDateString('id-ID', {

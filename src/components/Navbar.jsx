@@ -16,6 +16,7 @@ export default function Navbar({
   activeTab,
   setActiveTab,
   userEmail,
+  userId,
   isAdmin,
   hasAdminAccess = false,
   onOpenLogin,
@@ -29,13 +30,17 @@ export default function Navbar({
   const dropdownRef = useRef(null);
 
   const fetchUserAndBadges = async () => {
-    const [{ data: mhsData }, { data: setSmt }, { data: tugasData }] = await Promise.all([
-      isAdmin || isGuest
-        ? Promise.resolve({ data: null })
-        : supabase.from('mahasiswa').select('nama').ilike('email', userEmail.trim()).maybeSingle(),
-      supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
-      supabase.from('tugas_kuliah').select('id, semester'),
-    ]);
+    const [{ data: mhsData }, { data: setSmt }, { data: tugasData }, cloudDoneRes] =
+      await Promise.all([
+        isAdmin || isGuest
+          ? Promise.resolve({ data: null })
+          : supabase.from('mahasiswa').select('nama').ilike('email', userEmail.trim()).maybeSingle(),
+        supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
+        supabase.from('tugas_kuliah').select('id, semester'),
+        userId
+          ? supabase.from('tugas_mahasiswa').select('done_ids').eq('user_id', userId).maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
 
     if (isAdmin) {
       setDisplayName('Admin');
@@ -51,9 +56,18 @@ export default function Navbar({
     if (tugasData) {
       const aktifSmt = Number(setSmt?.data?.aktif) || 3;
       const doneKey = userEmail ? `tugas_done_${userEmail}` : 'tugas_done_guest';
-      const doneIds = JSON.parse(localStorage.getItem(doneKey) || '[]');
+      const localDoneIds = JSON.parse(localStorage.getItem(doneKey) || '[]');
+      const cloudDoneIds = Array.isArray(cloudDoneRes?.data?.done_ids)
+        ? cloudDoneRes.data.done_ids
+        : null;
+
+      const effectiveDoneIds = cloudDoneIds || localDoneIds;
+      if (cloudDoneIds) {
+        localStorage.setItem(doneKey, JSON.stringify(cloudDoneIds));
+      }
+
       const belumSelesai = tugasData.filter(
-        (t) => Number(t.semester) === aktifSmt && !doneIds.includes(t.id)
+        (t) => Number(t.semester) === aktifSmt && !effectiveDoneIds.includes(t.id)
       ).length;
       setPendingTugasCount(belumSelesai);
     }
@@ -62,11 +76,20 @@ export default function Navbar({
   useEffect(() => {
     fetchUserAndBadges();
 
-    const channel = supabase
+    let channel = supabase
       .channel(`navbar-badges-${Date.now()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tugas_kuliah' }, fetchUserAndBadges)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchUserAndBadges)
-      .subscribe();
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchUserAndBadges);
+
+    if (userId) {
+      channel = channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'tugas_mahasiswa', filter: `user_id=eq.${userId}` },
+        fetchUserAndBadges
+      );
+    }
+
+    channel.subscribe();
 
     const handleTugasChanged = () => fetchUserAndBadges();
     window.addEventListener('tugas-status-changed', handleTugasChanged);
@@ -75,7 +98,7 @@ export default function Navbar({
       window.removeEventListener('tugas-status-changed', handleTugasChanged);
       supabase.removeChannel(channel);
     };
-  }, [userEmail, isAdmin]);
+  }, [userEmail, userId, isAdmin]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {

@@ -64,12 +64,12 @@ function getInitialMakrabInfo() {
   return {
     waktu: DEFAULT_MAKRAB_INFO.waktu,
     lokasi: DEFAULT_MAKRAB_INFO.lokasi,
-    status: null, // Null saat belum ada cache agar tidak berkedip 'On Progress'
+    status: null,
   };
 }
 
 export default function Kegiatan() {
-  const [view, setView] = useState('list'); // 'list' | 'makrab-menu' | 'pembayaran' | 'konsumsi' | 'koordinator' | 'lokasi'
+  const [view, setView] = useState('list');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('Semua');
   const [loading, setLoading] = useState(true);
@@ -80,25 +80,45 @@ export default function Kegiatan() {
   const [koordinatorList, setKoordinatorList] = useState([]);
   const [makrabInfo, setMakrabInfo] = useState(getInitialMakrabInfo);
 
-  const fetchAllKegiatan = async () => {
-    const [kegRes, makrabRes, konsRes, koordRes, infoRes] = await Promise.all([
-      supabase.from('kegiatan').select('*').order('created_at', { ascending: false }),
-      supabase.from('makrab').select('*').order('nama', { ascending: true }),
-      supabase.from('konsumsi_makrab').select('*').order('created_at', { ascending: true }),
-      supabase.from('koordinator_makrab').select('*'),
-      supabase.from('pengaturan').select('data').eq('id', 'makrab_info').maybeSingle(),
-    ]);
+  // Granular fetchers per tabel
+  const fetchKegiatanOnly = async () => {
+    const { data } = await supabase
+      .from('kegiatan')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (data) setKegiatanList(data);
+  };
 
-    if (kegRes.data) setKegiatanList(kegRes.data);
-    if (makrabRes.data) setMakrabList(makrabRes.data);
-    if (konsRes.data) setKonsumsiList(konsRes.data);
-    if (koordRes.data) setKoordinatorList(koordRes.data);
+  const fetchMakrabOnly = async () => {
+    const { data } = await supabase.from('makrab').select('*').order('nama', { ascending: true });
+    if (data) setMakrabList(data);
+  };
 
-    const nextInfo = infoRes.data?.data
+  const fetchKonsumsiOnly = async () => {
+    const { data } = await supabase
+      .from('konsumsi_makrab')
+      .select('*')
+      .order('created_at', { ascending: true });
+    if (data) setKonsumsiList(data);
+  };
+
+  const fetchKoordinatorOnly = async () => {
+    const { data } = await supabase.from('koordinator_makrab').select('*');
+    if (data) setKoordinatorList(data);
+  };
+
+  const fetchMakrabInfoOnly = async () => {
+    const { data } = await supabase
+      .from('pengaturan')
+      .select('data')
+      .eq('id', 'makrab_info')
+      .maybeSingle();
+
+    const nextInfo = data?.data
       ? {
-          waktu: infoRes.data.data.waktu || DEFAULT_MAKRAB_INFO.waktu,
-          lokasi: infoRes.data.data.lokasi || DEFAULT_MAKRAB_INFO.lokasi,
-          status: normalizeStatus(infoRes.data.data.status) || DEFAULT_MAKRAB_INFO.status,
+          waktu: data.data.waktu || DEFAULT_MAKRAB_INFO.waktu,
+          lokasi: data.data.lokasi || DEFAULT_MAKRAB_INFO.lokasi,
+          status: normalizeStatus(data.data.status) || DEFAULT_MAKRAB_INFO.status,
         }
       : DEFAULT_MAKRAB_INFO;
 
@@ -107,9 +127,18 @@ export default function Kegiatan() {
       localStorage.setItem(MAKRAB_INFO_CACHE_KEY, JSON.stringify(nextInfo));
       localStorage.setItem(MAKRAB_STATUS_CACHE_KEY, nextInfo.status);
     } catch {
-      // Abaikan jika storage penuh/diblokir
+      // Abaikan jika storage penuh
     }
+  };
 
+  const fetchAllKegiatan = async () => {
+    await Promise.all([
+      fetchKegiatanOnly(),
+      fetchMakrabOnly(),
+      fetchKonsumsiOnly(),
+      fetchKoordinatorOnly(),
+      fetchMakrabInfoOnly(),
+    ]);
     setLoading(false);
   };
 
@@ -119,11 +148,15 @@ export default function Kegiatan() {
     const setupChannel = () =>
       supabase
         .channel(`public-kegiatan-${Date.now()}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'kegiatan' }, fetchAllKegiatan)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'makrab' }, fetchAllKegiatan)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'konsumsi_makrab' }, fetchAllKegiatan)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'koordinator_makrab' }, fetchAllKegiatan)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchAllKegiatan)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'kegiatan' }, fetchKegiatanOnly)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'makrab' }, fetchMakrabOnly)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'konsumsi_makrab' }, fetchKonsumsiOnly)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'koordinator_makrab' }, fetchKoordinatorOnly)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'pengaturan', filter: 'id=eq.makrab_info' },
+          fetchMakrabInfoOnly
+        )
         .subscribe();
 
     let channel = setupChannel();
@@ -435,7 +468,6 @@ export default function Kegiatan() {
   const selesaiList = searchedKegiatan.filter((k) => normalizeStatus(k.status) === 'Selesai');
   const cancelledList = searchedKegiatan.filter((k) => normalizeStatus(k.status) === 'Cancelled');
 
-  // Hitung total keseluruhan per kategori untuk badge tombol filter
   const filterTabs = [
     { id: 'Semua', label: 'Semua', count: (makrabNormStatus ? 1 : 0) + kegiatanList.length },
     {
@@ -624,7 +656,6 @@ export default function Kegiatan() {
         </div>
       </div>
 
-      {/* SKELETON LOADING SAAT BELUM ADA CACHE (HANYA MUNCUL SEKALI DI PERANGKAT BARU) */}
       {loading && !makrabNormStatus ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {[1, 2, 3].map((n) => (
@@ -642,7 +673,6 @@ export default function Kegiatan() {
           ))}
         </div>
       ) : query && !hasAnySearchResult ? (
-        /* EMPTY STATE JIKA PENCARIAN TIDAK DITEMUKAN */
         <div className="bg-white p-10 rounded-2xl border border-dashed border-gray-300 text-center">
           <p className="font-bold text-gray-700 text-sm">
             Tidak ada kegiatan yang cocok dengan "{searchQuery}"

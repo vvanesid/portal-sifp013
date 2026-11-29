@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import {
   Calendar,
@@ -21,9 +21,13 @@ import {
   ArrowBigUp,
   Flame,
   LogIn,
+  Wifi,
+  Ban,
 } from 'lucide-react';
 
 const NAMA_HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const BERANDA_CACHE_KEY = 'beranda_dashboard_cache_v1';
+const MAKRAB_STATUS_CACHE_KEY = 'makrab_status_cache';
 
 function parseEndMinutes(jamStr) {
   if (!jamStr || !jamStr.includes('-')) return null;
@@ -51,76 +55,137 @@ function getDeadlineBadge(deadlineStr) {
   return { text: `H-${diffDays}`, cls: 'bg-blue-100 text-blue-800' };
 }
 
-export default function Beranda({ userEmail, isAdmin, setActiveTab, onOpenThread }) {
+function getKelasStatusBadge(statusKelas) {
+  switch (statusKelas) {
+    case 'Online':
+      return {
+        label: 'Online',
+        cls: 'bg-sky-100 text-sky-800 border-sky-200',
+        icon: <Wifi className="w-3 h-3" />,
+      };
+    case 'Diliburkan':
+      return {
+        label: 'Diliburkan',
+        cls: 'bg-red-100 text-red-700 border-red-200',
+        icon: <Ban className="w-3 h-3" />,
+      };
+    default:
+      return {
+        label: 'Offline',
+        cls: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+        icon: null,
+      };
+  }
+}
+
+function readBerandaCache() {
+  try {
+    return JSON.parse(localStorage.getItem(BERANDA_CACHE_KEY) || 'null');
+  } catch {
+    return null;
+  }
+}
+
+export default function Beranda({ userEmail, userId, isAdmin, setActiveTab, onOpenThread }) {
   const isGuest = !userEmail;
-  const [loading, setLoading] = useState(true);
+  const initialCache = readBerandaCache();
+
+  const [loading, setLoading] = useState(!initialCache);
   const [profilMhs, setProfilMhs] = useState(null);
-  const [totalMahasiswa, setTotalMahasiswa] = useState(0);
-  const [aktifSmt, setAktifSmt] = useState(3);
-  const [jadwalList, setJadwalList] = useState([]);
-  const [onProgressKegiatan, setOnProgressKegiatan] = useState([]);
-  const [makrabStats, setMakrabStats] = useState({ total: 0, lunas: 0, dp: 0 });
-  const [makrabStatus, setMakrabStatus] = useState('On Progress');
-  const [latestRandom, setLatestRandom] = useState(null);
-  const [upcomingTugas, setUpcomingTugas] = useState([]);
-  const [saldoKas, setSaldoKas] = useState(0);
+  const [totalMahasiswa, setTotalMahasiswa] = useState(initialCache?.totalMahasiswa || 0);
+  const [aktifSmt, setAktifSmt] = useState(initialCache?.aktifSmt || 3);
+  const [jadwalList, setJadwalList] = useState(initialCache?.jadwalList || []);
+  const [onProgressKegiatan, setOnProgressKegiatan] = useState(
+    initialCache?.onProgressKegiatan || []
+  );
+  const [makrabStats, setMakrabStats] = useState(
+    initialCache?.makrabStats || { total: 0, lunas: 0, dp: 0 }
+  );
+  const [makrabStatus, setMakrabStatus] = useState(() => {
+    const cached = localStorage.getItem(MAKRAB_STATUS_CACHE_KEY);
+    return cached ? normalizeStatus(cached) : initialCache?.makrabStatus || 'On Progress';
+  });
+  const [latestRandom, setLatestRandom] = useState(initialCache?.latestRandom || null);
+  const [upcomingTugas, setUpcomingTugas] = useState(initialCache?.upcomingTugas || []);
+  const [saldoKas, setSaldoKas] = useState(initialCache?.saldoKas || 0);
 
   // State Forum Live
-  const [threadTerbaru, setThreadTerbaru] = useState([]);
-  const [threadPopuler, setThreadPopuler] = useState([]);
-  const [commentCounts, setCommentCounts] = useState({});
+  const [threadTerbaru, setThreadTerbaru] = useState(initialCache?.threadTerbaru || []);
+  const [threadPopuler, setThreadPopuler] = useState(initialCache?.threadPopuler || []);
+  const [commentCounts, setCommentCounts] = useState(initialCache?.commentCounts || {});
 
   // State Papan Pengumuman
-  const [pengumuman, setPengumuman] = useState({
-    judul: 'Info Perkuliahan SIFP013',
-    isi: 'Belum ada pengumuman terbaru. Pantau terus jadwal kuliah dan modul materi di portal.',
-    updatedAt: null,
-  });
+  const [pengumuman, setPengumuman] = useState(
+    initialCache?.pengumuman || {
+      judul: 'Info Perkuliahan SIFP013',
+      isi: 'Belum ada pengumuman terbaru. Pantau terus jadwal kuliah dan modul materi di portal.',
+      updatedAt: null,
+    }
+  );
   const [isEditingInfo, setIsEditingInfo] = useState(false);
   const [editJudul, setEditJudul] = useState('');
   const [editIsi, setEditIsi] = useState('');
   const [savingInfo, setSavingInfo] = useState(false);
 
-  const fetchDashboard = async () => {
-    const [
-      mhsRes,
-      setSmtRes,
-      setInfoRes,
-      setMakrabRes,
-      jadwalRes,
-      kegRes,
-      makrabRes,
-      randRes,
-      tugasRes,
-      kasRes,
-      forumRes,
-      commentRes,
-    ] = await Promise.all([
-      supabase.from('mahasiswa').select('id, nim, nama, email'),
+  const aktifSmtRef = useRef(aktifSmt);
+  aktifSmtRef.current = aktifSmt;
+
+  const writeCachePatch = (patch) => {
+    try {
+      const current = readBerandaCache() || {};
+      localStorage.setItem(BERANDA_CACHE_KEY, JSON.stringify({ ...current, ...patch }));
+    } catch {
+      // Abaikan jika storage penuh
+    }
+  };
+
+  // --- GRANULAR FETCHERS PER GRUP TABEL ---
+  const fetchScheduleAndSettings = async () => {
+    const [setSmtRes, setInfoRes, setMakrabRes, jadwalRes] = await Promise.all([
       supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
       supabase.from('pengaturan').select('data').eq('id', 'pengumuman_kelas').maybeSingle(),
       supabase.from('pengaturan').select('data').eq('id', 'makrab_info').maybeSingle(),
       supabase.from('jadwal_kuliah').select('*'),
-      supabase.from('kegiatan').select('*').order('created_at', { ascending: false }),
-      supabase.from('makrab').select('status'),
-      supabase
-        .from('riwayat_randomizer')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(1),
-      supabase.from('tugas_kuliah').select('*').order('deadline', { ascending: true }),
-      isGuest
-        ? Promise.resolve({ data: null })
-        : supabase.from('kas_transaksi').select('tipe, nominal'),
-      supabase.from('forum_threads').select('*').order('created_at', { ascending: false }),
-      supabase.from('forum_comments').select('thread_id'),
     ]);
 
     const currentSmt = Number(setSmtRes.data?.data?.aktif) || 3;
     setAktifSmt(currentSmt);
 
+    const patch = { aktifSmt: currentSmt };
+
+    if (setInfoRes.data?.data) {
+      setPengumuman(setInfoRes.data.data);
+      patch.pengumuman = setInfoRes.data.data;
+    }
+    if (setMakrabRes.data?.data?.status) {
+      const norm = normalizeStatus(setMakrabRes.data.data.status);
+      setMakrabStatus(norm);
+      patch.makrabStatus = norm;
+      localStorage.setItem(MAKRAB_STATUS_CACHE_KEY, norm);
+    }
+    if (jadwalRes.data) {
+      setJadwalList(jadwalRes.data);
+      patch.jadwalList = jadwalRes.data;
+    }
+
+    writeCachePatch(patch);
+    return currentSmt;
+  };
+
+  const fetchMhsAndRandom = async () => {
+    const [mhsRes, randRes] = await Promise.all([
+      supabase.from('mahasiswa').select('id, nim, nama, email'),
+      supabase
+        .from('riwayat_randomizer')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(1),
+    ]);
+
+    const patch = {};
     if (mhsRes.data) {
       setTotalMahasiswa(mhsRes.data.length);
+      patch.totalMahasiswa = mhsRes.data.length;
       if (userEmail) {
         const found = mhsRes.data.find(
           (m) => m.email?.trim().toLowerCase() === userEmail.trim().toLowerCase()
@@ -131,37 +196,62 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab, onOpenThread
       }
     }
 
-    if (setInfoRes.data?.data) setPengumuman(setInfoRes.data.data);
-    if (setMakrabRes.data?.data?.status) {
-      setMakrabStatus(normalizeStatus(setMakrabRes.data.data.status));
-    }
+    const latest = randRes.data && randRes.data.length > 0 ? randRes.data[0] : null;
+    setLatestRandom(latest);
+    patch.latestRandom = latest;
 
-    if (jadwalRes.data) setJadwalList(jadwalRes.data);
+    writeCachePatch(patch);
+  };
 
+  const fetchEventsAndMakrab = async () => {
+    const [kegRes, makrabRes] = await Promise.all([
+      supabase.from('kegiatan').select('*').order('created_at', { ascending: false }),
+      supabase.from('makrab').select('status'),
+    ]);
+
+    const patch = {};
     if (kegRes.data) {
-      setOnProgressKegiatan(
-        kegRes.data.filter((k) => normalizeStatus(k.status) === 'On Progress')
-      );
+      const activeKeg = kegRes.data.filter((k) => normalizeStatus(k.status) === 'On Progress');
+      setOnProgressKegiatan(activeKeg);
+      patch.onProgressKegiatan = activeKeg;
     }
-
     if (makrabRes.data) {
-      setMakrabStats({
+      const stats = {
         total: makrabRes.data.length,
         lunas: makrabRes.data.filter((m) => m.status === 'LUNAS').length,
         dp: makrabRes.data.filter((m) => m.status === 'DP 50%').length,
-      });
+      };
+      setMakrabStats(stats);
+      patch.makrabStats = stats;
     }
+    writeCachePatch(patch);
+  };
 
-    if (randRes.data && randRes.data.length > 0) setLatestRandom(randRes.data[0]);
-    else setLatestRandom(null);
+  const fetchTugasAndKas = async (overrideSmt) => {
+    const targetSmt = Number(overrideSmt || aktifSmtRef.current) || 3;
+    const [tugasRes, kasRes, cloudDoneRes] = await Promise.all([
+      supabase.from('tugas_kuliah').select('*').order('deadline', { ascending: true }),
+      isGuest
+        ? Promise.resolve({ data: null })
+        : supabase.from('kas_transaksi').select('tipe, nominal'),
+      userId
+        ? supabase.from('tugas_mahasiswa').select('done_ids').eq('user_id', userId).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
 
+    const patch = {};
     if (tugasRes.data) {
       const doneKey = userEmail ? `tugas_done_${userEmail}` : 'tugas_done_guest';
-      const doneIds = JSON.parse(localStorage.getItem(doneKey) || '[]');
+      const localDoneIds = JSON.parse(localStorage.getItem(doneKey) || '[]');
+      const doneIds = Array.isArray(cloudDoneRes?.data?.done_ids)
+        ? cloudDoneRes.data.done_ids
+        : localDoneIds;
+
       const filteredTugas = tugasRes.data
-        .filter((t) => Number(t.semester) === currentSmt && !doneIds.includes(t.id))
+        .filter((t) => Number(t.semester) === targetSmt && !doneIds.includes(t.id))
         .slice(0, 3);
       setUpcomingTugas(filteredTugas);
+      patch.upcomingTugas = filteredTugas;
     }
 
     if (kasRes.data) {
@@ -170,11 +260,21 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab, onOpenThread
         0
       );
       setSaldoKas(total);
+      patch.saldoKas = total;
     }
+    writeCachePatch(patch);
+  };
 
+  const fetchForumLive = async () => {
+    const [forumRes, commentRes] = await Promise.all([
+      supabase.from('forum_threads').select('*').order('created_at', { ascending: false }),
+      supabase.from('forum_comments').select('thread_id'),
+    ]);
+
+    const patch = {};
     if (forumRes.data) {
-      setThreadTerbaru(forumRes.data.slice(0, 3));
-      const sortedPopuler = [...forumRes.data]
+      const terbaru = forumRes.data.slice(0, 3);
+      const populer = [...forumRes.data]
         .sort((a, b) => {
           const upA = Array.isArray(a.upvotes) ? a.upvotes.length : 0;
           const upB = Array.isArray(b.upvotes) ? b.upvotes.length : 0;
@@ -182,7 +282,10 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab, onOpenThread
           return new Date(b.created_at) - new Date(a.created_at);
         })
         .slice(0, 3);
-      setThreadPopuler(sortedPopuler);
+      setThreadTerbaru(terbaru);
+      setThreadPopuler(populer);
+      patch.threadTerbaru = terbaru;
+      patch.threadPopuler = populer;
     }
 
     if (commentRes.data) {
@@ -191,48 +294,67 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab, onOpenThread
         return acc;
       }, {});
       setCommentCounts(counts);
+      patch.commentCounts = counts;
     }
+    writeCachePatch(patch);
+  };
 
+  const fetchAllInitial = async () => {
+    const currentSmt = await fetchScheduleAndSettings();
+    await Promise.all([
+      fetchMhsAndRandom(),
+      fetchEventsAndMakrab(),
+      fetchTugasAndKas(currentSmt),
+      fetchForumLive(),
+    ]);
     setLoading(false);
   };
 
   useEffect(() => {
-    fetchDashboard();
+    fetchAllInitial();
 
+    // Granular Realtime: hanya fetch ulang bagian yang berubah
     const setupChannel = () =>
       supabase
         .channel(`public-beranda-${Date.now()}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'jadwal_kuliah' }, fetchDashboard)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchDashboard)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'kegiatan' }, fetchDashboard)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'makrab' }, fetchDashboard)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'riwayat_randomizer' }, fetchDashboard)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'mahasiswa' }, fetchDashboard)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'tugas_kuliah' }, fetchDashboard)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'kas_transaksi' }, fetchDashboard)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'forum_threads' }, fetchDashboard)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'forum_comments' }, fetchDashboard)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'jadwal_kuliah' }, fetchScheduleAndSettings)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, async () => {
+          const smt = await fetchScheduleAndSettings();
+          fetchTugasAndKas(smt);
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'kegiatan' }, fetchEventsAndMakrab)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'makrab' }, fetchEventsAndMakrab)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'riwayat_randomizer' }, fetchMhsAndRandom)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'mahasiswa' }, fetchMhsAndRandom)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'tugas_kuliah' }, () => fetchTugasAndKas())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'kas_transaksi' }, () => fetchTugasAndKas())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'forum_threads' }, fetchForumLive)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'forum_comments' }, fetchForumLive)
         .subscribe();
 
     let channel = setupChannel();
 
     const handleResume = () => {
       if (document.visibilityState === 'visible') {
-        fetchDashboard();
+        fetchAllInitial();
         supabase.removeChannel(channel);
         channel = setupChannel();
       }
     };
 
+    const handleTugasChanged = () => fetchTugasAndKas();
+
     document.addEventListener('visibilitychange', handleResume);
     window.addEventListener('pageshow', handleResume);
+    window.addEventListener('tugas-status-changed', handleTugasChanged);
 
     return () => {
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('pageshow', handleResume);
+      window.removeEventListener('tugas-status-changed', handleTugasChanged);
       supabase.removeChannel(channel);
     };
-  }, [userEmail]);
+  }, [userEmail, userId]);
 
   const handleStartEditInfo = () => {
     setEditJudul(pengumuman.judul || '');
@@ -256,6 +378,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab, onOpenThread
     setSavingInfo(false);
     if (!error) {
       setPengumuman(payload);
+      writeCachePatch({ pengumuman: payload });
       setIsEditingInfo(false);
     }
   };
@@ -535,31 +658,78 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab, onOpenThread
               </div>
             ) : (
               <div className="space-y-3">
-                {displayedSchedule.map((item) => (
-                  <div
-                    key={item.id}
-                    className="p-4 rounded-xl border border-gray-200 hover:border-indigo-300 bg-gray-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition"
-                  >
-                    <div>
-                      <h4 className="font-bold text-gray-800 text-base">{item.matkul}</h4>
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-600 mt-1">
-                        <span className="flex items-center gap-1">
-                          <User className="w-3.5 h-3.5 text-indigo-600" />
-                          {item.dosen || 'Belum ditentukan'}
-                        </span>
-                        <span className="flex items-center gap-1 font-semibold text-gray-700">
-                          <MapPin className="w-3.5 h-3.5 text-red-500" />
-                          Ruang {item.ruang || '-'}
-                        </span>
+                {displayedSchedule.map((item) => {
+                  const statusBadge = getKelasStatusBadge(item.status_kelas);
+                  const isLinkCatatan =
+                    item.catatan_kelas && /^https?:\/\//i.test(item.catatan_kelas.trim());
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-4 rounded-xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        item.status_kelas === 'Diliburkan'
+                          ? 'border-red-200 bg-red-50/40'
+                          : 'border-gray-200 hover:border-indigo-300 bg-gray-50/60'
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4
+                            className={`font-bold text-base ${
+                              item.status_kelas === 'Diliburkan'
+                                ? 'line-through text-gray-400'
+                                : 'text-gray-800'
+                            }`}
+                          >
+                            {item.matkul}
+                          </h4>
+                          <span
+                            className={`text-[11px] font-bold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 ${statusBadge.cls}`}
+                          >
+                            {statusBadge.icon}
+                            <span>{statusBadge.label}</span>
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-600">
+                          <span className="flex items-center gap-1">
+                            <User className="w-3.5 h-3.5 text-indigo-600" />
+                            {item.dosen || 'Belum ditentukan'}
+                          </span>
+                          <span className="flex items-center gap-1 font-semibold text-gray-700">
+                            <MapPin className="w-3.5 h-3.5 text-red-500" />
+                            Ruang {item.ruang || '-'}
+                          </span>
+                        </div>
+
+                        {item.catatan_kelas && (
+                          <div className="pt-1">
+                            {isLinkCatatan ? (
+                              <a
+                                href={item.catatan_kelas.trim()}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-xs font-bold text-sky-700 hover:underline bg-sky-50 px-2.5 py-1 rounded-lg border border-sky-200"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>Buka Link Perkuliahan</span>
+                              </a>
+                            ) : (
+                              <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg inline-block">
+                                Info: {item.catatan_kelas}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap w-fit flex items-center gap-1.5 shadow-sm shrink-0">
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>{item.jam}</span>
                       </div>
                     </div>
-
-                    <div className="bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap w-fit flex items-center gap-1.5 shadow-sm">
-                      <Clock className="w-3.5 h-3.5" />
-                      <span>{item.jam}</span>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -600,7 +770,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab, onOpenThread
                             {t.matkul}
                           </span>
                           <span className="text-[10px] font-bold bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded">
-                            {t.kategori || 'Mentari'}
+                            {t.kategori || 'MENTARI'}
                           </span>
                           <span className="text-[10px] font-bold bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded">
                             {t.label || 'Digital/Online'}
@@ -774,9 +944,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab, onOpenThread
                   LIVE
                 </span>
               </h3>
-              <p className="text-xs text-gray-500">
-                Pantau Aktivitas Forum Kelas SIFP013!
-              </p>
+              <p className="text-xs text-gray-500">Pantau Aktivitas Forum Kelas SIFP013!</p>
             </div>
           </div>
 
@@ -795,7 +963,6 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab, onOpenThread
           </p>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {/* Thread Populer */}
             <div className="space-y-2.5">
               <div className="flex items-center gap-1.5 text-xs font-extrabold text-orange-700 uppercase tracking-wide">
                 <Flame className="w-4 h-4" />
@@ -804,7 +971,6 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab, onOpenThread
               <div className="space-y-2">{threadPopuler.map(renderThreadMiniCard)}</div>
             </div>
 
-            {/* Thread Terbaru */}
             <div className="space-y-2.5">
               <div className="flex items-center gap-1.5 text-xs font-extrabold text-blue-800 uppercase tracking-wide">
                 <Clock className="w-4 h-4" />

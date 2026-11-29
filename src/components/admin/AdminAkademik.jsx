@@ -1,8 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../lib/supabase';
-import { ArrowLeft, Plus, Trash2, Upload, Loader2, ExternalLink } from 'lucide-react';
+import {
+  ArrowLeft,
+  Plus,
+  Trash2,
+  Upload,
+  Loader2,
+  ExternalLink,
+  Edit3,
+  Check,
+  X,
+} from 'lucide-react';
 
 const URUTAN_HARI = { Senin: 1, Selasa: 2, Rabu: 3, Kamis: 4, Jumat: 5, Sabtu: 6 };
+const STATUS_KELAS_OPTIONS = ['Offline', 'Online', 'Diliburkan'];
+const TIPE_MODUL_OPTIONS = ['Materi', 'Rangkuman', 'Soal UTS/UAS'];
 
 const TEMPLATE_JAM = [
   '07:10 - 08:50',
@@ -11,6 +23,18 @@ const TEMPLATE_JAM = [
   '13:00 - 14:40',
   '14:40 - 16:20',
 ];
+
+function getStatusKelasSelectStyle(status) {
+  switch (status) {
+    case 'Online':
+      return 'bg-sky-100 text-sky-800 border-sky-200';
+    case 'Diliburkan':
+      return 'bg-red-100 text-red-700 border-red-200';
+    default:
+      return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+  }
+}
+
 function BulkImportJadwal({ semesterAktif, onSuccess, showAlert }) {
   const [rawText, setRawText] = useState('');
   const [loading, setLoading] = useState(false);
@@ -43,6 +67,8 @@ function BulkImportJadwal({ semesterAktif, onSuccess, showAlert }) {
         matkul: parts[2],
         dosen: parts[3] || '-',
         ruang: parts[4] || '-',
+        status_kelas: 'Offline',
+        catatan_kelas: '',
       });
     }
 
@@ -106,6 +132,7 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
   const [selectedMatkulId, setSelectedMatkulId] = useState(null);
 
   const [modulKe, setModulKe] = useState(1);
+  const [modulTipe, setModulTipe] = useState('Materi');
   const [modulJudul, setModulJudul] = useState('');
   const [modulLink, setModulLink] = useState('');
 
@@ -120,8 +147,13 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
   const [isCustomMatkul, setIsCustomMatkul] = useState(false);
   const [jadwalDosen, setJadwalDosen] = useState('');
   const [jadwalRuang, setJadwalRuang] = useState('V. 001');
+  const [jadwalStatusKelas, setJadwalStatusKelas] = useState('Offline');
+  const [jadwalCatatanKelas, setJadwalCatatanKelas] = useState('');
 
-  // Generate daftar ruangan V. 001 s/d V. 1100
+  // Inline edit catatan status harian
+  const [editingNoteId, setEditingNoteId] = useState(null);
+  const [editNoteText, setEditNoteText] = useState('');
+
   const daftarRuangan = useMemo(
     () =>
       Array.from({ length: 1100 }, (_, i) => {
@@ -155,13 +187,11 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
     fetchData();
   }, []);
 
-  // Filter matkul sesuai semester yang dipilih di form jadwal
   const matkulPerSemester = useMemo(
     () => matkulList.filter((m) => Number(m.semester) === Number(jadwalSmt)),
     [matkulList, jadwalSmt]
   );
 
-  // Kumpulan nama dosen unik untuk opsi dropdown dosen
   const daftarDosenUnik = useMemo(() => {
     const setDosen = new Set(
       matkulList
@@ -171,7 +201,6 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
     return Array.from(setDosen);
   }, [matkulList]);
 
-  // Sinkronkan pilihan matkul & dosen otomatis saat semester jadwal berubah
   useEffect(() => {
     if (matkulPerSemester.length > 0) {
       setIsCustomMatkul(false);
@@ -243,6 +272,7 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
     const moduls = matkulObj.modul || [];
     const maxKe = moduls.reduce((max, m) => Math.max(max, Number(m.ke) || 0), 0);
     setModulKe(maxKe + 1);
+    setModulTipe('Materi');
     setView('modul');
   };
 
@@ -250,13 +280,18 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
 
   const handleTambahModul = async (e) => {
     e.preventDefault();
-    if (!selectedMatkul || !modulKe || !modulJudul.trim()) {
+    if (!selectedMatkul || modulKe === '' || !modulJudul.trim()) {
       return showAlert('Pertemuan dan Judul tidak boleh kosong!', 'error');
     }
 
     const updatedModuls = [
       ...(selectedMatkul.modul || []),
-      { ke: Number(modulKe), judul: modulJudul.trim(), link: modulLink.trim() },
+      {
+        ke: Number(modulKe),
+        tipe: modulTipe,
+        judul: modulJudul.trim(),
+        link: modulLink.trim(),
+      },
     ];
 
     const { error } = await supabase
@@ -267,7 +302,9 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
     if (error) return showAlert('Gagal menyimpan: ' + error.message, 'error');
     setModulJudul('');
     setModulLink('');
-    setModulKe(Number(modulKe) + 1);
+    if (modulTipe === 'Materi') {
+      setModulKe(Number(modulKe) + 1);
+    }
     fetchData();
   };
 
@@ -316,13 +353,40 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
         matkul: jadwalMatkul.trim(),
         dosen: jadwalDosen.trim() || 'Belum ditentukan',
         ruang: jadwalRuang.trim() || '-',
+        status_kelas: jadwalStatusKelas,
+        catatan_kelas: jadwalCatatanKelas.trim(),
       },
     ]);
 
     if (error) return showAlert('Gagal: ' + error.message, 'error');
     if (isCustomMatkul) setJadwalMatkul('');
+    setJadwalStatusKelas('Offline');
+    setJadwalCatatanKelas('');
     fetchData();
     showAlert('Jadwal berhasil ditambahkan!', 'sukses');
+  };
+
+  const handleQuickStatusKelas = async (id, statusBaru) => {
+    const { error } = await supabase
+      .from('jadwal_kuliah')
+      .update({ status_kelas: statusBaru })
+      .eq('id', id);
+
+    if (error) return showAlert('Gagal mengubah status kelas: ' + error.message, 'error');
+    fetchData();
+    showAlert(`Status perkuliahan diubah menjadi "${statusBaru}"!`, 'sukses');
+  };
+
+  const handleSaveCatatanKelas = async (id) => {
+    const { error } = await supabase
+      .from('jadwal_kuliah')
+      .update({ catatan_kelas: editNoteText.trim() })
+      .eq('id', id);
+
+    if (error) return showAlert('Gagal menyimpan info kelas: ' + error.message, 'error');
+    setEditingNoteId(null);
+    fetchData();
+    showAlert('Catatan/link perkuliahan diperbarui!', 'sukses');
   };
 
   const handleHapusJadwal = (id) => {
@@ -332,7 +396,7 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
     });
   };
 
-  // VIEW: KELOLA MODUL MATKUL
+  // VIEW: KELOLA MODUL & BANK MATERI MATKUL
   if (view === 'modul' && selectedMatkul) {
     const moduls = [...(selectedMatkul.modul || [])].sort((a, b) => Number(a.ke) - Number(b.ke));
 
@@ -348,39 +412,53 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
 
         <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
           <div className="p-4 border-b bg-gray-50">
-            <h3 className="font-bold text-gray-800">Kelola Modul: {selectedMatkul.nama}</h3>
+            <h3 className="font-bold text-gray-800">
+              Kelola Bank Materi & Arsip Soal: {selectedMatkul.nama}
+            </h3>
           </div>
 
           <form onSubmit={handleTambahModul} className="p-4 bg-gray-50 border-b border-gray-200">
-            <div className="flex flex-col sm:flex-row gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
               <input
                 type="number"
                 value={modulKe}
                 onChange={(e) => setModulKe(e.target.value)}
-                className="w-full sm:w-24 px-3 py-2 bg-white border border-gray-300 rounded-xl text-sm"
+                className="sm:col-span-2 px-3 py-2 bg-white border border-gray-300 rounded-xl text-sm"
                 placeholder="Pert."
+                title="Isi 0 jika arsip ujian umum"
               />
+              <select
+                value={modulTipe}
+                onChange={(e) => setModulTipe(e.target.value)}
+                className="sm:col-span-3 px-3 py-2 bg-white border border-gray-300 rounded-xl text-sm font-bold text-blue-900"
+              >
+                {TIPE_MODUL_OPTIONS.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
               <input
                 type="text"
                 value={modulJudul}
                 onChange={(e) => setModulJudul(e.target.value)}
-                className="flex-1 px-3 py-2 bg-white border border-gray-300 rounded-xl text-sm"
-                placeholder="Judul Materi / Topik..."
+                className="sm:col-span-4 px-3 py-2 bg-white border border-gray-300 rounded-xl text-sm"
+                placeholder="Judul Materi / Arsip Soal..."
               />
               <input
                 type="url"
                 value={modulLink}
                 onChange={(e) => setModulLink(e.target.value)}
-                className="flex-1 px-3 py-2 bg-white border border-gray-300 rounded-xl text-sm"
-                placeholder="Link Materi (G-Drive / Web)..."
+                className="sm:col-span-3 px-3 py-2 bg-white border border-gray-300 rounded-xl text-sm"
+                placeholder="Link G-Drive / Web..."
               />
-              <button
-                type="submit"
-                className="bg-blue-700 hover:bg-blue-800 text-white font-bold px-4 py-2 rounded-xl transition shadow-sm text-sm cursor-pointer"
-              >
-                + Simpan
-              </button>
             </div>
+            <button
+              type="submit"
+              className="mt-3 bg-blue-700 hover:bg-blue-800 text-white font-bold px-4 py-2 rounded-xl transition shadow-sm text-sm cursor-pointer"
+            >
+              + Simpan ke Bank Materi
+            </button>
           </form>
 
           <div className="overflow-x-auto">
@@ -388,22 +466,30 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
               <thead className="bg-white">
                 <tr>
                   <th className="px-6 py-3 text-left text-xs font-bold text-gray-700 w-24">Pert.</th>
-                  <th className="px-6 py-3 text-left text-xs font-bold text-gray-700">Materi Modul</th>
+                  <th className="px-6 py-3 text-left text-xs font-bold text-gray-700 w-36">Tipe</th>
+                  <th className="px-6 py-3 text-left text-xs font-bold text-gray-700">
+                    Judul & Tautan
+                  </th>
                   <th className="px-6 py-3 text-right text-xs font-bold text-gray-700 w-28">Aksi</th>
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
                 {moduls.length === 0 ? (
                   <tr>
-                    <td colSpan="3" className="px-6 py-8 text-center text-sm text-gray-500">
-                      Belum ada modul ditambahkan.
+                    <td colSpan="4" className="px-6 py-8 text-center text-sm text-gray-500">
+                      Belum ada materi atau arsip soal ditambahkan.
                     </td>
                   </tr>
                 ) : (
                   moduls.map((m, idx) => (
                     <tr key={idx} className="hover:bg-gray-50 transition">
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-gray-700">
-                        Pert. {m.ke}
+                        {Number(m.ke) === 0 ? 'Umum' : `Pert. ${m.ke}`}
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <span className="text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200 px-2.5 py-0.5 rounded-full">
+                          {m.tipe || 'Materi'}
+                        </span>
                       </td>
                       <td className="px-6 py-4 text-sm text-gray-800">
                         <div>{m.judul}</div>
@@ -525,7 +611,7 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
                   onClick={() => openModulManager(item)}
                   className="bg-blue-100 text-blue-800 px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-blue-200 transition cursor-pointer"
                 >
-                  Kelola Modul ({(item.modul || []).length})
+                  Kelola Modul & Soal ({(item.modul || []).length})
                 </button>
                 <button
                   onClick={() => handleHapusMatkul(item.id, item.nama)}
@@ -586,12 +672,8 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
       </form>
 
       {/* Impor Jadwal Massal */}
-      <BulkImportJadwal
-        semesterAktif={jadwalSmt}
-        onSuccess={fetchData}
-        showAlert={showAlert}
-      />
-      
+      <BulkImportJadwal semesterAktif={jadwalSmt} onSuccess={fetchData} showAlert={showAlert} />
+
       {/* Tambah Jadwal */}
       <form
         onSubmit={handleTambahJadwal}
@@ -600,7 +682,6 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
         <h4 className="font-bold text-gray-800 mb-4 text-sm">Tambah Jadwal Mata Kuliah</h4>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4">
-          {/* Semester */}
           <div>
             <label className="block text-xs font-bold text-gray-600 mb-1">Semester</label>
             <select
@@ -616,7 +697,6 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
             </select>
           </div>
 
-          {/* Hari */}
           <div>
             <label className="block text-xs font-bold text-gray-600 mb-1">Hari</label>
             <select
@@ -632,7 +712,6 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
             </select>
           </div>
 
-          {/* Jam Kuliah (Template 100 Menit) */}
           <div className="sm:col-span-2">
             <label className="block text-xs font-bold text-gray-600 mb-1">
               Jam Kuliah (Sesi 100 Menit • 12:10–13:00 Istirahat)
@@ -673,7 +752,6 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
             )}
           </div>
 
-          {/* Mata Kuliah (Dari Daftar Matkul Semester) */}
           <div className="sm:col-span-2">
             <label className="block text-xs font-bold text-gray-600 mb-1">
               Mata Kuliah (Semester {jadwalSmt})
@@ -721,7 +799,6 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
             )}
           </div>
 
-          {/* Dosen Pengampu (Otomatis dari Matkul + Dropdown Saran) */}
           <div>
             <label className="block text-xs font-bold text-gray-600 mb-1">Dosen Pengampu</label>
             <input
@@ -739,7 +816,6 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
             </datalist>
           </div>
 
-          {/* Ruangan (V. 001 - V. 1100) */}
           <div>
             <label className="block text-xs font-bold text-gray-600 mb-1">
               Ruangan (V. 001 – V. 1100)
@@ -759,6 +835,34 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
               ))}
             </datalist>
           </div>
+
+          <div>
+            <label className="block text-xs font-bold text-gray-600 mb-1">Status Awal Kelas</label>
+            <select
+              value={jadwalStatusKelas}
+              onChange={(e) => setJadwalStatusKelas(e.target.value)}
+              className="w-full px-3.5 py-2 border border-gray-300 bg-white rounded-xl text-sm font-bold"
+            >
+              {STATUS_KELAS_OPTIONS.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="sm:col-span-3">
+            <label className="block text-xs font-bold text-gray-600 mb-1">
+              Info Tambahan / Link Zoom / Mentari (Opsional)
+            </label>
+            <input
+              type="text"
+              value={jadwalCatatanKelas}
+              onChange={(e) => setJadwalCatatanKelas(e.target.value)}
+              className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
+              placeholder="mis: https://zoom.us/j/... atau Diskusi di Mentari Pertemuan 5"
+            />
+          </div>
         </div>
 
         <button
@@ -770,16 +874,26 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
         </button>
       </form>
 
-      <h3 className="font-bold text-gray-800 mb-3">Master Data Jadwal Perkuliahan</h3>
+      <h3 className="font-bold text-gray-800 mb-3">
+        Master Data Jadwal & Status Perkuliahan Harian (Live)
+      </h3>
       <div className="overflow-x-auto border rounded-xl border-gray-200">
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50">
             <tr>
               <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">Smt</th>
-              <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">Hari</th>
-              <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">Jam</th>
-              <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">Mata Kuliah</th>
-              <th className="px-4 py-3 text-right text-xs font-bold text-gray-700 uppercase">Aksi</th>
+              <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">
+                Hari & Jam
+              </th>
+              <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">
+                Mata Kuliah & Info
+              </th>
+              <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">
+                Status Hari Ini
+              </th>
+              <th className="px-4 py-3 text-right text-xs font-bold text-gray-700 uppercase">
+                Aksi
+              </th>
             </tr>
           </thead>
           <tbody className="bg-white divide-y divide-gray-200">
@@ -790,32 +904,101 @@ export default function AdminAkademik({ initialView, onBack, showAlert, showConf
                 </td>
               </tr>
             ) : (
-              sortedJadwal.map((item) => (
-                <tr key={item.id} className="hover:bg-gray-50 transition">
-                  <td className="px-4 py-3 whitespace-nowrap text-sm font-bold text-indigo-700">
-                    SMT {item.semester}
-                  </td>
-                  <td className="px-4 py-3 whitespace-nowrap text-sm font-bold text-gray-800">
-                    {item.hari}
-                  </td>
-                  <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600">{item.jam}</td>
-                  <td className="px-4 py-3 text-sm font-medium text-gray-900">
-                    {item.matkul}
-                    <div className="text-xs text-gray-500">
-                      {item.dosen} • Ruang {item.ruang}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 whitespace-nowrap text-right">
-                    <button
-                      onClick={() => handleHapusJadwal(item.id)}
-                      className="text-xs bg-red-100 text-red-700 px-3 py-1.5 rounded-lg font-bold hover:bg-red-200 transition inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Hapus</span>
-                    </button>
-                  </td>
-                </tr>
-              ))
+              sortedJadwal.map((item) => {
+                const currentStatus = item.status_kelas || 'Offline';
+                const isEditingNote = editingNoteId === item.id;
+
+                return (
+                  <tr key={item.id} className="hover:bg-gray-50 transition">
+                    <td className="px-4 py-3 whitespace-nowrap text-sm font-bold text-indigo-700">
+                      SMT {item.semester}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <div className="text-sm font-bold text-gray-800">{item.hari}</div>
+                      <div className="text-xs text-gray-500">{item.jam}</div>
+                    </td>
+                    <td className="px-4 py-3 text-sm font-medium text-gray-900">
+                      <div>{item.matkul}</div>
+                      <div className="text-xs text-gray-500">
+                        {item.dosen} • Ruang {item.ruang}
+                      </div>
+
+                      {!isEditingNote ? (
+                        <div className="mt-1 flex items-center gap-2">
+                          {item.catatan_kelas ? (
+                            <span className="text-[11px] bg-amber-50 text-amber-900 border border-amber-200 px-2 py-0.5 rounded">
+                              {item.catatan_kelas}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-gray-400">Tanpa catatan/link</span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingNoteId(item.id);
+                              setEditNoteText(item.catatan_kelas || '');
+                            }}
+                            className="text-[11px] text-indigo-700 hover:underline font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Ubah Info</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="mt-1.5 flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={editNoteText}
+                            onChange={(e) => setEditNoteText(e.target.value)}
+                            placeholder="Link Zoom/Mentari atau info dosen..."
+                            className="flex-1 px-2.5 py-1 bg-white border border-indigo-300 rounded-lg text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveCatatanKelas(item.id)}
+                            className="p-1.5 bg-indigo-700 text-white rounded-lg hover:bg-indigo-800 cursor-pointer"
+                            title="Simpan"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingNoteId(null)}
+                            className="p-1.5 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 cursor-pointer"
+                            title="Batal"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <select
+                        value={currentStatus}
+                        onChange={(e) => handleQuickStatusKelas(item.id, e.target.value)}
+                        className={`text-xs font-bold px-2.5 py-1.5 rounded-lg border cursor-pointer focus:outline-none ${getStatusKelasSelectStyle(
+                          currentStatus
+                        )}`}
+                      >
+                        {STATUS_KELAS_OPTIONS.map((st) => (
+                          <option key={st} value={st} className="bg-white text-gray-800">
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap text-right">
+                      <button
+                        onClick={() => handleHapusJadwal(item.id)}
+                        className="text-xs bg-red-100 text-red-700 px-3 py-1.5 rounded-lg font-bold hover:bg-red-200 transition inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Hapus</span>
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
