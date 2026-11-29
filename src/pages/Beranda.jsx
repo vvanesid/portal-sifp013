@@ -20,6 +20,7 @@ import {
   MessageSquare,
   ArrowBigUp,
   Flame,
+  LogIn,
 } from 'lucide-react';
 
 const NAMA_HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -50,7 +51,8 @@ function getDeadlineBadge(deadlineStr) {
   return { text: `H-${diffDays}`, cls: 'bg-blue-100 text-blue-800' };
 }
 
-export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
+export default function Beranda({ userEmail, isAdmin, setActiveTab, onOpenThread }) {
+  const isGuest = !userEmail;
   const [loading, setLoading] = useState(true);
   const [profilMhs, setProfilMhs] = useState(null);
   const [totalMahasiswa, setTotalMahasiswa] = useState(0);
@@ -107,7 +109,9 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
         .order('created_at', { ascending: false })
         .limit(1),
       supabase.from('tugas_kuliah').select('*').order('deadline', { ascending: true }),
-      supabase.from('kas_transaksi').select('tipe, nominal'),
+      isGuest
+        ? Promise.resolve({ data: null })
+        : supabase.from('kas_transaksi').select('tipe, nominal'),
       supabase.from('forum_threads').select('*').order('created_at', { ascending: false }),
       supabase.from('forum_comments').select('thread_id'),
     ]);
@@ -117,10 +121,14 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
 
     if (mhsRes.data) {
       setTotalMahasiswa(mhsRes.data.length);
-      const found = mhsRes.data.find(
-        (m) => m.email?.trim().toLowerCase() === userEmail?.trim().toLowerCase()
-      );
-      setProfilMhs(found || null);
+      if (userEmail) {
+        const found = mhsRes.data.find(
+          (m) => m.email?.trim().toLowerCase() === userEmail.trim().toLowerCase()
+        );
+        setProfilMhs(found || null);
+      } else {
+        setProfilMhs(null);
+      }
     }
 
     if (setInfoRes.data?.data) setPengumuman(setInfoRes.data.data);
@@ -148,7 +156,8 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
     else setLatestRandom(null);
 
     if (tugasRes.data) {
-      const doneIds = JSON.parse(localStorage.getItem(`tugas_done_${userEmail}`) || '[]');
+      const doneKey = userEmail ? `tugas_done_${userEmail}` : 'tugas_done_guest';
+      const doneIds = JSON.parse(localStorage.getItem(doneKey) || '[]');
       const filteredTugas = tugasRes.data
         .filter((t) => Number(t.semester) === currentSmt && !doneIds.includes(t.id))
         .slice(0, 3);
@@ -304,7 +313,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
 
   const displayName = isAdmin
     ? 'Administrator'
-    : profilMhs?.nama || userEmail?.split('@')[0] || 'Mahasiswa';
+    : profilMhs?.nama || (userEmail ? userEmail.split('@')[0] : 'Tamu SIFP013');
 
   const isMakrabOnProgress = makrabStatus === 'On Progress';
   const hasActiveEvents = isMakrabOnProgress || onProgressKegiatan.length > 0;
@@ -316,7 +325,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
     return (
       <div
         key={t.id}
-        onClick={() => setActiveTab('forum')}
+        onClick={() => (onOpenThread ? onOpenThread(t.id) : setActiveTab('forum'))}
         className="p-3.5 rounded-xl border border-gray-200 hover:border-blue-400 bg-gray-50/60 hover:bg-blue-50/40 transition cursor-pointer flex items-start justify-between gap-3"
       >
         <div className="min-w-0">
@@ -384,6 +393,14 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
               >
                 <ShieldCheck className="w-4 h-4" />
                 <span>Admin Panel</span>
+              </button>
+            ) : isGuest ? (
+              <button
+                onClick={() => setActiveTab('login')}
+                className="unpam-yellow hover:opacity-95 font-extrabold px-5 py-2.5 rounded-xl shadow-md transition flex items-center gap-2 text-sm whitespace-nowrap cursor-pointer"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Masuk Akun Mahasiswa</span>
               </button>
             ) : (
               <button
@@ -623,9 +640,15 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
 
             <div className="p-3.5 bg-emerald-50/70 border border-emerald-100 rounded-xl mb-3">
               <span className="text-xs text-emerald-800 block font-medium">Total Saldo Kas</span>
-              <span className="text-xl font-extrabold text-emerald-900">
-                Rp {saldoKas.toLocaleString('id-ID')}
-              </span>
+              {isGuest ? (
+                <span className="text-xs font-bold text-emerald-900 mt-1 block">
+                  Khusus Anggota Kelas (Login untuk melihat)
+                </span>
+              ) : (
+                <span className="text-xl font-extrabold text-emerald-900">
+                  Rp {saldoKas.toLocaleString('id-ID')}
+                </span>
+              )}
             </div>
 
             <button
@@ -768,7 +791,7 @@ export default function Beranda({ userEmail, isAdmin, setActiveTab }) {
 
         {threadTerbaru.length === 0 ? (
           <p className="text-xs text-gray-400 bg-gray-50 p-5 rounded-xl border border-dashed text-center">
-            Belum ada thread di forum. Klik &quot;Buka Forum&quot; untuk membuat postingan pertama!
+            Belum ada thread di forum. Klik "Buka Forum" untuk membuat postingan pertama!
           </p>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

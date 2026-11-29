@@ -9,6 +9,10 @@ import {
   Download,
   Trash2,
   Plus,
+  Users,
+  Edit3,
+  Check,
+  X,
 } from 'lucide-react';
 
 const STATUS_OPTIONS = ['On Progress', 'Coming Soon', 'Selesai', 'Cancelled'];
@@ -36,15 +40,31 @@ function getStatusBadgeClass(status) {
   }
 }
 
-export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
+export default function AdminMakrab({
+  isAdmin = true,
+  userRoles = [],
+  onBack,
+  showAlert,
+  showConfirm,
+}) {
   const [subView, setSubView] = useState('kegiatan-list'); // 'kegiatan-list' | 'makrab-menu' | 'makrab-pembayaran' | 'makrab-info'
 
-  // State Kegiatan Lainnya
+  // State Kegiatan & Panitia Per Kegiatan
   const [kegiatanList, setKegiatanList] = useState([]);
+  const [panitiaRolesList, setPanitiaRolesList] = useState([]);
   const [kegNama, setKegNama] = useState('');
   const [kegIkon, setKegIkon] = useState('');
   const [kegStatus, setKegStatus] = useState('On Progress');
   const [kegDesk, setKegDesk] = useState('');
+  const [initialPanitiaNims, setInitialPanitiaNims] = useState([]);
+  const [selectedPanitiaPicker, setSelectedPanitiaPicker] = useState('');
+  const [cardPanitiaPicker, setCardPanitiaPicker] = useState({});
+
+  // State Edit Detail Kegiatan
+  const [editingKegId, setEditingKegId] = useState(null);
+  const [editKegNama, setEditKegNama] = useState('');
+  const [editKegIkon, setEditKegIkon] = useState('');
+  const [editKegDesk, setEditKegDesk] = useState('');
 
   // State Pembayaran Makrab
   const [makrabList, setMakrabList] = useState([]);
@@ -62,13 +82,14 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
   const [koordNama, setKoordNama] = useState('');
 
   const fetchData = async () => {
-    const [kegRes, makrabRes, mhsRes, infoRes, konsRes, koordRes] = await Promise.all([
+    const [kegRes, makrabRes, mhsRes, infoRes, konsRes, koordRes, rolesRes] = await Promise.all([
       supabase.from('kegiatan').select('*').order('created_at', { ascending: false }),
       supabase.from('makrab').select('*').order('nama', { ascending: true }),
-      supabase.from('mahasiswa').select('nama').order('no', { ascending: true }),
+      supabase.from('mahasiswa').select('nim, nama, email').order('no', { ascending: true }),
       supabase.from('pengaturan').select('data').eq('id', 'makrab_info').maybeSingle(),
       supabase.from('konsumsi_makrab').select('*').order('created_at', { ascending: true }),
       supabase.from('koordinator_makrab').select('*'),
+      supabase.from('user_roles').select('*').eq('role', 'panitia'),
     ]);
 
     if (kegRes.data) setKegiatanList(kegRes.data);
@@ -81,11 +102,73 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
     }
     if (konsRes.data) setKonsumsiList(konsRes.data);
     if (koordRes.data) setKoordinatorList(koordRes.data);
+    if (rolesRes.data) setPanitiaRolesList(rolesRes.data);
   };
 
   useEffect(() => {
     fetchData();
   }, []);
+
+  // Filter ruang lingkup akses berdasarkan userRoles untuk non-admin
+  const panitiaAssignments = userRoles.filter((r) => r.role === 'panitia');
+  const isUniversalPanitia = panitiaAssignments.some((r) => !r.kegiatan_id);
+  const assignedKegiatanIds = new Set(
+    panitiaAssignments.map((r) => r.kegiatan_id).filter(Boolean)
+  );
+
+  const canManageMakrabEvent =
+    isAdmin ||
+    isUniversalPanitia ||
+    panitiaAssignments.some((r) => (r.kegiatan_nama || '').toLowerCase().includes('makrab'));
+
+  const visibleKegiatanList =
+    isAdmin || isUniversalPanitia
+      ? kegiatanList
+      : kegiatanList.filter((k) => assignedKegiatanIds.has(k.id));
+
+  // --- HELPER PENUGASAN PANITIA PER KEGIATAN ---
+  const handleAddInitialPanitia = () => {
+    if (!selectedPanitiaPicker) return;
+    if (!initialPanitiaNims.includes(selectedPanitiaPicker)) {
+      setInitialPanitiaNims((prev) => [...prev, selectedPanitiaPicker]);
+    }
+    setSelectedPanitiaPicker('');
+  };
+
+  const handleAssignPanitiaToKegiatan = async (kegiatanId, nim) => {
+    if (!nim) return;
+    const mhs = mahasiswaList.find((m) => m.nim === nim);
+    if (!mhs) return;
+
+    const resolvedEmail = (mhs.email || `${mhs.nim}@sifp013.com`).trim().toLowerCase();
+    const { error } = await supabase.from('user_roles').insert([
+      {
+        user_email: resolvedEmail,
+        nim: mhs.nim,
+        nama: mhs.nama,
+        role: 'panitia',
+        kegiatan_id: kegiatanId,
+      },
+    ]);
+
+    if (error) {
+      if (error.code === '23505') {
+        return showAlert(`${mhs.nama} sudah menjadi panitia pada kegiatan ini.`, 'info');
+      }
+      return showAlert('Gagal menambahkan panitia: ' + error.message, 'error');
+    }
+
+    setCardPanitiaPicker((prev) => ({ ...prev, [kegiatanId]: '' }));
+    fetchData();
+    showAlert(`${mhs.nama} ditambahkan sebagai panitia kegiatan!`, 'sukses');
+  };
+
+  const handleRemovePanitiaFromKegiatan = (roleRow) => {
+    showConfirm(`Hapus ${roleRow.nama || roleRow.user_email} dari panitia kegiatan ini?`, async () => {
+      await supabase.from('user_roles').delete().eq('id', roleRow.id);
+      fetchData();
+    });
+  };
 
   // --- CRUD KEGIATAN KELAS ---
   const handleTambahKegiatan = async (e) => {
@@ -94,22 +177,74 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
       return showAlert('Nama dan Deskripsi Kegiatan wajib diisi!', 'error');
     }
 
-    const { error } = await supabase.from('kegiatan').insert([
-      {
-        nama: kegNama.trim(),
-        ikon: kegIkon.trim() || '📌',
-        deskripsi: kegDesk.trim(),
-        status: kegStatus,
-      },
-    ]);
+    const { data: insertedKeg, error } = await supabase
+      .from('kegiatan')
+      .insert([
+        {
+          nama: kegNama.trim(),
+          ikon: kegIkon.trim() || '📌',
+          deskripsi: kegDesk.trim(),
+          status: kegStatus,
+        },
+      ])
+      .select('id')
+      .single();
 
     if (error) return showAlert('Gagal menyimpan: ' + error.message, 'error');
+
+    // Jika Admin memilih panitia awal saat membuat kegiatan, langsung simpan ke user_roles
+    if (insertedKeg?.id && initialPanitiaNims.length > 0) {
+      const roleRows = initialPanitiaNims
+        .map((nim) => mahasiswaList.find((m) => m.nim === nim))
+        .filter(Boolean)
+        .map((mhs) => ({
+          user_email: (mhs.email || `${mhs.nim}@sifp013.com`).trim().toLowerCase(),
+          nim: mhs.nim,
+          nama: mhs.nama,
+          role: 'panitia',
+          kegiatan_id: insertedKeg.id,
+        }));
+
+      if (roleRows.length > 0) {
+        await supabase.from('user_roles').insert(roleRows);
+      }
+    }
+
     setKegNama('');
     setKegIkon('');
     setKegDesk('');
     setKegStatus('On Progress');
+    setInitialPanitiaNims([]);
+    setSelectedPanitiaPicker('');
     fetchData();
     showAlert('Kegiatan baru berhasil ditambahkan!', 'sukses');
+  };
+
+  const startEditKegiatan = (item) => {
+    setEditingKegId(item.id);
+    setEditKegNama(item.nama);
+    setEditKegIkon(item.ikon || '📌');
+    setEditKegDesk(item.deskripsi || '');
+  };
+
+  const handleSimpanEditKegiatan = async (id) => {
+    if (!editKegNama.trim() || !editKegDesk.trim()) {
+      return showAlert('Nama dan deskripsi kegiatan tidak boleh kosong!', 'error');
+    }
+
+    const { error } = await supabase
+      .from('kegiatan')
+      .update({
+        nama: editKegNama.trim(),
+        ikon: editKegIkon.trim() || '📌',
+        deskripsi: editKegDesk.trim(),
+      })
+      .eq('id', id);
+
+    if (error) return showAlert('Gagal memperbarui kegiatan: ' + error.message, 'error');
+    setEditingKegId(null);
+    fetchData();
+    showAlert('Detail kegiatan berhasil diperbarui!', 'sukses');
   };
 
   const handleUbahStatusKegiatan = async (id, statusBaru) => {
@@ -260,7 +395,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
   };
 
   // VIEW 2.1: KELOLA PEMBAYARAN MAKRAB
-  if (subView === 'makrab-pembayaran') {
+  if (subView === 'makrab-pembayaran' && canManageMakrabEvent) {
     return (
       <div className="animate-fade-in">
         <button
@@ -272,7 +407,10 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
         </button>
 
         <div className="mb-6 bg-gray-50 p-4 rounded-xl border border-gray-200 flex flex-col gap-3">
-          <form onSubmit={handleTambahPesertaManual} className="flex flex-col sm:flex-row gap-3 items-end">
+          <form
+            onSubmit={handleTambahPesertaManual}
+            className="flex flex-col sm:flex-row gap-3 items-end"
+          >
             <div className="flex-1 w-full">
               <label className="block text-xs font-bold text-gray-700 mb-1">
                 Tambah Peserta Manual (Mahasiswa Luar / Tambahan)
@@ -314,10 +452,18 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
-                <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase w-14">No</th>
-                <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">Nama Peserta</th>
-                <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">Status</th>
-                <th className="px-4 py-3 text-right text-xs font-bold text-gray-700 uppercase">Aksi Control Panel</th>
+                <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase w-14">
+                  No
+                </th>
+                <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">
+                  Nama Peserta
+                </th>
+                <th className="px-4 py-3 text-left text-xs font-bold text-gray-700 uppercase">
+                  Status
+                </th>
+                <th className="px-4 py-3 text-right text-xs font-bold text-gray-700 uppercase">
+                  Aksi Control Panel
+                </th>
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
@@ -390,7 +536,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
   }
 
   // VIEW 2.2: KELOLA INFO, KONSUMSI & PANITIA
-  if (subView === 'makrab-info') {
+  if (subView === 'makrab-info' && canManageMakrabEvent) {
     return (
       <div className="animate-fade-in">
         <button
@@ -519,7 +665,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
   }
 
   // VIEW 2: DASHBOARD MENU MAKRAB
-  if (subView === 'makrab-menu') {
+  if (subView === 'makrab-menu' && canManageMakrabEvent) {
     return (
       <div className="animate-fade-in">
         <button
@@ -564,7 +710,7 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
     );
   }
 
-  // VIEW 1: DAFTAR KEGIATAN (ADMIN)
+  // VIEW 1: DAFTAR KEGIATAN (ADMIN & PANITIA)
   return (
     <div className="animate-fade-in">
       <button
@@ -575,132 +721,156 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
         <span>Kembali ke Menu Utama</span>
       </button>
 
-      <form
-        onSubmit={handleTambahKegiatan}
-        className="mb-6 bg-gray-50 p-4 rounded-xl border border-gray-200"
-      >
-        <h4 className="font-bold text-gray-700 mb-3 text-sm">Tambah Kegiatan Kelas Baru</h4>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
-          <input
-            type="text"
-            value={kegNama}
-            onChange={(e) => setKegNama(e.target.value)}
-            className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm lg:col-span-2"
-            placeholder="Nama Kegiatan (mis: Buka Puasa Bersama)"
-          />
-          <input
-            type="text"
-            value={kegIkon}
-            onChange={(e) => setKegIkon(e.target.value)}
-            className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
-            placeholder="Emoji Ikon (mis: 🍲)"
-          />
-          <select
-            value={kegStatus}
-            onChange={(e) => setKegStatus(e.target.value)}
-            className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm font-bold"
-          >
-            {STATUS_OPTIONS.map((st) => (
-              <option key={st} value={st}>
-                {st}
-              </option>
-            ))}
-          </select>
-          <input
-            type="text"
-            value={kegDesk}
-            onChange={(e) => setKegDesk(e.target.value)}
-            className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm sm:col-span-2 lg:col-span-4"
-            placeholder="Deskripsi atau keterangan singkat acara..."
-          />
-        </div>
-        <button
-          type="submit"
-          className="bg-green-600 hover:bg-green-700 text-white font-bold px-4 py-2 rounded-xl transition shadow-sm text-sm inline-flex items-center gap-1.5 cursor-pointer"
+      {/* Form Tambah Kegiatan Baru + Pilih Panitia Langsung (Khusus Admin Utama) */}
+      {isAdmin && (
+        <form
+          onSubmit={handleTambahKegiatan}
+          className="mb-6 bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-3"
         >
-          <Plus className="w-4 h-4" />
-          <span>Tambah Kegiatan</span>
-        </button>
-      </form>
+          <h4 className="font-bold text-gray-700 text-sm">Tambah Kegiatan Kelas Baru</h4>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <input
+              type="text"
+              value={kegNama}
+              onChange={(e) => setKegNama(e.target.value)}
+              className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm lg:col-span-2"
+              placeholder="Nama Kegiatan (mis: Buka Puasa Bersama)"
+            />
+            <input
+              type="text"
+              value={kegIkon}
+              onChange={(e) => setKegIkon(e.target.value)}
+              className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm"
+              placeholder="Emoji Ikon (mis: 🍲)"
+            />
+            <select
+              value={kegStatus}
+              onChange={(e) => setKegStatus(e.target.value)}
+              className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm font-bold"
+            >
+              {STATUS_OPTIONS.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              value={kegDesk}
+              onChange={(e) => setKegDesk(e.target.value)}
+              className="px-3.5 py-2 bg-white border border-gray-300 rounded-xl text-sm sm:col-span-2 lg:col-span-4"
+              placeholder="Deskripsi atau keterangan singkat acara..."
+            />
+          </div>
+
+          {/* Pemilih Panitia Langsung untuk Kegiatan Baru */}
+          <div className="p-3 bg-white rounded-xl border border-gray-200 space-y-2">
+            <label className="text-xs font-bold text-gray-700 flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5 text-green-700" />
+              <span>Tunjuk Panitia Kegiatan Ini (Opsional - bisa ditambah nanti)</span>
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={selectedPanitiaPicker}
+                onChange={(e) => setSelectedPanitiaPicker(e.target.value)}
+                className="flex-1 min-w-[200px] px-3 py-1.5 bg-gray-50 border border-gray-300 rounded-xl text-xs font-medium"
+              >
+                <option value="">-- Pilih Mahasiswa sebagai Panitia --</option>
+                {mahasiswaList
+                  .filter((m) => !initialPanitiaNims.includes(m.nim))
+                  .map((m) => (
+                    <option key={m.nim} value={m.nim}>
+                      {m.nama} ({m.nim})
+                    </option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleAddInitialPanitia}
+                className="px-3 py-1.5 bg-green-50 hover:bg-green-100 text-green-800 border border-green-200 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                + Masukkan ke Daftar Panitia
+              </button>
+            </div>
+
+            {initialPanitiaNims.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {initialPanitiaNims.map((nim) => {
+                  const m = mahasiswaList.find((item) => item.nim === nim);
+                  return (
+                    <span
+                      key={nim}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold bg-green-100 text-green-900 px-2.5 py-1 rounded-full"
+                    >
+                      <span>{m?.nama || nim}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setInitialPanitiaNims((prev) => prev.filter((item) => item !== nim))
+                        }
+                        className="hover:text-red-700 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            className="bg-green-600 hover:bg-green-700 text-white font-bold px-4 py-2 rounded-xl transition shadow-sm text-sm inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Tambah Kegiatan</span>
+          </button>
+        </form>
+      )}
 
       <h3 className="font-bold text-gray-800 mb-4 border-l-4 border-green-500 pl-3">
         Daftar Agenda & Kegiatan (Ubah Status Live)
       </h3>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Card Event Utama Makrab */}
-        <div className="bg-white p-5 border border-gray-200 rounded-2xl shadow-sm hover:border-blue-400 transition flex flex-col justify-between gap-4">
-          <div
-            onClick={() => setSubView('makrab-menu')}
-            className="flex items-center justify-between cursor-pointer group"
-          >
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-blue-50 text-blue-700 rounded-xl group-hover:scale-110 transition">
-                <Tent className="w-7 h-7" />
-              </div>
-              <div>
-                <h4 className="font-bold text-gray-800 text-base group-hover:text-blue-700 transition">
-                  Malam Keakraban
-                </h4>
-                <p className="text-xs text-gray-500 mt-0.5">Klik untuk kelola pembayaran & panitia</p>
-              </div>
-            </div>
-            <span className="text-xs font-bold text-white bg-blue-600 px-2.5 py-1 rounded-lg">
-              Main Event
-            </span>
-          </div>
-
-          <div className="pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-gray-500">Status Event:</span>
-            <select
-              value={makrabStatus}
-              onChange={(e) => handleUbahStatusMakrab(e.target.value)}
-              className={`text-xs font-bold px-3 py-1.5 rounded-lg border cursor-pointer focus:outline-none ${getStatusBadgeClass(
-                makrabStatus
-              )}`}
-            >
-              {STATUS_OPTIONS.map((st) => (
-                <option key={st} value={st} className="bg-white text-gray-800">
-                  {st}
-                </option>
-              ))}
-            </select>
-          </div>
+      {!canManageMakrabEvent && visibleKegiatanList.length === 0 ? (
+        <div className="p-8 bg-gray-50 border-2 border-dashed border-gray-200 rounded-2xl text-center text-sm text-gray-500">
+          Belum ada kegiatan aktif yang ditugaskan kepada akun Anda.
         </div>
-
-        {/* Kegiatan Dinamis */}
-        {kegiatanList.map((item) => {
-          const normalizedStatus = normalizeStatus(item.status);
-
-          return (
-            <div
-              key={item.id}
-              className="bg-white p-5 border border-gray-200 rounded-2xl shadow-sm flex flex-col justify-between gap-4"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3.5">
-                  <div className="text-3xl bg-gray-50 p-3 rounded-xl shrink-0">
-                    {item.ikon || '📌'}
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Card Event Utama Makrab */}
+          {canManageMakrabEvent && (
+            <div className="bg-white p-5 border border-gray-200 rounded-2xl shadow-sm hover:border-blue-400 transition flex flex-col justify-between gap-4">
+              <div
+                onClick={() => setSubView('makrab-menu')}
+                className="flex items-center justify-between cursor-pointer group"
+              >
+                <div className="flex items-center gap-4">
+                  <div className="p-3 bg-blue-50 text-blue-700 rounded-xl group-hover:scale-110 transition">
+                    <Tent className="w-7 h-7" />
                   </div>
                   <div>
-                    <h4
-                      className={`font-bold text-gray-800 text-base ${
-                        normalizedStatus === 'Cancelled' ? 'line-through text-gray-400' : ''
-                      }`}
-                    >
-                      {item.nama}
+                    <h4 className="font-bold text-gray-800 text-base group-hover:text-blue-700 transition">
+                      Malam Keakraban
                     </h4>
-                    <p className="text-xs text-gray-500 mt-0.5 line-clamp-2">{item.deskripsi}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      Klik untuk kelola pembayaran & panitia
+                    </p>
                   </div>
                 </div>
+                <span className="text-xs font-bold text-white bg-blue-600 px-2.5 py-1 rounded-lg">
+                  Main Event
+                </span>
               </div>
 
               <div className="pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-gray-500">Status Event:</span>
                 <select
-                  value={normalizedStatus}
-                  onChange={(e) => handleUbahStatusKegiatan(item.id, e.target.value)}
+                  value={makrabStatus}
+                  onChange={(e) => handleUbahStatusMakrab(e.target.value)}
                   className={`text-xs font-bold px-3 py-1.5 rounded-lg border cursor-pointer focus:outline-none ${getStatusBadgeClass(
-                    normalizedStatus
+                    makrabStatus
                   )}`}
                 >
                   {STATUS_OPTIONS.map((st) => (
@@ -709,19 +879,195 @@ export default function AdminMakrab({ onBack, showAlert, showConfirm }) {
                     </option>
                   ))}
                 </select>
-
-                <button
-                  onClick={() => handleHapusKegiatan(item.id, item.nama)}
-                  className="text-xs bg-red-50 text-red-700 font-bold px-3 py-1.5 rounded-lg hover:bg-red-600 hover:text-white transition inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Hapus</span>
-                </button>
               </div>
             </div>
-          );
-        })}
-      </div>
+          )}
+
+          {/* Kegiatan Dinamis */}
+          {visibleKegiatanList.map((item) => {
+            const normalizedStatus = normalizeStatus(item.status);
+            const isEditingThis = editingKegId === item.id;
+            const assignedPanitia = panitiaRolesList.filter(
+              (r) => r.kegiatan_id === item.id || r.kegiatan_id === null
+            );
+
+            return (
+              <div
+                key={item.id}
+                className="bg-white p-5 border border-gray-200 rounded-2xl shadow-sm flex flex-col justify-between gap-4"
+              >
+                {!isEditingThis ? (
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3.5">
+                      <div className="text-3xl bg-gray-50 p-3 rounded-xl shrink-0">
+                        {item.ikon || '📌'}
+                      </div>
+                      <div>
+                        <h4
+                          className={`font-bold text-gray-800 text-base ${
+                            normalizedStatus === 'Cancelled' ? 'line-through text-gray-400' : ''
+                          }`}
+                        >
+                          {item.nama}
+                        </h4>
+                        <p className="text-xs text-gray-500 mt-0.5">{item.deskripsi}</p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => startEditKegiatan(item)}
+                      title="Edit judul & deskripsi kegiatan"
+                      className="p-1.5 text-gray-400 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition cursor-pointer shrink-0"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2 bg-gray-50 p-3 rounded-xl border border-gray-200">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={editKegIkon}
+                        onChange={(e) => setEditKegIkon(e.target.value)}
+                        className="w-16 px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-sm text-center"
+                        placeholder="Ikon"
+                      />
+                      <input
+                        type="text"
+                        value={editKegNama}
+                        onChange={(e) => setEditKegNama(e.target.value)}
+                        className="flex-1 px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-sm font-bold"
+                        placeholder="Nama kegiatan"
+                      />
+                    </div>
+                    <textarea
+                      rows="2"
+                      value={editKegDesk}
+                      onChange={(e) => setEditKegDesk(e.target.value)}
+                      className="w-full p-2.5 bg-white border border-gray-300 rounded-lg text-xs"
+                      placeholder="Deskripsi kegiatan"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleSimpanEditKegiatan(item.id)}
+                        className="bg-blue-800 hover:bg-blue-900 text-white text-xs font-bold px-3 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Simpan</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingKegId(null)}
+                        className="bg-white border border-gray-300 text-gray-700 text-xs font-bold px-3 py-1.5 rounded-lg inline-flex items-center gap-1 hover:bg-gray-100 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Batal</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Daftar & Kelola Panitia Kegiatan Ini */}
+                <div className="bg-gray-50 p-3 rounded-xl border border-gray-100 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-gray-600">
+                    <span className="inline-flex items-center gap-1">
+                      <Users className="w-3.5 h-3.5 text-green-700" />
+                      <span>Panitia Bertugas ({assignedPanitia.length})</span>
+                    </span>
+                  </div>
+
+                  {assignedPanitia.length === 0 ? (
+                    <p className="text-[11px] text-gray-400">Belum ada panitia ditunjuk.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {assignedPanitia.map((p) => (
+                        <span
+                          key={p.id}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold bg-white border border-gray-200 text-gray-700 px-2 py-0.5 rounded-full"
+                        >
+                          <span>
+                            {p.nama || p.user_email}
+                            {!p.kegiatan_id ? ' (Umum)' : ''}
+                          </span>
+                          {isAdmin && p.kegiatan_id === item.id && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemovePanitiaFromKegiatan(p)}
+                              title="Hapus panitia"
+                              className="text-gray-400 hover:text-red-600 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {isAdmin && (
+                    <div className="flex gap-1.5 pt-1">
+                      <select
+                        value={cardPanitiaPicker[item.id] || ''}
+                        onChange={(e) =>
+                          setCardPanitiaPicker((prev) => ({
+                            ...prev,
+                            [item.id]: e.target.value,
+                          }))
+                        }
+                        className="flex-1 px-2.5 py-1 bg-white border border-gray-300 rounded-lg text-[11px]"
+                      >
+                        <option value="">+ Tambah panitia...</option>
+                        {mahasiswaList.map((m) => (
+                          <option key={m.nim} value={m.nim}>
+                            {m.nama} ({m.nim})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleAssignPanitiaToKegiatan(item.id, cardPanitiaPicker[item.id])
+                        }
+                        className="px-2.5 py-1 bg-green-700 hover:bg-green-800 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                      >
+                        Tambah
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
+                  <select
+                    value={normalizedStatus}
+                    onChange={(e) => handleUbahStatusKegiatan(item.id, e.target.value)}
+                    className={`text-xs font-bold px-3 py-1.5 rounded-lg border cursor-pointer focus:outline-none ${getStatusBadgeClass(
+                      normalizedStatus
+                    )}`}
+                  >
+                    {STATUS_OPTIONS.map((st) => (
+                      <option key={st} value={st} className="bg-white text-gray-800">
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+
+                  {isAdmin && (
+                    <button
+                      onClick={() => handleHapusKegiatan(item.id, item.nama)}
+                      className="text-xs bg-red-50 text-red-700 font-bold px-3 py-1.5 rounded-lg hover:bg-red-600 hover:text-white transition inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

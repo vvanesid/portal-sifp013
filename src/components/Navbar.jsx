@@ -1,8 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { Menu, X, LogOut, ChevronDown, UserCircle2, ShieldCheck } from 'lucide-react';
+import {
+  Menu,
+  X,
+  LogOut,
+  LogIn,
+  ChevronDown,
+  UserCircle2,
+  ShieldCheck,
+  Briefcase,
+  Lock,
+} from 'lucide-react';
 
-export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, onLogout }) {
+export default function Navbar({
+  activeTab,
+  setActiveTab,
+  userEmail,
+  isAdmin,
+  hasAdminAccess = false,
+  onOpenLogin,
+  onLogout,
+}) {
+  const isGuest = !userEmail;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [displayName, setDisplayName] = useState('');
@@ -10,10 +29,8 @@ export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, on
   const dropdownRef = useRef(null);
 
   const fetchUserAndBadges = async () => {
-    if (!userEmail) return;
-
     const [{ data: mhsData }, { data: setSmt }, { data: tugasData }] = await Promise.all([
-      isAdmin
+      isAdmin || isGuest
         ? Promise.resolve({ data: null })
         : supabase.from('mahasiswa').select('nama').ilike('email', userEmail.trim()).maybeSingle(),
       supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
@@ -25,13 +42,16 @@ export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, on
     } else if (mhsData?.nama) {
       const shortName = mhsData.nama.trim().split(/\s+/).slice(0, 2).join(' ');
       setDisplayName(shortName);
-    } else {
+    } else if (userEmail) {
       setDisplayName(userEmail.split('@')[0]);
+    } else {
+      setDisplayName('');
     }
 
     if (tugasData) {
       const aktifSmt = Number(setSmt?.data?.aktif) || 3;
-      const doneIds = JSON.parse(localStorage.getItem(`tugas_done_${userEmail}`) || '[]');
+      const doneKey = userEmail ? `tugas_done_${userEmail}` : 'tugas_done_guest';
+      const doneIds = JSON.parse(localStorage.getItem(doneKey) || '[]');
       const belumSelesai = tugasData.filter(
         (t) => Number(t.semester) === aktifSmt && !doneIds.includes(t.id)
       ).length;
@@ -48,7 +68,6 @@ export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, on
       .on('postgres_changes', { event: '*', schema: 'public', table: 'pengaturan' }, fetchUserAndBadges)
       .subscribe();
 
-    // Sinkron langsung saat mahasiswa mencentang tugas selesai di halaman Tugas
     const handleTugasChanged = () => fetchUserAndBadges();
     window.addEventListener('tugas-status-changed', handleTugasChanged);
 
@@ -58,7 +77,6 @@ export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, on
     };
   }, [userEmail, isAdmin]);
 
-  // Tutup dropdown otomatis saat klik di luar menu
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
@@ -80,7 +98,7 @@ export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, on
     { id: 'tugas', label: 'Tugas & Deadline', badge: pendingTugasCount },
     { id: 'presensi', label: 'Tracker Presensi' },
     { id: 'matkul', label: 'Mata Kuliah' },
-    { id: 'kas', label: 'Kas Kelas' },
+    { id: 'kas', label: 'Kas Kelas', authOnly: true },
     { id: 'anggota', label: 'Anggota Kelas' },
     { id: 'randomlist', label: 'Randomizer' },
   ];
@@ -131,7 +149,7 @@ export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, on
               </button>
             ))}
 
-            {/* Dropdown Fitur Lainnya + Badge Notifikasi Tugas */}
+            {/* Dropdown Fitur Lainnya */}
             <div className="relative" ref={dropdownRef}>
               <button
                 onClick={() => setMoreOpen((prev) => !prev)}
@@ -166,7 +184,10 @@ export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, on
                           : 'hover:bg-gray-50 text-gray-700'
                       }`}
                     >
-                      <span>{s.label}</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>{s.label}</span>
+                        {isGuest && s.authOnly && <Lock className="w-3 h-3 text-gray-400" />}
+                      </span>
                       {s.badge > 0 && (
                         <span className="bg-red-500 text-white text-[10px] font-extrabold px-1.5 py-0.5 rounded-full">
                           {s.badge}
@@ -178,67 +199,101 @@ export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, on
               )}
             </div>
 
-            {isAdmin && (
+            {hasAdminAccess && (
               <button
                 onClick={() => handleNav('admin-panel')}
                 className={`px-3 py-2 rounded-xl text-xs font-extrabold transition inline-flex items-center gap-1 cursor-pointer ${
-                  activeTab === 'admin-panel'
-                    ? 'bg-red-600 text-white shadow-sm'
-                    : 'bg-red-900/70 text-red-100 hover:bg-red-700'
+                  isAdmin
+                    ? activeTab === 'admin-panel'
+                      ? 'bg-red-600 text-white shadow-sm'
+                      : 'bg-red-900/70 text-red-100 hover:bg-red-700'
+                    : activeTab === 'admin-panel'
+                    ? 'bg-emerald-500 text-white shadow-sm'
+                    : 'bg-emerald-900/70 text-emerald-100 hover:bg-emerald-700'
                 }`}
               >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Admin</span>
+                {isAdmin ? (
+                  <>
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Admin</span>
+                  </>
+                ) : (
+                  <>
+                    <Briefcase className="w-3.5 h-3.5" />
+                    <span>Panel Panitia</span>
+                  </>
+                )}
               </button>
             )}
 
-            {/* Pemisah + Chip Nama User & Profil + Logout */}
             <div className="h-6 w-px bg-white/20 mx-1.5" />
 
-            <button
-              onClick={() => handleNav('profil')}
-              title="Buka Profil & Pengaturan Akun"
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition inline-flex items-center gap-2 cursor-pointer ${
-                activeTab === 'profil'
-                  ? 'bg-yellow-400 text-blue-950 shadow-sm'
-                  : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
-              }`}
-            >
-              <UserCircle2 className="w-4 h-4 shrink-0" />
-              <span className="max-w-[120px] truncate">{userLabel}</span>
-              <span
-                className={`text-[10px] px-1.5 py-0.5 rounded font-extrabold ${
-                  activeTab === 'profil'
-                    ? 'bg-blue-950 text-yellow-300'
-                    : 'bg-white/15 text-blue-100'
-                }`}
+            {isGuest ? (
+              <button
+                onClick={onOpenLogin}
+                className="px-4 py-2 rounded-xl text-xs font-extrabold unpam-yellow hover:opacity-95 shadow-sm transition inline-flex items-center gap-1.5 cursor-pointer"
               >
-                Profil
-              </span>
-            </button>
+                <LogIn className="w-4 h-4" />
+                <span>Masuk</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  onClick={() => handleNav('profil')}
+                  title="Buka Profil & Pengaturan Akun"
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition inline-flex items-center gap-2 cursor-pointer ${
+                    activeTab === 'profil'
+                      ? 'bg-yellow-400 text-blue-950 shadow-sm'
+                      : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
+                  }`}
+                >
+                  <UserCircle2 className="w-4 h-4 shrink-0" />
+                  <span className="max-w-[120px] truncate">{userLabel}</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded font-extrabold ${
+                      activeTab === 'profil'
+                        ? 'bg-blue-950 text-yellow-300'
+                        : 'bg-white/15 text-blue-100'
+                    }`}
+                  >
+                    Profil
+                  </span>
+                </button>
 
-            <button
-              onClick={onLogout}
-              title={`Keluar (${userEmail})`}
-              className="p-2 rounded-xl bg-white/10 hover:bg-red-600 text-white transition cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
+                <button
+                  onClick={onLogout}
+                  title={`Keluar (${userEmail})`}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-red-600 text-white transition cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </>
+            )}
           </div>
 
           {/* Mobile Menu Button */}
           <div className="md:hidden flex items-center gap-2">
-            <button
-              onClick={() => handleNav('profil')}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 ${
-                activeTab === 'profil'
-                  ? 'bg-yellow-400 text-blue-950'
-                  : 'bg-white/10 text-white border border-white/15'
-              }`}
-            >
-              <UserCircle2 className="w-4 h-4" />
-              <span className="max-w-[90px] truncate">{userLabel}</span>
-            </button>
+            {isGuest ? (
+              <button
+                onClick={onOpenLogin}
+                className="px-3 py-1.5 rounded-xl text-xs font-extrabold unpam-yellow inline-flex items-center gap-1 shadow-sm"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Masuk</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => handleNav('profil')}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 ${
+                  activeTab === 'profil'
+                    ? 'bg-yellow-400 text-blue-950'
+                    : 'bg-white/10 text-white border border-white/15'
+                }`}
+              >
+                <UserCircle2 className="w-4 h-4" />
+                <span className="max-w-[90px] truncate">{userLabel}</span>
+              </button>
+            )}
 
             <button
               onClick={() => setMobileOpen(!mobileOpen)}
@@ -291,7 +346,10 @@ export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, on
                     : 'text-blue-100 hover:bg-white/10'
                 }`}
               >
-                <span>{item.label}</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span>{item.label}</span>
+                  {isGuest && item.authOnly && <Lock className="w-3.5 h-3.5 opacity-60" />}
+                </span>
                 {item.badge > 0 && (
                   <span className="bg-red-500 text-white text-xs font-extrabold px-2 py-0.5 rounded-full">
                     {item.badge}
@@ -301,40 +359,59 @@ export default function Navbar({ activeTab, setActiveTab, userEmail, isAdmin, on
             ))}
           </div>
 
-          {isAdmin && (
+          {hasAdminAccess && (
             <button
               onClick={() => handleNav('admin-panel')}
               className={`block w-full text-left px-3.5 py-2.5 rounded-xl text-sm font-extrabold mt-2 ${
-                activeTab === 'admin-panel' ? 'bg-red-600 text-white' : 'bg-red-900/70 text-red-100'
+                isAdmin
+                  ? activeTab === 'admin-panel'
+                    ? 'bg-red-600 text-white'
+                    : 'bg-red-900/70 text-red-100'
+                  : activeTab === 'admin-panel'
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-emerald-900/70 text-emerald-100'
               }`}
             >
-              Admin Panel
+              {isAdmin ? 'Admin Panel' : 'Panel Pengurus & Panitia'}
             </button>
           )}
 
-          {/* Card Profil & Logout di Mobile */}
-          <div className="pt-3 mt-2 border-t border-blue-800 flex items-center justify-between gap-2 px-1">
-            <button
-              onClick={() => handleNav('profil')}
-              className="flex items-center gap-2 text-left min-w-0 flex-1 bg-white/10 hover:bg-white/15 px-3 py-2 rounded-xl"
-            >
-              <UserCircle2 className="w-5 h-5 text-yellow-300 shrink-0" />
-              <div className="min-w-0">
-                <span className="text-xs font-bold text-white block truncate">{userLabel}</span>
-                <span className="text-[10px] text-blue-300 block truncate">
-                  Profil
-                </span>
-              </div>
-            </button>
+          {/* Footer Mobile */}
+          {isGuest ? (
+            <div className="pt-3 mt-2 border-t border-blue-800 px-1">
+              <button
+                onClick={() => {
+                  setMobileOpen(false);
+                  onOpenLogin();
+                }}
+                className="w-full py-2.5 rounded-xl text-xs font-extrabold unpam-yellow inline-flex items-center justify-center gap-1.5"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Masuk / Aktivasi Akun Mahasiswa</span>
+              </button>
+            </div>
+          ) : (
+            <div className="pt-3 mt-2 border-t border-blue-800 flex items-center justify-between gap-2 px-1">
+              <button
+                onClick={() => handleNav('profil')}
+                className="flex items-center gap-2 text-left min-w-0 flex-1 bg-white/10 hover:bg-white/15 px-3 py-2 rounded-xl"
+              >
+                <UserCircle2 className="w-5 h-5 text-yellow-300 shrink-0" />
+                <div className="min-w-0">
+                  <span className="text-xs font-bold text-white block truncate">{userLabel}</span>
+                  <span className="text-[10px] text-blue-300 block truncate">Profil</span>
+                </div>
+              </button>
 
-            <button
-              onClick={onLogout}
-              className="text-xs font-bold bg-red-600 hover:bg-red-700 text-white px-3.5 py-2.5 rounded-xl inline-flex items-center gap-1.5 shrink-0"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Keluar</span>
-            </button>
-          </div>
+              <button
+                onClick={onLogout}
+                className="text-xs font-bold bg-red-600 hover:bg-red-700 text-white px-3.5 py-2.5 rounded-xl inline-flex items-center gap-1.5 shrink-0"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Keluar</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
     </nav>

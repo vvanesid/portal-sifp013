@@ -12,11 +12,21 @@ import {
   X,
 } from 'lucide-react';
 
+const MAKRAB_INFO_CACHE_KEY = 'makrab_info_cache';
+const MAKRAB_STATUS_CACHE_KEY = 'makrab_status_cache';
+
+const DEFAULT_MAKRAB_INFO = {
+  waktu: 'Sabtu - Minggu, (Jadwal Menyesuaikan)',
+  lokasi: 'Kawasan Wisata / Vila',
+  status: 'On Progress',
+};
+
 function normalizeStatus(status) {
+  if (!status) return null;
   if (status === 'Sedang Aktif') return 'On Progress';
   if (status === 'Akan Datang') return 'Coming Soon';
   if (status === 'Dibatalkan') return 'Cancelled';
-  return status || 'On Progress';
+  return status;
 }
 
 function getBadgeStyle(status) {
@@ -34,20 +44,41 @@ function getBadgeStyle(status) {
   }
 }
 
+function getInitialMakrabInfo() {
+  try {
+    const cachedInfo = JSON.parse(localStorage.getItem(MAKRAB_INFO_CACHE_KEY) || 'null');
+    const cachedStatus = localStorage.getItem(MAKRAB_STATUS_CACHE_KEY);
+    const resolvedStatus = normalizeStatus(cachedStatus || cachedInfo?.status);
+
+    if (cachedInfo || resolvedStatus) {
+      return {
+        waktu: cachedInfo?.waktu || DEFAULT_MAKRAB_INFO.waktu,
+        lokasi: cachedInfo?.lokasi || DEFAULT_MAKRAB_INFO.lokasi,
+        status: resolvedStatus,
+      };
+    }
+  } catch {
+    // Abaikan jika storage tidak tersedia
+  }
+
+  return {
+    waktu: DEFAULT_MAKRAB_INFO.waktu,
+    lokasi: DEFAULT_MAKRAB_INFO.lokasi,
+    status: null, // Null saat belum ada cache agar tidak berkedip 'On Progress'
+  };
+}
+
 export default function Kegiatan() {
   const [view, setView] = useState('list'); // 'list' | 'makrab-menu' | 'pembayaran' | 'konsumsi' | 'koordinator' | 'lokasi'
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('Semua');
+  const [loading, setLoading] = useState(true);
 
   const [kegiatanList, setKegiatanList] = useState([]);
   const [makrabList, setMakrabList] = useState([]);
   const [konsumsiList, setKonsumsiList] = useState([]);
   const [koordinatorList, setKoordinatorList] = useState([]);
-  const [makrabInfo, setMakrabInfo] = useState({
-    waktu: 'Sabtu - Minggu, (Jadwal Menyesuaikan)',
-    lokasi: 'Kawasan Wisata / Vila',
-    status: 'On Progress',
-  });
+  const [makrabInfo, setMakrabInfo] = useState(getInitialMakrabInfo);
 
   const fetchAllKegiatan = async () => {
     const [kegRes, makrabRes, konsRes, koordRes, infoRes] = await Promise.all([
@@ -62,13 +93,24 @@ export default function Kegiatan() {
     if (makrabRes.data) setMakrabList(makrabRes.data);
     if (konsRes.data) setKonsumsiList(konsRes.data);
     if (koordRes.data) setKoordinatorList(koordRes.data);
-    if (infoRes.data?.data) {
-      setMakrabInfo({
-        waktu: infoRes.data.data.waktu || 'Sabtu - Minggu, (Jadwal Menyesuaikan)',
-        lokasi: infoRes.data.data.lokasi || 'Kawasan Wisata / Vila',
-        status: normalizeStatus(infoRes.data.data.status),
-      });
+
+    const nextInfo = infoRes.data?.data
+      ? {
+          waktu: infoRes.data.data.waktu || DEFAULT_MAKRAB_INFO.waktu,
+          lokasi: infoRes.data.data.lokasi || DEFAULT_MAKRAB_INFO.lokasi,
+          status: normalizeStatus(infoRes.data.data.status) || DEFAULT_MAKRAB_INFO.status,
+        }
+      : DEFAULT_MAKRAB_INFO;
+
+    setMakrabInfo(nextInfo);
+    try {
+      localStorage.setItem(MAKRAB_INFO_CACHE_KEY, JSON.stringify(nextInfo));
+      localStorage.setItem(MAKRAB_STATUS_CACHE_KEY, nextInfo.status);
+    } catch {
+      // Abaikan jika storage penuh/diblokir
     }
+
+    setLoading(false);
   };
 
   useEffect(() => {
@@ -289,6 +331,8 @@ export default function Kegiatan() {
 
   // VIEW MENU UTAMA MAKRAB
   if (view === 'makrab-menu') {
+    const headerStatusText = (makrabInfo.status || DEFAULT_MAKRAB_INFO.status).toUpperCase();
+
     return (
       <div className="animate-fade-in">
         <button
@@ -302,7 +346,7 @@ export default function Kegiatan() {
         <div className="unpam-blue rounded-2xl p-6 text-white mb-6 shadow-md flex flex-col sm:flex-row justify-between items-center gap-4">
           <div>
             <span className="unpam-yellow text-xs px-2.5 py-1 rounded font-bold">
-              MAIN EVENT SIFP013 • {makrabInfo.status.toUpperCase()}
+              MAIN EVENT SIFP013 • {headerStatusText}
             </span>
             <h2 className="text-2xl font-bold mt-2">Malam Keakraban Angkatan</h2>
             <p className="text-blue-200 text-sm mt-1">
@@ -382,20 +426,25 @@ export default function Kegiatan() {
     return nama.includes(query) || desk.includes(query);
   });
 
-  const onProgressList = searchedKegiatan.filter((k) => normalizeStatus(k.status) === 'On Progress');
-  const comingSoonList = searchedKegiatan.filter((k) => normalizeStatus(k.status) === 'Coming Soon');
+  const onProgressList = searchedKegiatan.filter(
+    (k) => (normalizeStatus(k.status) || 'On Progress') === 'On Progress'
+  );
+  const comingSoonList = searchedKegiatan.filter(
+    (k) => normalizeStatus(k.status) === 'Coming Soon'
+  );
   const selesaiList = searchedKegiatan.filter((k) => normalizeStatus(k.status) === 'Selesai');
   const cancelledList = searchedKegiatan.filter((k) => normalizeStatus(k.status) === 'Cancelled');
 
   // Hitung total keseluruhan per kategori untuk badge tombol filter
   const filterTabs = [
-    { id: 'Semua', label: 'Semua', count: 1 + kegiatanList.length },
+    { id: 'Semua', label: 'Semua', count: (makrabNormStatus ? 1 : 0) + kegiatanList.length },
     {
       id: 'On Progress',
       label: 'On Progress',
       count:
         (makrabNormStatus === 'On Progress' ? 1 : 0) +
-        kegiatanList.filter((k) => normalizeStatus(k.status) === 'On Progress').length,
+        kegiatanList.filter((k) => (normalizeStatus(k.status) || 'On Progress') === 'On Progress')
+          .length,
     },
     {
       id: 'Coming Soon',
@@ -487,7 +536,7 @@ export default function Kegiatan() {
   };
 
   const renderKegiatanCard = (item) => {
-    const statusLabel = normalizeStatus(item.status);
+    const statusLabel = normalizeStatus(item.status) || 'On Progress';
     const isCancelled = statusLabel === 'Cancelled';
 
     return (
@@ -575,8 +624,25 @@ export default function Kegiatan() {
         </div>
       </div>
 
-      {/* EMPTY STATE JIKA PENCARIAN TIDAK DITEMUKAN */}
-      {query && !hasAnySearchResult ? (
+      {/* SKELETON LOADING SAAT BELUM ADA CACHE (HANYA MUNCUL SEKALI DI PERANGKAT BARU) */}
+      {loading && !makrabNormStatus ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="bg-white p-6 rounded-2xl border border-gray-200 space-y-4 animate-pulse"
+            >
+              <div className="flex justify-between items-start">
+                <div className="w-11 h-11 rounded-xl bg-gray-200" />
+                <div className="w-24 h-6 rounded-lg bg-gray-200" />
+              </div>
+              <div className="w-3/4 h-5 rounded bg-gray-200" />
+              <div className="w-full h-10 rounded bg-gray-100" />
+            </div>
+          ))}
+        </div>
+      ) : query && !hasAnySearchResult ? (
+        /* EMPTY STATE JIKA PENCARIAN TIDAK DITEMUKAN */
         <div className="bg-white p-10 rounded-2xl border border-dashed border-gray-300 text-center">
           <p className="font-bold text-gray-700 text-sm">
             Tidak ada kegiatan yang cocok dengan "{searchQuery}"

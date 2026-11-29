@@ -8,39 +8,98 @@ import {
   RotateCcw,
   Plus,
   Minus,
+  Cloud,
+  CloudOff,
 } from 'lucide-react';
 
-export default function Presensi({ userEmail }) {
+export default function Presensi({ userEmail, userId, requireLogin }) {
   const [daftarSemester, setDaftarSemester] = useState([1, 2, 3]);
   const [selectedSmt, setSelectedSmt] = useState(3);
   const [matkulList, setMatkulList] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [syncStatus, setSyncStatus] = useState(userId ? 'syncing' : 'local'); // 'syncing' | 'synced' | 'local'
 
-  const storageKey = `presensi_tracker_${userEmail}`;
+  const storageKey = userEmail ? `presensi_tracker_${userEmail}` : 'presensi_tracker_guest';
   const [records, setRecords] = useState(() =>
     JSON.parse(localStorage.getItem(storageKey) || '{}')
   );
 
-  const fetchMatkul = async () => {
-    const [{ data: setRes }, { data: mhsMatkul }] = await Promise.all([
-      supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
-      supabase.from('matkul').select('*').order('nama', { ascending: true }),
-    ]);
+  const persistRecords = async (updatedRecords) => {
+    setRecords(updatedRecords);
+    localStorage.setItem(storageKey, JSON.stringify(updatedRecords));
 
-    if (setRes?.data) {
-      const list = setRes.data.list || [1, 2, 3];
-      const aktif = setRes.data.aktif || list[list.length - 1];
-      setDaftarSemester(list);
-      setSelectedSmt((prev) => (list.includes(prev) ? prev : aktif));
-    }
+    if (!userId) return;
 
-    if (mhsMatkul) setMatkulList(mhsMatkul);
-    setLoading(false);
+    setSyncStatus('syncing');
+    const { error } = await supabase.from('presensi_mahasiswa').upsert({
+      user_id: userId,
+      user_email: userEmail,
+      records: updatedRecords,
+      updated_at: new Date().toISOString(),
+    });
+    setSyncStatus(error ? 'local' : 'synced');
   };
 
   useEffect(() => {
-    fetchMatkul();
-  }, []);
+    let isMounted = true;
+
+    const initData = async () => {
+      const localSnapshot = JSON.parse(localStorage.getItem(storageKey) || '{}');
+      if (isMounted) setRecords(localSnapshot);
+
+      const [{ data: setRes }, { data: mhsMatkul }, cloudRes] = await Promise.all([
+        supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
+        supabase.from('matkul').select('*').order('nama', { ascending: true }),
+        userId
+          ? supabase
+              .from('presensi_mahasiswa')
+              .select('records')
+              .eq('user_id', userId)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+
+      if (!isMounted) return;
+
+      if (setRes?.data) {
+        const list = setRes.data.list || [1, 2, 3];
+        const aktif = setRes.data.aktif || list[list.length - 1];
+        setDaftarSemester(list);
+        setSelectedSmt((prev) => (list.includes(prev) ? prev : aktif));
+      }
+
+      if (mhsMatkul) setMatkulList(mhsMatkul);
+
+      if (userId) {
+        const cloudRecords = cloudRes?.data?.records;
+        if (cloudRecords && Object.keys(cloudRecords).length > 0) {
+          setRecords(cloudRecords);
+          localStorage.setItem(storageKey, JSON.stringify(cloudRecords));
+          setSyncStatus('synced');
+        } else if (Object.keys(localSnapshot).length > 0) {
+          // Migrasi otomatis data lama dari localStorage ke cloud Supabase
+          await supabase.from('presensi_mahasiswa').upsert({
+            user_id: userId,
+            user_email: userEmail,
+            records: localSnapshot,
+            updated_at: new Date().toISOString(),
+          });
+          if (isMounted) setSyncStatus('synced');
+        } else {
+          setSyncStatus('synced');
+        }
+      } else {
+        setSyncStatus('local');
+      }
+
+      setLoading(false);
+    };
+
+    initData();
+    return () => {
+      isMounted = false;
+    };
+  }, [userId, storageKey, userEmail]);
 
   const updateCount = (matkulId, field, delta) => {
     const current = records[matkulId] || { hadir: 0, izin: 0, alfa: 0, target: 14 };
@@ -49,8 +108,7 @@ export default function Presensi({ userEmail }) {
       ...records,
       [matkulId]: { ...current, [field]: nextVal },
     };
-    setRecords(updated);
-    localStorage.setItem(storageKey, JSON.stringify(updated));
+    persistRecords(updated);
   };
 
   const updateTarget = (matkulId, targetVal) => {
@@ -59,8 +117,7 @@ export default function Presensi({ userEmail }) {
       ...records,
       [matkulId]: { ...current, target: Number(targetVal) },
     };
-    setRecords(updated);
-    localStorage.setItem(storageKey, JSON.stringify(updated));
+    persistRecords(updated);
   };
 
   const resetMatkul = (matkulId) => {
@@ -68,8 +125,7 @@ export default function Presensi({ userEmail }) {
       ...records,
       [matkulId]: { hadir: 0, izin: 0, alfa: 0, target: 14 },
     };
-    setRecords(updated);
-    localStorage.setItem(storageKey, JSON.stringify(updated));
+    persistRecords(updated);
   };
 
   const filteredMatkul = matkulList.filter((m) => Number(m.semester) === Number(selectedSmt));
@@ -79,12 +135,34 @@ export default function Presensi({ userEmail }) {
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <div>
-            <h2 className="text-2xl font-bold text-gray-800 border-l-4 border-teal-500 pl-3">
-              Tracker Presensi & Batas Alfa
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-2xl font-bold text-gray-800 border-l-4 border-teal-500 pl-3">
+                Tracker Presensi & Batas Alfa
+              </h2>
+              {userId ? (
+                <span
+                  className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                    syncStatus === 'syncing'
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-teal-50 text-teal-800 border border-teal-200'
+                  }`}
+                >
+                  <Cloud className="w-3 h-3" />
+                  <span>{syncStatus === 'syncing' ? 'Menyimpan...' : 'Tersinkron ke Cloud'}</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => requireLogin?.('presensi')}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-gray-100 hover:bg-blue-50 text-gray-700 hover:text-blue-800 border border-gray-200 cursor-pointer"
+                >
+                  <CloudOff className="w-3 h-3" />
+                  <span>Simpan Lokal • Login untuk Cloud Sync</span>
+                </button>
+              )}
+            </div>
             <p className="text-xs text-gray-500 mt-1 pl-4">
-              Catatan pribadi di perangkatmu untuk memantau syarat minimal kehadiran 75% sebelum
-              UAS.
+              Catatan pribadi untuk memantau syarat minimal kehadiran 75% sebelum UAS.
             </p>
           </div>
 
@@ -128,7 +206,6 @@ export default function Presensi({ userEmail }) {
             {filteredMatkul.map((m) => {
               const rec = records[m.id] || { hadir: 0, izin: 0, alfa: 0, target: 14 };
               const target = rec.target || 14;
-              // Syarat hadir minimal 75% => maks ketidakhadiran = floor(25% * total pertemuan)
               const maxAbsen = Math.floor(target * 0.25);
               const totalAbsen = rec.alfa + rec.izin;
               const sisaJatah = maxAbsen - totalAbsen;

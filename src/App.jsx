@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Lock } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import Navbar from './components/Navbar';
 import Modal from './components/Modal';
@@ -22,6 +23,9 @@ export default function App() {
   const [session, setSession] = useState(null);
   const [initializing, setInitializing] = useState(true);
   const [activeTab, setActiveTab] = useState(() => localStorage.getItem('activeTab') || 'beranda');
+  const [pendingTab, setPendingTab] = useState(null);
+  const [userRoles, setUserRoles] = useState([]);
+  const [focusedThreadId, setFocusedThreadId] = useState(null);
   const [modal, setModal] = useState(null);
 
   useEffect(() => {
@@ -32,17 +36,90 @@ export default function App() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
       setInitializing(false);
+      if (nextSession) {
+        setActiveTab((prev) => {
+          if (prev === 'login') {
+            const target = pendingTab || 'beranda';
+            localStorage.setItem('activeTab', target);
+            return target;
+          }
+          return prev;
+        });
+        setPendingTab(null);
+      }
     });
 
     return () => subscription.unsubscribe();
-  }, []);
+  }, [pendingTab]);
+
+  const userEmail = session?.user?.email || '';
+  const isAdmin = userEmail.trim().toLowerCase() === ADMIN_EMAIL;
+
+  // Ambil daftar role & relasi kegiatan untuk user yang sedang login
+  useEffect(() => {
+    if (!session || isAdmin || !userEmail) {
+      setUserRoles([]);
+      return;
+    }
+
+    let isMounted = true;
+    const fetchUserRoles = async () => {
+      const { data: mhs } = await supabase
+        .from('mahasiswa')
+        .select('email')
+        .eq('userId', session.user.id)
+        .maybeSingle();
+
+      const candidateEmails = Array.from(
+        new Set([userEmail.trim().toLowerCase(), mhs?.email?.trim().toLowerCase()].filter(Boolean))
+      );
+
+      if (candidateEmails.length === 0) return;
+
+      const { data: rolesData } = await supabase
+        .from('user_roles')
+        .select('id, role, kegiatan_id, kegiatan ( id, nama )')
+        .in('user_email', candidateEmails);
+
+      if (isMounted && rolesData) {
+        setUserRoles(
+          rolesData.map((r) => ({
+            id: r.id,
+            role: r.role,
+            kegiatan_id: r.kegiatan_id || null,
+            kegiatan_nama: r.kegiatan?.nama || null,
+          }))
+        );
+      }
+    };
+
+    fetchUserRoles();
+    return () => {
+      isMounted = false;
+    };
+  }, [session, isAdmin, userEmail]);
 
   const handleTabChange = (tabId) => {
     setActiveTab(tabId);
-    localStorage.setItem('activeTab', tabId);
+    if (tabId !== 'login') {
+      localStorage.setItem('activeTab', tabId);
+    }
+  };
+
+  const requireLogin = (targetTab = activeTab, customMessage) => {
+    setPendingTab(targetTab);
+    if (customMessage) {
+      showAlert(customMessage, 'info');
+    }
+    setActiveTab('login');
+  };
+
+  const handleOpenForumThread = (threadId) => {
+    setFocusedThreadId(threadId);
+    handleTabChange('forum');
   };
 
   const showAlert = (message, type = 'info') => {
@@ -55,6 +132,7 @@ export default function App() {
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
+    setUserRoles([]);
     localStorage.removeItem('activeTab');
     setActiveTab('beranda');
   };
@@ -68,17 +146,43 @@ export default function App() {
     );
   }
 
-  if (!session) {
+  if (activeTab === 'login' && !session) {
     return (
       <>
+        <div className="bg-blue-950 text-white px-4 py-2.5 text-xs flex items-center justify-between">
+          <span>Mode Tamu aktif — Anda tetap bisa melihat informasi kelas tanpa login.</span>
+          <button
+            type="button"
+            onClick={() => handleTabChange('beranda')}
+            className="bg-white/15 hover:bg-white/25 px-3 py-1 rounded-lg font-bold transition cursor-pointer"
+          >
+            ← Kembali ke Beranda
+          </button>
+        </div>
         <Auth showAlert={showAlert} />
         <Modal modal={modal} onClose={() => setModal(null)} />
       </>
     );
   }
 
-  const userEmail = session.user?.email || '';
-  const isAdmin = userEmail.trim().toLowerCase() === ADMIN_EMAIL;
+  const hasAdminAccess = isAdmin || userRoles.length > 0;
+
+  const renderLoginRequiredCard = (title, desc, targetTab) => (
+    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-10 text-center max-w-lg mx-auto my-8 space-y-4">
+      <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-900 flex items-center justify-center mx-auto">
+        <Lock className="w-6 h-6" />
+      </div>
+      <h3 className="text-lg font-bold text-gray-800">{title}</h3>
+      <p className="text-xs text-gray-500 leading-relaxed">{desc}</p>
+      <button
+        type="button"
+        onClick={() => requireLogin(targetTab)}
+        className="bg-blue-900 hover:bg-blue-950 text-white font-bold px-5 py-2.5 rounded-xl text-xs transition cursor-pointer"
+      >
+        Masuk dengan Akun Mahasiswa
+      </button>
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-gray-100">
@@ -87,12 +191,38 @@ export default function App() {
         setActiveTab={handleTabChange}
         userEmail={userEmail}
         isAdmin={isAdmin}
+        userRoles={userRoles}
+        hasAdminAccess={hasAdminAccess}
+        onOpenLogin={() => requireLogin(activeTab)}
         onLogout={handleLogout}
       />
 
+      {!session && (
+        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Anda sedang mengakses portal dalam <b>Mode Tamu (Baca Saja)</b>. Login untuk
+              berdiskusi di forum, cek kas, dan sinkronisasi presensi.
+            </span>
+            <button
+              type="button"
+              onClick={() => requireLogin(activeTab)}
+              className="bg-blue-900 hover:bg-blue-950 text-white font-bold px-3 py-1 rounded-lg transition cursor-pointer"
+            >
+              Masuk / Aktivasi Akun
+            </button>
+          </div>
+        </div>
+      )}
+
       <main className="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8">
         {activeTab === 'beranda' && (
-          <Beranda userEmail={userEmail} isAdmin={isAdmin} setActiveTab={handleTabChange} />
+          <Beranda
+            userEmail={userEmail}
+            isAdmin={isAdmin}
+            setActiveTab={handleTabChange}
+            onOpenThread={handleOpenForumThread}
+          />
         )}
         {activeTab === 'jadwal' && <Jadwal />}
         {activeTab === 'matkul' && <Matkul />}
@@ -103,20 +233,50 @@ export default function App() {
             isAdmin={isAdmin}
             showAlert={showAlert}
             showConfirm={showConfirm}
+            requireLogin={requireLogin}
+            focusedThreadId={focusedThreadId}
+            onClearFocusedThread={() => setFocusedThreadId(null)}
           />
         )}
-        {activeTab === 'presensi' && <Presensi userEmail={userEmail} />}
+        {activeTab === 'presensi' && (
+          <Presensi
+            userEmail={userEmail}
+            userId={session?.user?.id || null}
+            requireLogin={requireLogin}
+          />
+        )}
         {activeTab === 'kegiatan' && <Kegiatan />}
-        {activeTab === 'kas' && <KasKelas />}
+        {activeTab === 'kas' &&
+          (session ? (
+            <KasKelas />
+          ) : (
+            renderLoginRequiredCard(
+              'Informasi Kas Khusus Anggota Kelas',
+              'Data iuran dan mutasi kas kelas SIFP013 hanya dapat diakses oleh mahasiswa yang sudah login.',
+              'kas'
+            )
+          ))}
         {activeTab === 'anggota' && <Anggota />}
         {activeTab === 'randomlist' && (
           <Randomizer isAdmin={isAdmin} showAlert={showAlert} showConfirm={showConfirm} />
         )}
-        {activeTab === 'profil' && (
-          <Profil userEmail={userEmail} isAdmin={isAdmin} showAlert={showAlert} />
-        )}
-        {activeTab === 'admin-panel' && isAdmin && (
-          <AdminPanel showAlert={showAlert} showConfirm={showConfirm} />
+        {activeTab === 'profil' &&
+          (session ? (
+            <Profil userEmail={userEmail} isAdmin={isAdmin} showAlert={showAlert} />
+          ) : (
+            renderLoginRequiredCard(
+              'Profil Mahasiswa',
+              'Silakan login terlebih dahulu untuk melihat dan memperbarui data profil Anda.',
+              'profil'
+            )
+          ))}
+        {activeTab === 'admin-panel' && hasAdminAccess && (
+          <AdminPanel
+            isAdmin={isAdmin}
+            userRoles={userRoles}
+            showAlert={showAlert}
+            showConfirm={showConfirm}
+          />
         )}
       </main>
 
