@@ -4,7 +4,7 @@ import './index.css';
 import App from './App.jsx';
 
 const SW_CLEANUP_FLAG = 'sifp013_sw_cleaned_v1';
-const CSS_RELOAD_FLAG = 'sifp013_css_reload_v1';
+const CSS_RELOAD_FLAG = 'sifp013_css_reload_v2';
 
 function stripRecoveryQueryParam() {
   if (typeof window === 'undefined') return;
@@ -58,41 +58,82 @@ async function cleanupLegacyServiceWorkers() {
   }
 }
 
+function isLocalAssetStylesheet(el) {
+  if (!el || el.tagName !== 'LINK' || el.getAttribute('rel') !== 'stylesheet') {
+    return false;
+  }
+  const href = String(el.getAttribute('href') || '');
+  return href.startsWith('/assets/') || href.startsWith(`${window.location.origin}/assets/`);
+}
+
+function isStylesheetBroken(link) {
+  if (!link || !link.sheet) return true;
+  try {
+    return link.sheet.cssRules.length === 0;
+  } catch {
+    return false;
+  }
+}
+
+function retryBrokenStylesheet(link) {
+  if (!link || !document.head || link.dataset.cssRetried === '1') return;
+  link.dataset.cssRetried = '1';
+
+  try {
+    const parsed = new URL(link.href, window.location.origin);
+    if (parsed.origin !== window.location.origin || !parsed.pathname.startsWith('/assets/')) {
+      return;
+    }
+    parsed.searchParams.set('v', String(Date.now()));
+
+    const freshLink = document.createElement('link');
+    freshLink.rel = 'stylesheet';
+    freshLink.href = parsed.toString();
+    if (link.hasAttribute('crossorigin')) {
+      freshLink.crossOrigin = link.getAttribute('crossorigin') || '';
+    }
+    freshLink.dataset.cssRetried = '1';
+    freshLink.addEventListener('error', () => {
+      triggerSingleCacheBustedReload(CSS_RELOAD_FLAG);
+    });
+
+    document.head.appendChild(freshLink);
+  } catch {
+    triggerSingleCacheBustedReload(CSS_RELOAD_FLAG);
+  }
+}
+
 function installStylesheetRecoveryGuard() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
-  const isLocalAssetStylesheet = (el) => {
-    if (!el || el.tagName !== 'LINK' || el.getAttribute('rel') !== 'stylesheet') {
-      return false;
+  const inspectAllStylesheets = () => {
+    try {
+      const links = Array.from(document.querySelectorAll('link[rel="stylesheet"]'));
+      links.forEach((link) => {
+        if (isLocalAssetStylesheet(link) && isStylesheetBroken(link)) {
+          retryBrokenStylesheet(link);
+        }
+      });
+    } catch {
+      // Abaikan jika akses stylesheet dibatasi browser
     }
-    const href = String(el.getAttribute('href') || '');
-    return href.startsWith('/assets/') || href.startsWith(`${window.location.origin}/assets/`);
   };
 
   window.addEventListener(
     'error',
     (event) => {
       if (isLocalAssetStylesheet(event?.target)) {
-        triggerSingleCacheBustedReload(CSS_RELOAD_FLAG);
+        retryBrokenStylesheet(event.target);
       }
     },
     true
   );
 
-  window.addEventListener('load', () => {
-    try {
-      const links = Array.from(document.querySelectorAll('link[rel="stylesheet"]'));
-      const hasBrokenAssetCss = links.some((link) => {
-        if (!isLocalAssetStylesheet(link)) return false;
-        return !link.sheet;
-      });
-      if (hasBrokenAssetCss) {
-        triggerSingleCacheBustedReload(CSS_RELOAD_FLAG);
-      }
-    } catch {
-      // Abaikan jika akses stylesheet dibatasi browser
-    }
-  });
+  if (document.readyState === 'complete') {
+    inspectAllStylesheets();
+  } else {
+    window.addEventListener('load', inspectAllStylesheets, { once: true });
+  }
 }
 
 function isEmbeddedInCrossOriginFrame() {
