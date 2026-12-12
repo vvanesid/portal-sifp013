@@ -1236,6 +1236,10 @@ export default function App() {
   const profileFetchSeqRef = useRef(0);
   const adminFetchSeqRef = useRef(0);
   const loggingOutRef = useRef(false);
+  const sessionMetaRef = useRef({});
+  useEffect(() => {
+    sessionMetaRef.current = session?.user?.user_metadata || {};
+  }, [session]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -1631,11 +1635,11 @@ export default function App() {
   }, [fetchProfilMhs, fetchAdminAccess]);
 
   useEffect(() => {
-    if (!userEmail && !userId) return undefined;
+    if (!authReady || (!userEmail && !userId)) return undefined;
     const cleanEmail = normalizeEmail(userEmail);
 
     const debouncedRefreshProfile = createDebouncedFn(() => {
-      fetchProfilMhs(userEmail, userId, session?.user?.user_metadata || {});
+      fetchProfilMhs(userEmail, userId, sessionMetaRef.current);
     }, 250);
 
     const unsubProfile = onPortalEvent(PORTAL_EVENTS.PROFILE_UPDATED, debouncedRefreshProfile);
@@ -1651,24 +1655,35 @@ export default function App() {
     window.addEventListener('profil-updated', debouncedRefreshProfile);
     window.addEventListener('storage', handleStorageSync);
 
+    let cancelled = false;
     let channel = null;
-    if (isSupabaseConfigured) {
-      channel = supabase
-        .channel(`profil-mhs-${userId || cleanEmail}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'mahasiswa' }, (payload) => {
-          const affectedEmail = normalizeEmail(payload.new?.email || payload.old?.email);
-          const affectedUid = payload.new?.userId || payload.old?.userId || '';
-          if (
-            (cleanEmail && affectedEmail === cleanEmail) ||
-            (userId && affectedUid === userId)
-          ) {
-            debouncedRefreshProfile();
-          }
-        })
-        .subscribe();
-    }
+    const joinTimer = isSupabaseConfigured
+      ? window.setTimeout(() => {
+          if (cancelled || !isMountedRef.current) return;
+          const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          channel = supabase
+            .channel(`profil-mhs-${userId || cleanEmail}-${uid}`)
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'mahasiswa' },
+              (payload) => {
+                const affectedEmail = normalizeEmail(payload.new?.email || payload.old?.email);
+                const affectedUid = payload.new?.userId || payload.old?.userId || '';
+                if (
+                  (cleanEmail && affectedEmail === cleanEmail) ||
+                  (userId && affectedUid === userId)
+                ) {
+                  debouncedRefreshProfile();
+                }
+              }
+            )
+            .subscribe();
+        }, 80)
+      : null;
 
     return () => {
+      cancelled = true;
+      if (joinTimer) window.clearTimeout(joinTimer);
       debouncedRefreshProfile.cancel();
       unsubProfile();
       window.removeEventListener('profil-updated', debouncedRefreshProfile);
@@ -1677,10 +1692,10 @@ export default function App() {
         supabase.removeChannel(channel);
       }
     };
-  }, [userEmail, userId, session, fetchProfilMhs]);
+  }, [authReady, userEmail, userId, fetchProfilMhs]);
 
   useEffect(() => {
-    if (!userEmail) return undefined;
+    if (!authReady || !userEmail) return undefined;
     const cleanEmail = normalizeEmail(userEmail);
 
     const debouncedRefreshRoles = createDebouncedFn(() => {
@@ -1689,29 +1704,40 @@ export default function App() {
 
     const unsubRoles = onPortalEvent(PORTAL_EVENTS.ROLES_UPDATED, debouncedRefreshRoles);
 
+    let cancelled = false;
     let channel = null;
-    if (isSupabaseConfigured) {
-      channel = supabase
-        .channel(`admin-roles-${cleanEmail}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'user_roles' }, (payload) => {
-          const affectedEmail = normalizeEmail(
-            payload.new?.user_email || payload.old?.user_email
-          );
-          if (affectedEmail === cleanEmail) {
-            debouncedRefreshRoles();
-          }
-        })
-        .subscribe();
-    }
+    const joinTimer = isSupabaseConfigured
+      ? window.setTimeout(() => {
+          if (cancelled || !isMountedRef.current) return;
+          const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          channel = supabase
+            .channel(`admin-roles-${cleanEmail}-${uid}`)
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'user_roles' },
+              (payload) => {
+                const affectedEmail = normalizeEmail(
+                  payload.new?.user_email || payload.old?.user_email
+                );
+                if (affectedEmail === cleanEmail) {
+                  debouncedRefreshRoles();
+                }
+              }
+            )
+            .subscribe();
+        }, 80)
+      : null;
 
     return () => {
+      cancelled = true;
+      if (joinTimer) window.clearTimeout(joinTimer);
       debouncedRefreshRoles.cancel();
       unsubRoles();
       if (channel) {
         supabase.removeChannel(channel);
       }
     };
-  }, [userEmail, fetchAdminAccess]);
+  }, [authReady, userEmail, fetchAdminAccess]);
 
   useEffect(() => {
     let onlineTimer = null;
@@ -1811,7 +1837,10 @@ export default function App() {
 
   return (
     <PortalProvider
+      authReady={authReady}
       userEmail={userEmail}
+      userId={userId}
+      isAdmin={isSuperAdmin}
       isAuthenticated={!isGuest}
       uiHandlers={uiHandlers}
     >

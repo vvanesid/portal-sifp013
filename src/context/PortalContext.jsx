@@ -29,6 +29,7 @@ const RANDOMIZER_BROADCAST_TOPIC = 'portal-randomizer-broadcast-v1';
 const RANDOMIZER_EVENT_DEDUPE_MS = 6000;
 const VISIBILITY_SYNC_COOLDOWN_MS = 2500;
 const STRICT_MODE_JOIN_DELAY_MS = 60;
+const RANDOMIZER_HEAD_CHECK_MS = 8000;
 const PREFETCH_COOLDOWN_MS = 20000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EMPTY_ARRAY = [];
@@ -45,6 +46,7 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const TUGAS_SELECT_COLUMNS =
   'id, semester, matkul, judul, deskripsi, deadline, link_kumpul, created_at, kategori, label, tanggal_mulai, jenis_kumpul';
 const RANDOMIZER_SELECT_COLUMNS = 'id, judul, groups, created_at';
+const RANDOMIZER_HEAD_COLUMNS = 'id, judul';
 
 const DEFAULT_FITUR_FLAGS = {
   modul_forum: true,
@@ -178,6 +180,20 @@ function writeStandaloneRandomizerCache(list) {
     items: normalizeRandomizerList(list),
     cachedAt: Date.now(),
   });
+}
+
+function buildRandomizerHeadSig(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return '';
+  return rows
+    .slice(0, 5)
+    .map(
+      (r) =>
+        `${String(r?.id ?? '').trim()}|${sanitizePlainText(r?.judul || 'Pembagian Kelompok', {
+          maxLen: 120,
+          preserveNewlines: false,
+        })}`
+    )
+    .join(';;');
 }
 
 function buildRandomizerEventSig(type, id, record = null) {
@@ -367,6 +383,7 @@ function readGlobalCache(allowMahasiswa = false) {
 
 export function PortalProvider({
   children,
+  authReady = true,
   userEmail,
   userId,
   isAdmin: isAdminProp,
@@ -382,7 +399,9 @@ export function PortalProvider({
   );
 
   useEffect(() => {
-    if (!isSupabaseConfigured) return undefined;
+    if (!isSupabaseConfigured || (userEmail !== undefined && userId !== undefined)) {
+      return undefined;
+    }
 
     let active = true;
 
@@ -469,6 +488,7 @@ export function PortalProvider({
   const fetchSeqRef = useRef(0);
   const tugasSeqRef = useRef(0);
   const randomizerSeqRef = useRef(0);
+  const headCheckInflightRef = useRef(false);
   const broadcastChannelRef = useRef(null);
   const processedRandomizerEventsRef = useRef(new Map());
   const lastVisibilitySyncRef = useRef(0);
@@ -685,7 +705,6 @@ export function PortalProvider({
         source: 'local',
       });
 
-      // Siarkan sinyal ringan (tanpa PII) melalui Realtime Broadcast agar semua perangkat langsung menarik baris terbaru
       const bcChannel = broadcastChannelRef.current;
       if (bcChannel && typeof bcChannel.send === 'function') {
         try {
@@ -701,7 +720,7 @@ export function PortalProvider({
             })
           ).catch(() => {});
         } catch {
-          // Abaikan jika WebSocket sedang offline; postgres_changes & heartbeat akan mengejar
+          // Abaikan jika WebSocket sedang offline; postgres_changes & head-check akan mengejar
         }
       }
     },
@@ -975,9 +994,9 @@ export function PortalProvider({
     }
   }, [isLoggedIn, effectiveUserId, markRandomizerEventProcessed, persistGlobalSnapshot]);
 
-  // Efek 1: Kanal khusus Realtime & Broadcast riwayat_randomizer (stabil tanpa reset saat auth berubah)
+  // Efek 1: Kanal Realtime + Broadcast + Penjaga Head 8 detik (aktif di #beranda & #randomizer setelah authReady)
   useEffect(() => {
-    if (!isSupabaseConfigured) return undefined;
+    if (!isSupabaseConfigured || !authReady) return undefined;
 
     let cancelled = false;
     let randomizerDbChannel = null;
@@ -1089,14 +1108,28 @@ export function PortalProvider({
       }
     };
 
-    // Tunda 60ms agar dummy mount React StrictMode dibatalkan sebelum mengirim phx_join/phx_leave
-    const joinTimer = window.setTimeout(() => {
+    const initRealtimeChannels = async () => {
       if (cancelled || !isMountedRef.current) return;
 
+      // Pastikan token JWT sesi login sudah dipasang ke WebSocket sebelum subscribe
+      if (isLoggedIn) {
+        try {
+          const { data } = await supabase.auth.getSession();
+          if (data?.session?.access_token && typeof supabase.realtime?.setAuth === 'function') {
+            await supabase.realtime.setAuth(data.session.access_token);
+          }
+        } catch {
+          // Lanjutkan subscribe dengan token aktif saat ini
+        }
+      }
+
+      if (cancelled || !isMountedRef.current) return;
+
+      const scope = isLoggedIn ? 'auth' : 'guest';
       const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
       randomizerDbChannel = supabase
-        .channel(`portal-randomizer-db-${uid}`)
+        .channel(`portal-randomizer-db-${scope}-${uid}`)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'riwayat_randomizer' },
@@ -1132,7 +1165,48 @@ export function PortalProvider({
         });
 
       broadcastChannelRef.current = broadcastChannel;
+    };
+
+    const joinTimer = window.setTimeout(() => {
+      void initRealtimeChannels();
     }, STRICT_MODE_JOIN_DELAY_MS);
+
+    // Penjaga sinkronisasi head ringan global (berjalan di #beranda & #randomizer saat tab aktif)
+    const checkRandomizerHead = async () => {
+      if (
+        !isMountedRef.current ||
+        cancelled ||
+        document.hidden ||
+        headCheckInflightRef.current
+      ) {
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+      headCheckInflightRef.current = true;
+      try {
+        const { data, error } = await supabase
+          .from('riwayat_randomizer')
+          .select(RANDOMIZER_HEAD_COLUMNS)
+          .order('created_at', { ascending: false })
+          .limit(5);
+
+        if (!isMountedRef.current || cancelled || error || !Array.isArray(data)) return;
+
+        const remoteSig = buildRandomizerHeadSig(data);
+        const localSig = buildRandomizerHeadSig(latestSnapshotRef.current.randomizerHistory);
+
+        if (remoteSig !== localSig) {
+          await refreshRandomizerData({ emitDiff: true });
+        }
+      } catch {
+        // Abaikan gangguan jaringan sementara
+      } finally {
+        headCheckInflightRef.current = false;
+      }
+    };
+
+    const headIntervalId = window.setInterval(checkRandomizerHead, RANDOMIZER_HEAD_CHECK_MS);
 
     const handleNetworkOnline = () => {
       if (!isMountedRef.current || cancelled) return;
@@ -1161,6 +1235,7 @@ export function PortalProvider({
     return () => {
       cancelled = true;
       window.clearTimeout(joinTimer);
+      window.clearInterval(headIntervalId);
       debouncedRandomizerRefresh.cancel();
       window.removeEventListener('online', handleNetworkOnline);
       window.removeEventListener('offline', handleNetworkOffline);
@@ -1172,10 +1247,12 @@ export function PortalProvider({
       if (randomizerDbChannel) supabase.removeChannel(randomizerDbChannel);
       if (broadcastChannel) supabase.removeChannel(broadcastChannel);
     };
-  }, [applyRandomizerEventToState, refreshRandomizerData]);
+  }, [authReady, isLoggedIn, effectiveUserId, applyRandomizerEventToState, refreshRandomizerData]);
 
   // Efek 2: Sinkronisasi data global, channel akademik/profil, event bus & lintas tab
   useEffect(() => {
+    if (!authReady) return undefined;
+
     if (!isLoggedIn) {
       latestSnapshotRef.current = {
         ...latestSnapshotRef.current,
@@ -1378,6 +1455,7 @@ export function PortalProvider({
       if (globalChannel) supabase.removeChannel(globalChannel);
     };
   }, [
+    authReady,
     isLoggedIn,
     effectiveEmail,
     effectiveUserId,
