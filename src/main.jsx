@@ -3,6 +3,98 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App.jsx';
 
+const SW_CLEANUP_FLAG = 'sifp013_sw_cleaned_v1';
+const CSS_RELOAD_FLAG = 'sifp013_css_reload_v1';
+
+function stripRecoveryQueryParam() {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('_r')) {
+      url.searchParams.delete('_r');
+      const cleanPath = `${url.pathname}${url.search}${url.hash}`;
+      window.history.replaceState(null, '', cleanPath);
+    }
+  } catch {
+    // Abaikan jika browser membatasi history API
+  }
+}
+
+function triggerSingleCacheBustedReload(flagKey) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (window.sessionStorage.getItem(flagKey) === '1') return;
+    window.sessionStorage.setItem(flagKey, '1');
+  } catch {
+    return;
+  }
+
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('_r', String(Date.now()));
+    window.location.replace(url.toString());
+  } catch {
+    window.location.reload();
+  }
+}
+
+async function cleanupLegacyServiceWorkers() {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+
+  try {
+    const registrations = await navigator.serviceWorker.getRegistrations();
+    if (!Array.isArray(registrations) || registrations.length === 0) return;
+
+    await Promise.all(registrations.map((reg) => reg.unregister().catch(() => false)));
+
+    if ('caches' in window) {
+      const cacheNames = await window.caches.keys();
+      await Promise.all(cacheNames.map((name) => window.caches.delete(name).catch(() => false)));
+    }
+
+    triggerSingleCacheBustedReload(SW_CLEANUP_FLAG);
+  } catch {
+    // Abaikan jika browser membatasi akses Service Worker / Cache API
+  }
+}
+
+function installStylesheetRecoveryGuard() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+  const isLocalAssetStylesheet = (el) => {
+    if (!el || el.tagName !== 'LINK' || el.getAttribute('rel') !== 'stylesheet') {
+      return false;
+    }
+    const href = String(el.getAttribute('href') || '');
+    return href.startsWith('/assets/') || href.startsWith(`${window.location.origin}/assets/`);
+  };
+
+  window.addEventListener(
+    'error',
+    (event) => {
+      if (isLocalAssetStylesheet(event?.target)) {
+        triggerSingleCacheBustedReload(CSS_RELOAD_FLAG);
+      }
+    },
+    true
+  );
+
+  window.addEventListener('load', () => {
+    try {
+      const links = Array.from(document.querySelectorAll('link[rel="stylesheet"]'));
+      const hasBrokenAssetCss = links.some((link) => {
+        if (!isLocalAssetStylesheet(link)) return false;
+        return !link.sheet;
+      });
+      if (hasBrokenAssetCss) {
+        triggerSingleCacheBustedReload(CSS_RELOAD_FLAG);
+      }
+    } catch {
+      // Abaikan jika akses stylesheet dibatasi browser
+    }
+  });
+}
+
 function isEmbeddedInCrossOriginFrame() {
   if (typeof window === 'undefined' || window.top === window.self) {
     return false;
@@ -45,6 +137,10 @@ function renderFrameBlockedNotice(container) {
   wrapper.appendChild(card);
   container.replaceChildren(wrapper);
 }
+
+stripRecoveryQueryParam();
+installStylesheetRecoveryGuard();
+void cleanupLegacyServiceWorkers();
 
 const rootElement = document.getElementById('root');
 
