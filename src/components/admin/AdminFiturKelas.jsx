@@ -9,12 +9,17 @@ import {
 import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { usePortalData } from '../../context/PortalContext';
 import {
+  MAX_RANDOMIZER_HISTORY,
   PORTAL_EVENTS,
   copyToClipboard,
+  createActionRateLimiter,
   createDebouncedFn,
   emitPortalEvent,
+  mergeRandomizerHistoryList,
   normalizeEmail,
+  normalizeRandomizerRecord,
   readStorageJson,
+  removeRandomizerHistoryItem,
   removeStorageKey,
   sanitizeHttpUrl,
   sanitizePlainText,
@@ -31,23 +36,31 @@ import {
   Copy,
   Edit3,
   ExternalLink,
+  History,
   Layers,
   Loader2,
   Megaphone,
   Plus,
   Power,
+  Radio,
+  RefreshCw,
   Search,
+  Shuffle,
   Sliders,
   Trash2,
+  WifiOff,
   X,
 } from 'lucide-react';
 
 const FITUR_CACHE_KEY = 'sifp013_admin_fitur_kelas_cache_v3';
 const LEGACY_FITUR_CACHE_KEY = 'sifp013_admin_fitur_kelas_cache_v2';
 const AKADEMIK_EVENT_NAME = PORTAL_EVENTS.AKADEMIK_UPDATED || 'sifp013-akademik-updated';
+const RANDOMIZER_EVENT_NAME =
+  PORTAL_EVENTS.RANDOMIZER_UPDATED || 'sifp013-randomizer-updated';
 
 const TUGAS_COLUMNS =
   'id, semester, matkul, judul, deskripsi, deadline, link_kumpul, created_at, kategori, label, tanggal_mulai, jenis_kumpul';
+const RANDOMIZER_COLUMNS = 'id, judul, groups, created_at';
 
 const PRIORITAS_OPTIONS = [
   { id: 'Penting', badgeCls: 'bg-rose-50 text-rose-700 border-rose-200' },
@@ -70,6 +83,11 @@ const DEFAULT_MODULE_FLAGS = [
     key: 'modul_seminar',
     label: 'Banner Seminar & Workshop',
     description: 'Widget agenda seminar & webinar di Beranda.',
+  },
+  {
+    key: 'modul_randomizer',
+    label: 'Acak Kelompok (Randomizer)',
+    description: 'Pembagian kelompok CSPRNG & siaran arsip real-time.',
   },
   {
     key: 'verifikasi_nim_eksternal',
@@ -115,6 +133,7 @@ const JENIS_KUMPUL_OPTIONS = [
 ];
 
 const MAX_JUDUL_LEN = 140;
+const MAX_RANDOMIZER_JUDUL_LEN = 120;
 const MAX_ISI_LEN = 500;
 const MAX_NAMA_LEN = 120;
 const MAX_JABATAN_LEN = 80;
@@ -155,6 +174,22 @@ function getDeadlineOffset(days) {
   d.setDate(d.getDate() + days);
   d.setHours(23, 59, 0, 0);
   return toLocalInputString(d);
+}
+
+function formatWibShort(isoString) {
+  if (!isoString) return '-';
+  const dt = new Date(isoString);
+  if (Number.isNaN(dt.getTime())) return '-';
+  return (
+    new Intl.DateTimeFormat('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'Asia/Jakarta',
+    }).format(dt) + ' WIB'
+  );
 }
 
 function getDeadlineMeta(item, nowMs = Date.now()) {
@@ -329,6 +364,13 @@ export default function AdminFiturKelas({
 }) {
   const portalCtx = usePortalData();
   const rawDaftarSemester = portalCtx?.daftarSemester;
+  const ctxRandomizerHistory = portalCtx?.randomizerHistory;
+  const ctxRandomizerStatus = portalCtx?.randomizerRealtimeStatus;
+  const ctxRefreshRandomizerData = portalCtx?.refreshRandomizerData;
+  const ctxSyncLocalRandomizerMutation = portalCtx?.syncLocalRandomizerMutation;
+  const ctxSetActiveTab = portalCtx?.setActiveTab;
+  const hasPortalRandomizerSync = Array.isArray(ctxRandomizerHistory);
+
   const daftarSemester = useMemo(() => {
     const list = Array.isArray(rawDaftarSemester)
       ? rawDaftarSemester
@@ -379,6 +421,7 @@ export default function AdminFiturKelas({
   const [tugasList, setTugasList] = useState(() => initialCache?.tugasList || []);
   const [matkulList, setMatkulList] = useState(() => initialCache?.matkulList || []);
   const [mahasiswaList, setMahasiswaList] = useState(() => initialCache?.mahasiswaList || []);
+  const [standaloneRandomizerList, setStandaloneRandomizerList] = useState([]);
 
   // Form Pengumuman
   const [judul, setJudul] = useState('');
@@ -387,6 +430,14 @@ export default function AdminFiturKelas({
   const [linkTautan, setLinkTautan] = useState('');
   const [editingAnnId, setEditingAnnId] = useState(null);
   const [editAnnDraft, setEditAnnDraft] = useState(null);
+
+  // Manajemen Arsip Acak Kelompok (Real-Time)
+  const [randomizerSearch, setRandomizerSearch] = useState('');
+  const deferredRandomizerSearch = useDeferredValue(randomizerSearch);
+  const [editingRandId, setEditingRandId] = useState('');
+  const [editRandTitle, setEditRandTitle] = useState('');
+  const [busyRandId, setBusyRandId] = useState('');
+  const [refreshingRand, setRefreshingRand] = useState(false);
 
   // Form Pengurus Kelas
   const [pgJabatan, setPgJabatan] = useState(JABATAN_PENGURUS_OPTIONS[0]);
@@ -420,7 +471,9 @@ export default function AdminFiturKelas({
   const fetchSeqRef = useRef(0);
   const savingRef = useRef(false);
   const savingEditRef = useRef(false);
+  const randMutationRef = useRef(false);
   const copyTimerRef = useRef(null);
+  const actionLimiterRef = useRef(createActionRateLimiter(1000));
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -449,7 +502,7 @@ export default function AdminFiturKelas({
     const seq = ++fetchSeqRef.current;
 
     try {
-      const [pengaturanRes, tugasRes, matkulRes, mhsRes] = await Promise.all([
+      const [pengaturanRes, tugasRes, matkulRes, mhsRes, randRes] = await Promise.all([
         supabase
           .from('pengaturan')
           .select('id, data')
@@ -460,6 +513,13 @@ export default function AdminFiturKelas({
           .order('deadline', { ascending: true }),
         supabase.from('matkul').select('id, nama, semester').order('nama', { ascending: true }),
         supabase.from('mahasiswa').select('id, nim, nama').order('nama', { ascending: true }),
+        !hasPortalRandomizerSync
+          ? supabase
+              .from('riwayat_randomizer')
+              .select(RANDOMIZER_COLUMNS)
+              .order('created_at', { ascending: false })
+              .limit(MAX_RANDOMIZER_HISTORY)
+          : Promise.resolve({ data: null, error: null }),
       ]);
 
       if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
@@ -485,6 +545,11 @@ export default function AdminFiturKelas({
       if (nextTugas) setTugasList(nextTugas);
       if (nextMatkul) setMatkulList(nextMatkul);
       if (nextMhs) setMahasiswaList(nextMhs);
+      if (!hasPortalRandomizerSync && !randRes.error && Array.isArray(randRes.data)) {
+        setStandaloneRandomizerList(
+          mergeRandomizerHistoryList([], randRes.data, MAX_RANDOMIZER_HISTORY)
+        );
+      }
 
       if (!pengaturanRes.error && nextTugas && nextMatkul) {
         writeFiturCache({
@@ -503,28 +568,38 @@ export default function AdminFiturKelas({
         setLoading(false);
       }
     }
-  }, []);
+  }, [hasPortalRandomizerSync]);
 
   useEffect(() => {
     fetchAll();
 
     const debouncedFetch = createDebouncedFn(fetchAll, 300);
 
-    const channel = isSupabaseConfigured
-      ? supabase
-          .channel(`admin-fitur-sync-${Date.now()}`)
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'pengaturan' },
-            debouncedFetch
-          )
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'tugas_kuliah' },
-            debouncedFetch
-          )
-          .subscribe()
-      : null;
+    let channel = null;
+    if (isSupabaseConfigured) {
+      channel = supabase
+        .channel(`admin-fitur-sync-${Date.now()}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'pengaturan' },
+          debouncedFetch
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'tugas_kuliah' },
+          debouncedFetch
+        );
+
+      if (!hasPortalRandomizerSync) {
+        channel.on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'riwayat_randomizer' },
+          debouncedFetch
+        );
+      }
+
+      channel.subscribe();
+    }
 
     const handleStorage = (e) => {
       if (e.key === FITUR_CACHE_KEY && isMountedRef.current) {
@@ -546,7 +621,7 @@ export default function AdminFiturKelas({
       window.removeEventListener('storage', handleStorage);
       if (channel) supabase.removeChannel(channel);
     };
-  }, [fetchAll]);
+  }, [fetchAll, hasPortalRandomizerSync]);
 
   // ==================== SAKELAR MODUL PORTAL ====================
   const handleToggleModule = async (mod) => {
@@ -557,7 +632,7 @@ export default function AdminFiturKelas({
     setBusyModuleKey(mod.key);
     try {
       const authCheck = await verifyAuthorizedAdmin(supabase);
-      if (!authCheck.authorized) {
+      if (!authCheck.authorized || !authCheck.isSuperAdmin) {
         showAlert?.('Akses admin tidak terverifikasi.', 'error');
         return;
       }
@@ -570,6 +645,7 @@ export default function AdminFiturKelas({
 
       if (isMountedRef.current) setFiturMap(nextMap);
       await fetchAll();
+      emitPortalEvent(PORTAL_EVENTS.FITUR_UPDATED, nextMap);
       emitPortalEvent(PORTAL_EVENTS.PENGUMUMAN_UPDATED);
       showAlert?.(`${mod.label}: ${nextActive ? 'Aktif' : 'Nonaktif'}.`, 'sukses');
     } catch (err) {
@@ -579,10 +655,177 @@ export default function AdminFiturKelas({
     }
   };
 
+  // ==================== ARSIP ACAK KELOMPOK (public.riwayat_randomizer) ====================
+  const randomizerHistoryList = useMemo(() => {
+    const source = hasPortalRandomizerSync ? ctxRandomizerHistory : standaloneRandomizerList;
+    if (!Array.isArray(source)) return [];
+    return mergeRandomizerHistoryList([], source, MAX_RANDOMIZER_HISTORY);
+  }, [hasPortalRandomizerSync, ctxRandomizerHistory, standaloneRandomizerList]);
+
+  const filteredRandomizerList = useMemo(() => {
+    const q = deferredRandomizerSearch.trim().toLowerCase();
+    if (!q) return randomizerHistoryList;
+    return randomizerHistoryList.filter((item) => {
+      if (item.judul.toLowerCase().includes(q)) return true;
+      return item.groups.some((g) =>
+        g.anggota.some((m) => m.nama.toLowerCase().includes(q))
+      );
+    });
+  }, [randomizerHistoryList, deferredRandomizerSearch]);
+
+  const randomizerStatus = hasPortalRandomizerSync
+    ? ctxRandomizerStatus || (isSupabaseConfigured ? 'connecting' : 'offline')
+    : isSupabaseConfigured
+    ? 'live'
+    : 'offline';
+
+  const handleRefreshRandomizer = useCallback(async () => {
+    if (!isSupabaseConfigured || !actionLimiterRef.current.tryAcquire()) return;
+    setRefreshingRand(true);
+    try {
+      if (typeof ctxRefreshRandomizerData === 'function') {
+        await ctxRefreshRandomizerData();
+      } else {
+        await fetchAll();
+      }
+    } finally {
+      if (isMountedRef.current) setRefreshingRand(false);
+    }
+  }, [ctxRefreshRandomizerData, fetchAll]);
+
+  const handleSimpanEditRandomizer = async (item) => {
+    if (!isAdmin || !item?.id || randMutationRef.current || !isSupabaseConfigured) return;
+    const cleanJudul = sanitizeSingle(editRandTitle, MAX_RANDOMIZER_JUDUL_LEN);
+    if (!cleanJudul) {
+      showAlert?.('Judul arsip wajib diisi.', 'error');
+      return;
+    }
+    if (cleanJudul === item.judul) {
+      setEditingRandId('');
+      setEditRandTitle('');
+      return;
+    }
+    if (!actionLimiterRef.current.tryAcquire()) return;
+
+    randMutationRef.current = true;
+    setBusyRandId(item.id);
+    try {
+      const authCheck = await verifyAuthorizedAdmin(supabase);
+      if (!authCheck.authorized || !authCheck.isSuperAdmin) {
+        showAlert?.('Akses admin tidak terverifikasi.', 'error');
+        return;
+      }
+
+      const { data: updatedRow, error } = await supabase
+        .from('riwayat_randomizer')
+        .update({ judul: cleanJudul })
+        .eq('id', item.id)
+        .select(RANDOMIZER_COLUMNS)
+        .single();
+
+      if (error || !updatedRow) {
+        throw error || new Error('42501');
+      }
+
+      const normalized = normalizeRandomizerRecord(updatedRow);
+      if (!normalized) throw new Error('INVALID_RECORD');
+
+      if (typeof ctxSyncLocalRandomizerMutation === 'function') {
+        ctxSyncLocalRandomizerMutation({
+          type: 'UPDATE',
+          record: normalized,
+          id: normalized.id,
+        });
+      } else {
+        setStandaloneRandomizerList((prev) =>
+          mergeRandomizerHistoryList(prev, normalized, MAX_RANDOMIZER_HISTORY)
+        );
+        emitPortalEvent(RANDOMIZER_EVENT_NAME, {
+          type: 'UPDATE',
+          id: normalized.id,
+          record: normalized,
+          source: 'local',
+          ts: Date.now(),
+        });
+      }
+
+      if (isMountedRef.current) {
+        setEditingRandId('');
+        setEditRandTitle('');
+      }
+      showAlert?.('Arsip kelompok diperbarui live.', 'sukses');
+    } catch (err) {
+      showAlert?.(formatSafeDbError(err, 'Gagal memperbarui arsip kelompok.'), 'error');
+    } finally {
+      randMutationRef.current = false;
+      if (isMountedRef.current) setBusyRandId('');
+    }
+  };
+
+  const handleHapusRandomizer = (item) => {
+    if (!isAdmin || !item?.id || !isSupabaseConfigured) return;
+    showConfirm?.(
+      `Hapus arsip kelompok "${item.judul}" secara permanen?`,
+      async () => {
+        if (randMutationRef.current) return;
+        randMutationRef.current = true;
+        setBusyRandId(item.id);
+        try {
+          const authCheck = await verifyAuthorizedAdmin(supabase);
+          if (!authCheck.authorized || !authCheck.isSuperAdmin) {
+            showAlert?.('Akses admin tidak terverifikasi.', 'error');
+            return;
+          }
+
+          const { data: deletedRows, error } = await supabase
+            .from('riwayat_randomizer')
+            .delete()
+            .eq('id', item.id)
+            .select('id');
+
+          if (error || !deletedRows || deletedRows.length === 0) {
+            throw error || new Error('42501');
+          }
+
+          if (typeof ctxSyncLocalRandomizerMutation === 'function') {
+            ctxSyncLocalRandomizerMutation({
+              type: 'DELETE',
+              record: null,
+              id: item.id,
+            });
+          } else {
+            setStandaloneRandomizerList((prev) => removeRandomizerHistoryItem(prev, item.id));
+            emitPortalEvent(RANDOMIZER_EVENT_NAME, {
+              type: 'DELETE',
+              id: item.id,
+              record: null,
+              source: 'local',
+              ts: Date.now(),
+            });
+          }
+
+          showAlert?.('Arsip kelompok dihapus.', 'sukses');
+        } catch (err) {
+          showAlert?.(formatSafeDbError(err, 'Gagal menghapus arsip kelompok.'), 'error');
+        } finally {
+          randMutationRef.current = false;
+          if (isMountedRef.current) setBusyRandId('');
+        }
+      },
+      {
+        title: 'Hapus Arsip Kelompok?',
+        variant: 'danger',
+        targetLabel: item.judul,
+        confirmText: 'Hapus',
+        requireAck: false,
+      }
+    );
+  };
+
   // ==================== CRUD PENGUMUMAN (pengaturan.pengumuman_kelas) ====================
   const savePengumumanItems = async (nextItems, successMsg) => {
     const authCheck = await verifyAuthorizedAdmin(supabase);
-    if (!authCheck.authorized) {
+    if (!authCheck.authorized || !authCheck.isSuperAdmin) {
       showAlert?.('Akses admin tidak terverifikasi.', 'error');
       return false;
     }
@@ -745,7 +988,7 @@ export default function AdminFiturKelas({
   // ==================== CRUD PENGURUS KELAS (pengaturan.pengurus_kelas) ====================
   const savePengurusItems = async (nextItems, successMsg) => {
     const authCheck = await verifyAuthorizedAdmin(supabase);
-    if (!authCheck.authorized) {
+    if (!authCheck.authorized || !authCheck.isSuperAdmin) {
       showAlert?.('Akses admin tidak terverifikasi.', 'error');
       return false;
     }
@@ -1132,7 +1375,7 @@ export default function AdminFiturKelas({
         )}
       </div>
 
-      {/* ==================== TAB 1: FITUR & PENGUMUMAN ==================== */}
+      {/* ==================== TAB 1: FITUR, PENGUMUMAN & ARSIP RANDOMIZER ==================== */}
       {activeTab === 'fitur' && isAdmin && (
         <div className="space-y-6">
           {/* Sakelar Modul Portal */}
@@ -1194,6 +1437,195 @@ export default function AdminFiturKelas({
                 );
               })}
             </div>
+          </section>
+
+          {/* Arsip Acak Kelompok (Real-Time Sync) */}
+          <section className="bg-[#F3F7FC] p-5 rounded-2xl border border-[#D3E1F0] space-y-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 shrink-0">
+                  <History className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-base font-extrabold text-[#0B1324] tabular-nums">
+                      Arsip Acak Kelompok ({randomizerHistoryList.length})
+                    </h3>
+                    {randomizerStatus === 'live' ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
+                        <Radio className="w-3 h-3" />
+                        <span>Live</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
+                        <WifiOff className="w-3 h-3" />
+                        <span>{randomizerStatus === 'offline' ? 'Offline' : 'Sinkron...'}</span>
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#64748B]">
+                    Edit atau hapus arsip langsung tersiarkan ke semua pengguna.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {typeof ctxSetActiveTab === 'function' && (
+                  <button
+                    type="button"
+                    onClick={() => ctxSetActiveTab('randomizer')}
+                    className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Shuffle className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    <span>Buka Randomizer</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={refreshingRand}
+                  onClick={handleRefreshRandomizer}
+                  aria-label="Muat ulang arsip acak kelompok"
+                  className="p-2 rounded-xl bg-white hover:bg-[#E8F0F8] text-[#0369A1] border border-[#B8CCE0] transition cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingRand ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            </div>
+
+            {randomizerHistoryList.length > 2 && (
+              <div className="relative max-w-xs">
+                <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={randomizerSearch}
+                  aria-label="Cari arsip acak kelompok"
+                  onChange={(e) => setRandomizerSearch(e.target.value)}
+                  placeholder="Cari judul atau anggota..."
+                  className="w-full pl-8 pr-7 py-1.5 bg-white border border-[#B8CCE0] rounded-xl text-xs text-[#0B1324] focus:outline-none focus:border-[#38BDF8]"
+                />
+                {randomizerSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setRandomizerSearch('')}
+                    aria-label="Hapus pencarian arsip kelompok"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {filteredRandomizerList.length === 0 ? (
+              <div className="p-6 bg-white border border-dashed border-[#B8CCE0] rounded-xl text-center text-xs font-semibold text-[#64748B]">
+                {randomizerHistoryList.length === 0
+                  ? 'Belum ada arsip tersimpan.'
+                  : 'Arsip tidak ditemukan.'}
+              </div>
+            ) : (
+              <div className="divide-y divide-[#E8F0F8] rounded-xl bg-white border border-[#D3E1F0] overflow-hidden">
+                {filteredRandomizerList.map((item) => {
+                  const isEditing = editingRandId === item.id;
+                  const isBusy = busyRandId === item.id;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-[#F3F7FC]/70 transition-colors"
+                    >
+                      <div className="min-w-0 flex-1">
+                        {isEditing ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              maxLength={MAX_RANDOMIZER_JUDUL_LEN}
+                              value={editRandTitle}
+                              aria-label="Edit judul arsip kelompok"
+                              onChange={(e) => setEditRandTitle(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSimpanEditRandomizer(item);
+                                } else if (e.key === 'Escape') {
+                                  setEditingRandId('');
+                                  setEditRandTitle('');
+                                }
+                              }}
+                              className="flex-1 px-2.5 py-1 bg-white border border-[#38BDF8] rounded-lg text-xs font-bold text-[#0B1324] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleSimpanEditRandomizer(item)}
+                              aria-label="Simpan judul arsip"
+                              className="p-1.5 rounded-lg bg-[#0A1326] text-[#7DD3FC] cursor-pointer disabled:opacity-50"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingRandId('');
+                                setEditRandTitle('');
+                              }}
+                              aria-label="Batal edit judul"
+                              className="p-1.5 rounded-lg bg-[#E8F0F8] text-[#334155] cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="text-xs sm:text-sm font-extrabold text-[#0B1324] truncate">
+                            {item.judul}
+                          </p>
+                        )}
+                        <p className="text-[11px] text-[#64748B] tabular-nums mt-0.5">
+                          {item.jumlah_kelompok} kelompok • {item.total_peserta} peserta •{' '}
+                          {formatWibShort(item.created_at)}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!isEditing && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setEditingRandId(item.id);
+                              setEditRandTitle(item.judul || '');
+                            }}
+                            className="text-xs bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] font-bold px-2.5 py-1.5 rounded-xl hover:bg-[#0EA5E9] hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleHapusRandomizer(item)}
+                          className="text-xs bg-rose-50 text-rose-700 border border-rose-200 font-bold px-2.5 py-1.5 rounded-xl hover:bg-rose-600 hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>Hapus</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           {/* Form Pengumuman Kelas */}

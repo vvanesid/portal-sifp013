@@ -10,13 +10,19 @@ import {
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { usePortalData } from '../context/PortalContext';
 import {
+  MAX_RANDOMIZER_HISTORY,
   PORTAL_EVENTS,
+  buildRandomizerPayload,
   copyToClipboard,
   createActionRateLimiter,
   createDebouncedFn,
   emitPortalEvent,
+  maskNim,
+  mergeRandomizerHistoryList,
+  normalizeRandomizerRecord,
   onPortalEvent,
   readSecureStorageJson,
+  removeRandomizerHistoryItem,
   sanitizePlainText,
   verifyAuthorizedAdmin,
   writeSecureStorageJson,
@@ -26,23 +32,30 @@ import {
   CheckSquare,
   Copy,
   Download,
+  Edit3,
   History,
   Loader2,
+  Radio,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   ShieldCheck,
   Shuffle,
+  Sparkles,
   Square,
   Trash2,
   UserCheck,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 
 const ROSTER_CACHE_KEY = 'sifp013_randomizer_roster_v3';
 const HISTORY_CACHE_KEY = 'sifp013_randomizer_history_v3';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const LOCAL_MUTATION_ECHO_MS = 4500;
+const HIGHLIGHT_DURATION_MS = 12000;
 const RANDOMIZER_EVENT_NAME =
   PORTAL_EVENTS.RANDOMIZER_UPDATED || 'sifp013-randomizer-updated';
 
@@ -103,57 +116,30 @@ function writeRosterCache(list) {
   });
 }
 
-function normalizeHistoryItem(item) {
-  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-  if (item.id === null || item.id === undefined) return null;
-
-  const rawGroups = Array.isArray(item.groups) ? item.groups : [];
-
-  const normalizedGroups = rawGroups.map((g, idx) => {
-    const anggotaList = Array.isArray(g?.anggota) ? g.anggota : [];
-    const nomor = Number(g?.nomor) || idx + 1;
-    return {
-      nomor,
-      namaKelompok: sanitizeText(g?.namaKelompok || `Kelompok ${nomor}`, 60),
-      anggota: anggotaList.map((m, mIdx) => ({
-        id: String(m?.id ?? m?.nim ?? `${nomor}-${mIdx}`),
-        nama: sanitizeText(m?.nama || '', 140),
-        nim: sanitizeText(m?.nim ?? '', 40),
-        isLeader: Boolean(m?.isLeader),
-      })),
-    };
-  });
-
-  const totalPeserta = normalizedGroups.reduce((sum, g) => sum + g.anggota.length, 0);
-
-  return {
-    id: String(item.id),
-    judul: sanitizeText(item.judul || 'Pembagian Kelompok', 120),
-    jumlah_kelompok: normalizedGroups.length,
-    total_peserta: totalPeserta,
-    audit_hash: sanitizeText(item.audit_hash || '', 24),
-    groups: normalizedGroups,
-    created_at: item.created_at || null,
-  };
-}
-
-function readHistoryCache() {
+function readLocalHistoryCache() {
   const raw = readSecureStorageJson(HISTORY_CACHE_KEY, null);
   if (!raw) return [];
-  if (Array.isArray(raw)) {
-    return raw.map(normalizeHistoryItem).filter(Boolean);
+  const items = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'object' && !Array.isArray(raw) && Array.isArray(raw.items)
+    ? raw.cachedAt && Date.now() - Number(raw.cachedAt) > CACHE_TTL_MS
+      ? []
+      : raw.items
+    : [];
+
+  let merged = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const clean = normalizeRandomizerRecord(items[i]);
+    if (clean) merged = mergeRandomizerHistoryList(merged, clean, MAX_RANDOMIZER_HISTORY);
   }
-  if (typeof raw === 'object' && !Array.isArray(raw) && Array.isArray(raw.items)) {
-    if (raw.cachedAt && Date.now() - Number(raw.cachedAt) > CACHE_TTL_MS) return [];
-    return raw.items.map(normalizeHistoryItem).filter(Boolean);
-  }
-  return [];
+  return merged;
 }
 
-function writeHistoryCache(list) {
+function writeLocalHistoryCache(list) {
   const clean = (Array.isArray(list) ? list : [])
-    .map(normalizeHistoryItem)
-    .filter(Boolean);
+    .map(normalizeRandomizerRecord)
+    .filter(Boolean)
+    .slice(0, MAX_RANDOMIZER_HISTORY);
   writeSecureStorageJson(HISTORY_CACHE_KEY, {
     items: clean,
     cachedAt: Date.now(),
@@ -243,7 +229,6 @@ function formatWibTimestamp(isoString) {
       year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
-      second: '2-digit',
       timeZone: 'Asia/Jakarta',
     }).format(d) + ' WIB'
   );
@@ -260,6 +245,18 @@ function mapSafeRandomizerError(err, fallbackMsg) {
   return fallbackMsg;
 }
 
+function buildAuditInfoFromRecord(record) {
+  return {
+    id: record.id,
+    hash: record.audit_hash || 'ARSIP',
+    timestamp: record.created_at,
+    totalPeserta: record.total_peserta,
+    jumlahKelompok: record.jumlah_kelompok,
+    judul: record.judul || 'Arsip Kelompok',
+    isSavedArchive: true,
+  };
+}
+
 export default function Randomizer({
   isAdmin = false,
   showAlert: propShowAlert = null,
@@ -270,7 +267,15 @@ export default function Randomizer({
 
   const portalCtx = usePortalData();
   const ctxShowAlert = portalCtx?.showAlert;
+  const ctxIsAuthenticated = portalCtx?.isAuthenticated;
+  const ctxRandomizerHistory = portalCtx?.randomizerHistory;
+  const ctxRandomizerStatus = portalCtx?.randomizerRealtimeStatus;
+  const ctxRefreshRandomizerData = portalCtx?.refreshRandomizerData;
+  const ctxSyncLocalRandomizerMutation = portalCtx?.syncLocalRandomizerMutation;
+  const hasPortalHistorySync = Array.isArray(ctxRandomizerHistory);
+
   const showAlert = propShowAlert || ctxShowAlert || null;
+  const isGuestView = ctxIsAuthenticated === false && !isAdmin;
   const aktifSmt = Number(portalCtx?.aktifSmt) || 3;
   const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
 
@@ -293,31 +298,158 @@ export default function Randomizer({
   const [participantSearch, setParticipantSearch] = useState('');
   const deferredParticipantSearch = useDeferredValue(participantSearch);
 
-  // Hasil Acak & Audit
-  const [groups, setGroups] = useState([]);
-  const [auditInfo, setAuditInfo] = useState(null);
+  // Arsip Lokal Fallback (dipakai hanya bila PortalContext belum menyediakan state global)
+  const [standaloneHistory, setStandaloneHistory] = useState(() => readLocalHistoryCache());
+  const [standaloneRealtimeStatus, setStandaloneRealtimeStatus] = useState(() =>
+    isSupabaseConfigured ? 'connecting' : 'offline'
+  );
+  const [loadingHistory, setLoadingHistory] = useState(
+    () =>
+      !hasPortalHistorySync && readLocalHistoryCache().length === 0 && isSupabaseConfigured
+  );
+
+  // Sumber Tunggal Daftar Arsip (terdeduplikasi)
+  const historyList = useMemo(() => {
+    const source = hasPortalHistorySync ? ctxRandomizerHistory : standaloneHistory;
+    if (!Array.isArray(source)) return [];
+    let cleanList = [];
+    for (let i = 0; i < source.length; i += 1) {
+      const normalized = normalizeRandomizerRecord(source[i]);
+      if (normalized) {
+        cleanList = mergeRandomizerHistoryList(cleanList, normalized, MAX_RANDOMIZER_HISTORY);
+      }
+    }
+    return cleanList;
+  }, [hasPortalHistorySync, ctxRandomizerHistory, standaloneHistory]);
+
+  const realtimeStatus = hasPortalHistorySync
+    ? ctxRandomizerStatus || (isSupabaseConfigured ? 'connecting' : 'offline')
+    : standaloneRealtimeStatus;
+
+  // Hasil Acak Aktif & State Live Update
+  const [initialLatestArchive] = useState(() => {
+    const seedList = hasPortalHistorySync ? ctxRandomizerHistory : readLocalHistoryCache();
+    return Array.isArray(seedList) && seedList.length > 0
+      ? normalizeRandomizerRecord(seedList[0])
+      : null;
+  });
+
+  const [groups, setGroups] = useState(() => initialLatestArchive?.groups || []);
+  const [auditInfo, setAuditInfo] = useState(() =>
+    initialLatestArchive ? buildAuditInfoFromRecord(initialLatestArchive) : null
+  );
+  const [activeHistoryId, setActiveHistoryId] = useState(() => initialLatestArchive?.id || '');
+  const [stashedPreview, setStashedPreview] = useState(null);
+  const [liveBanner, setLiveBanner] = useState(null); // { id, label, action }
+  const [highlightedId, setHighlightedId] = useState('');
   const [copiedAll, setCopiedAll] = useState(false);
 
-  // Riwayat Tersimpan
-  const [historyList, setHistoryList] = useState(() => readHistoryCache());
+  // Pencarian, Edit Judul & Aksi Arsip
+  const [historySearch, setHistorySearch] = useState('');
+  const deferredHistorySearch = useDeferredValue(historySearch);
   const [savingHistory, setSavingHistory] = useState(false);
+  const [editingHistoryId, setEditingHistoryId] = useState('');
+  const [editHistoryTitle, setEditHistoryTitle] = useState('');
+  const [savingEditId, setSavingEditId] = useState('');
   const [deletingHistoryId, setDeletingHistoryId] = useState('');
 
   const isMountedRef = useRef(true);
   const copyTimerRef = useRef(null);
+  const highlightTimerRef = useRef(null);
   const rosterSeqRef = useRef(0);
   const historySeqRef = useRef(0);
   const savingRef = useRef(false);
+  const editingRef = useRef(false);
   const deletingRef = useRef(false);
+  const recentLocalMutationsRef = useRef(new Map());
   const actionRateLimiterRef = useRef(createActionRateLimiter(1200));
+
+  // Ref terbaru untuk diakses secara aman di dalam listener Realtime
+  const activeStateRef = useRef({
+    groups: initialLatestArchive?.groups || [],
+    auditInfo: initialLatestArchive ? buildAuditInfoFromRecord(initialLatestArchive) : null,
+    activeHistoryId: initialLatestArchive?.id || '',
+    historyList,
+  });
+
+  useEffect(() => {
+    activeStateRef.current = {
+      groups,
+      auditInfo,
+      activeHistoryId,
+      historyList,
+    };
+  }, [groups, auditInfo, activeHistoryId, historyList]);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
     };
   }, []);
+
+  const markLocalMutationId = useCallback((id) => {
+    if (!id) return;
+    const now = Date.now();
+    recentLocalMutationsRef.current.set(String(id), now);
+    recentLocalMutationsRef.current.forEach((ts, key) => {
+      if (now - ts > LOCAL_MUTATION_ECHO_MS * 2) {
+        recentLocalMutationsRef.current.delete(key);
+      }
+    });
+  }, []);
+
+  const isRecentLocalMutation = useCallback((id) => {
+    if (!id) return false;
+    const ts = recentLocalMutationsRef.current.get(String(id));
+    return Boolean(ts && Date.now() - ts < LOCAL_MUTATION_ECHO_MS);
+  }, []);
+
+  const triggerLiveHighlight = useCallback((id, label, action) => {
+    if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+    setHighlightedId(id || '');
+    setLiveBanner({ id: id || '', label, action });
+    highlightTimerRef.current = window.setTimeout(() => {
+      if (isMountedRef.current) {
+        setHighlightedId('');
+        setLiveBanner(null);
+      }
+    }, HIGHLIGHT_DURATION_MS);
+  }, []);
+
+  const applyArchiveToActiveView = useCallback((record, { preserveLocalDraft = false } = {}) => {
+    if (!record || !Array.isArray(record.groups) || record.groups.length === 0) return;
+
+    const current = activeStateRef.current;
+    if (
+      preserveLocalDraft &&
+      current.groups.length > 0 &&
+      current.auditInfo &&
+      !current.auditInfo.isSavedArchive
+    ) {
+      setStashedPreview({
+        groups: current.groups,
+        auditInfo: current.auditInfo,
+      });
+    } else if (!preserveLocalDraft) {
+      setStashedPreview(null);
+    }
+
+    setGroups(record.groups);
+    setAuditInfo(buildAuditInfoFromRecord(record));
+    setActiveHistoryId(record.id);
+  }, []);
+
+  const formatVisibleNim = useCallback(
+    (nim) => {
+      const clean = sanitizeText(nim ?? '', 40);
+      if (!clean) return '';
+      return isGuestView ? maskNim(clean) : clean;
+    },
+    [isGuestView]
+  );
 
   const fetchStudents = useCallback(
     async ({ notify = false } = {}) => {
@@ -355,7 +487,7 @@ export default function Randomizer({
           });
           writeRosterCache(internalOnly);
           if (notify) {
-            showAlert?.(`${internalOnly.length} mahasiswa dimuat.`, 'sukses');
+            showAlert?.(`${internalOnly.length} peserta diperbarui.`, 'sukses');
           }
         }
       } catch {
@@ -371,20 +503,23 @@ export default function Randomizer({
     [showAlert]
   );
 
-  const handleManualRefresh = useCallback(async () => {
-    if (!isSupabaseConfigured) return;
-    if (!actionRateLimiterRef.current.tryAcquire()) return;
-
-    setRefreshing(true);
-    try {
-      await fetchStudents({ notify: true });
-    } finally {
-      if (isMountedRef.current) setRefreshing(false);
-    }
-  }, [fetchStudents]);
-
   const fetchHistory = useCallback(async () => {
-    if (!isSupabaseConfigured) return;
+    if (!isSupabaseConfigured) return [];
+
+    if (typeof ctxRefreshRandomizerData === 'function') {
+      const synced = await ctxRefreshRandomizerData();
+      if (isMountedRef.current && Array.isArray(synced)) {
+        writeLocalHistoryCache(synced);
+        if (
+          activeStateRef.current.groups.length === 0 &&
+          synced.length > 0 &&
+          synced[0]?.groups?.length > 0
+        ) {
+          applyArchiveToActiveView(synced[0]);
+        }
+      }
+      return Array.isArray(synced) ? synced : [];
+    }
 
     const seq = ++historySeqRef.current;
 
@@ -393,19 +528,117 @@ export default function Randomizer({
         .from('riwayat_randomizer')
         .select(HISTORY_SELECT_COLUMNS)
         .order('created_at', { ascending: false })
-        .limit(15);
+        .limit(MAX_RANDOMIZER_HISTORY);
 
-      if (!isMountedRef.current || seq !== historySeqRef.current) return;
+      if (!isMountedRef.current || seq !== historySeqRef.current) return [];
 
       if (!error && Array.isArray(data)) {
-        const normalized = data.map(normalizeHistoryItem).filter(Boolean);
-        setHistoryList(normalized);
-        writeHistoryCache(normalized);
+        let normalized = [];
+        for (let i = 0; i < data.length; i += 1) {
+          const clean = normalizeRandomizerRecord(data[i]);
+          if (clean) {
+            normalized = mergeRandomizerHistoryList(normalized, clean, MAX_RANDOMIZER_HISTORY);
+          }
+        }
+        setStandaloneHistory(normalized);
+        writeLocalHistoryCache(normalized);
+        if (
+          activeStateRef.current.groups.length === 0 &&
+          normalized.length > 0 &&
+          normalized[0]?.groups?.length > 0
+        ) {
+          applyArchiveToActiveView(normalized[0]);
+        }
+        return normalized;
       }
     } catch {
       // Pertahankan arsip dari cache lokal saat offline
+    } finally {
+      if (isMountedRef.current && seq === historySeqRef.current) {
+        setLoadingHistory(false);
+      }
     }
-  }, []);
+    return [];
+  }, [ctxRefreshRandomizerData, applyArchiveToActiveView]);
+
+  const handleManualRefresh = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+    if (!actionRateLimiterRef.current.tryAcquire()) return;
+
+    setRefreshing(true);
+    try {
+      await Promise.all([fetchStudents({ notify: true }), fetchHistory()]);
+    } finally {
+      if (isMountedRef.current) setRefreshing(false);
+    }
+  }, [fetchStudents, fetchHistory]);
+
+  // Handler utama untuk sinyal Realtime & sinkronisasi lintas-tab
+  const handleIncomingRandomizerEvent = useCallback(
+    (detail) => {
+      if (!isMountedRef.current || !detail || typeof detail !== 'object') return;
+
+      const eventType = String(detail.type || '').toUpperCase();
+      const source = String(detail.source || 'realtime');
+      const incomingRecord = detail.record ? normalizeRandomizerRecord(detail.record) : null;
+      const targetId = String(detail.id || incomingRecord?.id || '');
+
+      if (!hasPortalHistorySync) {
+        if ((eventType === 'INSERT' || eventType === 'UPDATE') && incomingRecord) {
+          setStandaloneHistory((prev) => {
+            const next = mergeRandomizerHistoryList(prev, incomingRecord, MAX_RANDOMIZER_HISTORY);
+            writeLocalHistoryCache(next);
+            return next;
+          });
+        } else if (eventType === 'DELETE' && targetId) {
+          setStandaloneHistory((prev) => {
+            const next = removeRandomizerHistoryItem(prev, targetId);
+            writeLocalHistoryCache(next);
+            return next;
+          });
+        }
+      }
+
+      if (source === 'local' || isRecentLocalMutation(targetId)) {
+        return;
+      }
+
+      if (eventType === 'INSERT' && incomingRecord) {
+        applyArchiveToActiveView(incomingRecord, { preserveLocalDraft: true });
+        triggerLiveHighlight(incomingRecord.id, 'Baru Diperbarui', 'INSERT');
+        showAlert?.(`Hasil baru: ${incomingRecord.judul}`, 'info');
+      } else if (eventType === 'UPDATE' && incomingRecord) {
+        if (activeStateRef.current.activeHistoryId === incomingRecord.id) {
+          applyArchiveToActiveView(incomingRecord);
+        }
+        triggerLiveHighlight(incomingRecord.id, 'Diperbarui', 'UPDATE');
+        showAlert?.(`Arsip diperbarui: ${incomingRecord.judul}`, 'info');
+      } else if (eventType === 'DELETE' && targetId) {
+        if (activeStateRef.current.activeHistoryId === targetId) {
+          const remaining = removeRandomizerHistoryItem(
+            activeStateRef.current.historyList,
+            targetId
+          );
+          if (remaining.length > 0) {
+            applyArchiveToActiveView(remaining[0]);
+          } else {
+            setGroups([]);
+            setAuditInfo(null);
+            setActiveHistoryId('');
+          }
+          setLiveBanner(null);
+          showAlert?.('Arsip yang dibuka dihapus admin.', 'info');
+        }
+      }
+    },
+    [
+      hasPortalHistorySync,
+      isRecentLocalMutation,
+      applyArchiveToActiveView,
+      triggerLiveHighlight,
+      showAlert,
+    ]
+  );
 
   useEffect(() => {
     fetchStudents();
@@ -414,34 +647,84 @@ export default function Randomizer({
     const debouncedStudents = createDebouncedFn(() => fetchStudents(), 350);
     const debouncedHistory = createDebouncedFn(() => fetchHistory(), 350);
 
-    const setupChannel = () => {
-      if (!isSupabaseConfigured) return null;
-      return supabase
-        .channel(`public-randomizer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`)
+    let channel = null;
+    if (isSupabaseConfigured) {
+      const channelName = `randomizer-roster-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 6)}`;
+      channel = supabase
+        .channel(channelName)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'mahasiswa' },
           debouncedStudents
-        )
-        .on(
+        );
+
+      // Langganan riwayat_randomizer hanya dipasang lokal jika PortalContext tidak aktif
+      if (!hasPortalHistorySync) {
+        channel.on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'riwayat_randomizer' },
-          debouncedHistory
-        )
-        .subscribe();
-    };
+          (payload) => {
+            const eventType = String(payload?.eventType || '').toUpperCase();
+            if (eventType === 'DELETE') {
+              const deletedId = String(payload?.old?.id || '');
+              if (deletedId) {
+                handleIncomingRandomizerEvent({
+                  type: 'DELETE',
+                  id: deletedId,
+                  record: null,
+                  source: 'realtime',
+                });
+              } else {
+                debouncedHistory();
+              }
+              return;
+            }
+            const clean = normalizeRandomizerRecord(payload?.new);
+            if (clean) {
+              handleIncomingRandomizerEvent({
+                type: eventType === 'UPDATE' ? 'UPDATE' : 'INSERT',
+                id: clean.id,
+                record: clean,
+                source: 'realtime',
+              });
+            } else {
+              debouncedHistory();
+            }
+          }
+        );
+      }
 
-    const channel = setupChannel();
+      channel.subscribe((status) => {
+        if (hasPortalHistorySync || !isMountedRef.current) return;
+        if (status === 'SUBSCRIBED') setStandaloneRealtimeStatus('live');
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setStandaloneRealtimeStatus('reconnecting');
+        } else if (status === 'CLOSED') {
+          setStandaloneRealtimeStatus('offline');
+        }
+      });
+    }
 
     const unsubAnggota = onPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED, debouncedStudents);
-    const unsubRandomizer = onPortalEvent(RANDOMIZER_EVENT_NAME, debouncedHistory);
+    const unsubRandomizer = onPortalEvent(RANDOMIZER_EVENT_NAME, handleIncomingRandomizerEvent);
 
     const handleStorageSync = (e) => {
       if (!isMountedRef.current) return;
       if (e.key === ROSTER_CACHE_KEY) {
         setStudents(readRosterCache());
-      } else if (e.key === HISTORY_CACHE_KEY) {
-        setHistoryList(readHistoryCache());
+      } else if (e.key === HISTORY_CACHE_KEY && !hasPortalHistorySync) {
+        const synced = readLocalHistoryCache();
+        setStandaloneHistory(synced);
+        if (synced[0] && synced[0].id !== activeStateRef.current.activeHistoryId) {
+          handleIncomingRandomizerEvent({
+            type: 'INSERT',
+            id: synced[0].id,
+            record: synced[0],
+            source: 'storage',
+          });
+        }
       }
     };
 
@@ -459,7 +742,12 @@ export default function Randomizer({
         supabase.removeChannel(channel);
       }
     };
-  }, [fetchStudents, fetchHistory]);
+  }, [
+    hasPortalHistorySync,
+    fetchStudents,
+    fetchHistory,
+    handleIncomingRandomizerEvent,
+  ]);
 
   const activeParticipants = useMemo(
     () => students.filter((s) => !excludedIds.has(s.id)),
@@ -473,6 +761,18 @@ export default function Randomizer({
       (s) => s.nama.toLowerCase().includes(q) || s.nim.toLowerCase().includes(q)
     );
   }, [students, deferredParticipantSearch]);
+
+  const filteredHistoryList = useMemo(() => {
+    const q = deferredHistorySearch.trim().toLowerCase();
+    if (!q) return historyList;
+    return historyList.filter((item) => {
+      if (item.judul.toLowerCase().includes(q)) return true;
+      if (item.audit_hash && item.audit_hash.toLowerCase().includes(q)) return true;
+      return item.groups.some((g) =>
+        g.anggota.some((m) => m.nama.toLowerCase().includes(q))
+      );
+    });
+  }, [historyList, deferredHistorySearch]);
 
   const toggleExcludeStudent = useCallback((id) => {
     setExcludedIds((prev) => {
@@ -536,14 +836,27 @@ export default function Randomizer({
     if (!isMountedRef.current) return;
 
     setGroups(buckets);
+    setActiveHistoryId('');
+    setStashedPreview(null);
+    setLiveBanner(null);
     setAuditInfo({
       hash: digest,
       timestamp: timestampIso,
       totalPeserta: pool.length,
       jumlahKelompok: targetGroups,
       judul: sanitizeText(sessionTitle, 100) || `Pembagian (${targetGroups} Kelompok)`,
+      isSavedArchive: false,
     });
   }, [activeParticipants, splitMode, groupCount, groupSize, autoLeader, sessionTitle, showAlert]);
+
+  const handleRestoreStashedPreview = useCallback(() => {
+    if (!stashedPreview) return;
+    setGroups(stashedPreview.groups);
+    setAuditInfo(stashedPreview.auditInfo);
+    setActiveHistoryId('');
+    setStashedPreview(null);
+    setLiveBanner(null);
+  }, [stashedPreview]);
 
   const formatPlainTextResult = useCallback(() => {
     if (groups.length === 0) return '';
@@ -561,15 +874,16 @@ export default function Randomizer({
       .map((g) => {
         const lines = g.anggota.map((m, i) => {
           const leaderTag = m.isLeader ? ' (Ketua)' : '';
-          const nimTag = m.nim ? ` — ${m.nim}` : '';
+          const visibleNim = formatVisibleNim(m.nim);
+          const nimTag = visibleNim ? ` — ${visibleNim}` : '';
           return `${i + 1}. ${m.nama}${nimTag}${leaderTag}`;
         });
-        return `*Kelompok ${g.nomor}* (${g.anggota.length} org)\n${lines.join('\n')}`;
+        return `*${g.namaKelompok || `Kelompok ${g.nomor}`}* (${g.anggota.length} org)\n${lines.join('\n')}`;
       })
       .join('\n\n');
 
     return `${header}\n${body}`;
-  }, [groups, auditInfo, kodeKelas]);
+  }, [groups, auditInfo, kodeKelas, formatVisibleNim]);
 
   const handleCopyAll = useCallback(async () => {
     const text = formatPlainTextResult();
@@ -598,9 +912,9 @@ export default function Randomizer({
       g.anggota.forEach((m) => {
         rows.push(
           [
-            `Kelompok ${g.nomor}`,
+            g.namaKelompok || `Kelompok ${g.nomor}`,
             m.isLeader ? 'Ketua' : 'Anggota',
-            m.nim || '-',
+            formatVisibleNim(m.nim) || '-',
             m.nama,
             auditInfo?.hash || '-',
           ]
@@ -621,7 +935,40 @@ export default function Randomizer({
     document.body.removeChild(link);
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     showAlert?.('CSV diunduh.', 'sukses');
-  }, [groups, auditInfo, kodeKelas, showAlert]);
+  }, [groups, auditInfo, kodeKelas, formatVisibleNim, showAlert]);
+
+  const broadcastLocalMutation = useCallback(
+    (type, record, id) => {
+      const targetId = String(id || record?.id || '');
+      markLocalMutationId(targetId);
+
+      if (typeof ctxSyncLocalRandomizerMutation === 'function') {
+        ctxSyncLocalRandomizerMutation({ type, record, id: targetId });
+      } else {
+        if ((type === 'INSERT' || type === 'UPDATE') && record) {
+          setStandaloneHistory((prev) => {
+            const next = mergeRandomizerHistoryList(prev, record, MAX_RANDOMIZER_HISTORY);
+            writeLocalHistoryCache(next);
+            return next;
+          });
+        } else if (type === 'DELETE' && targetId) {
+          setStandaloneHistory((prev) => {
+            const next = removeRandomizerHistoryItem(prev, targetId);
+            writeLocalHistoryCache(next);
+            return next;
+          });
+        }
+        emitPortalEvent(RANDOMIZER_EVENT_NAME, {
+          type,
+          id: targetId,
+          record: record || null,
+          source: 'local',
+          ts: Date.now(),
+        });
+      }
+    },
+    [markLocalMutationId, ctxSyncLocalRandomizerMutation]
+  );
 
   const handleSaveHistory = useCallback(async () => {
     if (!isAdmin) {
@@ -639,43 +986,42 @@ export default function Randomizer({
     }
     if (!actionRateLimiterRef.current.tryAcquire()) return;
 
+    const payload = buildRandomizerPayload(auditInfo.judul, groups);
+    if (!payload) {
+      showAlert?.('Data kelompok tidak valid.', 'error');
+      return;
+    }
+
     savingRef.current = true;
     setSavingHistory(true);
     try {
       const authCheck = await verifyAuthorizedAdmin(supabase);
-      if (!authCheck.authorized) {
+      if (!authCheck.authorized || !authCheck.isSuperAdmin) {
         showAlert?.('Sesi admin berakhir. Masuk ulang.', 'error');
         return;
       }
 
-      const formattedGroups = groups.map((g, idx) => ({
-        nomor: Number(g.nomor) || idx + 1,
-        namaKelompok: sanitizeText(g.namaKelompok || `Kelompok ${Number(g.nomor) || idx + 1}`, 60),
-        anggota: (g.anggota || []).map((m) => ({
-          id: sanitizeText(String(m.id || ''), 64),
-          nama: sanitizeText(m.nama || '', 140),
-          nim: sanitizeText(m.nim || '', 40),
-          isLeader: Boolean(m.isLeader),
-        })),
-      }));
-
-      const payload = {
-        judul: sanitizeText(auditInfo.judul, 120),
-        groups: formattedGroups,
-      };
-
-      const { data: insertedRows, error } = await supabase
+      const { data: insertedRow, error } = await supabase
         .from('riwayat_randomizer')
         .insert([payload])
-        .select('id');
+        .select(HISTORY_SELECT_COLUMNS)
+        .single();
 
-      if (error || !insertedRows || insertedRows.length === 0) {
-        throw error || new Error('RLS');
+      if (error || !insertedRow) {
+        throw error || new Error('42501');
       }
 
-      await fetchHistory();
-      emitPortalEvent(RANDOMIZER_EVENT_NAME, payload);
-      showAlert?.('Arsip tersimpan.', 'sukses');
+      const normalized = normalizeRandomizerRecord(insertedRow);
+      if (!normalized) {
+        throw new Error('INVALID_RECORD');
+      }
+
+      broadcastLocalMutation('INSERT', normalized, normalized.id);
+      if (isMountedRef.current) {
+        applyArchiveToActiveView(normalized);
+        triggerLiveHighlight(normalized.id, 'Tersimpan Live', 'INSERT');
+      }
+      showAlert?.('Arsip disimpan & disiarkan live.', 'sukses');
     } catch (err) {
       if (isMountedRef.current) {
         showAlert?.(mapSafeRandomizerError(err, 'Gagal menyimpan arsip.'), 'error');
@@ -684,7 +1030,88 @@ export default function Randomizer({
       savingRef.current = false;
       if (isMountedRef.current) setSavingHistory(false);
     }
-  }, [isAdmin, groups, auditInfo, savingHistory, fetchHistory, showAlert]);
+  }, [
+    isAdmin,
+    groups,
+    auditInfo,
+    savingHistory,
+    broadcastLocalMutation,
+    applyArchiveToActiveView,
+    triggerLiveHighlight,
+    showAlert,
+  ]);
+
+  const handleStartEditHistory = useCallback((item) => {
+    setEditingHistoryId(item.id);
+    setEditHistoryTitle(item.judul || '');
+  }, []);
+
+  const handleSaveEditHistory = useCallback(
+    async (item) => {
+      if (!isAdmin || !item?.id || !isSupabaseConfigured || editingRef.current) return;
+      const cleanJudul = sanitizeText(editHistoryTitle, 120);
+      if (!cleanJudul) {
+        showAlert?.('Judul arsip wajib diisi.', 'error');
+        return;
+      }
+      if (cleanJudul === item.judul) {
+        setEditingHistoryId('');
+        setEditHistoryTitle('');
+        return;
+      }
+      if (!actionRateLimiterRef.current.tryAcquire()) return;
+
+      editingRef.current = true;
+      setSavingEditId(item.id);
+      try {
+        const authCheck = await verifyAuthorizedAdmin(supabase);
+        if (!authCheck.authorized || !authCheck.isSuperAdmin) {
+          showAlert?.('Sesi admin berakhir. Masuk ulang.', 'error');
+          return;
+        }
+
+        const { data: updatedRow, error } = await supabase
+          .from('riwayat_randomizer')
+          .update({ judul: cleanJudul })
+          .eq('id', item.id)
+          .select(HISTORY_SELECT_COLUMNS)
+          .single();
+
+        if (error || !updatedRow) {
+          throw error || new Error('42501');
+        }
+
+        const normalized = normalizeRandomizerRecord(updatedRow);
+        if (!normalized) throw new Error('INVALID_RECORD');
+
+        broadcastLocalMutation('UPDATE', normalized, normalized.id);
+        if (isMountedRef.current) {
+          if (activeStateRef.current.activeHistoryId === normalized.id) {
+            applyArchiveToActiveView(normalized);
+          }
+          setEditingHistoryId('');
+          setEditHistoryTitle('');
+          triggerLiveHighlight(normalized.id, 'Diperbarui', 'UPDATE');
+        }
+        showAlert?.('Judul arsip diperbarui.', 'sukses');
+      } catch (err) {
+        if (isMountedRef.current) {
+          showAlert?.(mapSafeRandomizerError(err, 'Gagal memperbarui arsip.'), 'error');
+        }
+      } finally {
+        editingRef.current = false;
+        if (isMountedRef.current) setSavingEditId('');
+      }
+    },
+    [
+      isAdmin,
+      editHistoryTitle,
+      broadcastLocalMutation,
+      applyArchiveToActiveView,
+      triggerLiveHighlight,
+      showAlert,
+    ]
+  );
 
   const executeDeleteHistory = useCallback(
     async (id) => {
@@ -695,7 +1122,7 @@ export default function Randomizer({
       setDeletingHistoryId(id);
       try {
         const authCheck = await verifyAuthorizedAdmin(supabase);
-        if (!authCheck.authorized) {
+        if (!authCheck.authorized || !authCheck.isSuperAdmin) {
           showAlert?.('Sesi admin berakhir. Masuk ulang.', 'error');
           return;
         }
@@ -707,11 +1134,20 @@ export default function Randomizer({
           .select('id');
 
         if (error || !deletedRows || deletedRows.length === 0) {
-          throw error || new Error('RLS');
+          throw error || new Error('42501');
         }
 
-        await fetchHistory();
-        emitPortalEvent(RANDOMIZER_EVENT_NAME, { id });
+        broadcastLocalMutation('DELETE', null, id);
+        if (isMountedRef.current && activeStateRef.current.activeHistoryId === id) {
+          const remaining = removeRandomizerHistoryItem(activeStateRef.current.historyList, id);
+          if (remaining.length > 0) {
+            applyArchiveToActiveView(remaining[0]);
+          } else {
+            setGroups([]);
+            setAuditInfo(null);
+            setActiveHistoryId('');
+          }
+        }
         showAlert?.('Arsip dihapus.', 'sukses');
       } catch (err) {
         if (isMountedRef.current) {
@@ -722,7 +1158,7 @@ export default function Randomizer({
         if (isMountedRef.current) setDeletingHistoryId('');
       }
     },
-    [isAdmin, fetchHistory, showAlert]
+    [isAdmin, broadcastLocalMutation, applyArchiveToActiveView, showAlert]
   );
 
   const handleRequestDeleteHistory = useCallback(
@@ -749,57 +1185,82 @@ export default function Randomizer({
 
   const handleLoadHistoryItem = useCallback(
     (item) => {
-      const sourceGroups = Array.isArray(item?.groups) ? item.groups : [];
-      if (sourceGroups.length === 0) return;
+      const normalized = normalizeRandomizerRecord(item);
+      if (!normalized || normalized.groups.length === 0) return;
 
-      const restoredGroups = sourceGroups.map((g, idx) => ({
-        nomor: Number(g.nomor) || idx + 1,
-        namaKelompok: sanitizeText(g.namaKelompok || `Kelompok ${idx + 1}`, 60),
-        anggota: Array.isArray(g.anggota) ? g.anggota : [],
-      }));
-
-      const totalCount = restoredGroups.reduce((sum, g) => sum + g.anggota.length, 0);
-
-      setGroups(restoredGroups);
-      setAuditInfo({
-        hash: item.audit_hash || 'ARSIP',
-        timestamp: item.created_at,
-        totalPeserta: item.total_peserta || totalCount,
-        jumlahKelompok: item.jumlah_kelompok || restoredGroups.length,
-        judul: item.judul || 'Arsip Kelompok',
-      });
-      showAlert?.('Arsip dimuat.', 'sukses');
+      applyArchiveToActiveView(normalized);
+      setLiveBanner(null);
+      showAlert?.('Arsip dibuka.', 'sukses');
     },
-    [showAlert]
+    [applyArchiveToActiveView, showAlert]
   );
+
+  const statusMeta =
+    realtimeStatus === 'live'
+      ? {
+          label: 'Live',
+          cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40',
+          dotCls: 'bg-emerald-400 animate-pulse',
+        }
+      : realtimeStatus === 'connecting' || realtimeStatus === 'reconnecting'
+      ? {
+          label: 'Sinkron...',
+          cls: 'bg-amber-500/15 text-amber-200 border-amber-400/40',
+          dotCls: 'bg-amber-400 animate-pulse',
+        }
+      : {
+          label: 'Offline',
+          cls: 'bg-rose-500/15 text-rose-200 border-rose-400/40',
+          dotCls: 'bg-rose-400',
+        };
 
   return (
     <div className="max-w-5xl mx-auto space-y-5 animate-fade-in">
-      {/* Header Navy & Sky-Blue */}
+      {/* Header Obsidian & Cyber Blue */}
       <div className="rounded-2xl bg-gradient-to-br from-[#060A14] via-[#0A1326] to-[#111E38] border border-[#38BDF8]/30 p-5 sm:p-6 text-white shadow-md relative overflow-hidden">
         <div className="absolute -right-12 -top-12 w-44 h-44 rounded-full bg-[#38BDF8]/10 blur-2xl pointer-events-none" />
 
         <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#7DD3FC] bg-[#38BDF8]/12 border border-[#38BDF8]/35 px-2.5 py-0.5 rounded-full">
-              <ShieldCheck className="w-3 h-3 text-[#38BDF8]" />
-              <span>{kodeKelas} • CSPRNG Randomizer</span>
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#7DD3FC] bg-[#38BDF8]/12 border border-[#38BDF8]/35 px-2.5 py-0.5 rounded-full">
+                <ShieldCheck className="w-3 h-3 text-[#38BDF8]" />
+                <span>{kodeKelas} • CSPRNG</span>
+              </span>
+
+              <span
+                title={
+                  realtimeStatus === 'live'
+                    ? 'Tersambung real-time ke arsip kelompok'
+                    : 'Klik tombol muat ulang jika koneksi terputus'
+                }
+                className={`inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${statusMeta.cls}`}
+              >
+                {realtimeStatus === 'offline' ? (
+                  <WifiOff className="w-3 h-3" />
+                ) : (
+                  <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotCls}`} />
+                )}
+                <span>{statusMeta.label}</span>
+              </span>
+            </div>
+
             <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight mt-2">
-              Pembagi Kelompok Kelas
+              Acak Kelompok
             </h2>
           </div>
 
           <div className="flex items-center gap-2">
             <span className="text-xs font-extrabold text-[#7DD3FC] bg-white/10 border border-[#38BDF8]/35 px-3 py-2 rounded-xl tabular-nums">
-              {activeParticipants.length} / {students.length} Peserta
+              {activeParticipants.length}/{students.length} Peserta
             </span>
 
             <button
               type="button"
               onClick={handleManualRefresh}
               disabled={refreshing}
-              aria-label="Muat ulang data mahasiswa"
+              title="Muat ulang peserta & arsip"
+              aria-label="Muat ulang peserta dan arsip"
               className="p-2 rounded-xl bg-white/10 hover:bg-white/15 text-[#CBD5E1] hover:text-white border border-white/15 transition-all cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#38BDF8]' : ''}`} />
@@ -817,7 +1278,7 @@ export default function Randomizer({
               htmlFor={sessionTitleId}
               className="block text-xs font-extrabold text-[#0B1324] mb-1"
             >
-              Judul Sesi (Opsional)
+              Judul Sesi
             </label>
             <input
               id={sessionTitleId}
@@ -825,14 +1286,14 @@ export default function Randomizer({
               maxLength={100}
               value={sessionTitle}
               onChange={(e) => setSessionTitle(e.target.value)}
-              placeholder="Contoh: Proyek Rekayasa Web"
+              placeholder="Mis. Proyek Rekayasa Web"
               className="w-full px-3.5 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-xs sm:text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-all"
             />
           </div>
 
           {/* Mode Pembagian */}
           <div className="md:col-span-4">
-            <span className="block text-xs font-extrabold text-[#0B1324] mb-1">Metode Bagi</span>
+            <span className="block text-xs font-extrabold text-[#0B1324] mb-1">Metode</span>
             <div className="grid grid-cols-2 p-1 rounded-xl bg-[#E8F0F8] border border-[#D3E1F0]">
               <button
                 type="button"
@@ -844,7 +1305,7 @@ export default function Randomizer({
                     : 'text-[#334155] hover:text-[#0B1324]'
                 }`}
               >
-                Jumlah Kelompok
+                Jumlah
               </button>
               <button
                 type="button"
@@ -856,7 +1317,7 @@ export default function Randomizer({
                     : 'text-[#334155] hover:text-[#0B1324]'
                 }`}
               >
-                Orang / Kelompok
+                Per Kelompok
               </button>
             </div>
           </div>
@@ -867,7 +1328,7 @@ export default function Randomizer({
               htmlFor={targetInputId}
               className="block text-xs font-extrabold text-[#0B1324] mb-1"
             >
-              {splitMode === 'byGroupCount' ? 'Target Kelompok' : 'Maks. Anggota'}
+              {splitMode === 'byGroupCount' ? 'Total Kelompok' : 'Maks. Anggota'}
             </label>
             {splitMode === 'byGroupCount' ? (
               <input
@@ -914,8 +1375,7 @@ export default function Randomizer({
             >
               <UserCheck className="w-3.5 h-3.5 text-[#0369A1]" />
               <span>
-                {participantDrawerOpen ? 'Sembunyikan' : 'Tampilkan'} Peserta (
-                {activeParticipants.length}/{students.length})
+                Peserta ({activeParticipants.length}/{students.length})
               </span>
             </button>
           </div>
@@ -927,11 +1387,11 @@ export default function Randomizer({
             className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] disabled:opacity-50 text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-sm cursor-pointer"
           >
             <Shuffle className="w-4 h-4 text-[#38BDF8]" />
-            <span>Acak Kelompok</span>
+            <span>Acak Sekarang</span>
           </button>
         </div>
 
-        {/* Panel Data Mahasiswa & Filter Peserta */}
+        {/* Panel Filter Peserta */}
         {participantDrawerOpen && (
           <div className="p-4 rounded-xl bg-[#F3F7FC] border border-[#D3E1F0] space-y-3 animate-fade-in">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -950,7 +1410,7 @@ export default function Randomizer({
                   <button
                     type="button"
                     onClick={() => setParticipantSearch('')}
-                    aria-label="Hapus pencarian"
+                    aria-label="Hapus pencarian peserta"
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -983,12 +1443,13 @@ export default function Randomizer({
               </div>
             ) : filteredDrawerStudents.length === 0 ? (
               <div className="py-6 text-center text-xs font-semibold text-[#64748B] bg-white rounded-xl border border-dashed border-[#B8CCE0]">
-                {students.length === 0 ? 'Data mahasiswa kosong.' : 'Mahasiswa tidak ditemukan.'}
+                {students.length === 0 ? 'Daftar peserta kosong.' : 'Peserta tidak ditemukan.'}
               </div>
             ) : (
               <div className="max-h-60 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5 pr-1">
                 {filteredDrawerStudents.map((s, idx) => {
                   const included = !excludedIds.has(s.id);
+                  const shownNim = formatVisibleNim(s.nim);
                   return (
                     <button
                       key={s.id}
@@ -1012,7 +1473,7 @@ export default function Randomizer({
                         </p>
                         <div className="flex items-center gap-1.5 mt-0.5">
                           <span className="text-[10.5px] font-mono text-[#475569] truncate">
-                            {s.nim || 'Tanpa NIM'}
+                            {shownNim || 'Tanpa NIM'}
                           </span>
                         </div>
                       </div>
@@ -1025,26 +1486,62 @@ export default function Randomizer({
         )}
       </div>
 
-      {/* Hasil Pembagian Kelompok */}
+      {/* Hasil Pembagian Kelompok Aktif */}
       {groups.length > 0 && (
-        <div className="space-y-4 animate-fade-in">
-          {/* Bar Aksi & Kode Audit */}
+        <div
+          className={`space-y-4 animate-fade-in transition-all duration-300 ${
+            liveBanner && liveBanner.id === activeHistoryId
+              ? 'ring-2 ring-[#38BDF8]/65 rounded-2xl p-2 sm:p-2.5 bg-[#F0F9FF]/50'
+              : ''
+          }`}
+        >
+          {/* Bar Aksi, Status Live & Kode Audit */}
           <div className="rounded-2xl p-4 bg-white border border-[#D3E1F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5">
+            <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-extrabold text-[#0B1324]">{auditInfo?.judul}</h3>
+                <h3 className="text-sm font-extrabold text-[#0B1324] truncate">
+                  {auditInfo?.judul}
+                </h3>
+
                 {auditInfo?.hash && (
                   <span className="text-[10px] font-mono font-extrabold bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 px-2 py-0.5 rounded-md">
-                    AUDIT #{auditInfo.hash}
+                    #{auditInfo.hash}
+                  </span>
+                )}
+
+                {!auditInfo?.isSavedArchive && (
+                  <span className="text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
+                    Preview Lokal
+                  </span>
+                )}
+
+                {liveBanner && liveBanner.id === activeHistoryId && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-2 py-0.5 rounded-full animate-fade-in">
+                    <Sparkles className="w-3 h-3 text-[#0EA5E9]" />
+                    <span>{liveBanner.label}</span>
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-[#64748B] font-semibold">
-                {formatWibTimestamp(auditInfo?.timestamp)} • {auditInfo?.totalPeserta} peserta
-              </p>
+
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#64748B] font-semibold">
+                <span>
+                  {formatWibTimestamp(auditInfo?.timestamp)} • {auditInfo?.totalPeserta} peserta
+                </span>
+
+                {stashedPreview && (
+                  <button
+                    type="button"
+                    onClick={handleRestoreStashedPreview}
+                    className="inline-flex items-center gap-1 text-[#0369A1] hover:text-[#0B1324] font-extrabold underline cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Kembalikan Preview</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={handleCopyAll}
@@ -1055,7 +1552,7 @@ export default function Randomizer({
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
-                <span>{copiedAll ? 'Tersalin' : 'Salin Teks'}</span>
+                <span>{copiedAll ? 'Tersalin' : 'Salin'}</span>
               </button>
 
               <button
@@ -1064,7 +1561,7 @@ export default function Randomizer({
                 className="px-3 py-2 rounded-xl bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#0B1324] border border-[#B8CCE0] text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5 text-[#0369A1]" />
-                <span>Ekspor CSV</span>
+                <span>CSV</span>
               </button>
 
               {isAdmin && (
@@ -1079,7 +1576,7 @@ export default function Randomizer({
                   ) : (
                     <Save className="w-3.5 h-3.5 text-[#38BDF8]" />
                   )}
-                  <span>Simpan Arsip</span>
+                  <span>{savingHistory ? 'Menyimpan...' : 'Simpan'}</span>
                 </button>
               )}
             </div>
@@ -1087,49 +1584,53 @@ export default function Randomizer({
 
           {/* Grid Kartu Kelompok */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {groups.map((grp) => (
+            {groups.map((grp, grpIdx) => (
               <div
                 key={grp.nomor}
-                className="rounded-2xl overflow-hidden bg-white border border-[#D3E1F0] shadow-2xs flex flex-col"
+                style={{ animationDelay: `${Math.min(grpIdx, 8) * 25}ms` }}
+                className="animate-card-enter rounded-2xl overflow-hidden bg-white border border-[#D3E1F0] shadow-2xs flex flex-col"
               >
                 <div className="bg-gradient-to-r from-[#0A1326] to-[#111E38] px-4 py-3 border-b border-[#38BDF8]/30 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="w-6 h-6 rounded-lg bg-[#38BDF8]/15 border border-[#38BDF8]/40 text-[#7DD3FC] text-xs font-extrabold inline-flex items-center justify-center tabular-nums">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-6 h-6 rounded-lg bg-[#38BDF8]/15 border border-[#38BDF8]/40 text-[#7DD3FC] text-xs font-extrabold inline-flex items-center justify-center tabular-nums shrink-0">
                       {grp.nomor}
                     </span>
-                    <span className="text-xs font-extrabold text-white tracking-wide">
-                      Kelompok {grp.nomor}
+                    <span className="text-xs font-extrabold text-white tracking-wide truncate">
+                      {grp.namaKelompok || `Kelompok ${grp.nomor}`}
                     </span>
                   </div>
-                  <span className="text-[11px] font-bold text-[#7DD3FC] tabular-nums">
+                  <span className="text-[11px] font-bold text-[#7DD3FC] tabular-nums shrink-0">
                     {grp.anggota.length} org
                   </span>
                 </div>
 
                 <ul className="divide-y divide-[#F1F5F9] p-2.5 flex-1">
-                  {grp.anggota.map((m, idx) => (
-                    <li
-                      key={`${grp.nomor}-${m.id || idx}`}
-                      className="px-2 py-2 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-extrabold text-[#0B1324] truncate">
-                          {idx + 1}. {m.nama}
-                        </p>
-                        {m.nim && (
-                          <p className="text-[10.5px] font-mono text-[#64748B] pl-3.5">
-                            {m.nim}
+                  {grp.anggota.map((m, idx) => {
+                    const shownNim = formatVisibleNim(m.nim);
+                    return (
+                      <li
+                        key={`${grp.nomor}-${m.id || idx}`}
+                        className="px-2 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold text-[#0B1324] truncate">
+                            {idx + 1}. {m.nama}
                           </p>
-                        )}
-                      </div>
+                          {shownNim && (
+                            <p className="text-[10.5px] font-mono text-[#64748B] pl-3.5">
+                              {shownNim}
+                            </p>
+                          )}
+                        </div>
 
-                      {m.isLeader && (
-                        <span className="text-[10px] font-extrabold text-[#0369A1] bg-[#F0F9FF] border border-[#BAE6FD] px-2 py-0.5 rounded-full shrink-0">
-                          Ketua
-                        </span>
-                      )}
-                    </li>
-                  ))}
+                        {m.isLeader && (
+                          <span className="text-[10px] font-extrabold text-[#0369A1] bg-[#F0F9FF] border border-[#BAE6FD] px-2 py-0.5 rounded-full shrink-0">
+                            Ketua
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             ))}
@@ -1137,68 +1638,205 @@ export default function Randomizer({
         </div>
       )}
 
-      {/* Riwayat Pembagian Tersimpan */}
-      {historyList.length > 0 && (
-        <div className="rounded-2xl p-5 bg-white border border-[#D3E1F0] space-y-3">
+      {/* Arsip Pembagian Tersimpan (Real-Time) */}
+      <div className="rounded-2xl p-5 bg-white border border-[#D3E1F0] space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 text-xs font-extrabold text-[#0B1324]">
             <History className="w-4 h-4 text-[#0EA5E9]" />
-            <span>Arsip Kelompok</span>
+            <span>Arsip Kelompok ({historyList.length})</span>
+            {realtimeStatus === 'live' && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                <Radio className="w-3 h-3" />
+                <span>Real-time</span>
+              </span>
+            )}
           </div>
 
-          <div className="divide-y divide-[#E8F0F8]">
-            {historyList.map((item) => (
-              <div
-                key={item.id}
-                className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-extrabold text-[#0B1324] truncate">
-                      {item.judul || 'Pembagian Kelompok'}
-                    </span>
-                    {item.audit_hash && (
-                      <span className="text-[10px] font-mono font-bold text-[#0369A1] bg-[#F0F9FF] border border-[#BAE6FD] px-1.5 py-0.5 rounded">
-                        #{item.audit_hash}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-[#64748B] tabular-nums">
-                    {item.jumlah_kelompok} kelompok • {item.total_peserta} peserta •{' '}
-                    {formatWibTimestamp(item.created_at)}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2">
+            {historyList.length > 2 && (
+              <div className="relative flex-1 sm:w-52">
+                <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={historySearch}
+                  aria-label="Cari arsip kelompok"
+                  onChange={(e) => setHistorySearch(e.target.value)}
+                  placeholder="Cari judul atau anggota..."
+                  className="w-full pl-8 pr-7 py-1.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-xs text-[#0B1324] focus:outline-none focus:border-[#38BDF8]"
+                />
+                {historySearch && (
                   <button
                     type="button"
-                    onClick={() => handleLoadHistoryItem(item)}
-                    className="px-3 py-1.5 rounded-xl bg-[#F3F7FC] hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                    onClick={() => setHistorySearch('')}
+                    aria-label="Hapus pencarian arsip"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] cursor-pointer"
                   >
-                    <Users className="w-3.5 h-3.5" />
-                    <span>Buka</span>
+                    <X className="w-3.5 h-3.5" />
                   </button>
-
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      disabled={deletingHistoryId === item.id}
-                      onClick={() => handleRequestDeleteHistory(item)}
-                      aria-label={`Hapus arsip ${item.judul || 'kelompok'}`}
-                      className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-all cursor-pointer disabled:opacity-50"
-                    >
-                      {deletingHistoryId === item.id ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Trash2 className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  )}
-                </div>
+                )}
               </div>
-            ))}
+            )}
+
+            {realtimeStatus !== 'live' && (
+              <button
+                type="button"
+                disabled={refreshing}
+                onClick={handleManualRefresh}
+                className="px-2.5 py-1.5 rounded-xl bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#0369A1] border border-[#B8CCE0] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`} />
+                <span>Muat Ulang</span>
+              </button>
+            )}
           </div>
         </div>
-      )}
+
+        {loadingHistory ? (
+          <div className="space-y-2 animate-pulse" aria-hidden="true">
+            {[1, 2].map((n) => (
+              <div key={n} className="h-14 rounded-xl bg-[#E8F0F8]/70" />
+            ))}
+          </div>
+        ) : filteredHistoryList.length === 0 ? (
+          <div className="py-6 text-center text-xs font-semibold text-[#64748B] bg-[#F3F7FC] rounded-xl border border-dashed border-[#B8CCE0]">
+            {historyList.length === 0 ? 'Belum ada arsip tersimpan.' : 'Arsip tidak ditemukan.'}
+          </div>
+        ) : (
+          <div className="divide-y divide-[#E8F0F8]">
+            {filteredHistoryList.map((item) => {
+              const isSelected = activeHistoryId === item.id;
+              const isFresh = highlightedId === item.id;
+              const isEditing = editingHistoryId === item.id;
+
+              return (
+                <div
+                  key={item.id}
+                  className={`py-2.5 px-2.5 -mx-2.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-colors ${
+                    isFresh
+                      ? 'bg-[#F0F9FF] ring-1 ring-[#38BDF8]/50'
+                      : isSelected
+                      ? 'bg-[#F3F7FC]'
+                      : 'hover:bg-[#F3F7FC]/60'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    {isEditing ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          maxLength={120}
+                          value={editHistoryTitle}
+                          aria-label="Edit judul arsip"
+                          onChange={(e) => setEditHistoryTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleSaveEditHistory(item);
+                            } else if (e.key === 'Escape') {
+                              setEditingHistoryId('');
+                              setEditHistoryTitle('');
+                            }
+                          }}
+                          className="flex-1 px-2.5 py-1 bg-white border border-[#38BDF8] rounded-lg text-xs font-bold text-[#0B1324] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingEditId === item.id}
+                          onClick={() => handleSaveEditHistory(item)}
+                          aria-label="Simpan judul arsip"
+                          className="p-1.5 rounded-lg bg-[#0A1326] text-[#7DD3FC] cursor-pointer disabled:opacity-50"
+                        >
+                          {savingEditId === item.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Check className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingHistoryId('');
+                            setEditHistoryTitle('');
+                          }}
+                          aria-label="Batal edit judul"
+                          className="p-1.5 rounded-lg bg-[#E8F0F8] text-[#334155] cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-extrabold text-[#0B1324] truncate">
+                          {item.judul || 'Pembagian Kelompok'}
+                        </span>
+                        {item.audit_hash && (
+                          <span className="text-[10px] font-mono font-bold text-[#0369A1] bg-[#F0F9FF] border border-[#BAE6FD] px-1.5 py-0.5 rounded">
+                            #{item.audit_hash}
+                          </span>
+                        )}
+                        {isFresh && (
+                          <span className="text-[10px] font-extrabold text-[#0369A1] bg-[#E0F2FE] border border-[#BAE6FD] px-1.5 py-0.5 rounded-full">
+                            Baru
+                          </span>
+                        )}
+                        {isSelected && (
+                          <span className="text-[10px] font-extrabold text-[#7DD3FC] bg-[#0A1326] px-1.5 py-0.5 rounded-full">
+                            Tampil
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    <p className="text-[11px] text-[#64748B] tabular-nums mt-0.5">
+                      {item.jumlah_kelompok} kelompok • {item.total_peserta} peserta •{' '}
+                      {formatWibTimestamp(item.created_at)}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleLoadHistoryItem(item)}
+                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      <span>Buka</span>
+                    </button>
+
+                    {isAdmin && !isEditing && (
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditHistory(item)}
+                        aria-label={`Ubah judul ${item.judul || 'arsip'}`}
+                        className="p-1.5 rounded-xl bg-[#F0F9FF] hover:bg-[#0EA5E9] text-[#0369A1] hover:text-white border border-[#BAE6FD] transition-all cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        disabled={deletingHistoryId === item.id}
+                        onClick={() => handleRequestDeleteHistory(item)}
+                        aria-label={`Hapus arsip ${item.judul || 'kelompok'}`}
+                        className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        {deletingHistoryId === item.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -6,6 +6,10 @@ const STORAGE_VAULT_KEY = 'sifp013_vault_seed_v1';
 const SENSITIVE_CACHE_PREFIXES = ['sifp013_', 'tugas_kuliah_cache', 'tugas_done_'];
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+export const MAX_RANDOMIZER_HISTORY = 20;
+const MAX_RANDOMIZER_GROUPS = 50;
+const MAX_RANDOMIZER_MEMBERS_PER_GROUP = 100;
+
 export const PORTAL_EVENTS = {
   PENGUMUMAN_UPDATED: 'sifp013-pengumuman-updated',
   TUGAS_UPDATED: 'sifp013-tugas-updated',
@@ -406,6 +410,184 @@ export function sanitizeAvatarUrl(rawUrl, { allowBlob = false } = {}) {
 
 export function isValidHttpUrl(rawUrl, options = {}) {
   return Boolean(sanitizeHttpUrl(rawUrl, options));
+}
+
+/**
+ * Memvalidasi dan menormalisasi struktur array JSON kelompok pada public.riwayat_randomizer.
+ * Melindungi klien dari payload korup, kelebihan ukuran, atau injeksi XSS.
+ */
+export function normalizeRandomizerGroups(rawGroups) {
+  let source = rawGroups;
+  if (typeof source === 'string' && source.trim().startsWith('[')) {
+    try {
+      source = safeJsonParse(source);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(source)) return [];
+
+  const normalized = [];
+  const limitGroups = Math.min(source.length, MAX_RANDOMIZER_GROUPS);
+
+  for (let idx = 0; idx < limitGroups; idx += 1) {
+    const grp = source[idx];
+    if (!grp || typeof grp !== 'object' || Array.isArray(grp)) continue;
+
+    const rawAnggota = Array.isArray(grp.anggota) ? grp.anggota : [];
+    const parsedNomor = Number(grp.nomor);
+    const nomor =
+      Number.isInteger(parsedNomor) && parsedNomor > 0 && parsedNomor <= MAX_RANDOMIZER_GROUPS
+        ? parsedNomor
+        : normalized.length + 1;
+
+    const namaKelompok =
+      sanitizePlainText(grp.namaKelompok || `Kelompok ${nomor}`, {
+        maxLen: 60,
+        preserveNewlines: false,
+      }) || `Kelompok ${nomor}`;
+
+    const anggota = [];
+    const limitMembers = Math.min(rawAnggota.length, MAX_RANDOMIZER_MEMBERS_PER_GROUP);
+    for (let mIdx = 0; mIdx < limitMembers; mIdx += 1) {
+      const member = rawAnggota[mIdx];
+      if (!member || typeof member !== 'object' || Array.isArray(member)) continue;
+
+      const nama = sanitizePlainText(member.nama || '', {
+        maxLen: 140,
+        preserveNewlines: false,
+      });
+      if (!nama) continue;
+
+      const nim = sanitizePlainText(member.nim ?? '', {
+        maxLen: 40,
+        preserveNewlines: false,
+      });
+      const memberId =
+        sanitizePlainText(String(member.id ?? nim ?? `${nomor}-${mIdx}`), {
+          maxLen: 64,
+          preserveNewlines: false,
+        }) || `${nomor}-${mIdx}`;
+
+      anggota.push({
+        id: memberId,
+        nama,
+        nim,
+        isLeader: Boolean(member.isLeader),
+      });
+    }
+
+    normalized.push({
+      nomor,
+      namaKelompok,
+      anggota,
+    });
+  }
+
+  return normalized;
+}
+
+/**
+ * Memvalidasi dan menormalisasi satu baris record dari public.riwayat_randomizer
+ * (baik dari kueri SELECT, event Supabase Realtime, maupun cache lokal).
+ */
+export function normalizeRandomizerRecord(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+
+  const id = sanitizePlainText(String(row.id ?? ''), {
+    maxLen: 80,
+    preserveNewlines: false,
+  });
+  if (!id) return null;
+
+  const groups = normalizeRandomizerGroups(row.groups);
+  const totalPeserta = groups.reduce((sum, g) => sum + g.anggota.length, 0);
+
+  let createdAt = null;
+  if (row.created_at) {
+    const dt = new Date(row.created_at);
+    if (!Number.isNaN(dt.getTime())) {
+      createdAt = dt.toISOString();
+    }
+  }
+
+  return {
+    id,
+    judul:
+      sanitizePlainText(row.judul || 'Pembagian Kelompok', {
+        maxLen: 120,
+        preserveNewlines: false,
+      }) || 'Pembagian Kelompok',
+    jumlah_kelompok: groups.length,
+    total_peserta: totalPeserta,
+    audit_hash: sanitizePlainText(row.audit_hash || '', {
+      maxLen: 24,
+      preserveNewlines: false,
+    }),
+    groups,
+    created_at: createdAt,
+  };
+}
+
+/**
+ * Menyusun payload INSERT/UPDATE bersih sesuai kolom fisik public.riwayat_randomizer (judul, groups).
+ */
+export function buildRandomizerPayload(rawJudul, rawGroups) {
+  const cleanGroups = normalizeRandomizerGroups(rawGroups).filter((g) => g.anggota.length > 0);
+  if (cleanGroups.length === 0) return null;
+
+  const cleanJudul =
+    sanitizePlainText(rawJudul || '', {
+      maxLen: 120,
+      preserveNewlines: false,
+    }) || `Pembagian (${cleanGroups.length} Kelompok)`;
+
+  return {
+    judul: cleanJudul,
+    groups: cleanGroups,
+  };
+}
+
+/**
+ * Menggabungkan record arsip baru/diperbarui dengan daftar eksisting secara terdeduplikasi (by id)
+ * dan terurut terbaru di atas.
+ */
+export function mergeRandomizerHistoryList(
+  prevList,
+  incoming,
+  maxItems = MAX_RANDOMIZER_HISTORY
+) {
+  const byId = new Map();
+
+  if (Array.isArray(prevList)) {
+    for (let i = 0; i < prevList.length; i += 1) {
+      const clean = normalizeRandomizerRecord(prevList[i]);
+      if (clean) byId.set(clean.id, clean);
+    }
+  }
+
+  const incomingItems = Array.isArray(incoming) ? incoming : incoming ? [incoming] : [];
+  for (let i = 0; i < incomingItems.length; i += 1) {
+    const clean = normalizeRandomizerRecord(incomingItems[i]);
+    if (clean) byId.set(clean.id, clean);
+  }
+
+  const merged = Array.from(byId.values()).sort((a, b) => {
+    const tsA = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const tsB = b.created_at ? new Date(b.created_at).getTime() : 0;
+    return (Number.isFinite(tsB) ? tsB : 0) - (Number.isFinite(tsA) ? tsA : 0);
+  });
+
+  return maxItems > 0 ? merged.slice(0, maxItems) : merged;
+}
+
+/**
+ * Menghapus item arsip berdasarkan id secara aman tanpa mutasi array sumber.
+ */
+export function removeRandomizerHistoryItem(prevList, targetId) {
+  const cleanTarget = String(targetId ?? '').trim();
+  if (!Array.isArray(prevList) || !cleanTarget) return Array.isArray(prevList) ? prevList : [];
+  return prevList.filter((item) => String(item?.id ?? '') !== cleanTarget);
 }
 
 /**
