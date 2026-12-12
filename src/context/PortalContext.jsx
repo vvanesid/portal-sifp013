@@ -25,6 +25,9 @@ const RANDOMIZER_CACHE_KEY = 'sifp013_randomizer_history_v3';
 const FORUM_CACHE_KEY = 'sifp013_forum_cache_v2';
 const FORUM_PAGE_CACHE_KEY = 'sifp013_forum_cache_v3';
 const COMPLETED_TASKS_KEY = 'sifp013_completed_tasks';
+const RANDOMIZER_BROADCAST_TOPIC = 'portal-randomizer-broadcast-v1';
+const RANDOMIZER_EVENT_DEDUPE_MS = 6000;
+const VISIBILITY_SYNC_COOLDOWN_MS = 3000;
 const PREFETCH_COOLDOWN_MS = 20000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EMPTY_ARRAY = [];
@@ -174,6 +177,14 @@ function writeStandaloneRandomizerCache(list) {
     items: normalizeRandomizerList(list),
     cachedAt: Date.now(),
   });
+}
+
+function buildRandomizerEventSig(type, id, record = null) {
+  const cleanType = String(type || '').toUpperCase();
+  const cleanId = String(id || record?.id || '').trim();
+  if (!cleanType || !cleanId) return '';
+  if (cleanType === 'DELETE') return `DELETE:${cleanId}`;
+  return `${cleanType}:${cleanId}:${record?.judul || ''}:${record?.total_peserta || 0}`;
 }
 
 function detectRandomizerListDiff(prevList, nextList) {
@@ -455,6 +466,9 @@ export function PortalProvider({
   const fetchSeqRef = useRef(0);
   const tugasSeqRef = useRef(0);
   const randomizerSeqRef = useRef(0);
+  const broadcastChannelRef = useRef(null);
+  const processedRandomizerEventsRef = useRef(new Map());
+  const lastVisibilitySyncRef = useRef(0);
   const prefetchTimestampsRef = useRef({});
   const prefetchInflightRef = useRef(new Set());
   const latestSnapshotRef = useRef({
@@ -511,6 +525,73 @@ export function PortalProvider({
       fiturKelas: snap.fiturKelas,
     });
   }, []);
+
+  const markRandomizerEventProcessed = useCallback((sig) => {
+    if (!sig) return false;
+    const now = Date.now();
+    const map = processedRandomizerEventsRef.current;
+    map.forEach((ts, key) => {
+      if (now - ts > RANDOMIZER_EVENT_DEDUPE_MS * 2) {
+        map.delete(key);
+      }
+    });
+    const prevTs = map.get(sig);
+    if (prevTs && now - prevTs < RANDOMIZER_EVENT_DEDUPE_MS) {
+      return false;
+    }
+    map.set(sig, now);
+    return true;
+  }, []);
+
+  const applyRandomizerEventToState = useCallback(
+    ({ type, record = null, id = '', source = 'realtime' } = {}) => {
+      const eventType = String(type || '').toUpperCase();
+      const normalized = record ? normalizeRandomizerRecord(record) : null;
+      const targetId = String(id || normalized?.id || '').trim();
+      if (!eventType || !targetId) return false;
+
+      const sig = buildRandomizerEventSig(eventType, targetId, normalized);
+      if (!markRandomizerEventProcessed(sig)) {
+        return false;
+      }
+
+      const prevSnap = latestSnapshotRef.current;
+      let nextHistory = Array.isArray(prevSnap.randomizerHistory)
+        ? prevSnap.randomizerHistory
+        : [];
+
+      if ((eventType === 'INSERT' || eventType === 'UPDATE') && normalized) {
+        nextHistory = mergeRandomizerHistoryList(
+          nextHistory,
+          normalized,
+          MAX_RANDOMIZER_HISTORY
+        );
+      } else if (eventType === 'DELETE') {
+        nextHistory = removeRandomizerHistoryItem(nextHistory, targetId);
+      } else {
+        return false;
+      }
+
+      const nextSnap = {
+        ...prevSnap,
+        randomizerHistory: nextHistory,
+      };
+      latestSnapshotRef.current = nextSnap;
+      setRandomizerHistory(nextHistory);
+      persistGlobalSnapshot(nextSnap, isLoggedIn);
+      writeStandaloneRandomizerCache(nextHistory);
+
+      emitPortalEvent(PORTAL_EVENTS.RANDOMIZER_UPDATED, {
+        type: eventType,
+        id: targetId,
+        record: normalized,
+        source,
+        ts: Date.now(),
+      });
+      return true;
+    },
+    [isLoggedIn, markRandomizerEventProcessed, persistGlobalSnapshot]
+  );
 
   // Pembaruan optimistik profil (avatar & nickname) langsung ke state global & cache lintas tab
   const patchLocalProfile = useCallback(
@@ -581,7 +662,7 @@ export function PortalProvider({
     [isLoggedIn, effectiveEmail, effectiveUserId, persistGlobalSnapshot]
   );
 
-  // Sinkronisasi optimistik mutasi arsip randomizer (INSERT / UPDATE / DELETE) lintas modul & lintas tab
+  // Sinkronisasi optimistik mutasi arsip randomizer (INSERT / UPDATE / DELETE) lintas modul, tab & perangkat
   const syncLocalRandomizerMutation = useCallback(
     ({ type, record = null, id = '' } = {}) => {
       const eventType = String(type || '').toUpperCase();
@@ -589,78 +670,89 @@ export function PortalProvider({
       const targetId = String(id || normalized?.id || '').trim();
       if (!eventType || !targetId) return;
 
-      const prevSnap = latestSnapshotRef.current;
-      let nextHistory = Array.isArray(prevSnap.randomizerHistory)
-        ? prevSnap.randomizerHistory
-        : [];
-
-      if ((eventType === 'INSERT' || eventType === 'UPDATE') && normalized) {
-        nextHistory = mergeRandomizerHistoryList(
-          nextHistory,
-          normalized,
-          MAX_RANDOMIZER_HISTORY
-        );
-      } else if (eventType === 'DELETE') {
-        nextHistory = removeRandomizerHistoryItem(nextHistory, targetId);
-      } else {
-        return;
-      }
-
-      const nextSnap = {
-        ...prevSnap,
-        randomizerHistory: nextHistory,
-      };
-      latestSnapshotRef.current = nextSnap;
-      setRandomizerHistory(nextHistory);
-      persistGlobalSnapshot(nextSnap, isLoggedIn);
-      writeStandaloneRandomizerCache(nextHistory);
-
-      emitPortalEvent(PORTAL_EVENTS.RANDOMIZER_UPDATED, {
+      applyRandomizerEventToState({
         type: eventType,
-        id: targetId,
         record: normalized,
+        id: targetId,
         source: 'local',
-        ts: Date.now(),
       });
+
+      // Siarkan sinyal ringan (tanpa PII) melalui Realtime Broadcast agar semua perangkat langsung menarik baris terbaru
+      const bcChannel = broadcastChannelRef.current;
+      if (bcChannel && typeof bcChannel.send === 'function') {
+        try {
+          Promise.resolve(
+            bcChannel.send({
+              type: 'broadcast',
+              event: 'randomizer_sync',
+              payload: {
+                type: eventType,
+                id: targetId,
+                ts: Date.now(),
+              },
+            })
+          ).catch(() => {});
+        } catch {
+          // Abaikan jika WebSocket sedang offline; postgres_changes & sync saat fokus akan mengejar
+        }
+      }
     },
-    [isLoggedIn, persistGlobalSnapshot]
+    [applyRandomizerEventToState]
   );
 
   // Sinkronisasi khusus riwayat_randomizer (bisa dibaca akun login maupun Mode Tamu)
-  const refreshRandomizerData = useCallback(async () => {
-    if (!isSupabaseConfigured) return latestSnapshotRef.current.randomizerHistory || [];
+  const refreshRandomizerData = useCallback(
+    async ({ emitDiff = false } = {}) => {
+      if (!isSupabaseConfigured) return latestSnapshotRef.current.randomizerHistory || [];
 
-    const seq = ++randomizerSeqRef.current;
+      const seq = ++randomizerSeqRef.current;
 
-    try {
-      const { data, error } = await supabase
-        .from('riwayat_randomizer')
-        .select(RANDOMIZER_SELECT_COLUMNS)
-        .order('created_at', { ascending: false })
-        .limit(MAX_RANDOMIZER_HISTORY);
+      try {
+        const { data, error } = await supabase
+          .from('riwayat_randomizer')
+          .select(RANDOMIZER_SELECT_COLUMNS)
+          .order('created_at', { ascending: false })
+          .limit(MAX_RANDOMIZER_HISTORY);
 
-      if (!isMountedRef.current || seq !== randomizerSeqRef.current) {
-        return latestSnapshotRef.current.randomizerHistory || [];
+        if (!isMountedRef.current || seq !== randomizerSeqRef.current) {
+          return latestSnapshotRef.current.randomizerHistory || [];
+        }
+
+        if (!error && Array.isArray(data)) {
+          const prevHistory = latestSnapshotRef.current.randomizerHistory || [];
+          const nextHistory = normalizeRandomizerList(data);
+          const diff = emitDiff ? detectRandomizerListDiff(prevHistory, nextHistory) : null;
+
+          const nextSnap = {
+            ...latestSnapshotRef.current,
+            randomizerHistory: nextHistory,
+          };
+          latestSnapshotRef.current = nextSnap;
+          setRandomizerHistory(nextHistory);
+          persistGlobalSnapshot(nextSnap, isLoggedIn);
+          writeStandaloneRandomizerCache(nextHistory);
+
+          if (diff) {
+            const sig = buildRandomizerEventSig(diff.type, diff.id, diff.record);
+            if (markRandomizerEventProcessed(sig)) {
+              emitPortalEvent(PORTAL_EVENTS.RANDOMIZER_UPDATED, {
+                ...diff,
+                source: 'sync',
+                ts: Date.now(),
+              });
+            }
+          }
+
+          return nextHistory;
+        }
+      } catch {
+        // Pertahankan cache terakhir saat koneksi bermasalah
       }
 
-      if (!error && Array.isArray(data)) {
-        const nextHistory = normalizeRandomizerList(data);
-        const nextSnap = {
-          ...latestSnapshotRef.current,
-          randomizerHistory: nextHistory,
-        };
-        latestSnapshotRef.current = nextSnap;
-        setRandomizerHistory(nextHistory);
-        persistGlobalSnapshot(nextSnap, isLoggedIn);
-        writeStandaloneRandomizerCache(nextHistory);
-        return nextHistory;
-      }
-    } catch {
-      // Pertahankan cache terakhir saat koneksi bermasalah
-    }
-
-    return latestSnapshotRef.current.randomizerHistory || [];
-  }, [isLoggedIn, persistGlobalSnapshot]);
+      return latestSnapshotRef.current.randomizerHistory || [];
+    },
+    [isLoggedIn, markRandomizerEventProcessed, persistGlobalSnapshot]
+  );
 
   // Sinkronisasi khusus tugas_kuliah (semua sesi) & tugas_mahasiswa (khusus login UUID valid)
   const refreshTugasData = useCallback(async () => {
@@ -882,70 +974,120 @@ export function PortalProvider({
       refreshTugasData();
     }, 300);
 
-    const debouncedRandomizerRefresh = createDebouncedFn(() => {
-      refreshRandomizerData();
-    }, 300);
+    const debouncedRandomizerRefresh = createDebouncedFn((opts) => {
+      refreshRandomizerData(opts);
+    }, 250);
+
+    const fetchAndApplySingleRandomizerRow = async (eventType, targetId) => {
+      if (!isSupabaseConfigured || !targetId) {
+        debouncedRandomizerRefresh({ emitDiff: true });
+        return;
+      }
+      try {
+        const { data, error } = await supabase
+          .from('riwayat_randomizer')
+          .select(RANDOMIZER_SELECT_COLUMNS)
+          .eq('id', targetId)
+          .maybeSingle();
+
+        if (!isMountedRef.current) return;
+
+        if (!error && data) {
+          const clean = normalizeRandomizerRecord(data);
+          if (clean && clean.groups.length > 0) {
+            applyRandomizerEventToState({
+              type: eventType,
+              record: clean,
+              id: clean.id,
+              source: 'realtime',
+            });
+            return;
+          }
+        }
+        debouncedRandomizerRefresh({ emitDiff: true });
+      } catch {
+        debouncedRandomizerRefresh({ emitDiff: true });
+      }
+    };
 
     const handleRealtimeRandomizerChange = (payload) => {
       if (!isMountedRef.current) return;
       const eventType = String(payload?.eventType || '').toUpperCase();
-      const prevSnap = latestSnapshotRef.current;
 
       if (eventType === 'DELETE') {
         const deletedId = String(payload?.old?.id || '').trim();
         if (!deletedId) {
-          debouncedRandomizerRefresh();
+          debouncedRandomizerRefresh({ emitDiff: true });
           return;
         }
-        const nextHistory = removeRandomizerHistoryItem(prevSnap.randomizerHistory, deletedId);
-        const nextSnap = { ...prevSnap, randomizerHistory: nextHistory };
-        latestSnapshotRef.current = nextSnap;
-        setRandomizerHistory(nextHistory);
-        persistGlobalSnapshot(nextSnap, isLoggedIn);
-        writeStandaloneRandomizerCache(nextHistory);
-        emitPortalEvent(PORTAL_EVENTS.RANDOMIZER_UPDATED, {
+        applyRandomizerEventToState({
           type: 'DELETE',
-          id: deletedId,
           record: null,
+          id: deletedId,
           source: 'realtime',
-          ts: Date.now(),
         });
         return;
       }
 
       if (eventType === 'INSERT' || eventType === 'UPDATE') {
         const cleanRecord = normalizeRandomizerRecord(payload?.new);
-        if (!cleanRecord) {
-          debouncedRandomizerRefresh();
+        if (cleanRecord && cleanRecord.groups.length > 0) {
+          applyRandomizerEventToState({
+            type: eventType,
+            record: cleanRecord,
+            id: cleanRecord.id,
+            source: 'realtime',
+          });
           return;
         }
-        const nextHistory = mergeRandomizerHistoryList(
-          prevSnap.randomizerHistory,
-          cleanRecord,
-          MAX_RANDOMIZER_HISTORY
-        );
-        const nextSnap = { ...prevSnap, randomizerHistory: nextHistory };
-        latestSnapshotRef.current = nextSnap;
-        setRandomizerHistory(nextHistory);
-        persistGlobalSnapshot(nextSnap, isLoggedIn);
-        writeStandaloneRandomizerCache(nextHistory);
-        emitPortalEvent(PORTAL_EVENTS.RANDOMIZER_UPDATED, {
-          type: eventType,
-          id: cleanRecord.id,
-          record: cleanRecord,
-          source: 'realtime',
-          ts: Date.now(),
-        });
+        const fallbackId = String(payload?.new?.id || '').trim();
+        void fetchAndApplySingleRandomizerRow(eventType, fallbackId);
         return;
       }
 
-      debouncedRandomizerRefresh();
+      debouncedRandomizerRefresh({ emitDiff: true });
     };
 
-    let channel = null;
+    const handleBroadcastRandomizerSignal = ({ payload } = {}) => {
+      if (!isMountedRef.current || !payload || typeof payload !== 'object') return;
+      const eventType = String(payload.type || '').toUpperCase();
+      const targetId = sanitizePlainText(String(payload.id || ''), {
+        maxLen: 80,
+        preserveNewlines: false,
+      });
+      if (!eventType || !targetId) return;
+
+      if (eventType === 'DELETE') {
+        applyRandomizerEventToState({
+          type: 'DELETE',
+          record: null,
+          id: targetId,
+          source: 'realtime',
+        });
+      } else if (eventType === 'INSERT' || eventType === 'UPDATE') {
+        void fetchAndApplySingleRandomizerRow(eventType, targetId);
+      }
+    };
+
+    const channelUid = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    let globalChannel = null;
+    let randomizerDbChannel = null;
+    let broadcastChannel = null;
+    let dbChannelLive = false;
+    let broadcastChannelLive = false;
+
+    const updateRandomizerLiveStatus = (fallbackStatus = 'connecting') => {
+      if (!isMountedRef.current) return;
+      if (dbChannelLive || broadcastChannelLive) {
+        setRandomizerRealtimeStatus('live');
+      } else {
+        setRandomizerRealtimeStatus(fallbackStatus);
+      }
+    };
+
     if (isSupabaseConfigured) {
-      channel = supabase
-        .channel(`portal-global-sync-${isLoggedIn ? 'auth' : 'guest'}`)
+      globalChannel = supabase
+        .channel(`portal-global-sync-${isLoggedIn ? 'auth' : 'guest'}-${channelUid}`)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'pengaturan' },
@@ -960,22 +1102,17 @@ export function PortalProvider({
           'postgres_changes',
           { event: '*', schema: 'public', table: 'tugas_kuliah' },
           debouncedTugasRefresh
-        )
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'riwayat_randomizer' },
-          handleRealtimeRandomizerChange
         );
 
       if (isLoggedIn) {
-        channel.on(
+        globalChannel.on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'mahasiswa' },
           debouncedRefresh
         );
 
         if (effectiveUserId) {
-          channel.on(
+          globalChannel.on(
             'postgres_changes',
             {
               event: '*',
@@ -988,16 +1125,47 @@ export function PortalProvider({
         }
       }
 
-      channel.subscribe((status) => {
-        if (!isMountedRef.current) return;
-        if (status === 'SUBSCRIBED') {
-          setRandomizerRealtimeStatus('live');
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          setRandomizerRealtimeStatus('reconnecting');
-        } else if (status === 'CLOSED') {
-          setRandomizerRealtimeStatus('offline');
-        }
-      });
+      globalChannel.subscribe();
+
+      // Kanal khusus postgres_changes riwayat_randomizer (unik per mount agar bebas tabrakan StrictMode)
+      randomizerDbChannel = supabase
+        .channel(`portal-randomizer-db-${isLoggedIn ? 'auth' : 'guest'}-${channelUid}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'riwayat_randomizer' },
+          handleRealtimeRandomizerChange
+        )
+        .subscribe((status) => {
+          dbChannelLive = status === 'SUBSCRIBED';
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            updateRandomizerLiveStatus('reconnecting');
+          } else if (status === 'CLOSED') {
+            updateRandomizerLiveStatus('offline');
+          } else {
+            updateRandomizerLiveStatus('connecting');
+          }
+        });
+
+      // Kanal Broadcast ringan untuk notifikasi instan lintas perangkat (Login & Mode Tamu)
+      broadcastChannel = supabase
+        .channel(RANDOMIZER_BROADCAST_TOPIC, {
+          config: {
+            broadcast: { self: false, ack: false },
+          },
+        })
+        .on('broadcast', { event: 'randomizer_sync' }, handleBroadcastRandomizerSignal)
+        .subscribe((status) => {
+          broadcastChannelLive = status === 'SUBSCRIBED';
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            updateRandomizerLiveStatus('reconnecting');
+          } else if (status === 'CLOSED') {
+            updateRandomizerLiveStatus('offline');
+          } else {
+            updateRandomizerLiveStatus('connecting');
+          }
+        });
+
+      broadcastChannelRef.current = broadcastChannel;
     }
 
     const { doneMapKey, legacyDoneIdsKey } = getScopedDoneKeys(effectiveEmail);
@@ -1021,12 +1189,21 @@ export function PortalProvider({
       if (!isMountedRef.current) return;
       setRandomizerRealtimeStatus('reconnecting');
       debouncedRefresh();
-      debouncedRandomizerRefresh();
+      debouncedRandomizerRefresh({ emitDiff: true });
     };
 
     const handleNetworkOffline = () => {
       if (!isMountedRef.current) return;
       setRandomizerRealtimeStatus('offline');
+    };
+
+    // Tangkap event yang terlewat saat tab mobile/PWA sempat suspend di latar belakang
+    const handleForegroundSync = () => {
+      if (!isMountedRef.current || document.hidden) return;
+      const now = Date.now();
+      if (now - lastVisibilitySyncRef.current < VISIBILITY_SYNC_COOLDOWN_MS) return;
+      lastVisibilitySyncRef.current = now;
+      debouncedRandomizerRefresh({ emitDiff: true });
     };
 
     const unsubProfile = onPortalEvent(PORTAL_EVENTS.PROFILE_UPDATED, handleProfileEvent);
@@ -1113,6 +1290,8 @@ export function PortalProvider({
     window.addEventListener('storage', handleStorageSync);
     window.addEventListener('online', handleNetworkOnline);
     window.addEventListener('offline', handleNetworkOffline);
+    window.addEventListener('focus', handleForegroundSync);
+    document.addEventListener('visibilitychange', handleForegroundSync);
     window.addEventListener('profil-updated', debouncedRefresh);
     window.addEventListener('sifp013-roster-updated', debouncedRefresh);
     window.addEventListener('sifp013-akademik-updated', debouncedRefresh);
@@ -1131,20 +1310,25 @@ export function PortalProvider({
       window.removeEventListener('storage', handleStorageSync);
       window.removeEventListener('online', handleNetworkOnline);
       window.removeEventListener('offline', handleNetworkOffline);
+      window.removeEventListener('focus', handleForegroundSync);
+      document.removeEventListener('visibilitychange', handleForegroundSync);
       window.removeEventListener('profil-updated', debouncedRefresh);
       window.removeEventListener('sifp013-roster-updated', debouncedRefresh);
       window.removeEventListener('sifp013-akademik-updated', debouncedRefresh);
       window.removeEventListener('tugas-status-changed', handleTaskStatusChanged);
-      if (channel) {
-        supabase.removeChannel(channel);
+      if (broadcastChannelRef.current === broadcastChannel) {
+        broadcastChannelRef.current = null;
       }
+      if (globalChannel) supabase.removeChannel(globalChannel);
+      if (randomizerDbChannel) supabase.removeChannel(randomizerDbChannel);
+      if (broadcastChannel) supabase.removeChannel(broadcastChannel);
     };
   }, [
     isLoggedIn,
     effectiveEmail,
     effectiveUserId,
+    applyRandomizerEventToState,
     patchLocalProfile,
-    persistGlobalSnapshot,
     refreshGlobalData,
     refreshTugasData,
     refreshRandomizerData,

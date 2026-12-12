@@ -56,6 +56,7 @@ const HISTORY_CACHE_KEY = 'sifp013_randomizer_history_v3';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const LOCAL_MUTATION_ECHO_MS = 4500;
 const HIGHLIGHT_DURATION_MS = 12000;
+const FALLBACK_POLL_INTERVAL_MS = 12000;
 const RANDOMIZER_EVENT_NAME =
   PORTAL_EVENTS.RANDOMIZER_UPDATED || 'sifp013-randomizer-updated';
 
@@ -503,63 +504,76 @@ export default function Randomizer({
     [showAlert]
   );
 
-  const fetchHistory = useCallback(async () => {
-    if (!isSupabaseConfigured) return [];
+  const fetchHistory = useCallback(
+    async ({ emitDiff = false, promoteNewer = false } = {}) => {
+      if (!isSupabaseConfigured) return [];
 
-    if (typeof ctxRefreshRandomizerData === 'function') {
-      const synced = await ctxRefreshRandomizerData();
-      if (isMountedRef.current && Array.isArray(synced)) {
-        writeLocalHistoryCache(synced);
-        if (
-          activeStateRef.current.groups.length === 0 &&
-          synced.length > 0 &&
-          synced[0]?.groups?.length > 0
-        ) {
-          applyArchiveToActiveView(synced[0]);
+      const promoteIfNeeded = (latestList) => {
+        if (!Array.isArray(latestList) || latestList.length === 0) return;
+        const newest = latestList[0];
+        if (!newest || !Array.isArray(newest.groups) || newest.groups.length === 0) return;
+
+        const current = activeStateRef.current;
+        if (current.groups.length === 0) {
+          applyArchiveToActiveView(newest);
+          return;
         }
-      }
-      return Array.isArray(synced) ? synced : [];
-    }
 
-    const seq = ++historySeqRef.current;
-
-    try {
-      const { data, error } = await supabase
-        .from('riwayat_randomizer')
-        .select(HISTORY_SELECT_COLUMNS)
-        .order('created_at', { ascending: false })
-        .limit(MAX_RANDOMIZER_HISTORY);
-
-      if (!isMountedRef.current || seq !== historySeqRef.current) return [];
-
-      if (!error && Array.isArray(data)) {
-        let normalized = [];
-        for (let i = 0; i < data.length; i += 1) {
-          const clean = normalizeRandomizerRecord(data[i]);
-          if (clean) {
-            normalized = mergeRandomizerHistoryList(normalized, clean, MAX_RANDOMIZER_HISTORY);
+        if (promoteNewer && current.auditInfo?.isSavedArchive && newest.id !== current.activeHistoryId) {
+          const currentTs = current.auditInfo?.timestamp
+            ? new Date(current.auditInfo.timestamp).getTime()
+            : 0;
+          const newestTs = newest.created_at ? new Date(newest.created_at).getTime() : 0;
+          if (newestTs > currentTs) {
+            applyArchiveToActiveView(newest);
           }
         }
-        setStandaloneHistory(normalized);
-        writeLocalHistoryCache(normalized);
-        if (
-          activeStateRef.current.groups.length === 0 &&
-          normalized.length > 0 &&
-          normalized[0]?.groups?.length > 0
-        ) {
-          applyArchiveToActiveView(normalized[0]);
+      };
+
+      if (typeof ctxRefreshRandomizerData === 'function') {
+        const synced = await ctxRefreshRandomizerData({ emitDiff });
+        if (isMountedRef.current && Array.isArray(synced)) {
+          writeLocalHistoryCache(synced);
+          promoteIfNeeded(synced);
         }
-        return normalized;
+        return Array.isArray(synced) ? synced : [];
       }
-    } catch {
-      // Pertahankan arsip dari cache lokal saat offline
-    } finally {
-      if (isMountedRef.current && seq === historySeqRef.current) {
-        setLoadingHistory(false);
+
+      const seq = ++historySeqRef.current;
+
+      try {
+        const { data, error } = await supabase
+          .from('riwayat_randomizer')
+          .select(HISTORY_SELECT_COLUMNS)
+          .order('created_at', { ascending: false })
+          .limit(MAX_RANDOMIZER_HISTORY);
+
+        if (!isMountedRef.current || seq !== historySeqRef.current) return [];
+
+        if (!error && Array.isArray(data)) {
+          let normalized = [];
+          for (let i = 0; i < data.length; i += 1) {
+            const clean = normalizeRandomizerRecord(data[i]);
+            if (clean) {
+              normalized = mergeRandomizerHistoryList(normalized, clean, MAX_RANDOMIZER_HISTORY);
+            }
+          }
+          setStandaloneHistory(normalized);
+          writeLocalHistoryCache(normalized);
+          promoteIfNeeded(normalized);
+          return normalized;
+        }
+      } catch {
+        // Pertahankan arsip dari cache lokal saat offline
+      } finally {
+        if (isMountedRef.current && seq === historySeqRef.current) {
+          setLoadingHistory(false);
+        }
       }
-    }
-    return [];
-  }, [ctxRefreshRandomizerData, applyArchiveToActiveView]);
+      return [];
+    },
+    [ctxRefreshRandomizerData, applyArchiveToActiveView]
+  );
 
   const handleManualRefresh = useCallback(async () => {
     if (!isSupabaseConfigured) return;
@@ -567,13 +581,16 @@ export default function Randomizer({
 
     setRefreshing(true);
     try {
-      await Promise.all([fetchStudents({ notify: true }), fetchHistory()]);
+      await Promise.all([
+        fetchStudents({ notify: true }),
+        fetchHistory({ emitDiff: true, promoteNewer: true }),
+      ]);
     } finally {
       if (isMountedRef.current) setRefreshing(false);
     }
   }, [fetchStudents, fetchHistory]);
 
-  // Handler utama untuk sinyal Realtime & sinkronisasi lintas-tab
+  // Handler utama untuk sinyal Realtime, Broadcast, Sync mobile & lintas-tab
   const handleIncomingRandomizerEvent = useCallback(
     (detail) => {
       if (!isMountedRef.current || !detail || typeof detail !== 'object') return;
@@ -603,7 +620,7 @@ export default function Randomizer({
         return;
       }
 
-      if (eventType === 'INSERT' && incomingRecord) {
+      if (eventType === 'INSERT' && incomingRecord && incomingRecord.groups.length > 0) {
         applyArchiveToActiveView(incomingRecord, { preserveLocalDraft: true });
         triggerLiveHighlight(incomingRecord.id, 'Baru Diperbarui', 'INSERT');
         showAlert?.(`Hasil baru: ${incomingRecord.judul}`, 'info');
@@ -642,10 +659,10 @@ export default function Randomizer({
 
   useEffect(() => {
     fetchStudents();
-    fetchHistory();
+    fetchHistory({ emitDiff: false, promoteNewer: true });
 
     const debouncedStudents = createDebouncedFn(() => fetchStudents(), 350);
-    const debouncedHistory = createDebouncedFn(() => fetchHistory(), 350);
+    const debouncedHistory = createDebouncedFn(() => fetchHistory({ emitDiff: true }), 350);
 
     let channel = null;
     if (isSupabaseConfigured) {
@@ -682,7 +699,7 @@ export default function Randomizer({
               return;
             }
             const clean = normalizeRandomizerRecord(payload?.new);
-            if (clean) {
+            if (clean && clean.groups.length > 0) {
               handleIncomingRandomizerEvent({
                 type: eventType === 'UPDATE' ? 'UPDATE' : 'INSERT',
                 id: clean.id,
@@ -748,6 +765,19 @@ export default function Randomizer({
     fetchHistory,
     handleIncomingRandomizerEvent,
   ]);
+
+  // Fallback polling ringan hanya saat WebSocket Realtime tidak berstatus 'live' (mis. Wi-Fi kampus memblokir wss://)
+  useEffect(() => {
+    if (!isSupabaseConfigured || realtimeStatus === 'live') return undefined;
+
+    const timerId = window.setInterval(() => {
+      if (!document.hidden && isMountedRef.current) {
+        fetchHistory({ emitDiff: true, promoteNewer: true });
+      }
+    }, FALLBACK_POLL_INTERVAL_MS);
+
+    return () => window.clearInterval(timerId);
+  }, [realtimeStatus, fetchHistory]);
 
   const activeParticipants = useMemo(
     () => students.filter((s) => !excludedIds.has(s.id)),
