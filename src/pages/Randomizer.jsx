@@ -56,15 +56,27 @@ const HISTORY_CACHE_KEY = 'sifp013_randomizer_history_v3';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const LOCAL_MUTATION_ECHO_MS = 4500;
 const HIGHLIGHT_DURATION_MS = 12000;
-const FALLBACK_POLL_INTERVAL_MS = 12000;
+const HEAD_CHECK_INTERVAL_MS = 8000;
 const RANDOMIZER_EVENT_NAME =
   PORTAL_EVENTS.RANDOMIZER_UPDATED || 'sifp013-randomizer-updated';
 
 const MAHASISWA_ROSTER_COLUMNS = 'id, no, nim, nama';
 const HISTORY_SELECT_COLUMNS = 'id, judul, groups, created_at';
+const HISTORY_HEAD_COLUMNS = 'id, judul';
 
 function sanitizeText(val, maxLen = 200) {
   return sanitizePlainText(val, { maxLen });
+}
+
+function buildHeadSignature(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return '';
+  return rows
+    .slice(0, 5)
+    .map(
+      (r) =>
+        `${String(r?.id ?? '').trim()}|${sanitizeText(r?.judul || 'Pembagian Kelompok', 120)}`
+    )
+    .join(';;');
 }
 
 function isInternalStudent(row) {
@@ -362,10 +374,11 @@ export default function Randomizer({
   const savingRef = useRef(false);
   const editingRef = useRef(false);
   const deletingRef = useRef(false);
+  const headCheckInflightRef = useRef(false);
   const recentLocalMutationsRef = useRef(new Map());
   const actionRateLimiterRef = useRef(createActionRateLimiter(1200));
 
-  // Ref terbaru untuk diakses secara aman di dalam listener Realtime
+  // Ref terbaru untuk diakses secara aman di dalam listener Realtime & heartbeat
   const activeStateRef = useRef({
     groups: initialLatestArchive?.groups || [],
     auditInfo: initialLatestArchive ? buildAuditInfoFromRecord(initialLatestArchive) : null,
@@ -664,65 +677,69 @@ export default function Randomizer({
     const debouncedStudents = createDebouncedFn(() => fetchStudents(), 350);
     const debouncedHistory = createDebouncedFn(() => fetchHistory({ emitDiff: true }), 350);
 
+    let cancelled = false;
     let channel = null;
-    if (isSupabaseConfigured) {
-      const channelName = `randomizer-roster-${Date.now()}-${Math.random()
-        .toString(36)
-        .slice(2, 6)}`;
-      channel = supabase
-        .channel(channelName)
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'mahasiswa' },
-          debouncedStudents
-        );
+    const joinTimer = isSupabaseConfigured
+      ? window.setTimeout(() => {
+          if (cancelled || !isMountedRef.current) return;
+          const channelName = `randomizer-roster-${Date.now()}-${Math.random()
+            .toString(36)
+            .slice(2, 6)}`;
+          channel = supabase
+            .channel(channelName)
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'mahasiswa' },
+              debouncedStudents
+            );
 
-      // Langganan riwayat_randomizer hanya dipasang lokal jika PortalContext tidak aktif
-      if (!hasPortalHistorySync) {
-        channel.on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'riwayat_randomizer' },
-          (payload) => {
-            const eventType = String(payload?.eventType || '').toUpperCase();
-            if (eventType === 'DELETE') {
-              const deletedId = String(payload?.old?.id || '');
-              if (deletedId) {
-                handleIncomingRandomizerEvent({
-                  type: 'DELETE',
-                  id: deletedId,
-                  record: null,
-                  source: 'realtime',
-                });
-              } else {
-                debouncedHistory();
+          // Langganan riwayat_randomizer hanya dipasang lokal jika PortalContext tidak aktif
+          if (!hasPortalHistorySync) {
+            channel.on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'riwayat_randomizer' },
+              (payload) => {
+                const eventType = String(payload?.eventType || '').toUpperCase();
+                if (eventType === 'DELETE') {
+                  const deletedId = String(payload?.old?.id || '');
+                  if (deletedId) {
+                    handleIncomingRandomizerEvent({
+                      type: 'DELETE',
+                      id: deletedId,
+                      record: null,
+                      source: 'realtime',
+                    });
+                  } else {
+                    debouncedHistory();
+                  }
+                  return;
+                }
+                const clean = normalizeRandomizerRecord(payload?.new);
+                if (clean && clean.groups.length > 0) {
+                  handleIncomingRandomizerEvent({
+                    type: eventType === 'UPDATE' ? 'UPDATE' : 'INSERT',
+                    id: clean.id,
+                    record: clean,
+                    source: 'realtime',
+                  });
+                } else {
+                  debouncedHistory();
+                }
               }
-              return;
-            }
-            const clean = normalizeRandomizerRecord(payload?.new);
-            if (clean && clean.groups.length > 0) {
-              handleIncomingRandomizerEvent({
-                type: eventType === 'UPDATE' ? 'UPDATE' : 'INSERT',
-                id: clean.id,
-                record: clean,
-                source: 'realtime',
-              });
-            } else {
-              debouncedHistory();
-            }
+            );
           }
-        );
-      }
 
-      channel.subscribe((status) => {
-        if (hasPortalHistorySync || !isMountedRef.current) return;
-        if (status === 'SUBSCRIBED') setStandaloneRealtimeStatus('live');
-        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          setStandaloneRealtimeStatus('reconnecting');
-        } else if (status === 'CLOSED') {
-          setStandaloneRealtimeStatus('offline');
-        }
-      });
-    }
+          channel.subscribe((status) => {
+            if (hasPortalHistorySync || !isMountedRef.current || cancelled) return;
+            if (status === 'SUBSCRIBED') setStandaloneRealtimeStatus('live');
+            else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+              setStandaloneRealtimeStatus('reconnecting');
+            } else if (status === 'CLOSED') {
+              setStandaloneRealtimeStatus('offline');
+            }
+          });
+        }, 60)
+      : null;
 
     const unsubAnggota = onPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED, debouncedStudents);
     const unsubRandomizer = onPortalEvent(RANDOMIZER_EVENT_NAME, handleIncomingRandomizerEvent);
@@ -749,6 +766,8 @@ export default function Randomizer({
     window.addEventListener('sifp013-roster-updated', debouncedStudents);
 
     return () => {
+      cancelled = true;
+      if (joinTimer) window.clearTimeout(joinTimer);
       debouncedStudents.cancel();
       debouncedHistory.cancel();
       unsubAnggota();
@@ -766,18 +785,40 @@ export default function Randomizer({
     handleIncomingRandomizerEvent,
   ]);
 
-  // Fallback polling ringan hanya saat WebSocket Realtime tidak berstatus 'live' (mis. Wi-Fi kampus memblokir wss://)
+  // Penjaga sinkronisasi ringan khusus saat halaman Randomizer aktif & terlihat (menjamin live meski WebSocket tersendat)
   useEffect(() => {
-    if (!isSupabaseConfigured || realtimeStatus === 'live') return undefined;
+    if (!isSupabaseConfigured) return undefined;
 
-    const timerId = window.setInterval(() => {
-      if (!document.hidden && isMountedRef.current) {
-        fetchHistory({ emitDiff: true, promoteNewer: true });
+    const checkArchiveHead = async () => {
+      if (!isMountedRef.current || document.hidden || headCheckInflightRef.current) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+      headCheckInflightRef.current = true;
+      try {
+        const { data, error } = await supabase
+          .from('riwayat_randomizer')
+          .select(HISTORY_HEAD_COLUMNS)
+          .order('created_at', { ascending: false })
+          .limit(5);
+
+        if (!isMountedRef.current || error || !Array.isArray(data)) return;
+
+        const remoteSig = buildHeadSignature(data);
+        const localSig = buildHeadSignature(activeStateRef.current.historyList);
+
+        if (remoteSig !== localSig) {
+          await fetchHistory({ emitDiff: true, promoteNewer: true });
+        }
+      } catch {
+        // Abaikan jika gangguan koneksi sementara
+      } finally {
+        headCheckInflightRef.current = false;
       }
-    }, FALLBACK_POLL_INTERVAL_MS);
+    };
 
+    const timerId = window.setInterval(checkArchiveHead, HEAD_CHECK_INTERVAL_MS);
     return () => window.clearInterval(timerId);
-  }, [realtimeStatus, fetchHistory]);
+  }, [fetchHistory]);
 
   const activeParticipants = useMemo(
     () => students.filter((s) => !excludedIds.has(s.id)),

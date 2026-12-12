@@ -27,7 +27,8 @@ const FORUM_PAGE_CACHE_KEY = 'sifp013_forum_cache_v3';
 const COMPLETED_TASKS_KEY = 'sifp013_completed_tasks';
 const RANDOMIZER_BROADCAST_TOPIC = 'portal-randomizer-broadcast-v1';
 const RANDOMIZER_EVENT_DEDUPE_MS = 6000;
-const VISIBILITY_SYNC_COOLDOWN_MS = 3000;
+const VISIBILITY_SYNC_COOLDOWN_MS = 2500;
+const STRICT_MODE_JOIN_DELAY_MS = 60;
 const PREFETCH_COOLDOWN_MS = 20000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EMPTY_ARRAY = [];
@@ -463,6 +464,8 @@ export function PortalProvider({
   const [globalLoading, setGlobalLoading] = useState(!initial && isSupabaseConfigured);
 
   const isMountedRef = useRef(true);
+  const isLoggedInRef = useRef(isLoggedIn);
+  const hasLoadedRandomizerRef = useRef(Boolean(initial?.randomizerHistory?.length));
   const fetchSeqRef = useRef(0);
   const tugasSeqRef = useRef(0);
   const randomizerSeqRef = useRef(0);
@@ -490,6 +493,10 @@ export function PortalProvider({
       isMountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    isLoggedInRef.current = isLoggedIn;
+  }, [isLoggedIn]);
 
   useEffect(() => {
     uiHandlersRef.current = uiHandlers;
@@ -577,8 +584,9 @@ export function PortalProvider({
         randomizerHistory: nextHistory,
       };
       latestSnapshotRef.current = nextSnap;
+      hasLoadedRandomizerRef.current = true;
       setRandomizerHistory(nextHistory);
-      persistGlobalSnapshot(nextSnap, isLoggedIn);
+      persistGlobalSnapshot(nextSnap, isLoggedInRef.current);
       writeStandaloneRandomizerCache(nextHistory);
 
       emitPortalEvent(PORTAL_EVENTS.RANDOMIZER_UPDATED, {
@@ -590,7 +598,7 @@ export function PortalProvider({
       });
       return true;
     },
-    [isLoggedIn, markRandomizerEventProcessed, persistGlobalSnapshot]
+    [markRandomizerEventProcessed, persistGlobalSnapshot]
   );
 
   // Pembaruan optimistik profil (avatar & nickname) langsung ke state global & cache lintas tab
@@ -693,7 +701,7 @@ export function PortalProvider({
             })
           ).catch(() => {});
         } catch {
-          // Abaikan jika WebSocket sedang offline; postgres_changes & sync saat fokus akan mengejar
+          // Abaikan jika WebSocket sedang offline; postgres_changes & heartbeat akan mengejar
         }
       }
     },
@@ -721,15 +729,19 @@ export function PortalProvider({
         if (!error && Array.isArray(data)) {
           const prevHistory = latestSnapshotRef.current.randomizerHistory || [];
           const nextHistory = normalizeRandomizerList(data);
-          const diff = emitDiff ? detectRandomizerListDiff(prevHistory, nextHistory) : null;
+          const diff =
+            emitDiff && hasLoadedRandomizerRef.current
+              ? detectRandomizerListDiff(prevHistory, nextHistory)
+              : null;
 
           const nextSnap = {
             ...latestSnapshotRef.current,
             randomizerHistory: nextHistory,
           };
           latestSnapshotRef.current = nextSnap;
+          hasLoadedRandomizerRef.current = true;
           setRandomizerHistory(nextHistory);
-          persistGlobalSnapshot(nextSnap, isLoggedIn);
+          persistGlobalSnapshot(nextSnap, isLoggedInRef.current);
           writeStandaloneRandomizerCache(nextHistory);
 
           if (diff) {
@@ -751,7 +763,7 @@ export function PortalProvider({
 
       return latestSnapshotRef.current.randomizerHistory || [];
     },
-    [isLoggedIn, markRandomizerEventProcessed, persistGlobalSnapshot]
+    [markRandomizerEventProcessed, persistGlobalSnapshot]
   );
 
   // Sinkronisasi khusus tugas_kuliah (semua sesi) & tugas_mahasiswa (khusus login UUID valid)
@@ -880,10 +892,15 @@ export function PortalProvider({
           ? normalizeTugasList(tugasOutcome.data)
           : prevSnap.tugasList;
 
-      const nextRandomizer =
-        !randomizerOutcome?.error && Array.isArray(randomizerOutcome?.data)
-          ? normalizeRandomizerList(randomizerOutcome.data)
-          : prevSnap.randomizerHistory;
+      const hasFreshRandomizer =
+        !randomizerOutcome?.error && Array.isArray(randomizerOutcome?.data);
+      const nextRandomizer = hasFreshRandomizer
+        ? normalizeRandomizerList(randomizerOutcome.data)
+        : prevSnap.randomizerHistory;
+      const randDiff =
+        hasFreshRandomizer && hasLoadedRandomizerRef.current
+          ? detectRandomizerListDiff(prevSnap.randomizerHistory || [], nextRandomizer)
+          : null;
 
       let nextMhsList = [];
       let nextMhsMap = {};
@@ -925,6 +942,7 @@ export function PortalProvider({
         fiturKelas: nextFitur,
       };
       latestSnapshotRef.current = nextSnap;
+      if (hasFreshRandomizer) hasLoadedRandomizerRef.current = true;
 
       setDaftarSemester(nextSmtList);
       setAktifSmt(nextAktifSmt);
@@ -937,6 +955,17 @@ export function PortalProvider({
 
       persistGlobalSnapshot(nextSnap, isLoggedIn);
       writeStandaloneRandomizerCache(nextRandomizer);
+
+      if (randDiff) {
+        const sig = buildRandomizerEventSig(randDiff.type, randDiff.id, randDiff.record);
+        if (markRandomizerEventProcessed(sig)) {
+          emitPortalEvent(PORTAL_EVENTS.RANDOMIZER_UPDATED, {
+            ...randDiff,
+            source: 'sync',
+            ts: Date.now(),
+          });
+        }
+      }
     } catch {
       // Pertahankan cache terakhir jika terjadi gangguan jaringan
     } finally {
@@ -944,42 +973,33 @@ export function PortalProvider({
         setGlobalLoading(false);
       }
     }
-  }, [isLoggedIn, effectiveUserId, persistGlobalSnapshot]);
+  }, [isLoggedIn, effectiveUserId, markRandomizerEventProcessed, persistGlobalSnapshot]);
 
+  // Efek 1: Kanal khusus Realtime & Broadcast riwayat_randomizer (stabil tanpa reset saat auth berubah)
   useEffect(() => {
-    if (!isLoggedIn) {
-      latestSnapshotRef.current = {
-        ...latestSnapshotRef.current,
-        mahasiswaList: [],
-        mahasiswaMap: {},
-      };
-      removeStorageKey(FORUM_CACHE_KEY);
-      removeStorageKey(FORUM_PAGE_CACHE_KEY);
-      const existingCache = readGlobalCache(false);
-      if (existingCache) {
-        writeSecureStorageJson(GLOBAL_CACHE_KEY, {
-          ...existingCache,
-          mahasiswaList: [],
-        });
-      }
-    }
+    if (!isSupabaseConfigured) return undefined;
 
-    refreshGlobalData();
-
-    const debouncedRefresh = createDebouncedFn(() => {
-      refreshGlobalData();
-    }, 350);
-
-    const debouncedTugasRefresh = createDebouncedFn(() => {
-      refreshTugasData();
-    }, 300);
+    let cancelled = false;
+    let randomizerDbChannel = null;
+    let broadcastChannel = null;
+    let dbChannelLive = false;
+    let broadcastChannelLive = false;
 
     const debouncedRandomizerRefresh = createDebouncedFn((opts) => {
       refreshRandomizerData(opts);
-    }, 250);
+    }, 220);
+
+    const updateRandomizerLiveStatus = (fallbackStatus = 'connecting') => {
+      if (!isMountedRef.current || cancelled) return;
+      if (dbChannelLive || broadcastChannelLive) {
+        setRandomizerRealtimeStatus('live');
+      } else {
+        setRandomizerRealtimeStatus(fallbackStatus);
+      }
+    };
 
     const fetchAndApplySingleRandomizerRow = async (eventType, targetId) => {
-      if (!isSupabaseConfigured || !targetId) {
+      if (!targetId) {
         debouncedRandomizerRefresh({ emitDiff: true });
         return;
       }
@@ -990,7 +1010,7 @@ export function PortalProvider({
           .eq('id', targetId)
           .maybeSingle();
 
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || cancelled) return;
 
         if (!error && data) {
           const clean = normalizeRandomizerRecord(data);
@@ -1011,7 +1031,7 @@ export function PortalProvider({
     };
 
     const handleRealtimeRandomizerChange = (payload) => {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || cancelled) return;
       const eventType = String(payload?.eventType || '').toUpperCase();
 
       if (eventType === 'DELETE') {
@@ -1049,7 +1069,7 @@ export function PortalProvider({
     };
 
     const handleBroadcastRandomizerSignal = ({ payload } = {}) => {
-      if (!isMountedRef.current || !payload || typeof payload !== 'object') return;
+      if (!isMountedRef.current || cancelled || !payload || typeof payload !== 'object') return;
       const eventType = String(payload.type || '').toUpperCase();
       const targetId = sanitizePlainText(String(payload.id || ''), {
         maxLen: 80,
@@ -1069,67 +1089,14 @@ export function PortalProvider({
       }
     };
 
-    const channelUid = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    let globalChannel = null;
-    let randomizerDbChannel = null;
-    let broadcastChannel = null;
-    let dbChannelLive = false;
-    let broadcastChannelLive = false;
+    // Tunda 60ms agar dummy mount React StrictMode dibatalkan sebelum mengirim phx_join/phx_leave
+    const joinTimer = window.setTimeout(() => {
+      if (cancelled || !isMountedRef.current) return;
 
-    const updateRandomizerLiveStatus = (fallbackStatus = 'connecting') => {
-      if (!isMountedRef.current) return;
-      if (dbChannelLive || broadcastChannelLive) {
-        setRandomizerRealtimeStatus('live');
-      } else {
-        setRandomizerRealtimeStatus(fallbackStatus);
-      }
-    };
+      const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
-    if (isSupabaseConfigured) {
-      globalChannel = supabase
-        .channel(`portal-global-sync-${isLoggedIn ? 'auth' : 'guest'}-${channelUid}`)
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'pengaturan' },
-          debouncedRefresh
-        )
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'matkul' },
-          debouncedRefresh
-        )
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'tugas_kuliah' },
-          debouncedTugasRefresh
-        );
-
-      if (isLoggedIn) {
-        globalChannel.on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'mahasiswa' },
-          debouncedRefresh
-        );
-
-        if (effectiveUserId) {
-          globalChannel.on(
-            'postgres_changes',
-            {
-              event: '*',
-              schema: 'public',
-              table: 'tugas_mahasiswa',
-              filter: `user_id=eq.${effectiveUserId}`,
-            },
-            debouncedTugasRefresh
-          );
-        }
-      }
-
-      globalChannel.subscribe();
-
-      // Kanal khusus postgres_changes riwayat_randomizer (unik per mount agar bebas tabrakan StrictMode)
       randomizerDbChannel = supabase
-        .channel(`portal-randomizer-db-${isLoggedIn ? 'auth' : 'guest'}-${channelUid}`)
+        .channel(`portal-randomizer-db-${uid}`)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'riwayat_randomizer' },
@@ -1146,7 +1113,6 @@ export function PortalProvider({
           }
         });
 
-      // Kanal Broadcast ringan untuk notifikasi instan lintas perangkat (Login & Mode Tamu)
       broadcastChannel = supabase
         .channel(RANDOMIZER_BROADCAST_TOPIC, {
           config: {
@@ -1166,7 +1132,126 @@ export function PortalProvider({
         });
 
       broadcastChannelRef.current = broadcastChannel;
+    }, STRICT_MODE_JOIN_DELAY_MS);
+
+    const handleNetworkOnline = () => {
+      if (!isMountedRef.current || cancelled) return;
+      setRandomizerRealtimeStatus('reconnecting');
+      debouncedRandomizerRefresh({ emitDiff: true });
+    };
+
+    const handleNetworkOffline = () => {
+      if (!isMountedRef.current || cancelled) return;
+      setRandomizerRealtimeStatus('offline');
+    };
+
+    const handleForegroundSync = () => {
+      if (!isMountedRef.current || cancelled || document.hidden) return;
+      const now = Date.now();
+      if (now - lastVisibilitySyncRef.current < VISIBILITY_SYNC_COOLDOWN_MS) return;
+      lastVisibilitySyncRef.current = now;
+      debouncedRandomizerRefresh({ emitDiff: true });
+    };
+
+    window.addEventListener('online', handleNetworkOnline);
+    window.addEventListener('offline', handleNetworkOffline);
+    window.addEventListener('focus', handleForegroundSync);
+    document.addEventListener('visibilitychange', handleForegroundSync);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(joinTimer);
+      debouncedRandomizerRefresh.cancel();
+      window.removeEventListener('online', handleNetworkOnline);
+      window.removeEventListener('offline', handleNetworkOffline);
+      window.removeEventListener('focus', handleForegroundSync);
+      document.removeEventListener('visibilitychange', handleForegroundSync);
+      if (broadcastChannelRef.current === broadcastChannel) {
+        broadcastChannelRef.current = null;
+      }
+      if (randomizerDbChannel) supabase.removeChannel(randomizerDbChannel);
+      if (broadcastChannel) supabase.removeChannel(broadcastChannel);
+    };
+  }, [applyRandomizerEventToState, refreshRandomizerData]);
+
+  // Efek 2: Sinkronisasi data global, channel akademik/profil, event bus & lintas tab
+  useEffect(() => {
+    if (!isLoggedIn) {
+      latestSnapshotRef.current = {
+        ...latestSnapshotRef.current,
+        mahasiswaList: [],
+        mahasiswaMap: {},
+      };
+      removeStorageKey(FORUM_CACHE_KEY);
+      removeStorageKey(FORUM_PAGE_CACHE_KEY);
+      const existingCache = readGlobalCache(false);
+      if (existingCache) {
+        writeSecureStorageJson(GLOBAL_CACHE_KEY, {
+          ...existingCache,
+          mahasiswaList: [],
+        });
+      }
     }
+
+    refreshGlobalData();
+
+    const debouncedRefresh = createDebouncedFn(() => {
+      refreshGlobalData();
+    }, 350);
+
+    const debouncedTugasRefresh = createDebouncedFn(() => {
+      refreshTugasData();
+    }, 300);
+
+    let cancelled = false;
+    let globalChannel = null;
+    const joinTimer = isSupabaseConfigured
+      ? window.setTimeout(() => {
+          if (cancelled || !isMountedRef.current) return;
+          const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+          globalChannel = supabase
+            .channel(`portal-global-sync-${isLoggedIn ? 'auth' : 'guest'}-${uid}`)
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'pengaturan' },
+              debouncedRefresh
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'matkul' },
+              debouncedRefresh
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'tugas_kuliah' },
+              debouncedTugasRefresh
+            );
+
+          if (isLoggedIn) {
+            globalChannel.on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'mahasiswa' },
+              debouncedRefresh
+            );
+
+            if (effectiveUserId) {
+              globalChannel.on(
+                'postgres_changes',
+                {
+                  event: '*',
+                  schema: 'public',
+                  table: 'tugas_mahasiswa',
+                  filter: `user_id=eq.${effectiveUserId}`,
+                },
+                debouncedTugasRefresh
+              );
+            }
+          }
+
+          globalChannel.subscribe();
+        }, STRICT_MODE_JOIN_DELAY_MS)
+      : null;
 
     const { doneMapKey, legacyDoneIdsKey } = getScopedDoneKeys(effectiveEmail);
 
@@ -1183,27 +1268,6 @@ export function PortalProvider({
         patchLocalProfile(detail);
       }
       debouncedRefresh();
-    };
-
-    const handleNetworkOnline = () => {
-      if (!isMountedRef.current) return;
-      setRandomizerRealtimeStatus('reconnecting');
-      debouncedRefresh();
-      debouncedRandomizerRefresh({ emitDiff: true });
-    };
-
-    const handleNetworkOffline = () => {
-      if (!isMountedRef.current) return;
-      setRandomizerRealtimeStatus('offline');
-    };
-
-    // Tangkap event yang terlewat saat tab mobile/PWA sempat suspend di latar belakang
-    const handleForegroundSync = () => {
-      if (!isMountedRef.current || document.hidden) return;
-      const now = Date.now();
-      if (now - lastVisibilitySyncRef.current < VISIBILITY_SYNC_COOLDOWN_MS) return;
-      lastVisibilitySyncRef.current = now;
-      debouncedRandomizerRefresh({ emitDiff: true });
     };
 
     const unsubProfile = onPortalEvent(PORTAL_EVENTS.PROFILE_UPDATED, handleProfileEvent);
@@ -1288,19 +1352,17 @@ export function PortalProvider({
     };
 
     window.addEventListener('storage', handleStorageSync);
-    window.addEventListener('online', handleNetworkOnline);
-    window.addEventListener('offline', handleNetworkOffline);
-    window.addEventListener('focus', handleForegroundSync);
-    document.addEventListener('visibilitychange', handleForegroundSync);
+    window.addEventListener('online', debouncedRefresh);
     window.addEventListener('profil-updated', debouncedRefresh);
     window.addEventListener('sifp013-roster-updated', debouncedRefresh);
     window.addEventListener('sifp013-akademik-updated', debouncedRefresh);
     window.addEventListener('tugas-status-changed', handleTaskStatusChanged);
 
     return () => {
+      cancelled = true;
+      if (joinTimer) window.clearTimeout(joinTimer);
       debouncedRefresh.cancel();
       debouncedTugasRefresh.cancel();
-      debouncedRandomizerRefresh.cancel();
       unsubProfile();
       unsubAnggota();
       unsubFitur();
@@ -1308,30 +1370,20 @@ export function PortalProvider({
       unsubTugas();
       unsubAkademik();
       window.removeEventListener('storage', handleStorageSync);
-      window.removeEventListener('online', handleNetworkOnline);
-      window.removeEventListener('offline', handleNetworkOffline);
-      window.removeEventListener('focus', handleForegroundSync);
-      document.removeEventListener('visibilitychange', handleForegroundSync);
+      window.removeEventListener('online', debouncedRefresh);
       window.removeEventListener('profil-updated', debouncedRefresh);
       window.removeEventListener('sifp013-roster-updated', debouncedRefresh);
       window.removeEventListener('sifp013-akademik-updated', debouncedRefresh);
       window.removeEventListener('tugas-status-changed', handleTaskStatusChanged);
-      if (broadcastChannelRef.current === broadcastChannel) {
-        broadcastChannelRef.current = null;
-      }
       if (globalChannel) supabase.removeChannel(globalChannel);
-      if (randomizerDbChannel) supabase.removeChannel(randomizerDbChannel);
-      if (broadcastChannel) supabase.removeChannel(broadcastChannel);
     };
   }, [
     isLoggedIn,
     effectiveEmail,
     effectiveUserId,
-    applyRandomizerEventToState,
     patchLocalProfile,
     refreshGlobalData,
     refreshTugasData,
-    refreshRandomizerData,
   ]);
 
   const visibleMahasiswaList = isLoggedIn ? mahasiswaList : EMPTY_ARRAY;
@@ -1445,6 +1497,7 @@ export function PortalProvider({
               randomizerHistory: normalized,
             };
             latestSnapshotRef.current = nextSnap;
+            hasLoadedRandomizerRef.current = true;
             setRandomizerHistory(normalized);
           }
         }
