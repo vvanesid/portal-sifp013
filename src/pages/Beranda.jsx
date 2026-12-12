@@ -66,6 +66,9 @@ import {
   Search,
   Square,
   RotateCcw,
+  Radio,
+  RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 
 const NAMA_HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -241,12 +244,16 @@ function sanitizeRandomListForStorage(list, isGuest, ownNim = '') {
   if (!Array.isArray(list)) return [];
   const cleanOwnNim = String(ownNim || '').trim();
   return list.slice(0, 15).map((item) => ({
-    id: item?.id ?? '',
+    id: String(item?.id ?? ''),
     judul: sanitizePlainText(item?.judul || 'Kelompok', { maxLen: 120 }),
     created_at: item?.created_at || null,
     groups: Array.isArray(item?.groups)
-      ? item.groups.map((g) => ({
-          namaKelompok: sanitizePlainText(g?.namaKelompok || 'Kelompok', { maxLen: 80 }),
+      ? item.groups.map((g, idx) => ({
+          nomor: Number(g?.nomor) || idx + 1,
+          namaKelompok: sanitizePlainText(
+            g?.namaKelompok || `Kelompok ${Number(g?.nomor) || idx + 1}`,
+            { maxLen: 80 }
+          ),
           anggota: Array.isArray(g?.anggota)
             ? g.anggota.map((a) => {
                 const rawNim = String(a?.nim || '').trim();
@@ -258,6 +265,7 @@ function sanitizeRandomListForStorage(list, isGuest, ownNim = '') {
                 return {
                   nama: sanitizePlainText(a?.nama || '', { maxLen: 100 }),
                   nim: safeNim,
+                  isLeader: Boolean(a?.isLeader),
                 };
               })
             : [],
@@ -514,6 +522,12 @@ export default function Beranda({
   showAlert = null,
 }) {
   const portalCtx = usePortalData();
+  const ctxRandomizerHistory = portalCtx?.randomizerHistory;
+  const ctxRandomizerStatus = portalCtx?.randomizerRealtimeStatus;
+  const ctxRefreshRandomizerData = portalCtx?.refreshRandomizerData;
+  const hasPortalRandomizerSync = Array.isArray(ctxRandomizerHistory);
+  const showAlertRef = useRef(showAlert);
+  showAlertRef.current = showAlert;
   const isGuest = !userEmail;
   const validUserId =
     userId && UUID_PATTERN.test(String(userId).trim()) ? String(userId).trim() : null;
@@ -546,13 +560,21 @@ export default function Beranda({
       return initialCache?.makrabStatus || 'On Progress';
     }
   });
-  const [randomList, setRandomList] = useState(() =>
+  const [fallbackRandomList, setFallbackRandomList] = useState(() =>
     sanitizeRandomListForStorage(
       initialCache?.randomList || [],
       isGuest,
       profilMhs?.nim || ''
     )
   );
+  const [freshKelompokId, setFreshKelompokId] = useState('');
+  const [refreshingKelompok, setRefreshingKelompok] = useState(false);
+  const freshKelompokTimerRef = useRef(null);
+
+  const randomList = useMemo(() => {
+    const source = hasPortalRandomizerSync ? ctxRandomizerHistory : fallbackRandomList;
+    return sanitizeRandomListForStorage(source, isGuest, profilMhs?.nim || '');
+  }, [hasPortalRandomizerSync, ctxRandomizerHistory, fallbackRandomList, isGuest, profilMhs?.nim]);
   const [allTugasList, setAllTugasList] = useState(initialCache?.allTugasList || []);
   const [upcomingTugas, setUpcomingTugas] = useState(initialCache?.upcomingTugas || []);
 
@@ -572,6 +594,9 @@ export default function Beranda({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (freshKelompokTimerRef.current) {
+        window.clearTimeout(freshKelompokTimerRef.current);
+      }
     };
   }, []);
 
@@ -671,10 +696,20 @@ export default function Beranda({
       ? portalCtx.isFiturAktif('modul_kegiatan')
       : true);
 
+  const showRandomizerWidget =
+    isAdmin ||
+    (typeof portalCtx?.isFiturAktif === 'function'
+      ? portalCtx.isFiturAktif('modul_randomizer')
+      : true);
+
   const visibleFloatingTabs = useMemo(
     () =>
-      FLOATING_TABS.filter((tab) => (tab.id === 'event' ? showKegiatanWidget : true)),
-    [showKegiatanWidget]
+      FLOATING_TABS.filter((tab) => {
+        if (tab.id === 'event') return showKegiatanWidget;
+        if (tab.id === 'kelompok') return showRandomizerWidget;
+        return true;
+      }),
+    [showKegiatanWidget, showRandomizerWidget]
   );
 
   useEffect(() => {
@@ -920,12 +955,12 @@ export default function Beranda({
       setQuickDetailModal({ type: 'tugas' });
     } else if (rawType === 'kegiatan' || rawType === 'event') {
       setQuickDetailModal({ type: 'event' });
-    } else if (rawType === 'kelompok') {
+    } else if (rawType === 'kelompok' && showRandomizerWidget) {
       setModalKelompokIndex(0);
       setKelompokSearch(payload.query || '');
       setQuickDetailModal({ type: 'kelompok' });
     }
-  }, []);
+  }, [showRandomizerWidget]);
 
   useEffect(() => {
     consumePendingQuickModal();
@@ -1091,11 +1126,13 @@ export default function Beranda({
           .from('mahasiswa')
           .select('nim', { count: 'exact', head: true })
           .not('nim', 'ilike', 'EXT-%'),
-        supabase
-          .from('riwayat_randomizer')
-          .select('id, judul, groups, created_at')
-          .order('created_at', { ascending: false })
-          .limit(15),
+        !hasPortalRandomizerSync
+          ? supabase
+              .from('riwayat_randomizer')
+              .select('id, judul, groups, created_at')
+              .order('created_at', { ascending: false })
+              .limit(15)
+          : Promise.resolve({ data: null, error: null }),
       ]);
 
       if (!isMountedRef.current) return;
@@ -1106,13 +1143,13 @@ export default function Beranda({
         patch.totalMahasiswa = mhsCountRes.count;
       }
 
-      if (!randRes.error && Array.isArray(randRes.data)) {
+      if (!hasPortalRandomizerSync && !randRes.error && Array.isArray(randRes.data)) {
         const sanitizedList = sanitizeRandomListForStorage(
           randRes.data,
           isGuest,
           profilMhs?.nim || ''
         );
-        setRandomList(sanitizedList);
+        setFallbackRandomList(sanitizedList);
         patch.randomList = sanitizedList;
       }
 
@@ -1122,7 +1159,21 @@ export default function Beranda({
     } catch {
       // Pertahankan cache terakhir saat offline
     }
-  }, [isGuest, profilMhs?.nim, writeCachePatch]);
+  }, [hasPortalRandomizerSync, isGuest, profilMhs?.nim, writeCachePatch]);
+
+  const handleRefreshKelompok = useCallback(async () => {
+    if (!isSupabaseConfigured || refreshingKelompok) return;
+    setRefreshingKelompok(true);
+    try {
+      if (typeof ctxRefreshRandomizerData === 'function') {
+        await ctxRefreshRandomizerData({ emitDiff: true });
+      } else {
+        await fetchMhsCountAndRandom();
+      }
+    } finally {
+      if (isMountedRef.current) setRefreshingKelompok(false);
+    }
+  }, [refreshingKelompok, ctxRefreshRandomizerData, fetchMhsCountAndRandom]);
 
   const fetchEventsAndMakrab = useCallback(async () => {
     if (!isSupabaseConfigured) return;
@@ -1273,10 +1324,16 @@ export default function Beranda({
       latestDoneIdsRef.current = nextIds;
     }, 150);
 
-    const setupChannel = () => {
-      if (!isSupabaseConfigured) return null;
-      let ch = supabase
-        .channel(`public-beranda-${Date.now()}`)
+    let cancelled = false;
+    let publicChannel = null;
+    let personalTugasChannel = null;
+
+    const setupChannels = () => {
+      if (!isSupabaseConfigured || cancelled || !isMountedRef.current) return;
+      const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+      let pub = supabase
+        .channel(`public-beranda-${uid}`)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'jadwal_kuliah' },
@@ -1299,42 +1356,57 @@ export default function Beranda({
         )
         .on(
           'postgres_changes',
-          { event: '*', schema: 'public', table: 'riwayat_randomizer' },
-          debouncedMhsRandom
-        )
-        .on(
-          'postgres_changes',
           { event: '*', schema: 'public', table: 'tugas_kuliah' },
           debouncedTugas
         );
 
-      if (validUserId) {
-        ch = ch.on(
+      if (!hasPortalRandomizerSync) {
+        pub = pub.on(
           'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'tugas_mahasiswa',
-            filter: `user_id=eq.${validUserId}`,
-          },
-          debouncedTugas
+          { event: '*', schema: 'public', table: 'riwayat_randomizer' },
+          debouncedMhsRandom
         );
       }
 
-      return ch.subscribe();
+      publicChannel = pub.subscribe();
+
+      // Isolasi tugas_mahasiswa di channel terpisah agar tidak memengaruhi channel publik saat login
+      if (validUserId) {
+        personalTugasChannel = supabase
+          .channel(`beranda-tugas-personal-${validUserId}-${uid}`)
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'tugas_mahasiswa',
+              filter: `user_id=eq.${validUserId}`,
+            },
+            debouncedTugas
+          )
+          .subscribe();
+      }
     };
 
-    let channel = setupChannel();
+    const joinTimer = window.setTimeout(setupChannels, 60);
 
     const handleResume = () => {
       if (document.visibilityState === 'visible') {
         const elapsed = Date.now() - lastFetchRef.current;
         if (elapsed > 20000 && !isRefreshingRef.current) {
           fetchAllInitial();
-          if (channel) {
-            supabase.removeChannel(channel);
-            channel = setupChannel();
+          if (typeof ctxRefreshRandomizerData === 'function') {
+            ctxRefreshRandomizerData({ emitDiff: true });
           }
+          if (publicChannel) {
+            supabase.removeChannel(publicChannel);
+            publicChannel = null;
+          }
+          if (personalTugasChannel) {
+            supabase.removeChannel(personalTugasChannel);
+            personalTugasChannel = null;
+          }
+          setupChannels();
         }
       }
     };
@@ -1347,6 +1419,40 @@ export default function Beranda({
       }
     };
 
+    const handleRandomizerUpdated = (detail) => {
+      if (!isMountedRef.current || !detail || typeof detail !== 'object') return;
+      const eventType = String(detail.type || '').toUpperCase();
+      const source = String(detail.source || 'realtime');
+      const targetId = String(detail.id || detail.record?.id || '');
+
+      if (eventType === 'INSERT' || eventType === 'DELETE') {
+        setActiveKelompokIndex(0);
+        setModalKelompokIndex(0);
+      }
+
+      if (source === 'local') return;
+
+      if (eventType === 'INSERT' || eventType === 'UPDATE') {
+        setFreshKelompokId(targetId || 'fresh');
+        if (freshKelompokTimerRef.current) {
+          window.clearTimeout(freshKelompokTimerRef.current);
+        }
+        freshKelompokTimerRef.current = window.setTimeout(() => {
+          if (isMountedRef.current) setFreshKelompokId('');
+        }, 12000);
+
+        const judulBaru = sanitizePlainText(detail.record?.judul || '', { maxLen: 80 });
+        if (eventType === 'INSERT') {
+          showAlertRef.current?.(
+            judulBaru ? `Kelompok baru: ${judulBaru}` : 'Hasil kelompok baru tersedia.',
+            'info'
+          );
+        } else if (judulBaru) {
+          showAlertRef.current?.(`Kelompok diperbarui: ${judulBaru}`, 'info');
+        }
+      }
+    };
+
     const unsubPengumuman = onPortalEvent(PORTAL_EVENTS.PENGUMUMAN_UPDATED, debouncedSettings);
     const unsubTugasEvent = onPortalEvent(PORTAL_EVENTS.TUGAS_UPDATED, handleTugasBus);
     const unsubJadwalEvent = onPortalEvent(PORTAL_EVENTS.JADWAL_UPDATED, debouncedSchedule);
@@ -1356,6 +1462,10 @@ export default function Beranda({
     );
     const unsubKegiatanEvent = onPortalEvent(PORTAL_EVENTS.KEGIATAN_UPDATED, debouncedEvents);
     const unsubAnggotaEvent = onPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED, debouncedMhsRandom);
+    const unsubRandomizerEvent = onPortalEvent(
+      PORTAL_EVENTS.RANDOMIZER_UPDATED,
+      handleRandomizerUpdated
+    );
 
     const handleStorageSync = (e) => {
       if (e.key === BERANDA_CACHE_KEY) {
@@ -1370,8 +1480,8 @@ export default function Beranda({
         }
         if (synced.makrabStats) setMakrabStats(synced.makrabStats);
         if (synced.makrabStatus) setMakrabStatus(normalizeStatus(synced.makrabStatus));
-        if (Array.isArray(synced.randomList)) {
-          setRandomList(
+        if (!hasPortalRandomizerSync && Array.isArray(synced.randomList)) {
+          setFallbackRandomList(
             sanitizeRandomListForStorage(synced.randomList, isGuest, profilMhs?.nim || '')
           );
         }
@@ -1392,6 +1502,8 @@ export default function Beranda({
     window.addEventListener('storage', handleStorageSync);
 
     return () => {
+      cancelled = true;
+      window.clearTimeout(joinTimer);
       debouncedSchedule.cancel();
       debouncedSettings.cancel();
       debouncedEvents.cancel();
@@ -1404,14 +1516,14 @@ export default function Beranda({
       unsubAkademikEvent();
       unsubKegiatanEvent();
       unsubAnggotaEvent();
+      unsubRandomizerEvent();
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('pageshow', handleResume);
       window.removeEventListener('tugas-status-changed', debouncedDoneLocal);
       window.removeEventListener('sifp013-roster-updated', debouncedMhsRandom);
       window.removeEventListener('storage', handleStorageSync);
-      if (channel) {
-        supabase.removeChannel(channel);
-      }
+      if (publicChannel) supabase.removeChannel(publicChannel);
+      if (personalTugasChannel) supabase.removeChannel(personalTugasChannel);
     };
   }, [
     fetchAllInitial,
@@ -1419,6 +1531,8 @@ export default function Beranda({
     fetchEventsAndMakrab,
     fetchMhsCountAndRandom,
     fetchTugas,
+    hasPortalRandomizerSync,
+    ctxRefreshRandomizerData,
     validUserId,
     doneStorageKey,
     doneMapKey,
@@ -2428,7 +2542,11 @@ export default function Beranda({
 
                   <div
                     className={`grid ${
-                      visibleFloatingTabs.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
+                      visibleFloatingTabs.length === 4
+                        ? 'grid-cols-4'
+                        : visibleFloatingTabs.length === 3
+                        ? 'grid-cols-3'
+                        : 'grid-cols-2'
                     } gap-1 bg-[#111E38] p-1 rounded-xl`}
                   >
                     {visibleFloatingTabs.map((tab) => {
@@ -2539,19 +2657,58 @@ export default function Beranda({
                     </div>
                   )}
 
-                  {floatingTab === 'kelompok' && (
-                    <div className="bg-white rounded-xl border border-[#D3E1F0] p-4 space-y-3 animate-fade-in">
+                  {floatingTab === 'kelompok' && showRandomizerWidget && (
+                    <div
+                      className={`bg-white rounded-xl border p-4 space-y-3 animate-fade-in transition-all ${
+                        freshKelompokId
+                          ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/30'
+                          : 'border-[#D3E1F0]'
+                      }`}
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <div className="w-8 h-8 rounded-lg bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 flex items-center justify-center shrink-0">
                             <Dices className="w-4 h-4" />
                           </div>
-                          <h3 className="font-extrabold text-[#0B1324] text-sm truncate">
-                            {activeRandomItem ? activeRandomItem.judul : 'Kelompok'}
-                          </h3>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <h3 className="font-extrabold text-[#0B1324] text-sm truncate">
+                                {activeRandomItem ? activeRandomItem.judul : 'Kelompok'}
+                              </h3>
+                              {freshKelompokId &&
+                                activeRandomItem &&
+                                (freshKelompokId === activeRandomItem.id ||
+                                  freshKelompokId === 'fresh') && (
+                                  <span className="inline-flex items-center gap-0.5 text-[9.5px] font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-1.5 py-0.5 rounded-full shrink-0">
+                                    <Sparkles className="w-2.5 h-2.5 text-[#0EA5E9]" />
+                                    <span>Baru</span>
+                                  </span>
+                                )}
+                            </div>
+                            {ctxRandomizerStatus === 'live' && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700">
+                                <Radio className="w-2.5 h-2.5" />
+                                <span>Live</span>
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
+                          {ctxRandomizerStatus !== 'live' && (
+                            <button
+                              type="button"
+                              disabled={refreshingKelompok}
+                              onClick={handleRefreshKelompok}
+                              aria-label="Muat ulang data kelompok"
+                              className="w-6 h-6 rounded-md bg-[#E8F0F8] hover:bg-[#0A1326] text-[#0369A1] hover:text-white border border-[#D3E1F0] flex items-center justify-center transition-all cursor-pointer disabled:opacity-50"
+                            >
+                              <RefreshCw
+                                className={`w-3 h-3 ${refreshingKelompok ? 'animate-spin' : ''}`}
+                              />
+                            </button>
+                          )}
+
                           {hasMultipleKelompok && (
                             <>
                               <span className="text-[10px] font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-2 py-0.5 rounded-full tabular-nums">
@@ -2761,7 +2918,7 @@ export default function Beranda({
               }`}
             >
               {floatingOpen ? <X className="w-5 h-5" /> : <LayoutGrid className="w-5 h-5" />}
-              {!floatingOpen && hasActiveEvents && (
+              {!floatingOpen && (hasActiveEvents || Boolean(freshKelompokId)) && (
                 <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#38BDF8] ring-2 ring-[#0A1326] animate-pulse" />
               )}
             </button>
@@ -3144,6 +3301,45 @@ export default function Beranda({
 
                 {quickDetailModal.type === 'kelompok' && (
                   <>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {ctxRandomizerStatus === 'live' ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
+                            <Radio className="w-3 h-3" />
+                            <span>Live Sync</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
+                            <span>
+                              {ctxRandomizerStatus === 'offline' ? 'Offline' : 'Sinkron...'}
+                            </span>
+                          </span>
+                        )}
+
+                        {freshKelompokId &&
+                          modalSelectedRandom &&
+                          (freshKelompokId === modalSelectedRandom.id ||
+                            freshKelompokId === 'fresh') && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-2 py-0.5 rounded-full">
+                              <Sparkles className="w-3 h-3 text-[#0EA5E9]" />
+                              <span>Baru Diperbarui</span>
+                            </span>
+                          )}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={refreshingKelompok}
+                        onClick={handleRefreshKelompok}
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#0A1326] text-[#0369A1] hover:text-[#7DD3FC] border border-[#B8CCE0] text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${refreshingKelompok ? 'animate-spin' : ''}`}
+                        />
+                        <span>Segarkan</span>
+                      </button>
+                    </div>
+
                     {randomList.length === 0 ? (
                       <div className="p-6 bg-white border border-dashed border-[#B8CCE0] rounded-2xl text-center">
                         <p className="text-xs font-semibold text-[#64748B]">
