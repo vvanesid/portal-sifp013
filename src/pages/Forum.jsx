@@ -1,0 +1,3533 @@
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import SafeAvatar from '../components/SafeAvatar';
+import ForumLeaderboardBar from '../components/ForumLeaderboardBar';
+import {
+  PORTAL_EVENTS,
+  copyToClipboard,
+  createActionRateLimiter,
+  createDebouncedFn,
+  emitPortalEvent,
+  normalizeEmail,
+  onPortalEvent,
+  readSecureStorageJson,
+  readStorageJson,
+  removeStorageKey,
+  sanitizeAvatarUrl,
+  sanitizeHttpUrl,
+  sanitizePlainText,
+  verifyAuthorizedAdmin,
+  writeSecureStorageJson,
+  writeStorageJson,
+} from '../utils/portalUtils';
+import { buildContributorMap } from '../utils/contributorUtils';
+import { getActiveMentionQuery, sendForumNotifications } from '../utils/mentionHelper';
+import {
+  CardMediaThumbnail,
+  ContributorBadge,
+  InlineFormattedSnippet,
+  KATEGORI_FORUM,
+  MAX_ATTACHMENTS,
+  MediaGallery,
+  UPLOAD_PLATFORMS,
+  formatFullTimestamp,
+  formatTimeShort,
+  getInitials,
+  getKategoriLabel,
+  getKategoriStyle,
+  normalizeAgreeEmails,
+  parseMediaInfo,
+  validateAttachmentLinks,
+  validateThirdPartyMediaUrl,
+} from '../utils/forumHelpers';
+import {
+  Bold,
+  Bookmark,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Code,
+  ExternalLink,
+  Eye,
+  Flame,
+  HelpCircle,
+  Lock,
+  MessageSquare,
+  Paperclip,
+  Pin,
+  Plus,
+  Quote,
+  RefreshCw,
+  Reply,
+  RotateCcw,
+  Search,
+  Send,
+  Share2,
+  Sparkles,
+  Trash2,
+  UploadCloud,
+  UserCheck,
+  X,
+} from 'lucide-react';
+
+const ThreadDetailModal = lazy(() => import('../components/ThreadDetailModal'));
+
+const DRAFT_STORAGE_KEY = 'sifp013_forum_draft_v1';
+const LOCAL_AGREES_KEY = 'sifp013_forum_agrees_v2';
+const FORUM_CACHE_KEY = 'sifp013_forum_cache_v3';
+const FORUM_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const BOOKMARKS_STORAGE_KEY = 'sifp013_forum_bookmarks_v1';
+const SOLUTIONS_STORAGE_KEY = 'sifp013_forum_solutions_v1';
+const REACTIONS_STORAGE_KEY = 'sifp013_forum_reactions_v1';
+const LAST_VISIT_STORAGE_KEY = 'sifp013_forum_last_visit_v1';
+const AKADEMIK_EVENT_NAME = PORTAL_EVENTS.AKADEMIK_UPDATED || 'sifp013-akademik-updated';
+
+const THREAD_SELECT_COLUMNS =
+  'id, author_email, author_name, kategori, matkul, judul, konten, link_lampiran, upvotes, is_pinned, created_at, semester, is_locked, reactions, solution_comment_id';
+const COMMENT_META_COLUMNS =
+  'id, thread_id, parent_id, author_email, author_name, is_solution, agrees, created_at';
+const COMMENT_FULL_COLUMNS =
+  'id, thread_id, parent_id, author_email, author_name, konten, is_solution, agrees, created_at';
+
+const INITIAL_THREAD_LIMIT = 12;
+const THREAD_PAGE_STEP = 12;
+const MAX_JUDUL_LENGTH = 140;
+const MAX_KONTEN_LENGTH = 5000;
+const MAX_COMMENT_LENGTH = 3000;
+const POST_COOLDOWN_MS = 5000;
+const COMMENT_COOLDOWN_MS = 2500;
+
+const REACTION_EMOJI_MAP = {
+  like: '👍',
+  fire: '🔥',
+  idea: '💡',
+  laugh: '😂',
+  clap: '👏',
+  heart: '❤️',
+};
+
+const QUICK_POST_TEMPLATES = [
+  {
+    id: 'tanya',
+    label: 'Tanya Tugas',
+    kategori: 'Tanya Tugas',
+    judul: '[Tanya] ',
+    konten:
+      '**Matkul / Topik:** \n**Kendala:** \n**Sudah Dicoba:** \n> Lampirkan kode atau tangkapan layar galat.',
+  },
+  {
+    id: 'kisikisi',
+    label: 'Kisi-Kisi',
+    kategori: 'Kisi-Kisi',
+    judul: 'Kisi-Kisi ',
+    konten: '**Materi Utama:**\n• Poin 1\n• Poin 2\n\n> **Catatan:** ',
+  },
+  {
+    id: 'info',
+    label: 'Info Kelas',
+    kategori: 'Diskusi',
+    judul: '[Info] ',
+    konten: '**Info:** \n**Waktu / Batas:** \n**Catatan:** ',
+  },
+];
+
+function sanitizeForumInput(rawVal, maxLen, preserveNewlines = true) {
+  return sanitizePlainText(rawVal, { maxLen, preserveNewlines });
+}
+
+function sanitizeThreadParam(rawParam) {
+  if (!rawParam || typeof rawParam !== 'string') return null;
+  const clean = sanitizePlainText(rawParam, { maxLen: 64, preserveNewlines: false });
+  if (!clean || !/^[a-zA-Z0-9_-]+$/.test(clean)) return null;
+  return clean;
+}
+
+function formatSafeDbError(err, fallbackMsg) {
+  const msg = String(err?.message || '').toLowerCase();
+  if (msg.includes('row-level security') || msg.includes('permission') || msg.includes('42501')) {
+    return `${fallbackMsg} (izin ditolak).`;
+  }
+  if (msg.includes('network') || msg.includes('fetch') || msg.includes('timeout')) {
+    return `${fallbackMsg} (gangguan koneksi).`;
+  }
+  return fallbackMsg;
+}
+
+function sanitizeMahasiswaMapSnapshot(rawMap) {
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return {};
+  const cleanMap = {};
+  Object.entries(rawMap).forEach(([key, m]) => {
+    if (!m || typeof m !== 'object') return;
+    const cleanEmail = normalizeEmail(m.email || key);
+    if (!cleanEmail) return;
+    cleanMap[cleanEmail] = {
+      email: cleanEmail,
+      nama: sanitizeForumInput(m.nama || '', 120, false),
+      nickname: sanitizeForumInput(m.nickname || '', 50, false),
+      username: sanitizeForumInput(m.username || '', 50, false),
+      avatar_url: sanitizeAvatarUrl(m.avatar_url),
+    };
+  });
+  return cleanMap;
+}
+
+function readForumCache() {
+  const raw = readSecureStorageJson(FORUM_CACHE_KEY, null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (raw.cachedAt && Date.now() - Number(raw.cachedAt) > FORUM_CACHE_TTL_MS) {
+    return null;
+  }
+  return {
+    threads: Array.isArray(raw.threads) ? raw.threads : [],
+    comments: Array.isArray(raw.comments) ? raw.comments : [],
+    matkulList: Array.isArray(raw.matkulList) ? raw.matkulList : [],
+    mahasiswaMap: sanitizeMahasiswaMapSnapshot(raw.mahasiswaMap),
+    daftarSemester: Array.isArray(raw.daftarSemester) ? raw.daftarSemester : [1, 2, 3],
+    aktifSmt: Number(raw.aktifSmt) || 3,
+  };
+}
+
+function readJsonMap(key, fallback) {
+  const raw = readStorageJson(key, null);
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : fallback;
+}
+
+function readBookmarks() {
+  const raw = readStorageJson(BOOKMARKS_STORAGE_KEY, []);
+  return Array.isArray(raw) ? raw.map(String) : [];
+}
+
+function readLastVisitTimestamp() {
+  try {
+    const val = Number(localStorage.getItem(LAST_VISIT_STORAGE_KEY) || 0);
+    return Number.isFinite(val) ? val : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function countAttachmentItems(rawLinkLampiran) {
+  if (!rawLinkLampiran) return 0;
+  if (Array.isArray(rawLinkLampiran)) {
+    return rawLinkLampiran.filter((x) => String(x || '').trim()).length;
+  }
+  const str = String(rawLinkLampiran).trim();
+  if (!str) return 0;
+  if (str.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(str);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((x) => String(x || '').trim()).length;
+      }
+    } catch {
+      // Lanjut hitung sebagai single string
+    }
+  }
+  return str.split(/\r?\n/).filter((x) => x.trim()).length;
+}
+
+function getThreadReactionSummary(thread, reactionsMap) {
+  const source =
+    thread?.reactions && typeof thread.reactions === 'object' && !Array.isArray(thread.reactions)
+      ? thread.reactions
+      : reactionsMap?.[String(thread?.id)] || {};
+
+  let total = 0;
+  const emojis = [];
+
+  Object.entries(source).forEach(([key, list]) => {
+    if (Array.isArray(list) && list.length > 0) {
+      total += list.length;
+      if (REACTION_EMOJI_MAP[key]) {
+        emojis.push(REACTION_EMOJI_MAP[key]);
+      }
+    }
+  });
+
+  return { total, emojis: emojis.slice(0, 3) };
+}
+
+function ForumThreadSkeletonGrid() {
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-4" aria-hidden="true">
+      {[1, 2, 3, 4].map((idx) => (
+        <div
+          key={idx}
+          className="bg-white rounded-2xl border border-[#D3E1F0] p-5 flex flex-col justify-between space-y-4 animate-pulse"
+        >
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-6 h-6 rounded-full bg-[#E8F0F8]" />
+                <div className="h-3.5 w-24 rounded bg-[#E8F0F8]" />
+                <div className="h-3 w-12 rounded bg-[#E8F0F8]" />
+              </div>
+              <div className="h-5 w-20 rounded-full bg-[#E8F0F8]" />
+            </div>
+            <div className="h-5 w-4/5 rounded-lg bg-[#E8F0F8]" />
+            <div className="space-y-1.5">
+              <div className="h-3.5 w-full rounded bg-[#E8F0F8]" />
+              <div className="h-3.5 w-5/6 rounded bg-[#E8F0F8]" />
+            </div>
+          </div>
+          <div className="pt-3 border-t border-[#E8F0F8] flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="h-6 w-12 rounded-lg bg-[#E8F0F8]" />
+              <div className="h-6 w-10 rounded-lg bg-[#E8F0F8]" />
+            </div>
+            <div className="h-6 w-16 rounded-lg bg-[#E8F0F8]" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const ThreadCard = memo(function ThreadCard({
+  thread,
+  authorInfo,
+  isUpvoted,
+  upvoteCount,
+  replyCount,
+  isBookmarked,
+  hasSolution,
+  isNewSinceVisit,
+  attachmentCount,
+  reactionSummary,
+  isAdmin,
+  onOpen,
+  onToggleUpvote,
+  onToggleBookmark,
+  onShare,
+  onDelete,
+}) {
+  const kontenStr = String(thread.konten || '');
+  const isLongCardText = kontenStr.length > 210 || kontenStr.split('\n').length > 3;
+  const cardSnippet = isLongCardText
+    ? kontenStr.split('\n').slice(0, 3).join('\n').slice(0, 210).trimEnd()
+    : kontenStr;
+
+  return (
+    <article
+      role="button"
+      tabIndex={0}
+      onClick={() => onOpen(thread)}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpen(thread);
+        }
+      }}
+      className={`group bg-white rounded-2xl border p-5 flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.995] cursor-pointer hover:shadow-md focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/45 ${
+        thread.is_pinned
+          ? 'border-[#38BDF8]/75 ring-1 ring-[#38BDF8]/25 bg-gradient-to-b from-[#F0F9FF]/45 to-white hover:border-[#0284C7]'
+          : 'border-[#D3E1F0] hover:border-[#38BDF8]/75'
+      }`}
+    >
+      <div>
+        <div className="flex items-center justify-between gap-2.5 mb-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <SafeAvatar
+              src={authorInfo.avatarUrl}
+              alt={authorInfo.displayName}
+              className="w-6 h-6 rounded-full object-cover border border-[#D3E1F0] shrink-0 bg-white"
+              fallback={
+                <span className="w-6 h-6 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
+                  {getInitials(authorInfo.displayName)}
+                </span>
+              }
+            />
+            <span className="text-xs font-bold text-[#0B1324] truncate">
+              {authorInfo.displayName}
+            </span>
+            {authorInfo.points >= 15 && (
+              <span className="hidden sm:inline-flex">
+                <ContributorBadge
+                  points={authorInfo.points}
+                  email={thread.author_email}
+                  compact
+                />
+              </span>
+            )}
+            <span
+              title={formatFullTimestamp(thread.created_at)}
+              className="text-[11px] text-[#64748B] shrink-0"
+            >
+              • {formatTimeShort(thread.created_at)}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isNewSinceVisit && (
+              <span className="text-[9.5px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40">
+                Baru
+              </span>
+            )}
+            {thread.is_pinned && (
+              <span
+                title="Disematkan"
+                className="p-1 rounded-full bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/35"
+              >
+                <Pin className="w-3 h-3" />
+              </span>
+            )}
+            {thread.is_locked && (
+              <span title="Dikunci" className="p-1 rounded-full bg-[#E8F0F8] text-[#64748B]">
+                <Lock className="w-3 h-3" />
+              </span>
+            )}
+            <span
+              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${getKategoriStyle(
+                thread.kategori
+              )}`}
+            >
+              {getKategoriLabel(thread.kategori)}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 mb-2">
+          <span className="text-[10px] font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-2 py-0.5 rounded-md">
+            SMT {thread.semester || 3}
+          </span>
+          <span className="text-[10px] font-bold bg-[#F3F7FC] text-[#334155] border border-[#D3E1F0] px-2 py-0.5 rounded-md truncate max-w-[190px]">
+            {thread.matkul || 'Umum'}
+          </span>
+          {hasSolution && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-md">
+              <CheckCircle2 className="w-2.5 h-2.5" />
+              <span>Terjawab</span>
+            </span>
+          )}
+          {attachmentCount > 1 && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-[#E8F0F8] text-[#0369A1] border border-[#D3E1F0] px-1.5 py-0.5 rounded-md tabular-nums">
+              <Paperclip className="w-2.5 h-2.5" />
+              <span>{attachmentCount}</span>
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-start justify-between gap-3.5">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-base font-extrabold text-[#0B1324] group-hover:text-[#0369A1] transition line-clamp-2 leading-snug">
+              {thread.judul}
+            </h3>
+
+            <p className="text-xs sm:text-[13px] text-[#334155] mt-1.5 leading-relaxed whitespace-pre-line line-clamp-3">
+              <InlineFormattedSnippet text={cardSnippet} />
+              {isLongCardText && (
+                <span className="ml-1 font-bold text-[#0369A1] group-hover:underline">
+                  selengkapnya...
+                </span>
+              )}
+            </p>
+          </div>
+
+          {thread.link_lampiran && <CardMediaThumbnail rawLinkLampiran={thread.link_lampiran} />}
+        </div>
+      </div>
+
+      <div className="mt-4 pt-3 border-t border-[#E8F0F8] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            aria-pressed={isUpvoted}
+            onClick={(e) => onToggleUpvote(e, thread)}
+            aria-label="Upvote"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-extrabold transition active:scale-[0.96] cursor-pointer ${
+              isUpvoted
+                ? 'bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40'
+                : 'text-[#334155] hover:bg-[#E8F0F8] hover:text-[#0B1324]'
+            }`}
+          >
+            <Flame
+              className={`w-3.5 h-3.5 ${isUpvoted ? 'fill-[#38BDF8] text-[#38BDF8]' : ''}`}
+            />
+            <span className="tabular-nums">{upvoteCount}</span>
+          </button>
+
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#64748B] px-1.5 tabular-nums">
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>{replyCount}</span>
+          </span>
+
+          {reactionSummary.total > 0 && (
+            <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F3F7FC] border border-[#D3E1F0] text-[11px] font-bold text-[#334155] tabular-nums">
+              <span>{reactionSummary.emojis.join('')}</span>
+              <span>{reactionSummary.total}</span>
+            </span>
+          )}
+
+          <button
+            type="button"
+            aria-pressed={isBookmarked}
+            onClick={(e) => onToggleBookmark(e, thread.id)}
+            aria-label={isBookmarked ? 'Hapus simpanan' : 'Simpan thread'}
+            className={`p-1.5 rounded-lg transition active:scale-[0.96] cursor-pointer ${
+              isBookmarked
+                ? 'text-[#0369A1] bg-[#F0F9FF] border border-[#BAE6FD]'
+                : 'text-[#64748B] hover:bg-[#E8F0F8] hover:text-[#0B1324]'
+            }`}
+          >
+            <Bookmark className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-[#0EA5E9]' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => onShare(e, thread)}
+            aria-label="Bagikan thread"
+            className="p-1.5 rounded-lg text-[#64748B] hover:bg-[#E8F0F8] hover:text-[#0B1324] transition active:scale-[0.96] cursor-pointer"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete(thread);
+              }}
+              aria-label="Hapus thread"
+              className="text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2.5 py-1 rounded-lg inline-flex items-center gap-1 transition active:scale-[0.96] cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Hapus</span>
+            </button>
+          )}
+
+          {(!thread.is_locked || isAdmin) && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpen(thread);
+              }}
+              className="text-xs font-bold text-[#334155] hover:text-[#0B1324] hover:bg-[#E8F0F8] px-2.5 py-1 rounded-lg inline-flex items-center gap-1 transition active:scale-[0.96] cursor-pointer"
+            >
+              <Reply className="w-3.5 h-3.5" />
+              <span>Balas</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+});
+
+export default function Forum({
+  userEmail,
+  isAdmin,
+  showAlert,
+  showConfirm,
+  requireLogin,
+  focusedThreadId,
+  onClearFocusedThread,
+}) {
+  const isGuest = !userEmail;
+  const normalizedUserEmail = normalizeEmail(userEmail);
+  const initialCache = useMemo(() => readForumCache(), []);
+  const previousVisitRef = useRef(readLastVisitTimestamp());
+
+  const [threads, setThreads] = useState(() => initialCache?.threads || []);
+  const [comments, setComments] = useState(() => initialCache?.comments || []);
+  const [matkulList, setMatkulList] = useState(() => initialCache?.matkulList || []);
+  const [mahasiswaMap, setMahasiswaMap] = useState(() => initialCache?.mahasiswaMap || {});
+  const [daftarSemester, setDaftarSemester] = useState(
+    () => initialCache?.daftarSemester || [1, 2, 3]
+  );
+  const [aktifSmt, setAktifSmt] = useState(() => initialCache?.aktifSmt || 3);
+  const [currentUserName, setCurrentUserName] = useState('');
+  const [loading, setLoading] = useState(() => !initialCache && isSupabaseConfigured);
+  const [refreshing, setRefreshing] = useState(false);
+  const [votingThreadId, setVotingThreadId] = useState(null);
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_THREAD_LIMIT);
+  const [bookmarkedIds, setBookmarkedIds] = useState(() => readBookmarks());
+  const [solutionsMap, setSolutionsMap] = useState(() => readJsonMap(SOLUTIONS_STORAGE_KEY, {}));
+  const [reactionsMap, setReactionsMap] = useState(() => readJsonMap(REACTIONS_STORAGE_KEY, {}));
+  const [lightboxMedia, setLightboxMedia] = useState(null);
+
+  const [localAgrees, setLocalAgrees] = useState(() => readJsonMap(LOCAL_AGREES_KEY, {}));
+
+  // Filter & Sort
+  const [filterKategori, setFilterKategori] = useState('Semua');
+  const [filterSemester, setFilterSemester] = useState('Semua');
+  const [filterMatkul, setFilterMatkul] = useState('Semua');
+  const [onlyMyThreads, setOnlyMyThreads] = useState(false);
+  const [onlyBookmarked, setOnlyBookmarked] = useState(false);
+  const [onlyUnanswered, setOnlyUnanswered] = useState(false);
+  const [authorFilter, setAuthorFilter] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const [sortBy, setSortBy] = useState('terbaru');
+
+  // Form Buat Thread Baru
+  const initialDraft = useMemo(() => readJsonMap(DRAFT_STORAGE_KEY, null), []);
+  const initialDraftRef = useRef(initialDraft);
+
+  const initialDraftLinks = useMemo(() => {
+    if (Array.isArray(initialDraft?.links) && initialDraft.links.length > 0) {
+      return initialDraft.links.slice(0, MAX_ATTACHMENTS);
+    }
+    if (typeof initialDraft?.link === 'string' && initialDraft.link.trim()) {
+      return [initialDraft.link];
+    }
+    return [''];
+  }, [initialDraft]);
+
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [composerTab, setComposerTab] = useState('write'); // 'write' | 'preview'
+  const [showUploadHelper, setShowUploadHelper] = useState(false);
+  const [newKategori, setNewKategori] = useState(initialDraft?.kategori || 'Kisi-Kisi');
+  const [newSemester, setNewSemester] = useState(
+    initialDraft?.semester || initialCache?.aktifSmt || 3
+  );
+  const [newMatkul, setNewMatkul] = useState(initialDraft?.matkul || 'Umum');
+  const [newJudul, setNewJudul] = useState(initialDraft?.judul || '');
+  const [newKonten, setNewKonten] = useState(initialDraft?.konten || '');
+  const [newLinks, setNewLinks] = useState(initialDraftLinks);
+  const [submitting, setSubmitting] = useState(false);
+
+  // State @Mention Autocomplete di Form Buat Thread
+  const [mentionState, setMentionState] = useState(null);
+  const [mentionActiveIdx, setMentionActiveIdx] = useState(0);
+
+  // Modal Detail Thread State
+  const [activeThreadId, setActiveThreadId] = useState(() => {
+    try {
+      const param = new URLSearchParams(window.location.search).get('thread');
+      return sanitizeThreadParam(param);
+    } catch {
+      return null;
+    }
+  });
+
+  const isMountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
+  const submittingRef = useRef(false);
+  const newKontenRef = useRef(null);
+  const searchInputRef = useRef(null);
+  const lastFetchRef = useRef(0);
+  const lastPostAtRef = useRef(0);
+  const lastCommentAtRef = useRef(0);
+  const upvotingIdsRef = useRef(new Set());
+  const reactingIdsRef = useRef(new Set());
+  const hydratedThreadIdsRef = useRef(new Set());
+  const refreshRateLimiterRef = useRef(createActionRateLimiter(1200));
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const hasDraft = Boolean(
+    newJudul.trim() || newKonten.trim() || newLinks.some((item) => item.trim())
+  );
+
+  // Simpan waktu kunjungan forum terbaru setelah 8 detik
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(LAST_VISIT_STORAGE_KEY, String(Date.now()));
+      } catch {
+        // Abaikan jika storage diblokir
+      }
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Reset filter khusus user jika logout / ganti akun
+  useEffect(() => {
+    if (isGuest) {
+      setOnlyMyThreads(false);
+      setShowCreateForm(false);
+    }
+  }, [isGuest]);
+
+  const notifyAlert = useCallback(
+    (msg, type = 'info', options = {}) => {
+      if (typeof showAlert === 'function') {
+        showAlert(msg, type, options);
+      }
+    },
+    [showAlert]
+  );
+
+  const triggerAutoToast = useCallback(
+    (msg) => {
+      notifyAlert(msg, 'sukses', { duration: 2400 });
+    },
+    [notifyAlert]
+  );
+
+  const syncThreadUrlParam = useCallback((threadId) => {
+    try {
+      const url = new URL(window.location.href);
+      const safeId = threadId ? sanitizeThreadParam(String(threadId)) : null;
+      if (safeId) {
+        url.searchParams.set('thread', safeId);
+      } else {
+        url.searchParams.delete('thread');
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Abaikan jika history API dibatasi
+    }
+  }, []);
+
+  useEffect(() => {
+    setVisibleLimit(INITIAL_THREAD_LIMIT);
+  }, [
+    filterKategori,
+    filterSemester,
+    filterMatkul,
+    onlyMyThreads,
+    onlyBookmarked,
+    onlyUnanswered,
+    authorFilter,
+    deferredSearchQuery,
+    sortBy,
+  ]);
+
+  // UU PDP: Enkripsi cache forum (XOR) selaras dengan pembacaan di ForumHotWidget.jsx
+  useEffect(() => {
+    if (loading) return undefined;
+    const timer = window.setTimeout(() => {
+      writeSecureStorageJson(FORUM_CACHE_KEY, {
+        threads: threads.slice(0, 150),
+        comments: comments.slice(-400),
+        matkulList,
+        mahasiswaMap: sanitizeMahasiswaMapSnapshot(mahasiswaMap),
+        daftarSemester,
+        aktifSmt,
+        cachedAt: Date.now(),
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [loading, threads, comments, matkulList, mahasiswaMap, daftarSemester, aktifSmt]);
+
+  useEffect(() => {
+    const handleStorageSync = (e) => {
+      if (e.key === FORUM_CACHE_KEY && e.newValue) {
+        const synced = readForumCache();
+        if (synced && isMountedRef.current) {
+          setThreads(synced.threads);
+          setComments(synced.comments);
+          setMatkulList(synced.matkulList);
+          setMahasiswaMap(synced.mahasiswaMap);
+          setDaftarSemester(synced.daftarSemester);
+          setAktifSmt(synced.aktifSmt);
+        }
+      } else if (e.key === LOCAL_AGREES_KEY) {
+        setLocalAgrees(readJsonMap(LOCAL_AGREES_KEY, {}));
+      } else if (e.key === BOOKMARKS_STORAGE_KEY) {
+        setBookmarkedIds(readBookmarks());
+      } else if (e.key === SOLUTIONS_STORAGE_KEY) {
+        setSolutionsMap(readJsonMap(SOLUTIONS_STORAGE_KEY, {}));
+      } else if (e.key === REACTIONS_STORAGE_KEY) {
+        setReactionsMap(readJsonMap(REACTIONS_STORAGE_KEY, {}));
+      }
+    };
+
+    window.addEventListener('storage', handleStorageSync);
+    return () => window.removeEventListener('storage', handleStorageSync);
+  }, []);
+
+  // Pintasan keyboard global: '/' untuk cari, 'n' untuk buat postingan
+  useEffect(() => {
+    const handleGlobalShortcuts = (e) => {
+      if (
+        activeThreadId ||
+        lightboxMedia ||
+        document.querySelector('[data-confirm-modal="true"], [data-portal-modal="true"]')
+      ) {
+        return;
+      }
+      const tag = (e.target?.tagName || '').toLowerCase();
+      const isEditable =
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        e.target?.isContentEditable;
+
+      if (isEditable) return;
+
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (!isGuest) {
+          e.preventDefault();
+          setShowCreateForm((prev) => !prev);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalShortcuts);
+    return () => window.removeEventListener('keydown', handleGlobalShortcuts);
+  }, [activeThreadId, lightboxMedia, isGuest]);
+
+  const commentsByThreadId = useMemo(() => {
+    const grouped = new Map();
+    for (let i = 0; i < comments.length; i += 1) {
+      const c = comments[i];
+      const key = String(c.thread_id);
+      let bucket = grouped.get(key);
+      if (!bucket) {
+        bucket = [];
+        grouped.set(key, bucket);
+      }
+      bucket.push(c);
+    }
+    return grouped;
+  }, [comments]);
+
+  const { scoreMap, ranking } = useMemo(
+    () => buildContributorMap(threads, comments, mahasiswaMap),
+    [threads, comments, mahasiswaMap]
+  );
+
+  const mentionCandidates = useMemo(() => {
+    const list = [];
+    const seen = new Set();
+
+    Object.values(mahasiswaMap).forEach((mhs) => {
+      const rawHandle = (mhs.nickname || mhs.username || mhs.nama || '')
+        .trim()
+        .split(/\s+/)[0]
+        .replace(/[^a-zA-Z0-9_.-]/g, '');
+      if (!rawHandle || rawHandle.length < 2) return;
+      const lowerKey = rawHandle.toLowerCase();
+      if (seen.has(lowerKey)) return;
+      seen.add(lowerKey);
+
+      list.push({
+        handle: rawHandle,
+        label: mhs.nickname || mhs.username || mhs.nama || rawHandle,
+        subLabel: mhs.nama && (mhs.nickname || mhs.username) ? mhs.nama : '',
+        avatarUrl: sanitizeAvatarUrl(mhs.avatar_url) || null,
+      });
+    });
+
+    return list;
+  }, [mahasiswaMap]);
+
+  const filteredMentions = useMemo(() => {
+    if (!mentionState) return [];
+    const q = mentionState.query.toLowerCase();
+    return mentionCandidates
+      .filter(
+        (cand) =>
+          !q ||
+          cand.handle.toLowerCase().includes(q) ||
+          cand.label.toLowerCase().includes(q) ||
+          cand.subLabel.toLowerCase().includes(q)
+      )
+      .slice(0, 6);
+  }, [mentionState, mentionCandidates]);
+
+  const topCommentIdByThread = useMemo(() => {
+    const winners = {};
+    commentsByThreadId.forEach((list, tid) => {
+      let bestId = null;
+      let bestScore = 0;
+
+      const sortedChrono = [...list].sort(
+        (a, b) =>
+          (new Date(a.created_at || 0).getTime() || 0) -
+          (new Date(b.created_at || 0).getTime() || 0)
+      );
+
+      sortedChrono.forEach((c) => {
+        const count = normalizeAgreeEmails(c, localAgrees).length;
+        if (count > bestScore) {
+          bestScore = count;
+          bestId = c.id;
+        }
+      });
+
+      if (bestScore > 0 && bestId !== null) {
+        winners[tid] = bestId;
+      }
+    });
+
+    return winners;
+  }, [commentsByThreadId, localAgrees]);
+
+  useEffect(() => {
+    if (newJudul.trim() || newKonten.trim() || newLinks.some((item) => item.trim())) {
+      writeStorageJson(DRAFT_STORAGE_KEY, {
+        kategori: newKategori,
+        semester: newSemester,
+        matkul: newMatkul,
+        judul: newJudul,
+        konten: newKonten,
+        links: newLinks,
+      });
+    } else {
+      removeStorageKey(DRAFT_STORAGE_KEY);
+    }
+  }, [newKategori, newSemester, newMatkul, newJudul, newKonten, newLinks]);
+
+  const handleToggleBookmark = useCallback(
+    (e, threadId) => {
+      e?.stopPropagation();
+      const targetStr = String(threadId);
+      setBookmarkedIds((prev) => {
+        const exists = prev.includes(targetStr);
+        const next = exists ? prev.filter((id) => id !== targetStr) : [targetStr, ...prev];
+        writeStorageJson(BOOKMARKS_STORAGE_KEY, next);
+        if (!isGuest && isSupabaseConfigured) {
+          supabase.auth
+            .updateUser({ data: { forum_bookmarks: next.slice(0, 100) } })
+            .catch(() => {});
+        }
+        notifyAlert(
+          exists ? 'Dihapus dari simpanan.' : 'Thread disimpan.',
+          exists ? 'info' : 'sukses',
+          { duration: 2200 }
+        );
+        return next;
+      });
+    },
+    [isGuest, notifyAlert]
+  );
+
+  // Sinkronisasi reaksi emoji ke Supabase + rollback aman jika gagal
+  const handleToggleReaction = useCallback(
+    async (threadId, reactionKey) => {
+      if (isGuest || !normalizedUserEmail) {
+        requireLogin?.('forum', 'Masuk untuk memberi reaksi.');
+        return;
+      }
+      if (!REACTION_EMOJI_MAP[reactionKey] || !isSupabaseConfigured) return;
+
+      const tid = String(threadId);
+      const lockKey = `${tid}:${reactionKey}`;
+      if (reactingIdsRef.current.has(lockKey)) return;
+      reactingIdsRef.current.add(lockKey);
+
+      const targetThread = threads.find((t) => String(t.id) === tid);
+      const prevThreadReactions = targetThread?.reactions ?? null;
+      const prevReactionsMap = reactionsMap;
+
+      const baseReactions =
+        prevThreadReactions &&
+        typeof prevThreadReactions === 'object' &&
+        !Array.isArray(prevThreadReactions)
+          ? prevThreadReactions
+          : reactionsMap[tid] || {};
+
+      const currentList = Array.isArray(baseReactions[reactionKey])
+        ? baseReactions[reactionKey]
+        : [];
+      const hasReacted = currentList.some((em) => normalizeEmail(em) === normalizedUserEmail);
+      const nextList = hasReacted
+        ? currentList.filter((em) => normalizeEmail(em) !== normalizedUserEmail)
+        : [...currentList, normalizedUserEmail];
+
+      const nextThreadReactions = {
+        ...baseReactions,
+        [reactionKey]: nextList,
+      };
+
+      setThreads((prev) =>
+        prev.map((t) => (String(t.id) === tid ? { ...t, reactions: nextThreadReactions } : t))
+      );
+
+      setReactionsMap((prev) => {
+        const nextMap = { ...prev, [tid]: nextThreadReactions };
+        writeStorageJson(REACTIONS_STORAGE_KEY, nextMap);
+        return nextMap;
+      });
+
+      try {
+        const { error } = await supabase
+          .from('forum_threads')
+          .update({ reactions: nextThreadReactions })
+          .eq('id', threadId);
+
+        if (error) {
+          throw error;
+        }
+      } catch (err) {
+        if (isMountedRef.current) {
+          setThreads((prev) =>
+            prev.map((t) => (String(t.id) === tid ? { ...t, reactions: prevThreadReactions } : t))
+          );
+          setReactionsMap(prevReactionsMap);
+          writeStorageJson(REACTIONS_STORAGE_KEY, prevReactionsMap);
+          notifyAlert(formatSafeDbError(err, 'Gagal memperbarui reaksi.'), 'error');
+        }
+      } finally {
+        reactingIdsRef.current.delete(lockKey);
+      }
+    },
+    [isGuest, normalizedUserEmail, requireLogin, threads, reactionsMap, notifyAlert]
+  );
+
+  // Sinkronisasi Solusi Resmi (khusus pembuat thread atau admin) + sync forum_comments.is_solution
+  const handleToggleSolution = useCallback(
+    async (threadId, commentId) => {
+      if (isGuest || !normalizedUserEmail) {
+        requireLogin?.('forum', 'Masuk terlebih dahulu.');
+        return;
+      }
+      if (!isSupabaseConfigured) return;
+
+      const tid = String(threadId);
+      const cid = String(commentId);
+      const targetThread = threads.find((t) => String(t.id) === tid);
+      if (!targetThread) return;
+
+      const authorEmail = normalizeEmail(targetThread.author_email);
+      const isOwner = Boolean(authorEmail) && authorEmail === normalizedUserEmail;
+      if (!isOwner) {
+        if (!isAdmin) {
+          notifyAlert('Hanya pembuat thread atau admin.', 'error');
+          return;
+        }
+        const authCheck = await verifyAuthorizedAdmin(supabase);
+        if (!authCheck.authorized) {
+          notifyAlert('Akses admin tidak terverifikasi.', 'error');
+          return;
+        }
+      }
+
+      const prevSol = targetThread?.solution_comment_id
+        ? String(targetThread.solution_comment_id)
+        : solutionsMap[tid]
+        ? String(solutionsMap[tid])
+        : null;
+      const nextSol = prevSol && prevSol === cid ? null : cid;
+
+      setSolutionsMap((prev) => {
+        const next = { ...prev };
+        if (nextSol) {
+          next[tid] = nextSol;
+        } else {
+          delete next[tid];
+        }
+        writeStorageJson(SOLUTIONS_STORAGE_KEY, next);
+        return next;
+      });
+
+      setThreads((prev) =>
+        prev.map((t) => (String(t.id) === tid ? { ...t, solution_comment_id: nextSol } : t))
+      );
+
+      setComments((prev) =>
+        prev.map((c) => {
+          if (String(c.thread_id) !== tid) return c;
+          return { ...c, is_solution: Boolean(nextSol && String(c.id) === nextSol) };
+        })
+      );
+
+      try {
+        const { data: updatedRows, error } = await supabase
+          .from('forum_threads')
+          .update({ solution_comment_id: nextSol })
+          .eq('id', threadId)
+          .select('id');
+
+        if (error || !updatedRows || updatedRows.length === 0) {
+          throw error || new Error('Perubahan solusi ditolak server.');
+        }
+
+        // Sinkronisasi kolom is_solution pada public.forum_comments
+        const commentSyncOps = [];
+        if (prevSol && prevSol !== nextSol) {
+          commentSyncOps.push(
+            supabase.from('forum_comments').update({ is_solution: false }).eq('id', prevSol)
+          );
+        }
+        if (nextSol) {
+          commentSyncOps.push(
+            supabase.from('forum_comments').update({ is_solution: true }).eq('id', nextSol)
+          );
+        }
+        if (commentSyncOps.length > 0) {
+          await Promise.allSettled(commentSyncOps);
+        }
+
+        emitPortalEvent(PORTAL_EVENTS.FORUM_UPDATED, {
+          threadId,
+          action: 'solution',
+        });
+
+        if (nextSol && targetThread) {
+          const solvedComment = comments.find((c) => String(c.id) === cid);
+          if (solvedComment?.author_email) {
+            sendForumNotifications({
+              senderEmail: normalizedUserEmail,
+              senderName: currentUserName || normalizedUserEmail.split('@')[0] || 'Pembuat Thread',
+              thread: targetThread,
+              content: solvedComment.konten || 'Jawaban ditandai sebagai solusi resmi.',
+              type: 'solution',
+              targetEmail: solvedComment.author_email,
+              mahasiswaMap,
+            }).catch(() => {});
+          }
+        }
+
+        notifyAlert(
+          nextSol ? 'Ditandai sebagai solusi.' : 'Tanda solusi dilepas.',
+          nextSol ? 'sukses' : 'info',
+          { duration: 2400 }
+        );
+      } catch (err) {
+        if (!isMountedRef.current) return;
+        setSolutionsMap((prev) => {
+          const rollback = { ...prev };
+          if (prevSol) {
+            rollback[tid] = prevSol;
+          } else {
+            delete rollback[tid];
+          }
+          writeStorageJson(SOLUTIONS_STORAGE_KEY, rollback);
+          return rollback;
+        });
+        setThreads((prev) =>
+          prev.map((t) => (String(t.id) === tid ? { ...t, solution_comment_id: prevSol } : t))
+        );
+        setComments((prev) =>
+          prev.map((c) => {
+            if (String(c.thread_id) !== tid) return c;
+            return { ...c, is_solution: Boolean(prevSol && String(c.id) === prevSol) };
+          })
+        );
+        notifyAlert(formatSafeDbError(err, 'Gagal memperbarui solusi.'), 'error');
+      }
+    },
+    [
+      isGuest,
+      requireLogin,
+      threads,
+      normalizedUserEmail,
+      isAdmin,
+      solutionsMap,
+      comments,
+      currentUserName,
+      mahasiswaMap,
+      notifyAlert,
+    ]
+  );
+
+  const handleShareThreadInfo = useCallback(
+    async (e, thread) => {
+      e?.stopPropagation();
+      const rawKonten = String(thread.konten || '');
+      const snippet =
+        rawKonten.length > 140 ? `${rawKonten.slice(0, 140).trimEnd()}...` : rawKonten;
+      const deepUrl = `${window.location.origin}${window.location.pathname}?thread=${encodeURIComponent(
+        String(thread.id)
+      )}`;
+      const shareLines = [
+        `*[FORUM SIFP013 • ${getKategoriLabel(thread.kategori)}]*`,
+        `*${thread.judul}*`,
+        `SMT ${thread.semester || 3} — ${thread.matkul || 'Umum'}`,
+        '',
+        snippet,
+        '',
+        `Link: ${deepUrl}`,
+      ];
+      const ok = await copyToClipboard(shareLines.join('\n'));
+      if (ok) {
+        notifyAlert('Link thread disalin.', 'sukses', { duration: 2400 });
+      } else {
+        notifyAlert('Gagal menyalin link.', 'error');
+      }
+    },
+    [notifyAlert]
+  );
+
+  const evaluateMentionTrigger = useCallback((textVal, cursorPos) => {
+    const active = getActiveMentionQuery(textVal, cursorPos);
+    if (!active) {
+      setMentionState(null);
+      return;
+    }
+    setMentionState({
+      startIndex: active.startIndex,
+      endIndex: active.endIndex,
+      query: active.query,
+    });
+    setMentionActiveIdx(0);
+  }, []);
+
+  const handleSelectMention = useCallback(
+    (candidate) => {
+      if (!mentionState || !candidate) return;
+      const before = newKonten.slice(0, mentionState.startIndex);
+      const after = newKonten.slice(mentionState.endIndex);
+      const inserted = `@${candidate.handle} `;
+      const nextText = `${before}${inserted}${after}`;
+      const nextCursor = before.length + inserted.length;
+
+      setNewKonten(nextText);
+      setMentionState(null);
+
+      window.setTimeout(() => {
+        const el = newKontenRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(nextCursor, nextCursor);
+        }
+      }, 10);
+    },
+    [mentionState, newKonten]
+  );
+
+  const handleInsertSnippet = (prefix, suffix = '', placeholder = 'teks') => {
+    setComposerTab('write');
+    const el = newKontenRef.current;
+    if (!el) {
+      setNewKonten((prev) => `${prev}${prev ? ' ' : ''}${prefix}${placeholder}${suffix}`);
+      return;
+    }
+    const start = el.selectionStart ?? newKonten.length;
+    const end = el.selectionEnd ?? newKonten.length;
+    const needsSpace =
+      prefix === '@' && start > 0 && !/[\s([{\n]/.test(newKonten[start - 1]);
+    const effectivePrefix = needsSpace ? ' @' : prefix;
+    const selected = newKonten.slice(start, end) || placeholder;
+    const nextVal = `${newKonten.slice(0, start)}${effectivePrefix}${selected}${suffix}${newKonten.slice(end)}`;
+    setNewKonten(nextVal);
+    setMentionState(null);
+    window.setTimeout(() => {
+      el.focus();
+      const cursorStart = start + effectivePrefix.length;
+      el.setSelectionRange(cursorStart, cursorStart + selected.length);
+      if (prefix === '@') {
+        evaluateMentionTrigger(nextVal, cursorStart + selected.length);
+      }
+    }, 10);
+  };
+
+  const handleApplyTemplate = (tpl) => {
+    setComposerTab('write');
+    setNewKategori(tpl.kategori);
+    if (!newJudul.trim()) {
+      setNewJudul(tpl.judul);
+    }
+    setNewKonten((prev) => (prev.trim() ? `${prev.trim()}\n\n${tpl.konten}` : tpl.konten));
+    window.setTimeout(() => newKontenRef.current?.focus(), 20);
+  };
+
+  const handleClearDraft = useCallback(() => {
+    setNewJudul('');
+    setNewKonten('');
+    setNewLinks(['']);
+    setNewMatkul('Umum');
+    setNewSemester(aktifSmt);
+    setComposerTab('write');
+    setShowUploadHelper(false);
+    setMentionState(null);
+    removeStorageKey(DRAFT_STORAGE_KEY);
+  }, [aktifSmt]);
+
+  const handleRequestClearDraft = () => {
+    if (!hasDraft) return;
+    if (typeof showConfirm === 'function') {
+      showConfirm(
+        'Isi draft akan dikosongkan.',
+        () => {
+          handleClearDraft();
+          notifyAlert('Draft dihapus.', 'info', { duration: 2200 });
+        },
+        {
+          title: 'Hapus Draft?',
+          variant: 'warning',
+          targetLabel: newJudul.trim() || 'Draft Thread Baru',
+          confirmText: 'Hapus',
+          impactNote: null,
+          requireAck: false,
+        }
+      );
+    } else {
+      handleClearDraft();
+    }
+  };
+
+  const handleNewLinkChange = (idx, value) => {
+    setNewLinks((prev) => prev.map((item, i) => (i === idx ? value : item)));
+  };
+
+  const handleAddNewLinkSlot = () => {
+    setNewLinks((prev) => (prev.length < MAX_ATTACHMENTS ? [...prev, ''] : prev));
+  };
+
+  const handleRemoveNewLinkSlot = (idx) => {
+    setNewLinks((prev) => {
+      if (prev.length <= 1) return [''];
+      return prev.filter((_, i) => i !== idx);
+    });
+  };
+
+  const closeThreadModal = useCallback(() => {
+    setActiveThreadId(null);
+    syncThreadUrlParam(null);
+  }, [syncThreadUrlParam]);
+
+  const fetchForumData = useCallback(
+    async (isManual = false) => {
+      if (!isSupabaseConfigured) {
+        if (isMountedRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+        return;
+      }
+
+      if (isManual) {
+        if (!refreshRateLimiterRef.current.tryAcquire()) return;
+        setRefreshing(true);
+        hydratedThreadIdsRef.current.clear();
+      }
+
+      const seq = ++fetchSeqRef.current;
+      lastFetchRef.current = Date.now();
+
+      try {
+        const [mhsAllRes, authRes, setSmtRes, matkulRes, threadRes, commentMetaRes] =
+          await Promise.all([
+            supabase.from('mahasiswa').select('nama, nickname, username, email, avatar_url'),
+            isGuest ? Promise.resolve({ data: null }) : supabase.auth.getUser(),
+            supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
+            supabase.from('matkul').select('id, nama, semester').order('nama', { ascending: true }),
+            supabase
+              .from('forum_threads')
+              .select(THREAD_SELECT_COLUMNS)
+              .order('created_at', { ascending: false }),
+            supabase
+              .from('forum_comments')
+              .select(COMMENT_META_COLUMNS)
+              .order('created_at', { ascending: true }),
+          ]);
+
+        if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
+
+        const mapByEmail = {};
+        if (!mhsAllRes.error && Array.isArray(mhsAllRes.data)) {
+          mhsAllRes.data.forEach((m) => {
+            const cleanEmail = normalizeEmail(m.email);
+            if (cleanEmail) {
+              mapByEmail[cleanEmail] = {
+                email: cleanEmail,
+                nama: sanitizeForumInput(m.nama || '', 120, false),
+                nickname: sanitizeForumInput(m.nickname || '', 50, false),
+                username: sanitizeForumInput(m.username || '', 50, false),
+                avatar_url: sanitizeAvatarUrl(m.avatar_url),
+              };
+            }
+          });
+          setMahasiswaMap(mapByEmail);
+        }
+
+        const meta = authRes?.data?.user?.user_metadata || {};
+        if (Array.isArray(meta.forum_bookmarks)) {
+          const merged = Array.from(
+            new Set([...meta.forum_bookmarks.map(String), ...readBookmarks()])
+          );
+          setBookmarkedIds(merged);
+          writeStorageJson(BOOKMARKS_STORAGE_KEY, merged);
+        }
+
+        const myMhs = normalizedUserEmail ? mapByEmail[normalizedUserEmail] : null;
+        const myNick = myMhs?.nickname || myMhs?.username || meta.nickname || meta.username || '';
+
+        if (myNick) {
+          setCurrentUserName(myNick);
+        } else if (isAdmin) {
+          setCurrentUserName('Admin SIFP013');
+        } else if (myMhs?.nama) {
+          setCurrentUserName(myMhs.nama);
+        } else if (normalizedUserEmail) {
+          setCurrentUserName(normalizedUserEmail.split('@')[0]);
+        }
+
+        if (!setSmtRes.error && setSmtRes.data?.data) {
+          const rawList = Array.isArray(setSmtRes.data.data.list)
+            ? setSmtRes.data.data.list
+            : [1, 2, 3];
+          const list = rawList.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 14);
+          const safeList = list.length > 0 ? list : [1, 2, 3];
+          const aktif =
+            Number(setSmtRes.data.data.aktif) || safeList[safeList.length - 1] || 3;
+          setDaftarSemester(safeList);
+          setAktifSmt(aktif);
+          if (!initialDraftRef.current?.semester) {
+            setNewSemester((prev) => (safeList.includes(Number(prev)) ? prev : aktif));
+          }
+        }
+
+        if (!matkulRes.error && Array.isArray(matkulRes.data)) setMatkulList(matkulRes.data);
+        if (!threadRes.error && Array.isArray(threadRes.data)) setThreads(threadRes.data);
+        if (!commentMetaRes.error && Array.isArray(commentMetaRes.data)) {
+          setComments((prev) => {
+            const existingContentMap = new Map();
+            prev.forEach((c) => {
+              if (c.konten) existingContentMap.set(String(c.id), c.konten);
+            });
+            return commentMetaRes.data.map((row) => ({
+              ...row,
+              konten: existingContentMap.get(String(row.id)) || '',
+            }));
+          });
+        }
+      } catch {
+        // Pertahankan cache terakhir saat offline atau koneksi bermasalah
+      } finally {
+        if (isMountedRef.current && seq === fetchSeqRef.current) {
+          setLoading(false);
+          if (isManual) setRefreshing(false);
+        }
+      }
+    },
+    [isGuest, normalizedUserEmail, isAdmin]
+  );
+
+  // Hidrasi konten lengkap komentar hanya saat thread dibuka di modal
+  useEffect(() => {
+    if (!activeThreadId || !isSupabaseConfigured) return undefined;
+    const tidStr = String(activeThreadId);
+    if (hydratedThreadIdsRef.current.has(tidStr)) return undefined;
+
+    let cancelled = false;
+    supabase
+      .from('forum_comments')
+      .select(COMMENT_FULL_COLUMNS)
+      .eq('thread_id', activeThreadId)
+      .order('created_at', { ascending: true })
+      .then(({ data, error }) => {
+        if (cancelled || error || !Array.isArray(data)) return;
+        hydratedThreadIdsRef.current.add(tidStr);
+        setComments((prev) => {
+          const fetchedById = new Map(data.map((row) => [String(row.id), row]));
+          const updatedExisting = prev.map((c) =>
+            String(c.thread_id) === tidStr && fetchedById.has(String(c.id))
+              ? { ...c, ...fetchedById.get(String(c.id)) }
+              : c
+          );
+          const existingIds = new Set(updatedExisting.map((c) => String(c.id)));
+          const missingRows = data.filter((row) => !existingIds.has(String(row.id)));
+          return [...updatedExisting, ...missingRows];
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeThreadId, refreshing]);
+
+  useEffect(() => {
+    fetchForumData(false);
+
+    const debouncedMetaRefresh = createDebouncedFn(() => fetchForumData(false), 400);
+
+    const setupChannel = () => {
+      if (!isSupabaseConfigured) return null;
+      const uniqueChannelName = `public-forum-${normalizedUserEmail || 'guest'}-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 6)}`;
+
+      return supabase
+        .channel(uniqueChannelName)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'forum_threads' },
+          (payload) => {
+            if (!isMountedRef.current) return;
+            if (payload.eventType === 'INSERT' && payload.new) {
+              setThreads((prev) =>
+                prev.some((t) => String(t.id) === String(payload.new.id))
+                  ? prev
+                  : [payload.new, ...prev]
+              );
+            } else if (payload.eventType === 'UPDATE' && payload.new) {
+              setThreads((prev) =>
+                prev.map((t) =>
+                  String(t.id) === String(payload.new.id) ? { ...t, ...payload.new } : t
+                )
+              );
+            } else if (payload.eventType === 'DELETE' && payload.old) {
+              setThreads((prev) =>
+                prev.filter((t) => String(t.id) !== String(payload.old.id))
+              );
+            }
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'forum_comments' },
+          (payload) => {
+            if (!isMountedRef.current) return;
+            if (payload.eventType === 'INSERT' && payload.new) {
+              const incoming = payload.new;
+              const senderEmail = normalizeEmail(incoming.author_email);
+
+              setComments((prev) => {
+                if (prev.some((c) => String(c.id) === String(incoming.id))) return prev;
+                const tempIdx = prev.findIndex(
+                  (c) =>
+                    String(c.id).startsWith('temp-') &&
+                    String(c.thread_id) === String(incoming.thread_id) &&
+                    c.konten === incoming.konten &&
+                    normalizeEmail(c.author_email) === senderEmail
+                );
+                if (tempIdx !== -1) {
+                  const next = [...prev];
+                  next[tempIdx] = incoming;
+                  return next;
+                }
+                return [...prev, incoming];
+              });
+            } else if (payload.eventType === 'UPDATE' && payload.new) {
+              setComments((prev) =>
+                prev.map((c) =>
+                  String(c.id) === String(payload.new.id) ? { ...c, ...payload.new } : c
+                )
+              );
+            } else if (payload.eventType === 'DELETE' && payload.old) {
+              setComments((prev) =>
+                prev.filter((c) => String(c.id) !== String(payload.old.id))
+              );
+            }
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'matkul' },
+          debouncedMetaRefresh
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'mahasiswa' },
+          debouncedMetaRefresh
+        )
+        .subscribe();
+    };
+
+    let channel = setupChannel();
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        if (Date.now() - lastFetchRef.current > 20000) {
+          fetchForumData(false);
+          if (channel) {
+            supabase.removeChannel(channel);
+            channel = setupChannel();
+          }
+        }
+      }
+    };
+
+    const unsubProfilEvent = onPortalEvent(
+      PORTAL_EVENTS.PROFILE_UPDATED,
+      debouncedMetaRefresh
+    );
+    const unsubAnggotaEvent = onPortalEvent(
+      PORTAL_EVENTS.ANGGOTA_UPDATED,
+      debouncedMetaRefresh
+    );
+    const unsubAkademikEvent = onPortalEvent(AKADEMIK_EVENT_NAME, debouncedMetaRefresh);
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('pageshow', handleResume);
+    window.addEventListener('profil-updated', debouncedMetaRefresh);
+    window.addEventListener('sifp013-roster-updated', debouncedMetaRefresh);
+
+    return () => {
+      debouncedMetaRefresh.cancel();
+      unsubProfilEvent();
+      unsubAnggotaEvent();
+      unsubAkademikEvent();
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('pageshow', handleResume);
+      window.removeEventListener('profil-updated', debouncedMetaRefresh);
+      window.removeEventListener('sifp013-roster-updated', debouncedMetaRefresh);
+      if (channel) {
+        supabase.removeChannel(channel);
+      }
+    };
+  }, [normalizedUserEmail, fetchForumData]);
+
+  useEffect(() => {
+    if (!focusedThreadId || loading) return;
+    const safeFocusedId = sanitizeThreadParam(String(focusedThreadId));
+    if (safeFocusedId) {
+      setActiveThreadId(safeFocusedId);
+      syncThreadUrlParam(safeFocusedId);
+    }
+    if (onClearFocusedThread) onClearFocusedThread();
+  }, [focusedThreadId, loading, onClearFocusedThread, syncThreadUrlParam]);
+
+  useEffect(() => {
+    if (!lightboxMedia) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setLightboxMedia(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [lightboxMedia]);
+
+  const matkulFormOptions = useMemo(() => {
+    return matkulList.filter((m) => Number(m.semester) === Number(newSemester));
+  }, [matkulList, newSemester]);
+
+  const matkulFilterOptions = useMemo(() => {
+    const base =
+      filterSemester === 'Semua'
+        ? matkulList
+        : matkulList.filter((m) => Number(m.semester) === Number(filterSemester));
+    return Array.from(new Set(base.map((m) => m.nama)));
+  }, [matkulList, filterSemester]);
+
+  const myThreadsCount = useMemo(() => {
+    if (isGuest) return 0;
+    return threads.filter((t) => normalizeEmail(t.author_email) === normalizedUserEmail).length;
+  }, [threads, normalizedUserEmail, isGuest]);
+
+  const activeSavedCount = useMemo(() => {
+    if (bookmarkedIds.length === 0) return 0;
+    const idSet = new Set(threads.map((t) => String(t.id)));
+    return bookmarkedIds.filter((id) => idSet.has(id)).length;
+  }, [threads, bookmarkedIds]);
+
+  const unansweredCount = useMemo(() => {
+    return threads.filter((t) => (commentsByThreadId.get(String(t.id))?.length || 0) === 0).length;
+  }, [threads, commentsByThreadId]);
+
+  const selectedAuthorLabel = useMemo(() => {
+    if (!authorFilter) return '';
+    return scoreMap[authorFilter]?.name || authorFilter;
+  }, [authorFilter, scoreMap]);
+
+  const hasActiveFilters = Boolean(
+    filterKategori !== 'Semua' ||
+      filterSemester !== 'Semua' ||
+      filterMatkul !== 'Semua' ||
+      onlyMyThreads ||
+      onlyBookmarked ||
+      onlyUnanswered ||
+      authorFilter ||
+      searchQuery.trim()
+  );
+
+  const handleResetAllFilters = () => {
+    setFilterKategori('Semua');
+    setFilterSemester('Semua');
+    setFilterMatkul('Semua');
+    setOnlyMyThreads(false);
+    setOnlyBookmarked(false);
+    setOnlyUnanswered(false);
+    setAuthorFilter('');
+    setSearchQuery('');
+  };
+
+  const handleChangeNewSemester = (smtVal) => {
+    setNewSemester(Number(smtVal));
+    setNewMatkul('Umum');
+  };
+
+  const resolveAuthorProfile = useCallback(
+    (email, fallbackName) => {
+      const cleanEmail = normalizeEmail(email);
+      const key = cleanEmail || String(fallbackName || '').trim().toLowerCase();
+      const mhs = cleanEmail ? mahasiswaMap[cleanEmail] : null;
+      const displayName =
+        mhs?.nickname || mhs?.username || fallbackName || mhs?.nama || 'Anggota Kelas';
+      const avatarUrl = sanitizeAvatarUrl(mhs?.avatar_url) || null;
+      const points = key ? scoreMap[key]?.points || 0 : 0;
+      return { displayName, avatarUrl, points };
+    },
+    [mahasiswaMap, scoreMap]
+  );
+
+  const handleOpenCreateForm = () => {
+    if (isGuest) {
+      requireLogin?.('forum', 'Masuk untuk membuat thread.');
+      return;
+    }
+    setShowCreateForm((prev) => {
+      if (prev) setMentionState(null);
+      return !prev;
+    });
+  };
+
+  const handleCreateThread = async (e) => {
+    e?.preventDefault();
+    if (submittingRef.current || !isSupabaseConfigured) return;
+    if (isGuest || !normalizedUserEmail) {
+      requireLogin?.('forum', 'Masuk untuk membuat thread.');
+      return;
+    }
+
+    const cleanJudul = sanitizeForumInput(newJudul, MAX_JUDUL_LENGTH, false);
+    const cleanKonten = sanitizeForumInput(newKonten, MAX_KONTEN_LENGTH, true);
+
+    if (!cleanJudul || !cleanKonten) {
+      notifyAlert('Judul dan isi wajib diisi.', 'error');
+      return;
+    }
+
+    const validCategories = KATEGORI_FORUM.filter((k) => k !== 'Semua');
+    const safeKategori = validCategories.includes(newKategori) ? newKategori : 'Diskusi';
+
+    const now = Date.now();
+    if (now - lastPostAtRef.current < POST_COOLDOWN_MS) {
+      notifyAlert('Tunggu beberapa detik sebelum posting lagi.', 'info');
+      return;
+    }
+
+    const linksCheck = validateAttachmentLinks(newLinks);
+    if (!linksCheck.valid) {
+      notifyAlert(linksCheck.error, 'error');
+      return;
+    }
+
+    submittingRef.current = true;
+    setSubmitting(true);
+
+    try {
+      const authorDisplay = sanitizeForumInput(
+        currentUserName || normalizedUserEmail.split('@')[0],
+        60,
+        false
+      );
+
+      const basePayload = {
+        author_email: normalizedUserEmail,
+        author_name: authorDisplay,
+        kategori: safeKategori,
+        semester: Number(newSemester) || aktifSmt || 3,
+        matkul: sanitizeForumInput(newMatkul || 'Umum', 100, false) || 'Umum',
+        judul: cleanJudul,
+        konten: cleanKonten,
+        link_lampiran: linksCheck.serialized,
+        upvotes: [normalizedUserEmail],
+        is_locked: false,
+      };
+
+      const { data: createdThread, error } = await supabase
+        .from('forum_threads')
+        .insert([basePayload])
+        .select(THREAD_SELECT_COLUMNS)
+        .single();
+
+      if (error) {
+        notifyAlert(formatSafeDbError(error, 'Gagal memposting thread.'), 'error');
+        return;
+      }
+
+      lastPostAtRef.current = Date.now();
+
+      if (createdThread && isMountedRef.current) {
+        setThreads((prev) => [
+          createdThread,
+          ...prev.filter((t) => String(t.id) !== String(createdThread.id)),
+        ]);
+        emitPortalEvent(PORTAL_EVENTS.FORUM_UPDATED, {
+          threadId: createdThread.id,
+          action: 'create',
+        });
+        sendForumNotifications({
+          senderEmail: normalizedUserEmail,
+          senderName: authorDisplay,
+          thread: createdThread,
+          content: cleanKonten,
+          type: 'post',
+          mahasiswaMap,
+        }).catch(() => {});
+      }
+
+      if (isMountedRef.current) {
+        handleClearDraft();
+        setShowCreateForm(false);
+        notifyAlert('Thread diposting.', 'sukses');
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        notifyAlert(formatSafeDbError(err, 'Gagal memposting thread.'), 'error');
+      }
+    } finally {
+      submittingRef.current = false;
+      if (isMountedRef.current) setSubmitting(false);
+    }
+  };
+
+  const handleSaveEditThread = useCallback(
+    async (threadId, draft) => {
+      if (isGuest || !normalizedUserEmail || !isSupabaseConfigured) return false;
+      const targetThread = threads.find((t) => String(t.id) === String(threadId));
+      if (!targetThread) return false;
+
+      const authorEmail = normalizeEmail(targetThread.author_email);
+      const isOwner = Boolean(authorEmail) && authorEmail === normalizedUserEmail;
+      if (!isOwner) {
+        if (!isAdmin) {
+          notifyAlert('Akses edit ditolak.', 'error');
+          return false;
+        }
+        const authCheck = await verifyAuthorizedAdmin(supabase);
+        if (!authCheck.authorized) {
+          notifyAlert('Akses admin tidak terverifikasi.', 'error');
+          return false;
+        }
+      }
+
+      const cleanJudul = sanitizeForumInput(draft.judul, MAX_JUDUL_LENGTH, false);
+      const cleanKonten = sanitizeForumInput(draft.konten, MAX_KONTEN_LENGTH, true);
+
+      if (!cleanJudul || !cleanKonten) {
+        notifyAlert('Judul dan isi wajib diisi.', 'error');
+        return false;
+      }
+
+      const linksCheck = validateAttachmentLinks(draft.links);
+      if (!linksCheck.valid) {
+        notifyAlert(linksCheck.error, 'error');
+        return false;
+      }
+
+      const patch = {
+        judul: cleanJudul,
+        konten: cleanKonten,
+        link_lampiran: linksCheck.serialized,
+      };
+
+      const prevSnapshot = targetThread;
+      setThreads((prev) =>
+        prev.map((t) => (String(t.id) === String(threadId) ? { ...t, ...patch } : t))
+      );
+
+      try {
+        const { data: updatedRows, error } = await supabase
+          .from('forum_threads')
+          .update(patch)
+          .eq('id', threadId)
+          .select('id');
+
+        if (error || !updatedRows || updatedRows.length === 0) {
+          throw error || new Error('Perubahan ditolak server.');
+        }
+
+        emitPortalEvent(PORTAL_EVENTS.FORUM_UPDATED, {
+          threadId,
+          action: 'update',
+        });
+        notifyAlert('Perubahan disimpan.', 'sukses');
+        return true;
+      } catch (err) {
+        if (isMountedRef.current) {
+          setThreads((prev) =>
+            prev.map((t) => (String(t.id) === String(threadId) ? prevSnapshot : t))
+          );
+          notifyAlert(formatSafeDbError(err, 'Gagal menyimpan perubahan.'), 'error');
+        }
+        return false;
+      }
+    },
+    [isGuest, threads, normalizedUserEmail, isAdmin, notifyAlert]
+  );
+
+  const handleToggleUpvote = useCallback(
+    async (e, thread) => {
+      e?.stopPropagation();
+      if (isGuest || !normalizedUserEmail) {
+        requireLogin?.('forum', 'Masuk untuk memberi upvote.');
+        return;
+      }
+      if (!isSupabaseConfigured) return;
+
+      const tid = String(thread.id);
+      if (upvotingIdsRef.current.has(tid)) return;
+      upvotingIdsRef.current.add(tid);
+
+      const currentUpvotes = Array.isArray(thread.upvotes) ? thread.upvotes : [];
+      const hasVoted = currentUpvotes.some((em) => normalizeEmail(em) === normalizedUserEmail);
+      const nextUpvotes = hasVoted
+        ? currentUpvotes.filter((em) => normalizeEmail(em) !== normalizedUserEmail)
+        : [...currentUpvotes, normalizedUserEmail];
+
+      setThreads((prev) =>
+        prev.map((t) => (String(t.id) === tid ? { ...t, upvotes: nextUpvotes } : t))
+      );
+
+      try {
+        const { error } = await supabase
+          .from('forum_threads')
+          .update({ upvotes: nextUpvotes })
+          .eq('id', thread.id);
+
+        if (error) {
+          throw error;
+        }
+      } catch {
+        if (isMountedRef.current) {
+          setThreads((prev) =>
+            prev.map((t) => (String(t.id) === tid ? { ...t, upvotes: currentUpvotes } : t))
+          );
+        }
+      } finally {
+        upvotingIdsRef.current.delete(tid);
+      }
+    },
+    [isGuest, normalizedUserEmail, requireLogin]
+  );
+
+  const handleTogglePin = useCallback(
+    async (thread) => {
+      if (!isAdmin || isGuest || !normalizedUserEmail || !isSupabaseConfigured) {
+        notifyAlert('Khusus admin.', 'error');
+        return;
+      }
+
+      const authCheck = await verifyAuthorizedAdmin(supabase);
+      if (!authCheck.authorized) {
+        notifyAlert('Akses admin tidak terverifikasi.', 'error');
+        return;
+      }
+
+      const nextPinned = !thread.is_pinned;
+      setThreads((prev) =>
+        prev.map((t) => (String(t.id) === String(thread.id) ? { ...t, is_pinned: nextPinned } : t))
+      );
+
+      try {
+        const { data: updatedRows, error } = await supabase
+          .from('forum_threads')
+          .update({ is_pinned: nextPinned })
+          .eq('id', thread.id)
+          .select('id');
+
+        if (error || !updatedRows || updatedRows.length === 0) {
+          throw error || new Error('Akses moderasi ditolak server.');
+        }
+
+        emitPortalEvent(PORTAL_EVENTS.FORUM_UPDATED, {
+          threadId: thread.id,
+          action: 'pin',
+        });
+        notifyAlert(nextPinned ? 'Thread disematkan.' : 'Sematan dilepas.', 'info', {
+          duration: 2200,
+        });
+      } catch (err) {
+        if (isMountedRef.current) {
+          setThreads((prev) =>
+            prev.map((t) =>
+              String(t.id) === String(thread.id) ? { ...t, is_pinned: !nextPinned } : t
+            )
+          );
+          notifyAlert(formatSafeDbError(err, 'Gagal mengubah sematan.'), 'error');
+        }
+      }
+    },
+    [isAdmin, isGuest, normalizedUserEmail, notifyAlert]
+  );
+
+  const handleToggleLock = useCallback(
+    async (thread) => {
+      if (!isAdmin || isGuest || !normalizedUserEmail || !isSupabaseConfigured) {
+        notifyAlert('Khusus admin.', 'error');
+        return;
+      }
+
+      const authCheck = await verifyAuthorizedAdmin(supabase);
+      if (!authCheck.authorized) {
+        notifyAlert('Akses admin tidak terverifikasi.', 'error');
+        return;
+      }
+
+      const nextLocked = !thread.is_locked;
+      setThreads((prev) =>
+        prev.map((t) => (String(t.id) === String(thread.id) ? { ...t, is_locked: nextLocked } : t))
+      );
+
+      try {
+        const { data: updatedRows, error } = await supabase
+          .from('forum_threads')
+          .update({ is_locked: nextLocked })
+          .eq('id', thread.id)
+          .select('id');
+
+        if (error || !updatedRows || updatedRows.length === 0) {
+          throw error || new Error('Akses moderasi ditolak server.');
+        }
+
+        emitPortalEvent(PORTAL_EVENTS.FORUM_UPDATED, {
+          threadId: thread.id,
+          action: 'lock',
+        });
+        notifyAlert(nextLocked ? 'Thread dikunci.' : 'Thread dibuka.', 'info', { duration: 2200 });
+      } catch (err) {
+        if (isMountedRef.current) {
+          setThreads((prev) =>
+            prev.map((t) =>
+              String(t.id) === String(thread.id) ? { ...t, is_locked: !nextLocked } : t
+            )
+          );
+          notifyAlert(formatSafeDbError(err, 'Gagal mengubah kunci.'), 'error');
+        }
+      }
+    },
+    [isAdmin, isGuest, normalizedUserEmail, notifyAlert]
+  );
+
+  // Hapus atomik langsung pada public.forum_threads (ON DELETE CASCADE otomatis menghapus balasan)
+  const executeDeleteThread = useCallback(
+    async (targetThread) => {
+      if (!targetThread || isGuest || !normalizedUserEmail || !isSupabaseConfigured) return;
+      const authorEmail = normalizeEmail(targetThread.author_email);
+      const isOwner = Boolean(authorEmail) && authorEmail === normalizedUserEmail;
+      if (!isOwner) {
+        if (!isAdmin) {
+          notifyAlert('Akses hapus ditolak.', 'error');
+          return;
+        }
+        const authCheck = await verifyAuthorizedAdmin(supabase);
+        if (!authCheck.authorized) {
+          notifyAlert('Akses admin tidak terverifikasi.', 'error');
+          return;
+        }
+      }
+
+      const targetIdStr = String(targetThread.id);
+      const deletedCommentsBackup = comments.filter((c) => String(c.thread_id) === targetIdStr);
+
+      setThreads((prev) => prev.filter((t) => String(t.id) !== targetIdStr));
+      setComments((prev) => prev.filter((c) => String(c.thread_id) !== targetIdStr));
+      if (String(activeThreadId) === targetIdStr) {
+        closeThreadModal();
+      }
+
+      try {
+        const { data: deletedRows, error } = await supabase
+          .from('forum_threads')
+          .delete()
+          .eq('id', targetThread.id)
+          .select('id');
+
+        if (error || !deletedRows || deletedRows.length === 0) {
+          throw error || new Error('Akses hapus ditolak server.');
+        }
+
+        emitPortalEvent(PORTAL_EVENTS.FORUM_UPDATED, {
+          threadId: targetThread.id,
+          action: 'delete',
+        });
+        notifyAlert('Thread dihapus.', 'sukses');
+      } catch (err) {
+        if (isMountedRef.current) {
+          setThreads((prev) =>
+            prev.some((t) => String(t.id) === targetIdStr) ? prev : [targetThread, ...prev]
+          );
+          if (deletedCommentsBackup.length > 0) {
+            setComments((prev) => [...prev, ...deletedCommentsBackup]);
+          }
+          notifyAlert(formatSafeDbError(err, 'Gagal menghapus thread.'), 'error');
+        }
+      }
+    },
+    [
+      isGuest,
+      normalizedUserEmail,
+      isAdmin,
+      comments,
+      activeThreadId,
+      closeThreadModal,
+      notifyAlert,
+    ]
+  );
+
+  const handleRequestDeleteThread = useCallback(
+    (thread) => {
+      if (typeof showConfirm === 'function') {
+        showConfirm(
+          'Hapus thread dan seluruh balasannya?',
+          () => executeDeleteThread(thread),
+          {
+            title: 'Hapus Thread?',
+            variant: 'danger',
+            targetLabel: thread.judul,
+            confirmText: 'Hapus',
+            impactNote: isAdmin ? 'Moderasi admin: hapus permanen.' : null,
+            requireAck: Boolean(isAdmin),
+          }
+        );
+      }
+    },
+    [showConfirm, executeDeleteThread, isAdmin]
+  );
+
+  const handleOpenThreadModal = useCallback(
+    (thread) => {
+      setActiveThreadId(thread.id);
+      syncThreadUrlParam(thread.id);
+    },
+    [syncThreadUrlParam]
+  );
+
+  const handleToggleAgree = useCallback(
+    async (e, targetComment, thread) => {
+      e?.stopPropagation();
+      if (isGuest || !normalizedUserEmail) {
+        closeThreadModal();
+        requireLogin?.('forum', 'Masuk untuk menyetujui jawaban.');
+        return;
+      }
+      if (!isSupabaseConfigured || votingThreadId === thread.id) return;
+
+      setVotingThreadId(thread.id);
+
+      const prevLocalAgrees = localAgrees;
+      const prevComments = comments;
+
+      try {
+        const targetAgrees = normalizeAgreeEmails(targetComment, localAgrees);
+        const alreadyAgreedHere = targetAgrees.includes(normalizedUserEmail);
+        const nextSelectedId = alreadyAgreedHere ? null : targetComment.id;
+
+        const nextLocalAgrees = { ...localAgrees };
+        if (nextSelectedId !== null) {
+          nextLocalAgrees[String(thread.id)] = {
+            commentId: nextSelectedId,
+            emails: [normalizedUserEmail],
+          };
+        } else {
+          delete nextLocalAgrees[String(thread.id)];
+        }
+        setLocalAgrees(nextLocalAgrees);
+        writeStorageJson(LOCAL_AGREES_KEY, nextLocalAgrees);
+
+        const updatesToPersist = [];
+
+        const nextCommentsState = comments.map((c) => {
+          if (String(c.thread_id) !== String(thread.id)) return c;
+          const currentList = normalizeAgreeEmails(c, localAgrees);
+          const withoutMe = currentList.filter((em) => em !== normalizedUserEmail);
+          const updatedList =
+            String(c.id) === String(nextSelectedId)
+              ? [...withoutMe, normalizedUserEmail]
+              : withoutMe;
+
+          if (
+            updatedList.length !== currentList.length ||
+            updatedList.some((v, idx) => v !== currentList[idx])
+          ) {
+            updatesToPersist.push({ id: c.id, agrees: updatedList });
+          }
+
+          return { ...c, agrees: updatedList };
+        });
+
+        setComments(nextCommentsState);
+
+        for (const item of updatesToPersist) {
+          const { error } = await supabase
+            .from('forum_comments')
+            .update({ agrees: item.agrees })
+            .eq('id', item.id);
+          if (error) throw error;
+        }
+      } catch (err) {
+        if (isMountedRef.current) {
+          setLocalAgrees(prevLocalAgrees);
+          writeStorageJson(LOCAL_AGREES_KEY, prevLocalAgrees);
+          setComments(prevComments);
+          notifyAlert(formatSafeDbError(err, 'Gagal memperbarui persetujuan.'), 'error');
+        }
+      } finally {
+        if (isMountedRef.current) setVotingThreadId(null);
+      }
+    },
+    [
+      isGuest,
+      closeThreadModal,
+      requireLogin,
+      votingThreadId,
+      localAgrees,
+      normalizedUserEmail,
+      comments,
+      notifyAlert,
+    ]
+  );
+
+  const handleSaveEditComment = useCallback(
+    async (comment, finalContent) => {
+      if (isGuest || !normalizedUserEmail || !isSupabaseConfigured) return false;
+      const authorEmail = normalizeEmail(comment.author_email);
+      const isOwner = Boolean(authorEmail) && authorEmail === normalizedUserEmail;
+      if (!isOwner) {
+        if (!isAdmin) {
+          notifyAlert('Akses edit ditolak.', 'error');
+          return false;
+        }
+        const authCheck = await verifyAuthorizedAdmin(supabase);
+        if (!authCheck.authorized) {
+          notifyAlert('Akses admin tidak terverifikasi.', 'error');
+          return false;
+        }
+      }
+
+      const cleanText = sanitizeForumInput(finalContent, MAX_COMMENT_LENGTH, true);
+      if (!cleanText) {
+        notifyAlert(`Balasan 1–${MAX_COMMENT_LENGTH} karakter.`, 'error');
+        return false;
+      }
+
+      const prevContent = comment.konten;
+      setComments((prev) =>
+        prev.map((c) => (String(c.id) === String(comment.id) ? { ...c, konten: cleanText } : c))
+      );
+
+      try {
+        const { data: updatedRows, error } = await supabase
+          .from('forum_comments')
+          .update({ konten: cleanText })
+          .eq('id', comment.id)
+          .select('id');
+
+        if (error || !updatedRows || updatedRows.length === 0) {
+          throw error || new Error('Perubahan balasan ditolak server.');
+        }
+
+        notifyAlert('Balasan diperbarui.', 'sukses', { duration: 2200 });
+        return true;
+      } catch (err) {
+        if (isMountedRef.current) {
+          setComments((prev) =>
+            prev.map((c) =>
+              String(c.id) === String(comment.id) ? { ...c, konten: prevContent } : c
+            )
+          );
+          notifyAlert(formatSafeDbError(err, 'Gagal mengedit balasan.'), 'error');
+        }
+        return false;
+      }
+    },
+    [isGuest, normalizedUserEmail, isAdmin, notifyAlert]
+  );
+
+  const handleAddComment = useCallback(
+    async (thread, text, parentId = null) => {
+      if (isGuest || !normalizedUserEmail || !isSupabaseConfigured) return false;
+      if (thread.is_locked && !isAdmin) {
+        notifyAlert('Thread ini dikunci.', 'error');
+        return false;
+      }
+
+      const now = Date.now();
+      if (now - lastCommentAtRef.current < COMMENT_COOLDOWN_MS) {
+        notifyAlert('Tunggu sebentar sebelum membalas.', 'info');
+        return false;
+      }
+
+      const cleanText = sanitizeForumInput(text, MAX_COMMENT_LENGTH, true);
+      if (!cleanText) {
+        notifyAlert(`Balasan 1–${MAX_COMMENT_LENGTH} karakter.`, 'error');
+        return false;
+      }
+
+      const safeParentId =
+        parentId !== null && !String(parentId).startsWith('temp-') ? parentId : null;
+
+      lastCommentAtRef.current = now;
+      const authorDisplay = sanitizeForumInput(
+        currentUserName || normalizedUserEmail.split('@')[0],
+        60,
+        false
+      );
+      const tempId = `temp-${Date.now()}`;
+      const optimisticComment = {
+        id: tempId,
+        thread_id: thread.id,
+        parent_id: safeParentId,
+        author_email: normalizedUserEmail,
+        author_name: authorDisplay,
+        konten: cleanText,
+        is_solution: false,
+        agrees: [],
+        created_at: new Date().toISOString(),
+      };
+
+      setComments((prev) => [...prev, optimisticComment]);
+
+      try {
+        const { data: insertedComment, error } = await supabase
+          .from('forum_comments')
+          .insert([
+            {
+              thread_id: thread.id,
+              parent_id: safeParentId,
+              author_email: normalizedUserEmail,
+              author_name: authorDisplay,
+              konten: cleanText,
+              agrees: [],
+            },
+          ])
+          .select(COMMENT_FULL_COLUMNS)
+          .single();
+
+        if (error) {
+          throw error;
+        }
+
+        if (insertedComment && isMountedRef.current) {
+          setComments((prev) => {
+            if (prev.some((c) => String(c.id) === String(insertedComment.id))) {
+              return prev.filter((c) => c.id !== tempId);
+            }
+            return prev.map((c) => (c.id === tempId ? insertedComment : c));
+          });
+        }
+
+        emitPortalEvent(PORTAL_EVENTS.FORUM_UPDATED, {
+          threadId: thread.id,
+          action: 'comment',
+        });
+
+        sendForumNotifications({
+          senderEmail: normalizedUserEmail,
+          senderName: authorDisplay,
+          thread,
+          content: cleanText,
+          type: 'reply',
+          mahasiswaMap,
+        }).catch(() => {});
+
+        return true;
+      } catch (err) {
+        if (isMountedRef.current) {
+          setComments((prev) => prev.filter((c) => c.id !== tempId));
+          notifyAlert(formatSafeDbError(err, 'Gagal mengirim balasan.'), 'error');
+        }
+        return false;
+      }
+    },
+    [isGuest, normalizedUserEmail, isAdmin, currentUserName, mahasiswaMap, notifyAlert]
+  );
+
+  const executeDeleteComment = useCallback(
+    async (targetComment) => {
+      if (!targetComment || isGuest || !normalizedUserEmail || !isSupabaseConfigured) return;
+      const authorEmail = normalizeEmail(targetComment.author_email);
+      const isOwner = Boolean(authorEmail) && authorEmail === normalizedUserEmail;
+      if (!isOwner) {
+        if (!isAdmin) {
+          notifyAlert('Akses hapus ditolak.', 'error');
+          return;
+        }
+        const authCheck = await verifyAuthorizedAdmin(supabase);
+        if (!authCheck.authorized) {
+          notifyAlert('Akses admin tidak terverifikasi.', 'error');
+          return;
+        }
+      }
+
+      const targetId = targetComment.id;
+      setComments((prev) => prev.filter((c) => String(c.id) !== String(targetId)));
+
+      try {
+        const { data: deletedRows, error } = await supabase
+          .from('forum_comments')
+          .delete()
+          .eq('id', targetId)
+          .select('id');
+
+        if (error || !deletedRows || deletedRows.length === 0) {
+          throw error || new Error('Penghapusan balasan ditolak server.');
+        }
+
+        emitPortalEvent(PORTAL_EVENTS.FORUM_UPDATED, {
+          threadId: targetComment.thread_id,
+          action: 'delete-comment',
+        });
+        notifyAlert('Balasan dihapus.', 'sukses', { duration: 2200 });
+      } catch (err) {
+        if (isMountedRef.current) {
+          setComments((prev) => [...prev, targetComment]);
+          notifyAlert(formatSafeDbError(err, 'Gagal menghapus balasan.'), 'error');
+        }
+      }
+    },
+    [isGuest, normalizedUserEmail, isAdmin, notifyAlert]
+  );
+
+  const handleRequestDeleteComment = useCallback(
+    (comment) => {
+      const rawText = (comment.konten || '').trim();
+      const snippet =
+        rawText.length > 90
+          ? `${rawText.slice(0, 90).trimEnd()}...`
+          : rawText || '(Balasan kosong)';
+
+      if (typeof showConfirm === 'function') {
+        showConfirm(
+          'Hapus balasan ini secara permanen?',
+          () => executeDeleteComment(comment),
+          {
+            title: 'Hapus Balasan?',
+            variant: 'danger',
+            targetLabel: `"${snippet}"`,
+            confirmText: 'Hapus',
+            impactNote: isAdmin ? 'Moderasi admin: hapus komentar.' : null,
+            requireAck: false,
+          }
+        );
+      }
+    },
+    [showConfirm, executeDeleteComment, isAdmin]
+  );
+
+  const filteredThreads = useMemo(() => {
+    const bookmarkSet = onlyBookmarked ? new Set(bookmarkedIds) : null;
+    const q = deferredSearchQuery.trim().toLowerCase();
+
+    return threads
+      .filter((t) => {
+        if (onlyMyThreads && !isGuest) {
+          if (normalizeEmail(t.author_email) !== normalizedUserEmail) {
+            return false;
+          }
+        }
+        if (bookmarkSet && !bookmarkSet.has(String(t.id))) {
+          return false;
+        }
+        if (onlyUnanswered) {
+          const count = commentsByThreadId.get(String(t.id))?.length || 0;
+          if (count > 0) return false;
+        }
+        if (authorFilter) {
+          const tAuthorKey =
+            normalizeEmail(t.author_email) || String(t.author_name || '').trim().toLowerCase();
+          if (tAuthorKey !== authorFilter) return false;
+        }
+        const matchKat = filterKategori === 'Semua' || t.kategori === filterKategori;
+        const threadSmt = Number(t.semester) || 3;
+        const matchSmt = filterSemester === 'Semua' || threadSmt === Number(filterSemester);
+        const matchMatkul = filterMatkul === 'Semua' || t.matkul === filterMatkul;
+
+        if (!matchKat || !matchSmt || !matchMatkul) return false;
+        if (!q) return true;
+
+        const authorInfo = resolveAuthorProfile(t.author_email, t.author_name);
+        return (
+          String(t.judul || '').toLowerCase().includes(q) ||
+          String(t.konten || '').toLowerCase().includes(q) ||
+          String(t.matkul || '').toLowerCase().includes(q) ||
+          String(t.author_name || '').toLowerCase().includes(q) ||
+          authorInfo.displayName.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (Boolean(a.is_pinned) !== Boolean(b.is_pinned)) return a.is_pinned ? -1 : 1;
+        if (sortBy === 'populer') {
+          const upA = (a.upvotes || []).length;
+          const upB = (b.upvotes || []).length;
+          if (upB !== upA) return upB - upA;
+        } else if (sortBy === 'ramai') {
+          const cA = commentsByThreadId.get(String(a.id))?.length || 0;
+          const cB = commentsByThreadId.get(String(b.id))?.length || 0;
+          if (cB !== cA) return cB - cA;
+        }
+        return (
+          (new Date(b.created_at || 0).getTime() || 0) -
+          (new Date(a.created_at || 0).getTime() || 0)
+        );
+      });
+  }, [
+    threads,
+    onlyMyThreads,
+    isGuest,
+    normalizedUserEmail,
+    onlyBookmarked,
+    bookmarkedIds,
+    onlyUnanswered,
+    commentsByThreadId,
+    authorFilter,
+    filterKategori,
+    filterSemester,
+    filterMatkul,
+    deferredSearchQuery,
+    resolveAuthorProfile,
+    sortBy,
+  ]);
+
+  const displayedThreads = useMemo(
+    () => filteredThreads.slice(0, visibleLimit),
+    [filteredThreads, visibleLimit]
+  );
+
+  const hasMoreThreads = filteredThreads.length > visibleLimit;
+
+  const activeThreadIndex = useMemo(() => {
+    if (!activeThreadId) return -1;
+    return filteredThreads.findIndex((t) => String(t.id) === String(activeThreadId));
+  }, [filteredThreads, activeThreadId]);
+
+  const activeThread = useMemo(() => {
+    if (!activeThreadId) return null;
+    return threads.find((t) => String(t.id) === String(activeThreadId)) || null;
+  }, [threads, activeThreadId]);
+
+  const activeThreadComments = useMemo(() => {
+    if (!activeThread) return [];
+    return commentsByThreadId.get(String(activeThread.id)) || [];
+  }, [commentsByThreadId, activeThread]);
+
+  const activeThreadReactions = useMemo(() => {
+    if (!activeThread) return {};
+    if (
+      activeThread.reactions &&
+      typeof activeThread.reactions === 'object' &&
+      !Array.isArray(activeThread.reactions)
+    ) {
+      return activeThread.reactions;
+    }
+    return reactionsMap[String(activeThread.id)] || {};
+  }, [activeThread, reactionsMap]);
+
+  const handleNavigateThread = useCallback(
+    (offset) => {
+      if (activeThreadIndex === -1) return;
+      const target = filteredThreads[activeThreadIndex + offset];
+      if (!target) return;
+      setActiveThreadId(target.id);
+      syncThreadUrlParam(target.id);
+    },
+    [activeThreadIndex, filteredThreads, syncThreadUrlParam]
+  );
+
+  const validNewPreviewLinks = useMemo(
+    () =>
+      newLinks
+        .map((l) => l.trim())
+        .filter((l) => l && validateThirdPartyMediaUrl(l).valid),
+    [newLinks]
+  );
+
+  const safeLightboxOriginalHref = useMemo(
+    () => sanitizeHttpUrl(lightboxMedia?.originalUrl || lightboxMedia?.url),
+    [lightboxMedia]
+  );
+
+  const lightboxPopup =
+    lightboxMedia &&
+    typeof document !== 'undefined' &&
+    createPortal(
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={lightboxMedia.label || 'Pratinjau Media'}
+        data-forum-lightbox="true"
+        onClick={() => setLightboxMedia(null)}
+        className="fixed inset-0 z-[10002] bg-[#060A14]/92 backdrop-blur-sm flex flex-col items-center justify-center p-3 sm:p-6 animate-fade-in"
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-4xl flex items-center justify-between gap-2 mb-3 text-white"
+        >
+          <span className="text-xs font-extrabold bg-[#0A1326] border border-[#38BDF8]/40 text-[#7DD3FC] px-3 py-1 rounded-full">
+            {lightboxMedia.label}
+          </span>
+          <div className="flex items-center gap-2">
+            {safeLightboxOriginalHref && (
+              <a
+                href={safeLightboxOriginalHref}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold inline-flex items-center gap-1.5 transition"
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <span>Buka Asli</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setLightboxMedia(null)}
+              className="px-3 py-1.5 rounded-xl bg-[#0A1326] hover:bg-[#111E38] border border-[#38BDF8]/45 text-[#7DD3FC] text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition"
+            >
+              <X className="w-4 h-4" />
+              <span>Tutup</span>
+            </button>
+          </div>
+        </div>
+
+        <img
+          onClick={(e) => e.stopPropagation()}
+          src={lightboxMedia.url}
+          alt={lightboxMedia.label}
+          referrerPolicy="no-referrer"
+          className="max-h-[80vh] max-w-full object-contain rounded-2xl border border-[#38BDF8]/25 shadow-2xl bg-black/40"
+        />
+      </div>,
+      document.body
+    );
+
+  return (
+    <div className="space-y-5 animate-fade-in">
+      {/* Header, Progress Level & Top Kontributor */}
+      <div className="card-elevated rounded-2xl p-5 sm:p-6 space-y-4 border border-[#D3E1F0] bg-white">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-gradient-to-br from-[#0A1326] to-[#111E38] text-[#38BDF8] border border-[#38BDF8]/40 shrink-0 shadow-2xs">
+              <MessageSquare className="w-5 h-5" />
+            </div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-xl font-extrabold text-[#0B1324]">Forum Kelas SIFP013</h2>
+              <span className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] tabular-nums">
+                {threads.length} Thread
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => fetchForumData(true)}
+              disabled={refreshing}
+              aria-label="Segarkan forum"
+              className="p-2.5 rounded-xl bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#334155] hover:text-[#0B1324] border border-[#D3E1F0] transition active:scale-[0.97] cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`}
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenCreateForm}
+              className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 font-extrabold px-4 py-2.5 rounded-xl text-xs inline-flex items-center justify-center gap-1.5 shadow-xs transition active:scale-[0.98] cursor-pointer"
+            >
+              {showCreateForm ? (
+                <X className="w-4 h-4 text-[#38BDF8]" />
+              ) : (
+                <Plus className="w-4 h-4 text-[#38BDF8]" />
+              )}
+              <span>
+                {showCreateForm
+                  ? 'Tutup'
+                  : hasDraft && !isGuest
+                  ? 'Lanjut Draft'
+                  : 'Buat Postingan'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Komponen Leaderboard & Tier Kontributor */}
+        <ForumLeaderboardBar
+          userEmail={userEmail}
+          isAdmin={isAdmin}
+          scoreMap={scoreMap}
+          ranking={ranking}
+          selectedAuthor={authorFilter}
+          onSelectAuthor={setAuthorFilter}
+          embedded
+        />
+
+        {/* Form Buat Thread Baru */}
+        {showCreateForm && !isGuest && (
+          <form
+            onSubmit={handleCreateThread}
+            className="mt-4 p-4 sm:p-5 bg-[#F3F7FC] rounded-2xl border border-[#D3E1F0] space-y-3.5 animate-fade-in"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#D3E1F0]">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-extrabold text-[#0B1324]">Thread Baru</span>
+                {hasDraft && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD]">
+                    Draft
+                  </span>
+                )}
+              </div>
+
+              {hasDraft && (
+                <button
+                  type="button"
+                  onClick={handleRequestClearDraft}
+                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-[#334155] hover:text-rose-600 border border-[#B8CCE0] text-[11px] font-bold inline-flex items-center gap-1 transition active:scale-[0.98] cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset Draft</span>
+                </button>
+              )}
+            </div>
+
+            {/* Template Cepat */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10.5px] font-bold text-[#64748B] inline-flex items-center gap-1 mr-1">
+                <Sparkles className="w-3 h-3 text-[#0EA5E9]" />
+                <span>Template:</span>
+              </span>
+              {QUICK_POST_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => handleApplyTemplate(tpl)}
+                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#0A1326] text-[#0369A1] hover:text-[#7DD3FC] border border-[#BAE6FD] text-[11px] font-bold transition cursor-pointer"
+                >
+                  + {tpl.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-[#334155] mb-1">Kategori</label>
+                <select
+                  value={newKategori}
+                  onChange={(e) => setNewKategori(e.target.value)}
+                  aria-label="Kategori thread"
+                  className="w-full px-3 py-2 bg-white border border-[#B8CCE0] rounded-xl text-xs sm:text-sm font-bold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                >
+                  {KATEGORI_FORUM.filter((k) => k !== 'Semua').map((k) => (
+                    <option key={k} value={k}>
+                      {getKategoriLabel(k)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[#334155] mb-1">Semester</label>
+                <select
+                  value={newSemester}
+                  onChange={(e) => handleChangeNewSemester(e.target.value)}
+                  aria-label="Semester thread"
+                  className="w-full px-3 py-2 bg-white border border-[#B8CCE0] rounded-xl text-xs sm:text-sm font-bold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                >
+                  {daftarSemester.map((smt) => (
+                    <option key={smt} value={smt}>
+                      Semester {smt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="col-span-2 sm:col-span-1">
+                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                  Mata Kuliah (SMT {newSemester})
+                </label>
+                <select
+                  value={newMatkul}
+                  onChange={(e) => setNewMatkul(e.target.value)}
+                  aria-label="Mata kuliah thread"
+                  className="w-full px-3 py-2 bg-white border border-[#B8CCE0] rounded-xl text-xs sm:text-sm font-medium text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                >
+                  <option value="Umum">Umum</option>
+                  {matkulFormOptions.map((m) => (
+                    <option key={m.id} value={m.nama}>
+                      {m.nama}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="relative">
+                <input
+                  type="text"
+                  maxLength={MAX_JUDUL_LENGTH}
+                  value={newJudul}
+                  aria-label="Judul thread"
+                  onChange={(e) => setNewJudul(e.target.value)}
+                  placeholder="Judul thread..."
+                  className="w-full px-3.5 py-2.5 pr-16 bg-white border border-[#B8CCE0] rounded-xl text-sm font-bold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-[#64748B] tabular-nums">
+                  {newJudul.length}/{MAX_JUDUL_LENGTH}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleInsertSnippet('**', '**', 'teks tebal')}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                  >
+                    <Bold className="w-3 h-3" />
+                    <span>Tebal</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleInsertSnippet('`', '`', 'kode')}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                  >
+                    <Code className="w-3 h-3" />
+                    <span>Kode</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleInsertSnippet('\n> ', '', 'Kutipan')}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                  >
+                    <Quote className="w-3 h-3" />
+                    <span>Kutipan</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleInsertSnippet('\n• ', '', 'Poin')}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-[11px] font-bold transition cursor-pointer"
+                  >
+                    • Poin
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleInsertSnippet('@', '', '')}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-[11px] font-bold transition cursor-pointer"
+                  >
+                    @Mention
+                  </button>
+                </div>
+
+                {/* Switch Tulis / Pratinjau */}
+                <div className="flex items-center gap-2">
+                  <div className="inline-flex p-0.5 rounded-lg bg-[#E8F0F8] border border-[#D3E1F0]">
+                    <button
+                      type="button"
+                      aria-pressed={composerTab === 'write'}
+                      onClick={() => setComposerTab('write')}
+                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold transition cursor-pointer ${
+                        composerTab === 'write'
+                          ? 'bg-[#0A1326] text-[#7DD3FC]'
+                          : 'text-[#334155] hover:text-[#0B1324]'
+                      }`}
+                    >
+                      Tulis
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={composerTab === 'preview'}
+                      onClick={() => setComposerTab('preview')}
+                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer ${
+                        composerTab === 'preview'
+                          ? 'bg-[#0A1326] text-[#7DD3FC]'
+                          : 'text-[#334155] hover:text-[#0B1324]'
+                      }`}
+                    >
+                      <Eye className="w-2.5 h-2.5" />
+                      <span>Pratinjau</span>
+                    </button>
+                  </div>
+
+                  <span className="text-[10px] font-semibold text-[#64748B] tabular-nums">
+                    {newKonten.length}/{MAX_KONTEN_LENGTH}
+                  </span>
+                </div>
+              </div>
+
+              {composerTab === 'preview' ? (
+                <div className="w-full min-h-[96px] p-3.5 bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#334155] leading-relaxed whitespace-pre-line">
+                  {newKonten.trim() ? (
+                    <InlineFormattedSnippet text={newKonten} />
+                  ) : (
+                    <span className="text-xs text-[#64748B]">Kosong.</span>
+                  )}
+                </div>
+              ) : (
+                <div className="relative">
+                  <textarea
+                    ref={newKontenRef}
+                    rows="3"
+                    maxLength={MAX_KONTEN_LENGTH}
+                    value={newKonten}
+                    aria-label="Isi diskusi"
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setNewKonten(nextVal);
+                      evaluateMentionTrigger(
+                        nextVal,
+                        e.target.selectionStart ?? nextVal.length
+                      );
+                    }}
+                    onClick={(e) => {
+                      evaluateMentionTrigger(
+                        e.currentTarget.value,
+                        e.currentTarget.selectionStart ?? 0
+                      );
+                    }}
+                    onKeyUp={(e) => {
+                      if (
+                        ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key)
+                      ) {
+                        return;
+                      }
+                      evaluateMentionTrigger(
+                        e.currentTarget.value,
+                        e.currentTarget.selectionStart ?? 0
+                      );
+                    }}
+                    onKeyDown={(e) => {
+                      if (mentionState && filteredMentions.length > 0) {
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          setMentionActiveIdx((prev) => (prev + 1) % filteredMentions.length);
+                          return;
+                        }
+                        if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          setMentionActiveIdx(
+                            (prev) =>
+                              (prev - 1 + filteredMentions.length) % filteredMentions.length
+                          );
+                          return;
+                        }
+                        if (e.key === 'Enter' || e.key === 'Tab') {
+                          e.preventDefault();
+                          handleSelectMention(filteredMentions[mentionActiveIdx]);
+                          return;
+                        }
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setMentionState(null);
+                          return;
+                        }
+                      }
+
+                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        handleCreateThread(e);
+                      }
+                    }}
+                    placeholder="Isi diskusi... (@ untuk mention)"
+                    className="w-full p-3.5 bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                  />
+
+                  {mentionState && filteredMentions.length > 0 && (
+                    <div className="mt-1.5 bg-white border border-[#B8CCE0] rounded-xl shadow-lg overflow-hidden z-20 animate-fade-in">
+                      <div className="px-3 py-1 bg-[#E8F0F8] border-b border-[#D3E1F0] flex items-center justify-between text-[10px] font-bold text-[#334155]">
+                        <span>Mention</span>
+                        <span>↑↓ • Enter</span>
+                      </div>
+                      <div className="max-h-44 overflow-y-auto divide-y divide-[#F1F5F9]">
+                        {filteredMentions.map((cand, idx) => {
+                          const active = idx === mentionActiveIdx;
+                          return (
+                            <button
+                              key={cand.handle}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                handleSelectMention(cand);
+                              }}
+                              className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                                active ? 'bg-[#F0F9FF]' : 'hover:bg-[#F3F7FC]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <SafeAvatar
+                                  src={cand.avatarUrl}
+                                  alt={cand.label}
+                                  className="w-6 h-6 rounded-full object-cover border border-[#D3E1F0] shrink-0 bg-white"
+                                  fallback={
+                                    <span className="w-6 h-6 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
+                                      {getInitials(cand.label)}
+                                    </span>
+                                  }
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-xs font-extrabold text-[#0B1324] truncate">
+                                    {cand.label}
+                                  </p>
+                                  {cand.subLabel && (
+                                    <p className="text-[10px] text-[#64748B] truncate">
+                                      {cand.subLabel}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                              <span className="text-[11px] font-bold text-[#0369A1] bg-[#F0F9FF] border border-[#BAE6FD] px-2 py-0.5 rounded-md shrink-0">
+                                @{cand.handle}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Lampiran Multi-Link */}
+            <div className="p-3.5 bg-white rounded-xl border border-[#D3E1F0] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#0B1324] inline-flex items-center gap-1.5">
+                  <UploadCloud className="w-4 h-4 text-[#0EA5E9]" />
+                  <span>Lampiran Link (Maks {MAX_ATTACHMENTS})</span>
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => setShowUploadHelper((prev) => !prev)}
+                  className="text-[11px] font-bold text-[#0369A1] hover:text-[#0B1324] bg-[#F0F9FF] border border-[#BAE6FD] px-2.5 py-1 rounded-lg inline-flex items-center gap-1 transition cursor-pointer"
+                >
+                  <span>{showUploadHelper ? 'Tutup Host' : 'Host Upload'}</span>
+                  <ChevronDown
+                    className={`w-3 h-3 transition-transform ${showUploadHelper ? 'rotate-180' : ''}`}
+                  />
+                </button>
+              </div>
+
+              {showUploadHelper && (
+                <div className="p-2.5 rounded-xl bg-[#F3F7FC] border border-[#D3E1F0] space-y-2 animate-fade-in">
+                  <div className="flex flex-wrap gap-1.5">
+                    {UPLOAD_PLATFORMS.map((plat) => (
+                      <a
+                        key={plat.name}
+                        href={plat.url}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer ${plat.badgeCls}`}
+                      >
+                        <span>{plat.name}</span>
+                        <span className="text-[10px] font-normal opacity-80">({plat.desc})</span>
+                        <ExternalLink className="w-2.5 h-2.5 opacity-75" />
+                      </a>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-[#64748B]">
+                    Pastikan akses tautan publik (Drive:{' '}
+                    <b className="text-[#0B1324]">Siapa saja yang memiliki link</b>).
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {newLinks.map((linkItem, idx) => {
+                  const detected = linkItem.trim() ? parseMediaInfo(linkItem) : null;
+                  return (
+                    <div key={`new-link-${idx}`} className="flex items-center gap-2">
+                      <div className="relative flex-1 min-w-0">
+                        <input
+                          type="url"
+                          value={linkItem}
+                          aria-label={`Link lampiran ${idx + 1}`}
+                          onChange={(e) => handleNewLinkChange(idx, e.target.value)}
+                          placeholder={`Link lampiran #${idx + 1} (opsional)...`}
+                          className="w-full px-3 py-2 pr-20 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-xs sm:text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                        />
+                        {detected && (
+                          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35">
+                            {detected.platformLabel}
+                          </span>
+                        )}
+                      </div>
+
+                      {(newLinks.length > 1 || linkItem.trim()) && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveNewLinkSlot(idx)}
+                          aria-label="Hapus link"
+                          className="p-2 rounded-xl bg-[#E8F0F8] hover:bg-rose-50 text-[#334155] hover:text-rose-600 border border-[#D3E1F0] transition cursor-pointer shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {newLinks.length < MAX_ATTACHMENTS && (
+                <button
+                  type="button"
+                  onClick={handleAddNewLinkSlot}
+                  className="text-xs font-bold text-[#0369A1] hover:text-[#0B1324] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-[#E8F0F8] transition cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>
+                    Tambah Link ({newLinks.length}/{MAX_ATTACHMENTS})
+                  </span>
+                </button>
+              )}
+
+              {validNewPreviewLinks.length > 0 && (
+                <div className="pt-2 border-t border-[#D3E1F0]">
+                  <span className="text-[11px] font-bold text-[#334155] block">
+                    Pratinjau ({validNewPreviewLinks.length}):
+                  </span>
+                  <MediaGallery
+                    rawLinkLampiran={validNewPreviewLinks}
+                    isPreview
+                    onOpenLightbox={setLightboxMedia}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end pt-0.5">
+              <button
+                type="submit"
+                disabled={submitting}
+                className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] disabled:opacity-60 text-[#7DD3FC] border border-[#38BDF8]/45 font-extrabold px-5 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 transition active:scale-[0.98] cursor-pointer shadow-xs"
+              >
+                <Send className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <span>{submitting ? 'Mengirim...' : 'Posting'}</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Bar Filter & Pencarian */}
+        <div className="pt-3.5 border-t border-[#D3E1F0] space-y-2.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+            {KATEGORI_FORUM.map((kat) => (
+              <button
+                key={kat}
+                type="button"
+                aria-pressed={filterKategori === kat}
+                onClick={() => setFilterKategori(kat)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition active:scale-[0.98] cursor-pointer shrink-0 ${
+                  filterKategori === kat
+                    ? 'bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40 shadow-2xs'
+                    : 'bg-[#E8F0F8] text-[#334155] border border-[#D3E1F0] hover:bg-[#D3E1F0]/70 hover:text-[#0B1324]'
+                }`}
+              >
+                {getKategoriLabel(kat)}
+              </button>
+            ))}
+
+            <button
+              type="button"
+              aria-pressed={onlyUnanswered}
+              onClick={() => setOnlyUnanswered((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition active:scale-[0.98] cursor-pointer shrink-0 tabular-nums ${
+                onlyUnanswered
+                  ? 'bg-[#0A1326] text-[#38BDF8] border-[#38BDF8]/45 shadow-2xs'
+                  : 'bg-[#E8F0F8] text-[#0B1324] border-[#D3E1F0] hover:bg-[#D3E1F0]/70'
+              }`}
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span>Belum Dijawab ({unansweredCount})</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={onlyBookmarked}
+              onClick={() => setOnlyBookmarked((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition active:scale-[0.98] cursor-pointer shrink-0 tabular-nums ${
+                onlyBookmarked
+                  ? 'bg-[#F0F9FF] text-[#0369A1] border-[#38BDF8] shadow-2xs'
+                  : 'bg-[#E8F0F8] text-[#0B1324] border-[#D3E1F0] hover:bg-[#D3E1F0]/70'
+              }`}
+            >
+              <Bookmark className={`w-3.5 h-3.5 ${onlyBookmarked ? 'fill-[#0EA5E9]' : ''}`} />
+              <span>Tersimpan ({activeSavedCount})</span>
+            </button>
+
+            {!isGuest && (
+              <button
+                type="button"
+                aria-pressed={onlyMyThreads}
+                onClick={() => setOnlyMyThreads((prev) => !prev)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition active:scale-[0.98] cursor-pointer shrink-0 tabular-nums ${
+                  onlyMyThreads
+                    ? 'bg-[#0A1326] text-[#38BDF8] border-[#38BDF8]/45 shadow-2xs'
+                    : 'bg-[#E8F0F8] text-[#0B1324] border-[#D3E1F0] hover:bg-[#D3E1F0]/70'
+                }`}
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>Saya ({myThreadsCount})</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={filterSemester}
+                aria-label="Filter semester"
+                onChange={(e) => {
+                  setFilterSemester(e.target.value);
+                  setFilterMatkul('Semua');
+                }}
+                className="px-3 py-1.5 bg-[#E8F0F8] border border-[#D3E1F0] rounded-xl text-xs font-bold text-[#0B1324] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+              >
+                <option value="Semua">Semua SMT</option>
+                {daftarSemester.map((smt) => (
+                  <option key={smt} value={smt}>
+                    SMT {smt}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={filterMatkul}
+                aria-label="Filter mata kuliah"
+                onChange={(e) => setFilterMatkul(e.target.value)}
+                className="px-3 py-1.5 bg-[#E8F0F8] border border-[#D3E1F0] rounded-xl text-xs font-bold text-[#334155] max-w-[175px] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+              >
+                <option value="Semua">Semua Matkul</option>
+                <option value="Umum">Umum</option>
+                {matkulFilterOptions.map((nama) => (
+                  <option key={nama} value={nama}>
+                    {nama}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex bg-[#E8F0F8] border border-[#D3E1F0] p-1 rounded-xl">
+                <button
+                  type="button"
+                  aria-pressed={sortBy === 'terbaru'}
+                  onClick={() => setSortBy('terbaru')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                    sortBy === 'terbaru'
+                      ? 'bg-[#0A1326] text-[#7DD3FC] shadow-2xs'
+                      : 'text-[#334155]'
+                  }`}
+                >
+                  <Clock className="w-3 h-3" />
+                  <span>Terbaru</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={sortBy === 'populer'}
+                  onClick={() => setSortBy('populer')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                    sortBy === 'populer'
+                      ? 'bg-[#0A1326] text-[#7DD3FC] shadow-2xs'
+                      : 'text-[#334155]'
+                  }`}
+                >
+                  <Flame className="w-3 h-3" />
+                  <span>Populer</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={sortBy === 'ramai'}
+                  onClick={() => setSortBy('ramai')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                    sortBy === 'ramai'
+                      ? 'bg-[#0A1326] text-[#7DD3FC] shadow-2xs'
+                      : 'text-[#334155]'
+                  }`}
+                >
+                  <MessageSquare className="w-3 h-3" />
+                  <span>Ramai</span>
+                </button>
+              </div>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetAllFilters}
+                  className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+
+            <div className="relative flex-1 sm:max-w-xs">
+              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                maxLength={100}
+                value={searchQuery}
+                aria-label="Cari thread forum"
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari thread..."
+                className="w-full pl-8 pr-7 py-1.5 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-xs text-[#0B1324] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Hapus pencarian"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0B1324] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Chip Ringkasan Filter Aktif */}
+          {hasActiveFilters && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 animate-fade-in">
+              <span className="text-[11px] font-bold text-[#64748B] mr-1 tabular-nums">
+                Filter ({filteredThreads.length}):
+              </span>
+
+              {authorFilter && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F0F9FF] text-[#0369A1] border border-[#38BDF8] text-[11px] font-bold">
+                  <span>{selectedAuthorLabel}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAuthorFilter('')}
+                    aria-label="Hapus filter kontributor"
+                    className="hover:text-[#0B1324] cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+
+              {filterKategori !== 'Semua' && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#0A1326] text-[#7DD3FC] text-[11px] font-bold">
+                  <span>{getKategoriLabel(filterKategori)}</span>
+                  <button
+                    type="button"
+                    onClick={() => setFilterKategori('Semua')}
+                    aria-label="Hapus filter kategori"
+                    className="hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+
+              {filterSemester !== 'Semua' && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E8F0F8] text-[#0B1324] border border-[#B8CCE0] text-[11px] font-bold">
+                  <span>SMT {filterSemester}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterSemester('Semua');
+                      setFilterMatkul('Semua');
+                    }}
+                    aria-label="Hapus filter semester"
+                    className="hover:text-rose-600 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+
+              {filterMatkul !== 'Semua' && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E8F0F8] text-[#0B1324] border border-[#B8CCE0] text-[11px] font-bold max-w-[200px]">
+                  <span className="truncate">{filterMatkul}</span>
+                  <button
+                    type="button"
+                    onClick={() => setFilterMatkul('Semua')}
+                    aria-label="Hapus filter mata kuliah"
+                    className="hover:text-rose-600 shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+
+              {onlyUnanswered && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] text-[11px] font-bold">
+                  <span>Belum Dijawab</span>
+                  <button
+                    type="button"
+                    onClick={() => setOnlyUnanswered(false)}
+                    aria-label="Hapus filter belum dijawab"
+                    className="hover:text-[#0B1324] cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+
+              {onlyBookmarked && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] text-[11px] font-bold">
+                  <span>Tersimpan</span>
+                  <button
+                    type="button"
+                    onClick={() => setOnlyBookmarked(false)}
+                    aria-label="Hapus filter tersimpan"
+                    className="hover:text-[#0B1324] cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+
+              {onlyMyThreads && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] text-[11px] font-bold">
+                  <span>Saya</span>
+                  <button
+                    type="button"
+                    onClick={() => setOnlyMyThreads(false)}
+                    aria-label="Hapus filter postingan saya"
+                    className="hover:text-[#0B1324] cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+
+              {searchQuery.trim() && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E8F0F8] text-[#0B1324] border border-[#B8CCE0] text-[11px] font-bold max-w-[200px]">
+                  <span className="truncate">"{searchQuery.trim()}"</span>
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Hapus kata kunci pencarian"
+                    className="hover:text-rose-600 shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* GRID KARTU THREAD */}
+      {loading ? (
+        <ForumThreadSkeletonGrid />
+      ) : filteredThreads.length === 0 ? (
+        <div className="card-elevated rounded-2xl p-10 text-center border-2 border-dashed border-[#B8CCE0] bg-white space-y-2.5">
+          <p className="text-xs font-semibold text-[#64748B]">Tidak ada thread.</p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleResetAllFilters}
+              className="px-3.5 py-1.5 rounded-xl bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Semua Thread</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {displayedThreads.map((thread) => {
+              const upvoteList = Array.isArray(thread.upvotes) ? thread.upvotes : [];
+              const isUpvoted =
+                !isGuest && upvoteList.some((em) => normalizeEmail(em) === normalizedUserEmail);
+              const isBookmarked = bookmarkedIds.includes(String(thread.id));
+              const threadComments = commentsByThreadId.get(String(thread.id)) || [];
+              const hasSolution = Boolean(
+                thread.solution_comment_id ||
+                  solutionsMap[String(thread.id)] ||
+                  topCommentIdByThread[String(thread.id)]
+              );
+              const createdMs = new Date(thread.created_at).getTime();
+              const isNewSinceVisit =
+                previousVisitRef.current > 0 &&
+                Number.isFinite(createdMs) &&
+                createdMs > previousVisitRef.current &&
+                normalizeEmail(thread.author_email) !== normalizedUserEmail;
+              const attachmentCount = countAttachmentItems(thread.link_lampiran);
+              const authorInfo = resolveAuthorProfile(thread.author_email, thread.author_name);
+              const reactionSummary = getThreadReactionSummary(thread, reactionsMap);
+
+              return (
+                <ThreadCard
+                  key={thread.id}
+                  thread={thread}
+                  authorInfo={authorInfo}
+                  isUpvoted={isUpvoted}
+                  upvoteCount={upvoteList.length}
+                  replyCount={threadComments.length}
+                  isBookmarked={isBookmarked}
+                  hasSolution={hasSolution}
+                  isNewSinceVisit={isNewSinceVisit}
+                  attachmentCount={attachmentCount}
+                  reactionSummary={reactionSummary}
+                  isAdmin={isAdmin}
+                  onOpen={handleOpenThreadModal}
+                  onToggleUpvote={handleToggleUpvote}
+                  onToggleBookmark={handleToggleBookmark}
+                  onShare={handleShareThreadInfo}
+                  onDelete={handleRequestDeleteThread}
+                />
+              );
+            })}
+          </div>
+
+          {hasMoreThreads && (
+            <div className="flex flex-col items-center gap-2 pt-2">
+              <span className="text-[11px] font-semibold text-[#64748B] tabular-nums">
+                {displayedThreads.length} / {filteredThreads.length} thread
+              </span>
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((prev) => prev + THREAD_PAGE_STEP)}
+                className="px-4 py-2 rounded-xl bg-white hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition active:scale-[0.98] cursor-pointer"
+              >
+                <ChevronDown className="w-4 h-4" />
+                <span>
+                  Muat Lagi (+
+                  {Math.min(THREAD_PAGE_STEP, filteredThreads.length - displayedThreads.length)})
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeThread && (
+        <Suspense fallback={null}>
+          <ThreadDetailModal
+            thread={activeThread}
+            comments={activeThreadComments}
+            isGuest={isGuest}
+            userEmail={userEmail}
+            normalizedUserEmail={normalizedUserEmail}
+            currentUserName={currentUserName}
+            isAdmin={isAdmin}
+            isBookmarked={bookmarkedIds.includes(String(activeThread.id))}
+            solutionCommentId={
+              activeThread.solution_comment_id ?? solutionsMap[String(activeThread.id)] ?? null
+            }
+            reactionsMap={activeThreadReactions}
+            localAgrees={localAgrees}
+            votingThreadId={votingThreadId}
+            mentionCandidates={mentionCandidates}
+            resolveAuthorProfile={resolveAuthorProfile}
+            hasPrevThread={activeThreadIndex > 0}
+            hasNextThread={activeThreadIndex !== -1 && activeThreadIndex < filteredThreads.length - 1}
+            onPrevThread={() => handleNavigateThread(-1)}
+            onNextThread={() => handleNavigateThread(1)}
+            onClose={closeThreadModal}
+            onToggleUpvote={handleToggleUpvote}
+            onToggleBookmark={handleToggleBookmark}
+            onShareThreadInfo={handleShareThreadInfo}
+            onToggleReaction={handleToggleReaction}
+            onTogglePin={handleTogglePin}
+            onToggleLock={handleToggleLock}
+            onSaveEditThread={handleSaveEditThread}
+            onRequestDeleteThread={handleRequestDeleteThread}
+            onAddComment={handleAddComment}
+            onSaveEditComment={handleSaveEditComment}
+            onRequestDeleteComment={handleRequestDeleteComment}
+            onToggleAgree={handleToggleAgree}
+            onToggleSolution={handleToggleSolution}
+            onOpenLightbox={setLightboxMedia}
+            requireLogin={requireLogin}
+            notifyAlert={notifyAlert}
+            triggerAutoToast={triggerAutoToast}
+          />
+        </Suspense>
+      )}
+
+      {lightboxPopup}
+    </div>
+  );
+}

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#1e3a8a" />
+  <rect x="36" y="36" width="440" height="440" rx="88" fill="none" stroke="#facc15" stroke-width="14" />
+  <text x="256" y="252" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="900" font-size="168" fill="#facc15">SI</text>
+  <text x="256" y="350" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="800" font-size="56" letter-spacing="4" fill="#ffffff">SIFP013</text>
+</svg>

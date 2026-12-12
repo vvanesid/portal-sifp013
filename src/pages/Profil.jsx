@@ -1,0 +1,2141 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { usePortalData } from '../context/PortalContext';
+import SafeAvatar from '../components/SafeAvatar';
+import Modal from '../components/Modal';
+import {
+  PORTAL_EVENTS,
+  clearPortalSensitiveStorage,
+  copyToClipboard,
+  emitPortalEvent,
+  normalizeEmail,
+  onPortalEvent,
+  readSecureStorageJson,
+  removeStorageKey,
+  sanitizeAvatarUrl,
+  sanitizePlainText,
+  writeSecureStorageJson,
+} from '../utils/portalUtils';
+import {
+  User,
+  Mail,
+  Lock,
+  KeyRound,
+  Send,
+  CheckCircle2,
+  Loader2,
+  Camera,
+  Trash2,
+  Shield,
+  AtSign,
+  Eye,
+  EyeOff,
+  Save,
+  AlertCircle,
+  RotateCcw,
+  Copy,
+  Check,
+  ShieldAlert,
+  Crop,
+  ZoomIn,
+  ZoomOut,
+  Move,
+} from 'lucide-react';
+
+const ADMIN_EMAIL = normalizeEmail(
+  import.meta.env?.VITE_ADMIN_EMAIL || 'admin@sifp013.com'
+);
+const PROFIL_CACHE_PREFIX = 'sifp013_profil_cache_v6_';
+const LEGACY_PROFIL_CACHE_PREFIX = 'sifp013_profil_cache_v5_';
+const ROSTER_CACHE_KEY = 'sifp013_mhs_roster_v5';
+const LEGACY_ROSTER_CACHE_KEY = 'sifp013_mhs_roster_v4';
+const ANGGOTA_CACHE_KEY = 'sifp013_anggota_cache_v4';
+const OTP_THROTTLE_PREFIX = 'sifp013_otp_guard_v1_';
+const OTP_COOLDOWN_SECONDS = 60;
+const MAX_OTP_ATTEMPTS = 5;
+
+const ALLOWED_AVATAR_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_RAW_AVATAR_BYTES = 10 * 1024 * 1024;
+const MIN_RAW_IMAGE_DIM = 32;
+const MAX_RAW_IMAGE_DIM = 12000;
+const CROP_VIEWPORT_SIZE = 280;
+const CROP_OUTPUT_SIZE = 512;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 3;
+const MAX_COMPRESSED_BASE64_LEN = 2_400_000;
+
+const PROFIL_SELECT_COLUMNS =
+  'id, no, nim, nama, userId, username, email, nickname, avatar_url';
+
+const SAFE_EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const WEAK_PASSWORDS = new Set([
+  '12345678',
+  '123456789',
+  '1234567890',
+  'password',
+  'password1',
+  'password123',
+  'qwerty123',
+  'admin123',
+  'unpam123',
+  'sifp013',
+  '03sifp013',
+]);
+
+function getProfilCacheKey(userId, userEmail) {
+  const idPart = userId || (userEmail ? normalizeEmail(userEmail) : 'guest');
+  return `${PROFIL_CACHE_PREFIX}${idPart}`;
+}
+
+function getLegacyProfilCacheKey(userId, userEmail) {
+  const idPart = userId || (userEmail ? normalizeEmail(userEmail) : 'guest');
+  return `${LEGACY_PROFIL_CACHE_PREFIX}${idPart}`;
+}
+
+function getOtpGuardKey(userId, userEmail) {
+  const idPart = userId || (userEmail ? normalizeEmail(userEmail) : 'guest');
+  return `${OTP_THROTTLE_PREFIX}${idPart}`;
+}
+
+function isTrustedUploadedAvatarUrl(rawUrl) {
+  const clean = sanitizeAvatarUrl(rawUrl);
+  if (!clean) return '';
+  try {
+    const parsed = new URL(clean);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol === 'https:' &&
+      (host === 'i.ibb.co' || host.endsWith('.ibb.co'))
+    ) {
+      return parsed.href;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function sanitizeNickname(rawNick) {
+  if (!rawNick || typeof rawNick !== 'string') return '';
+  return sanitizePlainText(rawNick, { maxLen: 25, preserveNewlines: false })
+    .replace(/[<>]/g, '')
+    .replace(/\s{2,}/g, ' ');
+}
+
+function normalizeProfilRecord(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+  return {
+    id: row.id ?? null,
+    no: row.no ?? null,
+    nim: sanitizePlainText(row.nim ?? '', { maxLen: 40, preserveNewlines: false }),
+    nama: sanitizePlainText(row.nama || '', { maxLen: 140, preserveNewlines: false }),
+    username: sanitizePlainText(row.username || '', { maxLen: 40, preserveNewlines: false }),
+    email: normalizeEmail(row.email),
+    nickname: sanitizeNickname(row.nickname || ''),
+    avatar_url: sanitizeAvatarUrl(row.avatar_url || ''),
+    userId:
+      typeof row.userId === 'string'
+        ? sanitizePlainText(row.userId, { maxLen: 64, preserveNewlines: false })
+        : null,
+  };
+}
+
+function evaluatePasswordStrength(pass) {
+  const checks = {
+    minLen: pass.length >= 8,
+    mixedCase: /[A-Z]/.test(pass) && /[a-z]/.test(pass),
+    number: /\d/.test(pass),
+    symbol: /[^A-Za-z0-9]/.test(pass),
+  };
+
+  if (!pass) {
+    return {
+      score: 0,
+      label: '',
+      color: 'bg-[#D3E1F0]',
+      textColor: 'text-[#64748B]',
+      checks,
+    };
+  }
+
+  let score = 0;
+  if (checks.minLen) score += 1;
+  if (checks.mixedCase) score += 1;
+  if (checks.number) score += 1;
+  if (checks.symbol) score += 1;
+
+  if (pass.length < 8) {
+    return {
+      score: 1,
+      label: 'Min. 8 Karakter',
+      color: 'bg-rose-500',
+      textColor: 'text-rose-600',
+      checks,
+    };
+  }
+  if (score <= 2) {
+    return {
+      score: 1,
+      label: 'Lemah',
+      color: 'bg-rose-500',
+      textColor: 'text-rose-600',
+      checks,
+    };
+  }
+  if (score === 3) {
+    return {
+      score: 2,
+      label: 'Sedang',
+      color: 'bg-amber-500',
+      textColor: 'text-amber-700',
+      checks,
+    };
+  }
+  return {
+    score: 3,
+    label: 'Kuat',
+    color: 'bg-emerald-500',
+    textColor: 'text-emerald-700',
+    checks,
+  };
+}
+
+function readProfilCache(cacheKey, legacyKey) {
+  if (legacyKey) removeStorageKey(legacyKey);
+  const parsed = readSecureStorageJson(cacheKey, null);
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    return {
+      profil: normalizeProfilRecord(parsed.profil),
+      nickname: sanitizeNickname(parsed.nickname || ''),
+      avatarUrl: sanitizeAvatarUrl(parsed.avatarUrl || ''),
+    };
+  }
+  return null;
+}
+
+function writeProfilCache(cacheKey, payload) {
+  writeSecureStorageJson(cacheKey, {
+    profil: normalizeProfilRecord(payload?.profil),
+    nickname: sanitizeNickname(payload?.nickname || ''),
+    avatarUrl: sanitizeAvatarUrl(payload?.avatarUrl || ''),
+  });
+}
+
+function syncRosterCache(updatedRow) {
+  if (!updatedRow || updatedRow.id === undefined || updatedRow.id === null) return;
+  removeStorageKey(LEGACY_ROSTER_CACHE_KEY);
+  const raw = readSecureStorageJson(ROSTER_CACHE_KEY, []);
+  if (!Array.isArray(raw) || raw.length === 0) return;
+  const next = raw.map((item) =>
+    String(item?.id) === String(updatedRow.id)
+      ? {
+          ...item,
+          nickname: updatedRow.nickname ?? item.nickname,
+          hasAccount: true,
+        }
+      : item
+  );
+  writeSecureStorageJson(ROSTER_CACHE_KEY, next);
+}
+
+function readOtpGuard(guardKey) {
+  if (typeof sessionStorage === 'undefined') {
+    return { attempts: 0, cooldownUntil: 0 };
+  }
+  try {
+    const rawStr = sessionStorage.getItem(guardKey);
+    if (!rawStr) return { attempts: 0, cooldownUntil: 0 };
+    const parsed = JSON.parse(rawStr, (key, value) =>
+      FORBIDDEN_JSON_KEYS.has(key) ? undefined : value
+    );
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return {
+        attempts: Number(parsed.attempts) || 0,
+        cooldownUntil: Number(parsed.cooldownUntil) || 0,
+      };
+    }
+  } catch {
+    // Abaikan jika sessionStorage dibatasi
+  }
+  return { attempts: 0, cooldownUntil: 0 };
+}
+
+function writeOtpGuard(guardKey, state) {
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.setItem(guardKey, JSON.stringify(state));
+  } catch {
+    // Abaikan jika sessionStorage dibatasi
+  }
+}
+
+// Verifikasi magic bytes file mencegah spoofing ekstensi berbahaya (OWASP File Upload)
+async function hasValidImageMagicBytes(file) {
+  try {
+    if (!file || file.size < 24) return false;
+    const buffer = await file.slice(0, 12).arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    if (bytes.length < 12) return false;
+
+    const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    const isPng =
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a;
+    const isWebp =
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46 &&
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50;
+
+    return isJpeg || isPng || isWebp;
+  } catch {
+    return false;
+  }
+}
+
+function clampCropOffset(nextX, nextY, imgW, imgH, zoom) {
+  if (!imgW || !imgH) return { x: 0, y: 0 };
+  const baseScale = Math.max(CROP_VIEWPORT_SIZE / imgW, CROP_VIEWPORT_SIZE / imgH);
+  const drawW = imgW * baseScale * zoom;
+  const drawH = imgH * baseScale * zoom;
+  const maxX = Math.max(0, (drawW - CROP_VIEWPORT_SIZE) / 2);
+  const maxY = Math.max(0, (drawH - CROP_VIEWPORT_SIZE) / 2);
+
+  return {
+    x: Math.max(-maxX, Math.min(maxX, nextX)),
+    y: Math.max(-maxY, Math.min(maxY, nextY)),
+  };
+}
+
+// Re-encode 512x512 via HTML5 Canvas: otomatis menghapus metadata EXIF/GPS & payload berbahaya (UU PDP)
+function exportCroppedAvatarDataUrl(imgElement, zoom, offset) {
+  const imgW = imgElement.naturalWidth;
+  const imgH = imgElement.naturalHeight;
+  if (!imgW || !imgH) {
+    throw new Error('Dimensi gambar tidak valid.');
+  }
+
+  const baseScale = Math.max(CROP_VIEWPORT_SIZE / imgW, CROP_VIEWPORT_SIZE / imgH);
+  const drawW = imgW * baseScale * zoom;
+  const drawH = imgH * baseScale * zoom;
+  const clamped = clampCropOffset(offset.x, offset.y, imgW, imgH, zoom);
+  const ratio = CROP_OUTPUT_SIZE / CROP_VIEWPORT_SIZE;
+
+  const outX = ((CROP_VIEWPORT_SIZE - drawW) / 2 + clamped.x) * ratio;
+  const outY = ((CROP_VIEWPORT_SIZE - drawH) / 2 + clamped.y) * ratio;
+  const outW = drawW * ratio;
+  const outH = drawH * ratio;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = CROP_OUTPUT_SIZE;
+  canvas.height = CROP_OUTPUT_SIZE;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Gagal memproses kanvas gambar.');
+  }
+
+  ctx.fillStyle = '#0A1326';
+  ctx.fillRect(0, 0, CROP_OUTPUT_SIZE, CROP_OUTPUT_SIZE);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(imgElement, outX, outY, outW, outH);
+
+  // Prioritas WebP terkompresi (ringan & tajam), fallback ke JPEG jika browser belum mendukung enkoding WebP
+  const webpQualities = [0.88, 0.78, 0.68];
+  for (let i = 0; i < webpQualities.length; i += 1) {
+    const dataUrl = canvas.toDataURL('image/webp', webpQualities[i]);
+    if (
+      dataUrl.startsWith('data:image/webp;base64,') &&
+      dataUrl.length <= MAX_COMPRESSED_BASE64_LEN
+    ) {
+      return dataUrl;
+    }
+  }
+
+  const jpegQualities = [0.88, 0.78, 0.66, 0.54];
+  for (let i = 0; i < jpegQualities.length; i += 1) {
+    const dataUrl = canvas.toDataURL('image/jpeg', jpegQualities[i]);
+    if (
+      dataUrl.startsWith('data:image/jpeg;base64,') &&
+      dataUrl.length <= MAX_COMPRESSED_BASE64_LEN
+    ) {
+      return dataUrl;
+    }
+  }
+
+  throw new Error('Ukuran hasil foto melebihi batas.');
+}
+
+function getInitials(name) {
+  if (!name) return 'SI';
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'SI';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase() || 'SI';
+}
+
+function AvatarCropModal({
+  isOpen,
+  imageUrl,
+  uploadStage,
+  isSubmitting,
+  onClose,
+  onConfirmCrop,
+  onError,
+}) {
+  const zoomSliderId = useId();
+  const canvasRef = useRef(null);
+  const miniCanvasRef = useRef(null);
+  const imageRef = useRef(null);
+  const dragRef = useRef({
+    active: false,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    originX: 0,
+    originY: 0,
+  });
+
+  const [imgReady, setImgReady] = useState(false);
+  const [imgDims, setImgDims] = useState({ width: 0, height: 0 });
+  const [zoom, setZoom] = useState(MIN_ZOOM);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+
+  // Muat gambar dari Blob URL dan validasi dimensi nyata (di-reset bersih via prop key)
+  useEffect(() => {
+    if (!isOpen || !imageUrl) return undefined;
+
+    let cancelled = false;
+    const img = new Image();
+
+    img.onload = () => {
+      if (cancelled) return;
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+
+      if (
+        !w ||
+        !h ||
+        w < MIN_RAW_IMAGE_DIM ||
+        h < MIN_RAW_IMAGE_DIM ||
+        w > MAX_RAW_IMAGE_DIM ||
+        h > MAX_RAW_IMAGE_DIM
+      ) {
+        onError?.(`Resolusi harus ${MIN_RAW_IMAGE_DIM}–${MAX_RAW_IMAGE_DIM} px.`);
+        onClose?.();
+        return;
+      }
+
+      imageRef.current = img;
+      setImgDims({ width: w, height: h });
+      setZoom(MIN_ZOOM);
+      setOffset({ x: 0, y: 0 });
+      setImgReady(true);
+    };
+
+    img.onerror = () => {
+      if (cancelled) return;
+      onError?.('File gambar rusak atau tidak didukung.');
+      onClose?.();
+    };
+
+    img.src = imageUrl;
+
+    return () => {
+      cancelled = true;
+      imageRef.current = null;
+    };
+  }, [isOpen, imageUrl, onClose, onError]);
+
+  // Render kanvas utama (1:1 + lingkaran panduan + grid 3x3) dan pratinjau lingkaran mini
+  useEffect(() => {
+    const img = imageRef.current;
+    const canvas = canvasRef.current;
+    if (!imgReady || !img || !canvas) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const size = CROP_VIEWPORT_SIZE;
+    if (canvas.width !== size * dpr || canvas.height !== size * dpr) {
+      canvas.width = size * dpr;
+      canvas.height = size * dpr;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const imgW = img.naturalWidth;
+    const imgH = img.naturalHeight;
+    const baseScale = Math.max(size / imgW, size / imgH);
+    const drawW = imgW * baseScale * zoom;
+    const drawH = imgH * baseScale * zoom;
+    const clamped = clampCropOffset(offset.x, offset.y, imgW, imgH, zoom);
+    const drawX = (size - drawW) / 2 + clamped.x;
+    const drawY = (size - drawH) / 2 + clamped.y;
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, size, size);
+
+    // Latar gelap Obsidian
+    ctx.fillStyle = '#060A14';
+    ctx.fillRect(0, 0, size, size);
+
+    // Gambar sumber
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, drawX, drawY, drawW, drawH);
+
+    // Masker gelap di luar lingkaran avatar (evenodd)
+    const center = size / 2;
+    const radius = size / 2 - 4;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, size, size);
+    ctx.arc(center, center, radius, 0, Math.PI * 2, true);
+    ctx.fillStyle = 'rgba(6, 10, 20, 0.62)';
+    ctx.fill('evenodd');
+    ctx.restore();
+
+    // Grid bantu 3x3 di dalam lingkaran
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(center, center, radius, 0, Math.PI * 2);
+    ctx.clip();
+
+    ctx.strokeStyle = dragging ? 'rgba(125, 211, 252, 0.55)' : 'rgba(255, 255, 255, 0.24)';
+    ctx.lineWidth = 1;
+    const third = size / 3;
+    ctx.beginPath();
+    ctx.moveTo(third, 0);
+    ctx.lineTo(third, size);
+    ctx.moveTo(third * 2, 0);
+    ctx.lineTo(third * 2, size);
+    ctx.moveTo(0, third);
+    ctx.lineTo(size, third);
+    ctx.moveTo(0, third * 2);
+    ctx.lineTo(size, third * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Cincin panduan Cyber Blue
+    ctx.beginPath();
+    ctx.arc(center, center, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = dragging ? '#7DD3FC' : '#38BDF8';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.restore();
+
+    // Render pratinjau lingkaran mini (48x48)
+    const mini = miniCanvasRef.current;
+    if (mini) {
+      const miniSize = 48;
+      if (mini.width !== miniSize * dpr || mini.height !== miniSize * dpr) {
+        mini.width = miniSize * dpr;
+        mini.height = miniSize * dpr;
+      }
+      const mCtx = mini.getContext('2d');
+      if (mCtx) {
+        const mRatio = miniSize / size;
+        mCtx.save();
+        mCtx.scale(dpr, dpr);
+        mCtx.clearRect(0, 0, miniSize, miniSize);
+        mCtx.beginPath();
+        mCtx.arc(miniSize / 2, miniSize / 2, miniSize / 2, 0, Math.PI * 2);
+        mCtx.clip();
+        mCtx.fillStyle = '#0A1326';
+        mCtx.fillRect(0, 0, miniSize, miniSize);
+        mCtx.imageSmoothingEnabled = true;
+        mCtx.imageSmoothingQuality = 'high';
+        mCtx.drawImage(img, drawX * mRatio, drawY * mRatio, drawW * mRatio, drawH * mRatio);
+        mCtx.restore();
+      }
+    }
+  }, [imgReady, zoom, offset, dragging]);
+
+  const applyZoom = useCallback(
+    (nextZoomVal) => {
+      const clampedZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(nextZoomVal) || MIN_ZOOM));
+      setZoom(clampedZoom);
+      setOffset((prev) =>
+        clampCropOffset(prev.x, prev.y, imgDims.width, imgDims.height, clampedZoom)
+      );
+    },
+    [imgDims.width, imgDims.height]
+  );
+
+  const handleResetCrop = () => {
+    setZoom(MIN_ZOOM);
+    setOffset({ x: 0, y: 0 });
+  };
+
+  const handlePointerDown = (e) => {
+    if (!imgReady || isSubmitting) return;
+    if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    dragRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: offset.x,
+      originY: offset.y,
+    };
+    setDragging(true);
+  };
+
+  const handlePointerMove = (e) => {
+    if (!dragRef.current.active || isSubmitting) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width) return;
+
+    const scaleFactor = CROP_VIEWPORT_SIZE / rect.width;
+    const dx = (e.clientX - dragRef.current.startX) * scaleFactor;
+    const dy = (e.clientY - dragRef.current.startY) * scaleFactor;
+
+    const next = clampCropOffset(
+      dragRef.current.originX + dx,
+      dragRef.current.originY + dy,
+      imgDims.width,
+      imgDims.height,
+      zoom
+    );
+    setOffset(next);
+  };
+
+  const handlePointerEnd = (e) => {
+    if (!dragRef.current.active) return;
+    if (dragRef.current.pointerId !== null) {
+      try {
+        e.currentTarget.releasePointerCapture?.(dragRef.current.pointerId);
+      } catch {
+        // Abaikan jika pointer capture sudah dilepas
+      }
+    }
+    dragRef.current.active = false;
+    dragRef.current.pointerId = null;
+    setDragging(false);
+  };
+
+  const handleWheelZoom = (e) => {
+    if (!imgReady || isSubmitting) return;
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 0.12 : -0.12;
+    applyZoom(Number((zoom + step).toFixed(2)));
+  };
+
+  const handleConfirm = () => {
+    if (!imgReady || !imageRef.current || isSubmitting) return;
+    try {
+      const dataUrl = exportCroppedAvatarDataUrl(imageRef.current, zoom, offset);
+      onConfirmCrop?.(dataUrl);
+    } catch (err) {
+      onError?.(err?.message || 'Gagal memotong gambar.');
+    }
+  };
+
+  const isAdjusted = zoom > MIN_ZOOM || offset.x !== 0 || offset.y !== 0;
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={isSubmitting ? undefined : onClose}
+      title="Sesuaikan Foto Profil"
+      subtitle="Geser & zoom untuk atur posisi."
+      badge="Rasio 1:1"
+      icon={<Crop className="w-4 h-4" />}
+      size="sm"
+      closeOnBackdrop={!isSubmitting}
+      closeOnEsc={!isSubmitting}
+      hideCloseButton={isSubmitting}
+      footer={
+        <div className="w-full flex items-center justify-between gap-2">
+          <button
+            type="button"
+            disabled={isSubmitting || !isAdjusted}
+            onClick={handleResetCrop}
+            className="px-3 py-2 rounded-xl bg-[#E8F0F8] hover:bg-[#D3E1F0] text-[#334155] border border-[#B8CCE0] text-xs font-extrabold inline-flex items-center gap-1.5 transition disabled:opacity-45 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={onClose}
+              className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#F3F7FC] text-[#334155] border border-[#B8CCE0] text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              data-autofocus="true"
+              disabled={!imgReady || isSubmitting}
+              onClick={handleConfirm}
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold inline-flex items-center gap-1.5 transition active:scale-[0.98] disabled:opacity-55 cursor-pointer shadow-2xs"
+            >
+              {isSubmitting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#38BDF8]" />
+              ) : (
+                <Check className="w-3.5 h-3.5 text-[#38BDF8]" />
+              )}
+              <span>{isSubmitting ? uploadStage || 'Mengunggah...' : 'Potong & Simpan'}</span>
+            </button>
+          </div>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        {/* Area Kanvas Crop 1:1 */}
+        <div className="flex flex-col items-center">
+          <div className="relative w-full max-w-[280px] aspect-square rounded-2xl overflow-hidden border-2 border-[#0A1326] bg-[#060A14] shadow-md">
+            {!imgReady ? (
+              <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[#7DD3FC]">
+                <Loader2 className="w-6 h-6 animate-spin" />
+                <span className="text-xs font-bold">Memuat foto...</span>
+              </div>
+            ) : (
+              <canvas
+                ref={canvasRef}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerEnd}
+                onPointerCancel={handlePointerEnd}
+                onWheel={handleWheelZoom}
+                aria-label="Area potong foto profil, geser untuk memposisikan"
+                className={`w-full h-full block touch-none select-none ${
+                  isSubmitting
+                    ? 'cursor-wait opacity-80'
+                    : dragging
+                    ? 'cursor-grabbing'
+                    : 'cursor-grab'
+                }`}
+              />
+            )}
+
+            {isSubmitting && (
+              <div className="absolute inset-0 bg-[#060A14]/65 backdrop-blur-[1px] flex flex-col items-center justify-center gap-2 text-white">
+                <Loader2 className="w-7 h-7 animate-spin text-[#38BDF8]" />
+                <span className="text-xs font-extrabold text-[#7DD3FC]">
+                  {uploadStage || 'Memproses...'}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <p className="mt-2 text-[11px] font-semibold text-[#64748B] inline-flex items-center gap-1.5">
+            <Move className="w-3 h-3 text-[#0EA5E9]" />
+            <span>Seret foto untuk atur posisi • Hasil 512×512 px</span>
+          </p>
+        </div>
+
+        {/* Kontrol Zoom + Pratinjau Avatar Mini */}
+        <div className="p-3.5 rounded-xl bg-white border border-[#D3E1F0] flex items-center gap-3">
+          <div className="shrink-0 flex flex-col items-center gap-1">
+            <canvas
+              ref={miniCanvasRef}
+              aria-label="Pratinjau avatar lingkaran"
+              className="w-12 h-12 rounded-full border-2 border-[#38BDF8] bg-[#0A1326] shadow-2xs"
+            />
+            <span className="text-[9.5px] font-bold text-[#64748B]">Pratinjau</span>
+          </div>
+
+          <div className="flex-1 min-w-0 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <label htmlFor={zoomSliderId} className="font-extrabold text-[#0B1324]">
+                Zoom
+              </label>
+              <span className="font-mono font-bold text-[#0369A1] tabular-nums">
+                {Math.round(zoom * 100)}%
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isSubmitting || zoom <= MIN_ZOOM}
+                onClick={() => applyZoom(Number((zoom - 0.15).toFixed(2)))}
+                aria-label="Perkecil"
+                className="p-1 rounded-lg bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#334155] border border-[#D3E1F0] disabled:opacity-40 cursor-pointer"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+
+              <input
+                id={zoomSliderId}
+                type="range"
+                min={MIN_ZOOM}
+                max={MAX_ZOOM}
+                step={0.02}
+                disabled={isSubmitting || !imgReady}
+                value={zoom}
+                onChange={(e) => applyZoom(e.target.value)}
+                className="flex-1 accent-[#0EA5E9] cursor-pointer disabled:opacity-50"
+              />
+
+              <button
+                type="button"
+                disabled={isSubmitting || zoom >= MAX_ZOOM}
+                onClick={() => applyZoom(Number((zoom + 0.15).toFixed(2)))}
+                aria-label="Perbesar"
+                className="p-1 rounded-lg bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#334155] border border-[#D3E1F0] disabled:opacity-40 cursor-pointer"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function ProfilContent({
+  userEmail = '',
+  userId = null,
+  isAdmin = false,
+  profilMhs = null,
+  showAlert,
+  onProfileUpdated,
+  onPasswordChanged,
+}) {
+  const nicknameFieldId = useId();
+  const newEmailFieldId = useId();
+  const newPassFieldId = useId();
+  const confirmPassFieldId = useId();
+  const otpFieldId = useId();
+
+  const portalCtx = usePortalData();
+  const aktifSmt = Number(portalCtx?.aktifSmt) || 3;
+  const patchLocalProfile = portalCtx?.patchLocalProfile;
+  const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
+
+  const normalizedEmail = normalizeEmail(userEmail);
+  const resolvedIsAdmin = Boolean(isAdmin || (normalizedEmail && normalizedEmail === ADMIN_EMAIL));
+
+  const cacheKey = useMemo(
+    () => getProfilCacheKey(userId, normalizedEmail),
+    [userId, normalizedEmail]
+  );
+  const legacyCacheKey = useMemo(
+    () => getLegacyProfilCacheKey(userId, normalizedEmail),
+    [userId, normalizedEmail]
+  );
+  const otpGuardKey = useMemo(
+    () => getOtpGuardKey(userId, normalizedEmail),
+    [userId, normalizedEmail]
+  );
+
+  const [initialSeed] = useState(() => {
+    const cached = readProfilCache(cacheKey, legacyCacheKey);
+    if (cached) return cached;
+    const fromProp = normalizeProfilRecord(profilMhs);
+    if (fromProp) {
+      return {
+        profil: fromProp,
+        nickname: fromProp.nickname || '',
+        avatarUrl: fromProp.avatar_url || '',
+      };
+    }
+    return null;
+  });
+
+  const [initialOtpGuard] = useState(() => readOtpGuard(otpGuardKey));
+
+  const [activeSubTab, setActiveSubTab] = useState('profil');
+  const [profil, setProfil] = useState(() => initialSeed?.profil || null);
+  const [loading, setLoading] = useState(() => !initialSeed && isSupabaseConfigured);
+
+  // State Tab 1: Profil & Modal Crop
+  const [nickname, setNickname] = useState(() => initialSeed?.nickname || '');
+  const [avatarUrl, setAvatarUrl] = useState(() => initialSeed?.avatarUrl || '');
+  const [savedSnapshot, setSavedSnapshot] = useState(() => ({
+    nickname: initialSeed?.nickname || '',
+    avatarUrl: initialSeed?.avatarUrl || '',
+  }));
+  const [cropSourceUrl, setCropSourceUrl] = useState('');
+  const [cropModalOpen, setCropModalOpen] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [uploadStage, setUploadStage] = useState('');
+  const [savingProfil, setSavingProfil] = useState(false);
+  const [copiedField, setCopiedField] = useState('');
+  const fileInputRef = useRef(null);
+
+  // State Tab 2: Keamanan
+  const [emailBaru, setEmailBaru] = useState('');
+  const [passwordBaru, setPasswordBaru] = useState('');
+  const [konfirmasiPassword, setKonfirmasiPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
+
+  // State OTP (tersinkronisasi dengan sessionStorage)
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpCooldown, setOtpCooldown] = useState(() =>
+    Math.max(0, Math.ceil((initialOtpGuard.cooldownUntil - Date.now()) / 1000))
+  );
+  const [otpAttempts, setOtpAttempts] = useState(() => initialOtpGuard.attempts);
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const otpInputRef = useRef(null);
+
+  const isMountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
+  const copyTimerRef = useRef(null);
+  const savingProfilRef = useRef(false);
+  const uploadingAvatarRef = useRef(false);
+  const otpActionRef = useRef(false);
+  const cropSourceUrlRef = useRef('');
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (cropSourceUrlRef.current) {
+        URL.revokeObjectURL(cropSourceUrlRef.current);
+        cropSourceUrlRef.current = '';
+      }
+    };
+  }, []);
+
+  const closeCropModal = useCallback(() => {
+    setCropModalOpen(false);
+    setUploadStage('');
+    if (cropSourceUrlRef.current) {
+      URL.revokeObjectURL(cropSourceUrlRef.current);
+      cropSourceUrlRef.current = '';
+    }
+    setCropSourceUrl('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }, []);
+
+  const notify = useCallback(
+    (msg, type = 'info') => {
+      showAlert?.(msg, type);
+    },
+    [showAlert]
+  );
+
+  const broadcastProfileSync = useCallback(
+    (nextNick, nextAvatar, updatedRow = null) => {
+      const targetEmail = normalizedEmail || updatedRow?.email || '';
+      const targetUid = userId || updatedRow?.userId || null;
+
+      if (updatedRow) {
+        syncRosterCache({ ...updatedRow, nickname: nextNick || '' });
+        removeStorageKey(ANGGOTA_CACHE_KEY);
+      }
+
+      patchLocalProfile?.({
+        email: targetEmail,
+        userId: targetUid,
+        nickname: nextNick || '',
+        avatar_url: nextAvatar || null,
+      });
+
+      emitPortalEvent(PORTAL_EVENTS.PROFILE_UPDATED, {
+        email: targetEmail,
+        userId: targetUid,
+        nickname: nextNick || '',
+        avatarUrl: nextAvatar || null,
+      });
+      emitPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED);
+      window.dispatchEvent(new Event('profil-updated'));
+      window.dispatchEvent(new Event('sifp013-roster-updated'));
+      onProfileUpdated?.();
+    },
+    [normalizedEmail, userId, patchLocalProfile, onProfileUpdated]
+  );
+
+  const fetchProfil = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+
+    const seq = ++fetchSeqRef.current;
+
+    try {
+      const { data: authData } = await supabase.auth.getUser();
+      const authUser = authData?.user;
+      const meta = authUser?.user_metadata || {};
+      const uid = userId || authUser?.id || null;
+      const activeEmail = normalizeEmail(normalizedEmail || authUser?.email || '');
+
+      let mhsData = null;
+
+      if (!resolvedIsAdmin && uid) {
+        const { data: byUid, error: uidErr } = await supabase
+          .from('mahasiswa')
+          .select(PROFIL_SELECT_COLUMNS)
+          .eq('userId', uid)
+          .maybeSingle();
+
+        if (!uidErr && byUid) {
+          mhsData = byUid;
+        }
+      }
+
+      if (!resolvedIsAdmin && !mhsData && activeEmail && SAFE_EMAIL_RE.test(activeEmail)) {
+        const { data: byEmail, error: emailErr } = await supabase
+          .from('mahasiswa')
+          .select(PROFIL_SELECT_COLUMNS)
+          .ilike('email', activeEmail)
+          .maybeSingle();
+
+        if (!emailErr && byEmail) {
+          mhsData = byEmail;
+          if (uid && !byEmail.userId) {
+            const { error: linkErr } = await supabase
+              .from('mahasiswa')
+              .update({ userId: uid })
+              .eq('id', byEmail.id);
+            if (!linkErr) {
+              mhsData = { ...byEmail, userId: uid };
+            }
+          }
+        }
+      }
+
+      if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
+
+      const cleanProfil = normalizeProfilRecord(mhsData);
+      const resolvedNick = sanitizeNickname(
+        cleanProfil?.nickname || meta.nickname || meta.username || ''
+      );
+      const resolvedAvatar = sanitizeAvatarUrl(cleanProfil?.avatar_url || meta.avatar_url || '');
+
+      setProfil(cleanProfil);
+      setNickname(resolvedNick);
+      setAvatarUrl(resolvedAvatar);
+      setSavedSnapshot({ nickname: resolvedNick, avatarUrl: resolvedAvatar });
+
+      writeProfilCache(cacheKey, {
+        profil: cleanProfil,
+        nickname: resolvedNick,
+        avatarUrl: resolvedAvatar,
+      });
+    } catch {
+      // Pertahankan cache terakhir saat offline
+    } finally {
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [normalizedEmail, userId, resolvedIsAdmin, cacheKey]);
+
+  useEffect(() => {
+    fetchProfil();
+
+    const handleStorageSync = (e) => {
+      if (e.key === cacheKey) {
+        const synced = readProfilCache(cacheKey, null);
+        if (synced && isMountedRef.current) {
+          setProfil(synced.profil);
+          setNickname(synced.nickname);
+          setAvatarUrl(synced.avatarUrl);
+          setSavedSnapshot({ nickname: synced.nickname, avatarUrl: synced.avatarUrl });
+        }
+      }
+    };
+
+    const handleRosterUpdate = () => {
+      fetchProfil();
+    };
+
+    const unsubAnggotaEvent = onPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED, handleRosterUpdate);
+
+    window.addEventListener('storage', handleStorageSync);
+    window.addEventListener('sifp013-roster-updated', handleRosterUpdate);
+    return () => {
+      unsubAnggotaEvent();
+      window.removeEventListener('storage', handleStorageSync);
+      window.removeEventListener('sifp013-roster-updated', handleRosterUpdate);
+    };
+  }, [fetchProfil, cacheKey]);
+
+  useEffect(() => {
+    const syncOtpTimer = () => {
+      const { cooldownUntil } = readOtpGuard(otpGuardKey);
+      const rem = Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
+      setOtpCooldown(rem);
+    };
+    const timer = window.setInterval(syncOtpTimer, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpGuardKey]);
+
+  useEffect(() => {
+    if (otpSent && otpInputRef.current) {
+      otpInputRef.current.focus();
+    }
+  }, [otpSent]);
+
+  const hasProfileChanges =
+    nickname.trim() !== savedSnapshot.nickname.trim() ||
+    avatarUrl.trim() !== savedSnapshot.avatarUrl.trim();
+
+  useEffect(() => {
+    if (!hasProfileChanges) return undefined;
+    const handleBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasProfileChanges]);
+
+  const handleSwitchTab = (targetTab) => {
+    if (targetTab === activeSubTab) return;
+    if (activeSubTab === 'profil' && hasProfileChanges) {
+      notify('Simpan atau reset perubahan profil dulu.', 'error');
+      return;
+    }
+    setActiveSubTab(targetTab);
+  };
+
+  const handleCopyText = async (key, text) => {
+    if (!text) return;
+    const ok = await copyToClipboard(text);
+    if (!ok) return;
+
+    setCopiedField(key);
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      if (isMountedRef.current) setCopiedField('');
+    }, 1800);
+  };
+
+  // Langkah 1: Validasi file gambar & buka Modal Crop (belum mengunggah ke ImgBB)
+  const handleSelectAvatar = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const resetInput = () => {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    };
+
+    if (!file.size || file.size <= 0) {
+      resetInput();
+      notify('File kosong atau rusak.', 'error');
+      return;
+    }
+
+    if (!ALLOWED_AVATAR_MIME_TYPES.has(file.type)) {
+      resetInput();
+      notify('Format harus JPG, PNG, atau WebP.', 'error');
+      return;
+    }
+
+    if (file.size > MAX_RAW_AVATAR_BYTES) {
+      resetInput();
+      notify('Ukuran maksimal 10 MB.', 'error');
+      return;
+    }
+
+    const validSignature = await hasValidImageMagicBytes(file);
+    if (!validSignature) {
+      resetInput();
+      notify('File gambar tidak valid.', 'error');
+      return;
+    }
+
+    if (cropSourceUrlRef.current) {
+      URL.revokeObjectURL(cropSourceUrlRef.current);
+    }
+
+    const nextBlobUrl = URL.createObjectURL(file);
+    cropSourceUrlRef.current = nextBlobUrl;
+    setCropSourceUrl(nextBlobUrl);
+    setCropModalOpen(true);
+    resetInput();
+  };
+
+  // Langkah 2: Unggah hasil crop 512x512 ke ImgBB via /api/upload-avatar & simpan langsung ke Supabase
+  const handleConfirmCroppedAvatar = useCallback(
+    async (croppedDataUrl) => {
+      if (uploadingAvatarRef.current || !croppedDataUrl) return;
+      if (!isSupabaseConfigured) {
+        notify('Layanan belum terkonfigurasi.', 'error');
+        return;
+      }
+
+      uploadingAvatarRef.current = true;
+      setUploadingAvatar(true);
+      setUploadStage('Mengunggah...');
+
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 18000);
+
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+
+        if (!session?.access_token) {
+          throw new Error('Sesi berakhir. Masuk ulang.');
+        }
+
+        const response = await fetch('/api/upload-avatar', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ image: croppedDataUrl }),
+          signal: controller.signal,
+        });
+
+        const result = await response.json().catch(() => ({}));
+        const cleanUrl = isTrustedUploadedAvatarUrl(result?.url);
+
+        if (!response.ok || !cleanUrl) {
+          const safeErr =
+            typeof result?.error === 'string' && result.error.length <= 120
+              ? sanitizePlainText(result.error, { maxLen: 120, preserveNewlines: false })
+              : 'Gagal unggah foto.';
+          throw new Error(safeErr);
+        }
+
+        if (isMountedRef.current) setUploadStage('Menyimpan...');
+
+        const { data: updatedAuth, error: metaErr } = await supabase.auth.updateUser({
+          data: { avatar_url: cleanUrl },
+        });
+        if (metaErr) throw new Error('Gagal menyimpan foto ke akun.');
+
+        const uid = userId || updatedAuth?.user?.id || session.user?.id || null;
+        let updatedRow = profil;
+
+        if (!resolvedIsAdmin) {
+          let targetRow = profil;
+          if (!targetRow?.id && uid) {
+            const { data: foundByUid } = await supabase
+              .from('mahasiswa')
+              .select(PROFIL_SELECT_COLUMNS)
+              .eq('userId', uid)
+              .maybeSingle();
+            if (foundByUid) targetRow = normalizeProfilRecord(foundByUid);
+          }
+
+          if (targetRow?.id !== null && targetRow?.id !== undefined) {
+            const updatePayload = { avatar_url: cleanUrl };
+            if (uid && !targetRow.userId) {
+              updatePayload.userId = uid;
+            }
+
+            const { data: updatedRows, error: dbErr } = await supabase
+              .from('mahasiswa')
+              .update(updatePayload)
+              .eq('id', targetRow.id)
+              .select('id');
+
+            if (dbErr || !updatedRows || updatedRows.length === 0) {
+              throw new Error('Gagal menyimpan foto ke profil.');
+            }
+            updatedRow = {
+              ...targetRow,
+              avatar_url: cleanUrl,
+              userId: uid || targetRow.userId,
+            };
+          }
+        }
+
+        if (!isMountedRef.current) return;
+
+        setProfil(updatedRow);
+        setAvatarUrl(cleanUrl);
+        setSavedSnapshot((prev) => ({ ...prev, avatarUrl: cleanUrl }));
+
+        writeProfilCache(cacheKey, {
+          profil: updatedRow,
+          nickname: savedSnapshot.nickname,
+          avatarUrl: cleanUrl,
+        });
+
+        closeCropModal();
+        broadcastProfileSync(savedSnapshot.nickname, cleanUrl, updatedRow);
+        notify('Foto profil diperbarui.', 'sukses');
+      } catch (err) {
+        if (isMountedRef.current) {
+          const msg =
+            err?.name === 'AbortError'
+              ? 'Unggah timeout. Coba lagi.'
+              : sanitizePlainText(err?.message || 'Gagal unggah foto.', {
+                  maxLen: 120,
+                  preserveNewlines: false,
+                }) || 'Gagal unggah foto.';
+          notify(msg, 'error');
+        }
+      } finally {
+        window.clearTimeout(timeoutId);
+        uploadingAvatarRef.current = false;
+        if (isMountedRef.current) {
+          setUploadingAvatar(false);
+          setUploadStage('');
+        }
+      }
+    },
+    [
+      userId,
+      profil,
+      resolvedIsAdmin,
+      cacheKey,
+      savedSnapshot.nickname,
+      closeCropModal,
+      broadcastProfileSync,
+      notify,
+    ]
+  );
+
+  const handleSaveCustomization = async (e) => {
+    e.preventDefault();
+    if (savingProfilRef.current || savingProfil || uploadingAvatar) return;
+
+    if (!isSupabaseConfigured) {
+      notify('Layanan belum terkonfigurasi.', 'error');
+      return;
+    }
+
+    const cleanNick = sanitizeNickname(nickname).trim();
+    const cleanAvatar = sanitizeAvatarUrl(avatarUrl) || null;
+
+    if (cleanNick.length > 25) {
+      notify('Nickname maksimal 25 karakter.', 'error');
+      return;
+    }
+
+    savingProfilRef.current = true;
+    setSavingProfil(true);
+    try {
+      const { data: updatedAuth, error: metaErr } = await supabase.auth.updateUser({
+        data: {
+          nickname: cleanNick || null,
+          avatar_url: cleanAvatar,
+        },
+      });
+      if (metaErr) throw metaErr;
+
+      const uid = userId || updatedAuth?.user?.id || null;
+      let updatedRow = profil;
+
+      if (profil?.id !== null && profil?.id !== undefined) {
+        const updatePayload = {
+          nickname: cleanNick || null,
+          avatar_url: cleanAvatar,
+        };
+        if (uid && !profil.userId) {
+          updatePayload.userId = uid;
+        }
+
+        const { data: updatedRows, error: dbErr } = await supabase
+          .from('mahasiswa')
+          .update(updatePayload)
+          .eq('id', profil.id)
+          .select('id');
+
+        if (dbErr || !updatedRows || updatedRows.length === 0) {
+          throw dbErr || new Error('RLS');
+        }
+
+        updatedRow = {
+          ...profil,
+          nickname: cleanNick || '',
+          avatar_url: cleanAvatar || '',
+          userId: uid || profil.userId,
+        };
+      }
+
+      if (isMountedRef.current) {
+        setProfil(updatedRow);
+        setSavedSnapshot({ nickname: cleanNick, avatarUrl: cleanAvatar || '' });
+        writeProfilCache(cacheKey, {
+          profil: updatedRow,
+          nickname: cleanNick,
+          avatarUrl: cleanAvatar || '',
+        });
+      }
+
+      broadcastProfileSync(cleanNick, cleanAvatar, updatedRow);
+      notify('Profil disimpan.', 'sukses');
+    } catch {
+      notify('Gagal menyimpan profil.', 'error');
+    } finally {
+      savingProfilRef.current = false;
+      if (isMountedRef.current) setSavingProfil(false);
+    }
+  };
+
+  const triggerSendOtp = async () => {
+    if (otpActionRef.current) return;
+    if (!isSupabaseConfigured) {
+      notify('Layanan belum terkonfigurasi.', 'error');
+      return;
+    }
+    if (!profil && !resolvedIsAdmin) {
+      notify('Data akun belum tertaut.', 'error');
+      return;
+    }
+
+    const guard = readOtpGuard(otpGuardKey);
+    if (guard.cooldownUntil > Date.now()) {
+      const waitSec = Math.ceil((guard.cooldownUntil - Date.now()) / 1000);
+      notify(`Tunggu ${waitSec} detik untuk kirim ulang OTP.`, 'error');
+      return;
+    }
+
+    const cleanEmail = normalizeEmail(emailBaru);
+    const cleanPass = passwordBaru.trim();
+
+    const isEmailChanged = Boolean(cleanEmail && cleanEmail !== normalizedEmail);
+    const isPassChanged = Boolean(cleanPass);
+
+    if (!isEmailChanged && !isPassChanged) {
+      notify('Isi email baru atau sandi baru.', 'error');
+      return;
+    }
+
+    if (isEmailChanged && !SAFE_EMAIL_RE.test(cleanEmail)) {
+      notify('Format email baru salah.', 'error');
+      return;
+    }
+
+    if (isPassChanged) {
+      if (cleanPass.length < 8) {
+        notify('Sandi minimal 8 karakter.', 'error');
+        return;
+      }
+      if (!/[A-Za-z]/.test(cleanPass) || !/\d/.test(cleanPass)) {
+        notify('Sandi wajib kombinasi huruf & angka.', 'error');
+        return;
+      }
+      const lowerPass = cleanPass.toLowerCase();
+      if (WEAK_PASSWORDS.has(lowerPass)) {
+        notify('Sandi terlalu umum.', 'error');
+        return;
+      }
+      const emailPrefix = normalizedEmail.split('@')[0] || '';
+      const nimStr = String(profil?.nim || '').toLowerCase();
+      if (
+        (emailPrefix.length >= 4 && lowerPass.includes(emailPrefix)) ||
+        (nimStr.length >= 4 && lowerPass.includes(nimStr))
+      ) {
+        notify('Sandi dilarang memuat NIM/username.', 'error');
+        return;
+      }
+      if (cleanPass !== konfirmasiPassword.trim()) {
+        notify('Konfirmasi sandi tidak cocok.', 'error');
+        return;
+      }
+    }
+
+    otpActionRef.current = true;
+    setSendingOtp(true);
+    try {
+      const { error } = await supabase.auth.reauthenticate();
+      if (!isMountedRef.current) return;
+
+      if (error) {
+        const errMsg = String(error.message || '').toLowerCase();
+        if (errMsg.includes('rate') || errMsg.includes('too many')) {
+          notify('Terlalu banyak permintaan OTP. Coba lagi nanti.', 'error');
+          return;
+        }
+        notify('Gagal mengirim OTP. Coba lagi.', 'error');
+        return;
+      }
+
+      const nextCooldownUntil = Date.now() + OTP_COOLDOWN_SECONDS * 1000;
+      writeOtpGuard(otpGuardKey, { attempts: 0, cooldownUntil: nextCooldownUntil });
+
+      setOtpSent(true);
+      setOtpAttempts(0);
+      setOtpCode('');
+      setOtpCooldown(OTP_COOLDOWN_SECONDS);
+      notify(`OTP 8-digit dikirim ke ${normalizedEmail}.`, 'sukses');
+    } catch {
+      if (isMountedRef.current) notify('Gagal mengirim OTP.', 'error');
+    } finally {
+      otpActionRef.current = false;
+      if (isMountedRef.current) setSendingOtp(false);
+    }
+  };
+
+  const handleRequestOtp = async (e) => {
+    e.preventDefault();
+    await triggerSendOtp();
+  };
+
+  const handleVerifyAndSaveSecurity = async (e) => {
+    e.preventDefault();
+    if (otpActionRef.current) return;
+    if (otpAttempts >= MAX_OTP_ATTEMPTS) {
+      notify('Batas OTP tercapai. Kirim ulang OTP.', 'error');
+      return;
+    }
+
+    const otpClean = otpCode.replace(/\D/g, '');
+    if (otpClean.length < 8) {
+      notify('Isi 8 digit OTP.', 'error');
+      return;
+    }
+
+    otpActionRef.current = true;
+    setVerifying(true);
+    try {
+      const cleanEmail = normalizeEmail(emailBaru);
+      const cleanPass = passwordBaru.trim();
+      const isPassChanged = Boolean(cleanPass);
+      const isEmailChanged = Boolean(cleanEmail && cleanEmail !== normalizedEmail);
+
+      const updatePayload = { nonce: otpClean };
+      if (isPassChanged) updatePayload.password = cleanPass;
+      if (isEmailChanged) updatePayload.email = cleanEmail;
+
+      const { data: updateData, error: updateErr } = await supabase.auth.updateUser(updatePayload);
+      if (updateErr) {
+        const nextAttempts = otpAttempts + 1;
+        const currentGuard = readOtpGuard(otpGuardKey);
+        writeOtpGuard(otpGuardKey, { ...currentGuard, attempts: nextAttempts });
+        if (isMountedRef.current) setOtpAttempts(nextAttempts);
+
+        const msg = String(updateErr.message || '').toLowerCase();
+        if (
+          msg.includes('nonce') ||
+          msg.includes('reauthentication') ||
+          msg.includes('expired') ||
+          msg.includes('invalid')
+        ) {
+          const sisa = Math.max(0, MAX_OTP_ATTEMPTS - nextAttempts);
+          throw new Error(
+            sisa > 0 ? `OTP salah (sisa ${sisa}x).` : 'Batas OTP habis. Kirim ulang OTP.'
+          );
+        }
+        if (msg.includes('already registered') || msg.includes('exists')) {
+          throw new Error('Email sudah terdaftar.');
+        }
+        throw new Error('Gagal memperbarui keamanan akun.');
+      }
+
+      let emailNotice = '';
+      if (isEmailChanged) {
+        if (
+          normalizeEmail(updateData?.user?.email) === cleanEmail &&
+          profil?.id !== null &&
+          profil?.id !== undefined
+        ) {
+          await supabase.from('mahasiswa').update({ email: cleanEmail }).eq('id', profil.id);
+        } else {
+          emailNotice = ` Konfirmasi dikirim ke ${cleanEmail}.`;
+        }
+      }
+
+      writeOtpGuard(otpGuardKey, { attempts: 0, cooldownUntil: 0 });
+
+      if (isMountedRef.current) {
+        setOtpSent(false);
+        setOtpCode('');
+        setOtpAttempts(0);
+        setOtpCooldown(0);
+        setPasswordBaru('');
+        setKonfirmasiPassword('');
+        setEmailBaru('');
+      }
+
+      if (isPassChanged) {
+        clearPortalSensitiveStorage();
+
+        const logoutMsg = `Sandi diperbarui. Masuk ulang.${emailNotice}`;
+        if (onPasswordChanged) {
+          await onPasswordChanged(logoutMsg);
+        } else {
+          await supabase.auth.signOut({ scope: 'global' }).catch(() => supabase.auth.signOut());
+          notify(logoutMsg, 'sukses');
+        }
+        return;
+      }
+
+      await fetchProfil();
+      emitPortalEvent(PORTAL_EVENTS.PROFILE_UPDATED);
+      emitPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED);
+      window.dispatchEvent(new Event('profil-updated'));
+      window.dispatchEvent(new Event('sifp013-roster-updated'));
+      onProfileUpdated?.();
+      notify(`Email diperbarui.${emailNotice}`, 'sukses');
+    } catch (err) {
+      if (isMountedRef.current) {
+        notify(
+          sanitizePlainText(err?.message || 'Verifikasi gagal.', {
+            maxLen: 120,
+            preserveNewlines: false,
+          }) || 'Verifikasi gagal.',
+          'error'
+        );
+      }
+    } finally {
+      otpActionRef.current = false;
+      if (isMountedRef.current) setVerifying(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="max-w-2xl mx-auto">
+        <div
+          className="card-elevated rounded-2xl p-5 sm:p-6 space-y-5 animate-pulse border border-[#D3E1F0] bg-white"
+          aria-hidden="true"
+        >
+          <div className="flex justify-between items-center">
+            <div className="h-10 w-40 rounded-xl bg-[#E8F0F8]" />
+            <div className="h-10 w-44 rounded-xl bg-[#F3F7FC]" />
+          </div>
+          <div className="h-32 rounded-2xl bg-[#E8F0F8]" />
+          <div className="h-16 rounded-xl bg-[#F3F7FC]" />
+        </div>
+      </div>
+    );
+  }
+
+  const emailFallbackName = normalizedEmail ? normalizedEmail.split('@')[0] : 'Mahasiswa';
+  const namaAsli =
+    profil?.nama || (resolvedIsAdmin ? 'Administrator SIFP013' : emailFallbackName);
+  const previewName = nickname.trim() || namaAsli;
+  const passStrength = evaluatePasswordStrength(passwordBaru);
+  const isPasswordMismatch =
+    Boolean(passwordBaru) &&
+    Boolean(konfirmasiPassword) &&
+    passwordBaru.trim() !== konfirmasiPassword.trim();
+  const isOtpLocked = otpAttempts >= MAX_OTP_ATTEMPTS;
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-5 animate-fade-in">
+      <div className="card-elevated rounded-2xl p-5 sm:p-6 border border-[#D3E1F0] bg-white">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 shrink-0 shadow-2xs">
+              <User className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-xl font-extrabold text-[#0B1324]">Akun Saya</h2>
+              <span className="text-[11px] font-bold text-[#0369A1]">
+                {kodeKelas} • UNPAM
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 bg-[#E8F0F8] border border-[#D3E1F0] p-1 rounded-xl w-full sm:w-auto">
+            <button
+              type="button"
+              aria-pressed={activeSubTab === 'profil'}
+              onClick={() => handleSwitchTab('profil')}
+              className={`px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
+                activeSubTab === 'profil'
+                  ? 'bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40 shadow-2xs'
+                  : 'text-[#334155] hover:text-[#0B1324]'
+              }`}
+            >
+              <User className="w-3.5 h-3.5" />
+              <span>Profil</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={activeSubTab === 'pengaturan'}
+              onClick={() => handleSwitchTab('pengaturan')}
+              className={`px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
+                activeSubTab === 'pengaturan'
+                  ? 'bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40 shadow-2xs'
+                  : 'text-[#334155] hover:text-[#0B1324]'
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span>Keamanan</span>
+            </button>
+          </div>
+        </div>
+
+        {/* TAB 1: PROFIL */}
+        {activeSubTab === 'profil' && (
+          <form onSubmit={handleSaveCustomization} className="space-y-5 animate-fade-in">
+            <div className="p-5 rounded-2xl bg-gradient-to-br from-[#060A14] via-[#0A1326] to-[#111E38] text-white border border-[#38BDF8]/30 flex flex-col sm:flex-row items-center gap-4 shadow-sm relative overflow-hidden">
+              <div className="absolute -right-10 -top-10 w-36 h-36 rounded-full bg-[#38BDF8]/10 blur-2xl pointer-events-none" />
+              <div className="relative shrink-0">
+                <SafeAvatar
+                  src={avatarUrl}
+                  alt={previewName}
+                  className="w-20 h-20 rounded-full object-cover border-2 border-[#38BDF8] shadow-md bg-[#0A1326]"
+                  fallback={
+                    <div className="w-20 h-20 rounded-full bg-[#111E38] text-[#7DD3FC] font-extrabold text-2xl flex items-center justify-center border-2 border-[#38BDF8]/60 shadow-md">
+                      {getInitials(previewName)}
+                    </div>
+                  }
+                />
+
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploadingAvatar}
+                  aria-label="Ganti foto profil"
+                  title="Ganti & potong foto"
+                  className="absolute -bottom-1 -right-1 p-2 rounded-full bg-[#38BDF8] text-[#060A14] hover:bg-[#7DD3FC] shadow-md transition-transform active:scale-95 cursor-pointer disabled:opacity-60"
+                >
+                  {uploadingAvatar ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Camera className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+
+              <div className="text-center sm:text-left min-w-0 flex-1 relative">
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                  <h3 className="font-extrabold text-lg truncate text-white">{previewName}</h3>
+                  {nickname.trim() && (
+                    <span className="text-[11px] bg-[#38BDF8]/15 text-[#7DD3FC] border border-[#38BDF8]/40 px-2 py-0.5 rounded-full font-bold">
+                      @{nickname.trim()}
+                    </span>
+                  )}
+                  {hasProfileChanges && (
+                    <span className="text-[10px] bg-amber-400 text-[#060A14] px-2 py-0.5 rounded-full font-extrabold">
+                      Draft
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[#94A3B8] mt-0.5 truncate">{namaAsli}</p>
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mt-2.5 text-[11px]">
+                  {profil?.nim && (
+                    <button
+                      type="button"
+                      onClick={() => handleCopyText('nim', String(profil.nim))}
+                      className="bg-white/10 hover:bg-white/15 border border-[#38BDF8]/35 px-2.5 py-0.5 rounded-md font-mono text-[#7DD3FC] inline-flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <span>{profil.nim}</span>
+                      {copiedField === 'nim' ? (
+                        <Check className="w-3 h-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3 h-3 text-[#38BDF8]" />
+                      )}
+                    </button>
+                  )}
+                  {normalizedEmail && (
+                    <button
+                      type="button"
+                      onClick={() => handleCopyText('email', normalizedEmail)}
+                      className="bg-white/10 hover:bg-white/15 px-2.5 py-0.5 rounded-md text-[#CBD5E1] truncate max-w-[230px] inline-flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <span className="truncate">{normalizedEmail}</span>
+                      {copiedField === 'email' ? (
+                        <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                      ) : (
+                        <Copy className="w-3 h-3 text-[#94A3B8] shrink-0" />
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 bg-[#F3F7FC] rounded-xl border border-[#D3E1F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="text-xs font-extrabold text-[#0B1324] block">Foto Profil</span>
+                <span className="text-[11px] text-[#64748B]">
+                  JPG / PNG / WebP • Maks. 10 MB • Crop 1:1
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleSelectAvatar}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploadingAvatar}
+                  className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-xs font-extrabold inline-flex items-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-60"
+                >
+                  {uploadingAvatar ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Crop className="w-3.5 h-3.5" />
+                  )}
+                  <span>{uploadingAvatar ? uploadStage || 'Mengunggah...' : 'Pilih Foto'}</span>
+                </button>
+
+                {avatarUrl && (
+                  <button
+                    type="button"
+                    disabled={uploadingAvatar}
+                    onClick={() => setAvatarUrl('')}
+                    className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-extrabold inline-flex items-center gap-1 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-60"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Hapus</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label
+                  htmlFor={nicknameFieldId}
+                  className="text-xs font-extrabold text-[#0B1324] flex items-center gap-1.5"
+                >
+                  <AtSign className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                  <span>Nickname</span>
+                </label>
+                <span className="text-[11px] font-mono text-[#64748B] tabular-nums">
+                  {nickname.length}/25
+                </span>
+              </div>
+              <input
+                id={nicknameFieldId}
+                type="text"
+                maxLength={25}
+                value={nickname}
+                onChange={(e) => setNickname(sanitizeNickname(e.target.value))}
+                placeholder="Nama panggilan"
+                className="w-full px-3.5 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-all"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#F3F7FC] p-4 rounded-xl border border-[#D3E1F0] text-sm">
+              <div>
+                <span className="text-[11px] text-[#64748B] block">Nama Lengkap</span>
+                <span className="font-extrabold text-[#0B1324]">{namaAsli}</span>
+              </div>
+              <div>
+                <span className="text-[11px] text-[#64748B] block">NIM</span>
+                <span className="font-mono font-extrabold text-[#0B1324]">
+                  {profil?.nim || '-'}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              {hasProfileChanges && !savingProfil && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNickname(savedSnapshot.nickname);
+                    setAvatarUrl(savedSnapshot.avatarUrl);
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-[#E8F0F8] hover:bg-[#D3E1F0] text-[#334155] hover:text-[#0B1324] border border-[#B8CCE0] text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset</span>
+                </button>
+              )}
+
+              <button
+                type="submit"
+                disabled={savingProfil || uploadingAvatar || !hasProfileChanges}
+                className="flex-1 bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 font-extrabold py-2.5 px-4 rounded-xl transition-all active:scale-[0.99] shadow-xs text-xs flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {savingProfil ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+                ) : (
+                  <Save className="w-4 h-4 text-[#38BDF8]" />
+                )}
+                <span>
+                  {savingProfil ? 'Menyimpan...' : hasProfileChanges ? 'Simpan' : 'Tersimpan'}
+                </span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* TAB 2: KEAMANAN */}
+        {activeSubTab === 'pengaturan' && (
+          <div className="space-y-5 animate-fade-in">
+            <div className="p-4 rounded-xl bg-[#F3F7FC] border border-[#D3E1F0] flex items-center justify-between gap-3 text-sm">
+              <div className="min-w-0">
+                <span className="text-[11px] text-[#64748B] flex items-center gap-1 font-bold">
+                  <Mail className="w-3.5 h-3.5 text-[#0EA5E9]" /> Email Aktif
+                </span>
+                <span className="font-extrabold text-[#0B1324] block mt-0.5 truncate">
+                  {normalizedEmail || '-'}
+                </span>
+              </div>
+              <span className="text-[11px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full shrink-0">
+                Terverifikasi
+              </span>
+            </div>
+
+            <form onSubmit={handleRequestOtp} className="space-y-4">
+              <div>
+                <label
+                  htmlFor={newEmailFieldId}
+                  className="text-xs font-extrabold text-[#0B1324] mb-1 flex items-center gap-1.5"
+                >
+                  <Mail className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                  <span>Email Baru (Opsional)</span>
+                </label>
+                <input
+                  id={newEmailFieldId}
+                  type="email"
+                  autoComplete="email"
+                  maxLength={100}
+                  value={emailBaru}
+                  onChange={(e) => setEmailBaru(e.target.value)}
+                  disabled={otpSent}
+                  placeholder="nama@email.com"
+                  className="w-full px-3.5 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] disabled:bg-[#E8F0F8] disabled:text-[#64748B] transition-all"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor={newPassFieldId}
+                    className="text-xs font-extrabold text-[#0B1324] mb-1 flex items-center gap-1.5"
+                  >
+                    <Lock className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                    <span>Sandi Baru</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      id={newPassFieldId}
+                      type={showPass ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      maxLength={128}
+                      value={passwordBaru}
+                      onChange={(e) => setPasswordBaru(e.target.value)}
+                      disabled={otpSent}
+                      placeholder="Min. 8 karakter"
+                      className="w-full pl-3.5 pr-10 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] disabled:bg-[#E8F0F8] disabled:text-[#64748B] transition-all"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPass((prev) => !prev)}
+                      aria-label={showPass ? 'Sembunyikan sandi' : 'Lihat sandi'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0B1324] cursor-pointer"
+                    >
+                      {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+
+                  {passwordBaru && (
+                    <div className="mt-2 space-y-1.5">
+                      <div className="grid grid-cols-3 gap-1">
+                        {[1, 2, 3].map((step) => (
+                          <div
+                            key={step}
+                            className={`h-1 rounded-full transition-colors ${
+                              passStrength.score >= step ? passStrength.color : 'bg-[#D3E1F0]'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <span
+                        className={`text-[10.5px] font-extrabold block ${passStrength.textColor}`}
+                      >
+                        {passStrength.label}
+                      </span>
+                      <div className="flex flex-wrap gap-1 text-[10px]">
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-bold ${
+                            passStrength.checks.minLen
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-[#E8F0F8] text-[#64748B]'
+                          }`}
+                        >
+                          8+ Karakter
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-bold ${
+                            passStrength.checks.mixedCase
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-[#E8F0F8] text-[#64748B]'
+                          }`}
+                        >
+                          Huruf Besar/Kecil
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-bold ${
+                            passStrength.checks.number
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-[#E8F0F8] text-[#64748B]'
+                          }`}
+                        >
+                          Angka
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor={confirmPassFieldId}
+                    className="text-xs font-extrabold text-[#0B1324] mb-1 flex items-center gap-1.5"
+                  >
+                    <Lock className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                    <span>Konfirmasi Sandi</span>
+                  </label>
+                  <input
+                    id={confirmPassFieldId}
+                    type={showPass ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    maxLength={128}
+                    value={konfirmasiPassword}
+                    onChange={(e) => setKonfirmasiPassword(e.target.value)}
+                    disabled={otpSent}
+                    placeholder="Ulangi sandi"
+                    className={`w-full px-3.5 py-2.5 bg-[#F3F7FC] focus:bg-white border rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 disabled:bg-[#E8F0F8] disabled:text-[#64748B] transition-all ${
+                      isPasswordMismatch
+                        ? 'border-rose-400 focus:ring-rose-200 focus:border-rose-500'
+                        : 'border-[#B8CCE0] focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              {isPasswordMismatch && (
+                <p className="text-[11px] font-bold text-rose-600 flex items-center gap-1">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Konfirmasi sandi tidak cocok.</span>
+                </p>
+              )}
+
+              <p className="text-[11px] font-semibold text-[#0369A1] bg-[#F0F9FF] border border-[#BAE6FD] px-3 py-2 rounded-xl">
+                Akun keluar otomatis setelah sandi diubah.
+              </p>
+
+              {!otpSent && (
+                <button
+                  type="submit"
+                  disabled={sendingOtp || isPasswordMismatch}
+                  className="w-full bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 font-extrabold py-2.5 px-4 rounded-xl transition-all active:scale-[0.99] shadow-xs text-xs flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                >
+                  {sendingOtp ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+                  ) : (
+                    <Send className="w-4 h-4 text-[#38BDF8]" />
+                  )}
+                  <span>{sendingOtp ? 'Mengirim...' : 'Kirim OTP'}</span>
+                </button>
+              )}
+            </form>
+
+            {otpSent && (
+              <form
+                onSubmit={handleVerifyAndSaveSecurity}
+                className="p-4 bg-[#F0F9FF] border border-[#BAE6FD] rounded-xl space-y-3 animate-fade-in"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor={otpFieldId}
+                    className="flex items-center gap-2 text-[#0B1324] font-extrabold text-xs"
+                  >
+                    <KeyRound className="w-4 h-4 text-[#0EA5E9]" />
+                    <span>OTP 8-Digit ({normalizedEmail})</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={otpCooldown > 0 || sendingOtp}
+                    onClick={triggerSendOtp}
+                    className="text-[11px] font-extrabold text-[#0369A1] hover:text-[#0B1324] disabled:text-[#64748B] disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    {sendingOtp
+                      ? 'Mengirim...'
+                      : otpCooldown > 0
+                      ? `Ulang (${otpCooldown}d)`
+                      : 'Kirim Ulang'}
+                  </button>
+                </div>
+
+                {isOtpLocked && (
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <ShieldAlert className="w-4 h-4 shrink-0" />
+                    <span>OTP terkunci. Minta kode baru.</span>
+                  </div>
+                )}
+
+                <input
+                  ref={otpInputRef}
+                  id={otpFieldId}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={8}
+                  disabled={isOtpLocked || verifying}
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                  placeholder="12345678"
+                  className="w-full px-4 py-2.5 bg-white border border-[#B8CCE0] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] disabled:bg-[#E8F0F8]"
+                />
+
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={verifying || isOtpLocked || otpCode.trim().length < 8}
+                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-2.5 px-4 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.99] disabled:opacity-60 cursor-pointer"
+                  >
+                    {verifying ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4" />
+                    )}
+                    <span>{verifying ? 'Memverifikasi...' : 'Verifikasi'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOtpSent(false);
+                      setOtpCode('');
+                      setOtpAttempts(0);
+                      setOtpCooldown(0);
+                      writeOtpGuard(otpGuardKey, { attempts: 0, cooldownUntil: 0 });
+                    }}
+                    className="px-4 py-2.5 bg-white border border-[#B8CCE0] text-[#334155] hover:bg-[#0A1326] hover:text-[#7DD3FC] font-extrabold rounded-xl text-xs transition-all cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Modal Crop Foto Profil (HTML5 Canvas 1:1 -> ImgBB) */}
+      <AvatarCropModal
+        key={cropSourceUrl || 'closed'}
+        isOpen={cropModalOpen}
+        imageUrl={cropSourceUrl}
+        uploadStage={uploadStage}
+        isSubmitting={uploadingAvatar}
+        onClose={closeCropModal}
+        onConfirmCrop={handleConfirmCroppedAvatar}
+        onError={(msg) => notify(msg, 'error')}
+      />
+    </div>
+  );
+}
+
+export default function Profil(props) {
+  const accountKey = `${props.userId || ''}:${normalizeEmail(props.userEmail || '')}`;
+  return <ProfilContent key={accountKey} {...props} />;
+}

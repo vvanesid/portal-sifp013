@@ -1,0 +1,1719 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { usePortalData } from '../context/PortalContext';
+import {
+  PORTAL_EVENTS,
+  createDebouncedFn,
+  normalizeEmail,
+  onPortalEvent,
+  readSecureStorageJson,
+  readStorageJson,
+  removeStorageKey,
+  sanitizePlainText,
+  writeSecureStorageJson,
+  writeStorageJson,
+} from '../utils/portalUtils';
+import SafeAvatar from './SafeAvatar';
+import {
+  AtSign,
+  Bell,
+  BellOff,
+  BellRing,
+  BookOpen,
+  Calendar,
+  CheckCheck,
+  CheckCircle2,
+  ChevronRight,
+  ClipboardList,
+  Clock,
+  Dices,
+  Eraser,
+  LogIn,
+  MessageSquare,
+  Sparkles,
+  X,
+} from 'lucide-react';
+
+const NOTIF_CACHE_PREFIX = 'sifp013_portal_notif_v4_';
+const LEGACY_NOTIF_CACHE_PREFIX = 'sifp013_portal_notif_v3_';
+const HIDDEN_NOTIF_PREFIX = 'sifp013_hidden_notif_v2_';
+const LEGACY_HIDDEN_NOTIF_PREFIX = 'sifp013_hidden_notif_v1_';
+const DESKTOP_PUSH_PREF_KEY = 'sifp013_desktop_notif_enabled_v1';
+const PENDING_QUICK_MODAL_KEY = 'sifp013_pending_quick_modal';
+const MAX_CACHED_NOTIFS = 45;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const EMPTY_TASKS = [];
+const EMPTY_MAP = {};
+
+const NOTIF_SELECT_COLUMNS =
+  'id, category, type, recipient_email, sender_email, sender_name, title, message, target_tab, target_id, is_read, read_by, created_at';
+
+// Tanpa karakter '%' untuk mencegah wildcard pada filter ilike PostgREST
+const SAFE_EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+
+const ALLOWED_NAV_TABS = new Set([
+  'beranda',
+  'forum',
+  'jadwal',
+  'kegiatan',
+  'tugas',
+  'matkul',
+  'anggota',
+  'randomizer',
+  'profil',
+  'admin-panel',
+  'login',
+  'register',
+]);
+
+const CATEGORY_TABS = [
+  { id: 'all', label: 'Semua' },
+  { id: 'forum', label: 'Forum' },
+  { id: 'tugas', label: 'Tugas' },
+  { id: 'jadwal', label: 'Jadwal' },
+  { id: 'kegiatan', label: 'Kegiatan' },
+];
+
+const POPUP_TAB_TO_MODAL = {
+  tugas: 'tugas',
+  jadwal: 'jadwal',
+  kegiatan: 'event',
+  makrab: 'event',
+  event: 'event',
+  seminar: 'event',
+  kelompok: 'kelompok',
+  randomizer: 'kelompok',
+};
+
+const ADMIN_MODAL_TO_TAB = {
+  tugas: 'tugas',
+  jadwal: 'jadwal',
+  event: 'kegiatan',
+  kelompok: 'randomizer',
+};
+
+const GENERIC_BOILERPLATE_PATTERNS = [
+  /^tugas baru mata kuliah .+ udah ditambahkan\. cek deadline-nya ya!?$/i,
+  /^cek rincian tugas dan tenggat pengumpulan terbaru\.?$/i,
+  /^cek detail perubahan jadwal terbaru di jadwal perkuliahan\.?$/i,
+];
+
+function isValidEmailAddress(email) {
+  return typeof email === 'string' && email.length <= 160 && SAFE_EMAIL_RE.test(email);
+}
+
+function sanitizeNotificationRecord(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row) || !row.id) return null;
+  return {
+    id: row.id,
+    category: sanitizePlainText(row.category || 'forum', { maxLen: 32 }).toLowerCase(),
+    type: sanitizePlainText(row.type || 'info', { maxLen: 32 }).toLowerCase(),
+    recipient_email: normalizeEmail(row.recipient_email),
+    sender_email: normalizeEmail(row.sender_email),
+    sender_name: sanitizePlainText(row.sender_name || '', { maxLen: 60 }),
+    title: sanitizePlainText(row.title || 'Notifikasi', { maxLen: 140 }),
+    message: row.message ? sanitizePlainText(row.message, { maxLen: 220 }) : '',
+    target_tab: sanitizePlainText(row.target_tab || '', { maxLen: 32 }).toLowerCase(),
+    target_id:
+      row.target_id !== null && row.target_id !== undefined
+        ? sanitizePlainText(String(row.target_id), { maxLen: 80 })
+        : null,
+    is_read: Boolean(row.is_read),
+    read_by: Array.isArray(row.read_by)
+      ? row.read_by.map((e) => normalizeEmail(e)).filter(Boolean)
+      : [],
+    created_at: row.created_at || null,
+  };
+}
+
+function sanitizeActiveTaskItem(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+  const rawId = sanitizePlainText(String(row.rawId ?? row.id ?? ''), { maxLen: 80 });
+  if (!rawId) return null;
+
+  return {
+    id: sanitizePlainText(String(row.id ?? rawId), { maxLen: 96 }) || rawId,
+    rawId,
+    judul: sanitizePlainText(row.judul || 'Tugas Kelas', { maxLen: 140 }) || 'Tugas Kelas',
+    matkul: sanitizePlainText(row.matkul || row.mata_kuliah || 'Umum', { maxLen: 90 }) || 'Umum',
+    kategori: sanitizePlainText(row.kategori || 'Mentari', { maxLen: 40 }) || 'Mentari',
+    deadline: row.deadline || null,
+  };
+}
+
+function getActiveTaskDeadlineMeta(deadlineStr, nowMs) {
+  if (!deadlineStr) {
+    return { expired: false, isUrgent: false, label: 'Terjadwal', shortTime: '' };
+  }
+  const target = new Date(deadlineStr);
+  const targetMs = target.getTime();
+  if (Number.isNaN(targetMs)) {
+    return { expired: false, isUrgent: false, label: 'Terjadwal', shortTime: '' };
+  }
+
+  const diffMs = targetMs - nowMs;
+  if (diffMs <= 0) {
+    return { expired: true, isUrgent: false, label: 'Lewat', shortTime: '' };
+  }
+
+  const shortTime = target.toLocaleString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  if (diffMs < HOUR_MS) {
+    const mins = Math.max(1, Math.ceil(diffMs / 60000));
+    return { expired: false, isUrgent: true, label: `Mendesak • ${mins}m`, shortTime };
+  }
+
+  if (diffMs < DAY_MS) {
+    const hours = Math.max(1, Math.floor(diffMs / HOUR_MS));
+    return { expired: false, isUrgent: true, label: `Mendesak • ${hours}j`, shortTime };
+  }
+
+  const days = Math.ceil(diffMs / DAY_MS);
+  return {
+    expired: false,
+    isUrgent: false,
+    label: days === 1 ? 'Besok' : `H-${days}`,
+    shortTime,
+  };
+}
+
+function readScopedNotifications(cleanEmail, cacheKey, legacyCacheKey) {
+  if (!cleanEmail) return [];
+  const cached = readSecureStorageJson(cacheKey, null);
+  if (Array.isArray(cached)) {
+    return cached.map(sanitizeNotificationRecord).filter(Boolean);
+  }
+  const legacy = readSecureStorageJson(legacyCacheKey, null);
+  if (legacyCacheKey) removeStorageKey(legacyCacheKey);
+  return Array.isArray(legacy) ? legacy.map(sanitizeNotificationRecord).filter(Boolean) : [];
+}
+
+function readScopedHiddenIds(cleanEmail, hiddenKey, legacyHiddenKey) {
+  if (!cleanEmail) return [];
+  const saved = readSecureStorageJson(hiddenKey, null);
+  if (Array.isArray(saved)) return saved.map(String);
+  const legacy = readSecureStorageJson(legacyHiddenKey, null);
+  if (legacyHiddenKey) removeStorageKey(legacyHiddenKey);
+  return Array.isArray(legacy) ? legacy.map(String) : [];
+}
+
+function isNotifReadByUser(notif, cleanEmail) {
+  if (!notif) return true;
+  if (normalizeEmail(notif.recipient_email) === 'all') {
+    return Array.isArray(notif.read_by)
+      ? notif.read_by.some((e) => normalizeEmail(e) === cleanEmail)
+      : false;
+  }
+  return Boolean(notif.is_read);
+}
+
+function getInitials(name) {
+  if (!name) return 'SI';
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'SI';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+function formatNotifTime(dateStr, nowMs) {
+  if (!dateStr) return '';
+  const target = new Date(dateStr);
+  if (Number.isNaN(target.getTime())) return '';
+
+  const diffSec = Math.max(1, Math.floor((nowMs - target.getTime()) / 1000));
+  if (diffSec < 60) return 'Baru saja';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour}j`;
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay === 1) return 'Kemarin';
+  if (diffDay < 7) return `${diffDay}h`;
+
+  return target.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+  });
+}
+
+function isToday(dateStr, nowMs) {
+  if (!dateStr) return false;
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return false;
+  const now = new Date(nowMs);
+  return (
+    d.getDate() === now.getDate() &&
+    d.getMonth() === now.getMonth() &&
+    d.getFullYear() === now.getFullYear()
+  );
+}
+
+function parseStructuredNotifContent(notif) {
+  const rawMsg = String(notif?.message || '').trim();
+  if (!rawMsg) {
+    return { deadlineChip: null, snippet: null };
+  }
+
+  if (GENERIC_BOILERPLATE_PATTERNS.some((rx) => rx.test(rawMsg))) {
+    return { deadlineChip: null, snippet: null };
+  }
+
+  const deadlineMatch = rawMsg.match(/^(?:deadline|tenggat)\s*:\s*(.+)$/i);
+  if (deadlineMatch) {
+    return {
+      deadlineChip: deadlineMatch[1].trim(),
+      snippet: null,
+    };
+  }
+
+  return {
+    deadlineChip: null,
+    snippet: rawMsg,
+  };
+}
+
+function collapseRedundantNotifications(list) {
+  if (!Array.isArray(list) || list.length <= 1) return list;
+
+  const result = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const current = list[i];
+    const currentCat = (current.category || 'forum').toLowerCase();
+    const currentTitle = String(current.title || '').trim().toLowerCase();
+    const currentTs = new Date(current.created_at || 0).getTime();
+
+    const duplicateIdx = result.findIndex((existing) => {
+      const exCat = (existing.category || 'forum').toLowerCase();
+      if (exCat !== currentCat) return false;
+
+      const exTs = new Date(existing.created_at || 0).getTime();
+      if (Math.abs(exTs - currentTs) > 3 * 60 * 1000) return false;
+
+      const exTitle = String(existing.title || '').trim().toLowerCase();
+      if (!currentTitle || !exTitle) return false;
+
+      return (
+        exTitle === currentTitle ||
+        exTitle.includes(currentTitle) ||
+        currentTitle.includes(exTitle)
+      );
+    });
+
+    if (duplicateIdx === -1) {
+      result.push(current);
+    } else {
+      const existing = result[duplicateIdx];
+      const existingHasDeadline = /^(?:deadline|tenggat)\s*:/i.test(
+        String(existing.message || '').trim()
+      );
+      const currentHasDeadline = /^(?:deadline|tenggat)\s*:/i.test(
+        String(current.message || '').trim()
+      );
+      if (!existingHasDeadline && currentHasDeadline) {
+        result[duplicateIdx] = current;
+      }
+    }
+  }
+
+  return result;
+}
+
+function getNotifBadgeMeta(notif) {
+  const cat = (notif.category || 'forum').toLowerCase();
+  const type = (notif.type || '').toLowerCase();
+
+  if (cat === 'tugas') {
+    const isUpdate = type === 'update';
+    return {
+      label: isUpdate ? 'Update Tugas' : 'Tugas',
+      badgeCls: isUpdate
+        ? 'bg-amber-50 text-amber-800 border-amber-200'
+        : 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]',
+      icon: (
+        <ClipboardList
+          className={`w-3 h-3 ${isUpdate ? 'text-amber-600' : 'text-[#0EA5E9]'}`}
+        />
+      ),
+      fallbackIcon: <ClipboardList className="w-4 h-4 text-[#38BDF8]" />,
+    };
+  }
+  if (cat === 'jadwal') {
+    const isUpdate = type === 'update';
+    return {
+      label: isUpdate ? 'Ubah Jadwal' : 'Jadwal',
+      badgeCls: isUpdate
+        ? 'bg-amber-50 text-amber-800 border-amber-200'
+        : 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]',
+      icon: (
+        <Calendar className={`w-3 h-3 ${isUpdate ? 'text-amber-600' : 'text-[#0EA5E9]'}`} />
+      ),
+      fallbackIcon: <Calendar className="w-4 h-4 text-[#38BDF8]" />,
+    };
+  }
+  if (cat === 'kegiatan') {
+    return {
+      label: type === 'update' ? 'Update Kegiatan' : 'Kegiatan',
+      badgeCls: 'bg-[#E8F0F8] text-[#0B1324] border-[#B8CCE0]',
+      icon: <Sparkles className="w-3 h-3 text-[#0EA5E9]" />,
+      fallbackIcon: <BookOpen className="w-4 h-4 text-[#38BDF8]" />,
+    };
+  }
+  if (cat === 'pengumuman') {
+    return {
+      label: 'Pengumuman',
+      badgeCls: 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]',
+      icon: <BellRing className="w-3 h-3 text-[#0EA5E9]" />,
+      fallbackIcon: <BellRing className="w-4 h-4 text-[#38BDF8]" />,
+    };
+  }
+  if (cat === 'kelompok' || type === 'kelompok') {
+    return {
+      label: 'Kelompok',
+      badgeCls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/40',
+      icon: <Dices className="w-3 h-3 text-[#38BDF8]" />,
+      fallbackIcon: <Dices className="w-4 h-4 text-[#38BDF8]" />,
+    };
+  }
+
+  if (type === 'mention') {
+    return {
+      label: '@Sebutan',
+      badgeCls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/50',
+      icon: <AtSign className="w-3 h-3 text-[#38BDF8]" />,
+      fallbackIcon: null,
+    };
+  }
+  if (type === 'solution') {
+    return {
+      label: 'Solusi',
+      badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      icon: <CheckCircle2 className="w-3 h-3 text-emerald-600" />,
+      fallbackIcon: null,
+    };
+  }
+  return {
+    label: 'Balasan',
+    badgeCls: 'bg-[#E8F0F8] text-[#334155] border-[#D3E1F0]',
+    icon: <MessageSquare className="w-3 h-3 text-[#0EA5E9]" />,
+    fallbackIcon: null,
+  };
+}
+
+function NotifSkeletonList() {
+  return (
+    <div className="divide-y divide-[#D3E1F0] animate-pulse" aria-hidden="true">
+      {[1, 2, 3].map((item) => (
+        <div key={item} className="px-3.5 py-3 flex items-start gap-3 bg-white">
+          <div className="w-9 h-9 rounded-full bg-[#E8F0F8] shrink-0 mt-0.5" />
+          <div className="flex-1 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="h-4 w-20 rounded-md bg-[#E8F0F8]" />
+              <div className="h-3 w-12 rounded bg-[#E8F0F8]" />
+            </div>
+            <div className="h-3.5 w-5/6 rounded bg-[#E8F0F8]" />
+            <div className="h-3 w-2/3 rounded bg-[#E8F0F8]" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const ActiveTaskRow = memo(function ActiveTaskRow({ task, meta, onSelect }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(task.rawId)}
+      className={`w-full text-left px-3.5 py-2.5 flex items-start justify-between gap-2.5 transition-colors cursor-pointer ${
+        meta.isUrgent
+          ? 'bg-rose-50/75 hover:bg-rose-50 border-l-[3px] border-l-rose-500'
+          : 'bg-white hover:bg-[#F3F7FC] border-l-[3px] border-l-[#0EA5E9]'
+      }`}
+    >
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <p className="text-[12.5px] font-extrabold text-[#0B1324] line-clamp-1 leading-snug">
+          {task.judul}
+        </p>
+        <p className="text-[11px] text-[#475569] line-clamp-1">
+          {task.matkul} • {task.kategori}
+        </p>
+      </div>
+
+      <div className="flex flex-col items-end gap-0.5 shrink-0">
+        <span
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border tabular-nums ${
+            meta.isUrgent
+              ? 'bg-rose-100 text-rose-700 border-rose-200'
+              : 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]'
+          }`}
+        >
+          {meta.isUrgent && (
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+          )}
+          <span>{meta.label}</span>
+        </span>
+        {meta.shortTime && (
+          <span className="text-[10px] text-[#64748B] tabular-nums">{meta.shortTime}</span>
+        )}
+      </div>
+    </button>
+  );
+});
+
+const NotifItemRow = memo(function NotifItemRow({
+  notif,
+  isUnread,
+  isFocused,
+  senderMhs,
+  nowMs,
+  onSelect,
+  onDismiss,
+}) {
+  const rowRef = useRef(null);
+  const displaySender = sanitizePlainText(
+    senderMhs?.nickname ||
+      senderMhs?.username ||
+      notif.sender_name ||
+      senderMhs?.nama ||
+      'Portal SIFP013',
+    { maxLen: 48 }
+  );
+  const avatarUrl = senderMhs?.avatar_url || null;
+  const badgeMeta = useMemo(() => getNotifBadgeMeta(notif), [notif]);
+  const { deadlineChip, snippet } = useMemo(
+    () => parseStructuredNotifContent(notif),
+    [notif]
+  );
+
+  useEffect(() => {
+    if (isFocused && rowRef.current) {
+      rowRef.current.scrollIntoView({ block: 'nearest' });
+    }
+  }, [isFocused]);
+
+  return (
+    <div
+      ref={rowRef}
+      role="option"
+      aria-selected={isFocused}
+      tabIndex={0}
+      onClick={() => onSelect(notif)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect(notif);
+        }
+      }}
+      className={`group relative w-full text-left px-3.5 py-3 flex items-start gap-3 transition-all cursor-pointer focus:outline-none ${
+        isUnread
+          ? 'bg-[#F0F9FF]/85 hover:bg-[#E0F2FE]/70 border-l-[3px] border-l-[#0EA5E9]'
+          : 'bg-white hover:bg-[#F3F7FC] border-l-[3px] border-l-transparent'
+      } ${isFocused ? 'ring-2 ring-inset ring-[#38BDF8]' : ''}`}
+    >
+      {badgeMeta.fallbackIcon && !avatarUrl ? (
+        <span className="w-9 h-9 rounded-xl bg-[#0A1326] border border-[#38BDF8]/40 inline-flex items-center justify-center shrink-0 mt-0.5 shadow-2xs">
+          {badgeMeta.fallbackIcon}
+        </span>
+      ) : (
+        <SafeAvatar
+          src={avatarUrl}
+          alt={displaySender}
+          className="w-9 h-9 rounded-full object-cover border border-[#D3E1F0] shrink-0 bg-white mt-0.5"
+          fallback={
+            <span className="w-9 h-9 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
+              {getInitials(displaySender)}
+            </span>
+          }
+        />
+      )}
+
+      <div className="flex-1 min-w-0 space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-md border ${badgeMeta.badgeCls}`}
+            >
+              {badgeMeta.icon}
+              <span>{badgeMeta.label}</span>
+            </span>
+            {isUnread && (
+              <span
+                title="Belum dibaca"
+                className="w-2 h-2 rounded-full bg-[#0EA5E9] shadow-[0_0_6px_#38BDF8] shrink-0"
+              />
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="text-[10px] font-medium text-[#64748B] tabular-nums">
+              {formatNotifTime(notif.created_at, nowMs)}
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDismiss(notif);
+              }}
+              title="Sembunyikan"
+              aria-label="Sembunyikan notifikasi"
+              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 rounded text-[#64748B] hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+
+        <p
+          className={`text-[13px] leading-snug break-words ${
+            isUnread ? 'font-extrabold text-[#0B1324]' : 'font-bold text-[#1E293B]'
+          }`}
+        >
+          {notif.title}
+        </p>
+
+        <div className="space-y-1.5">
+          {snippet && (
+            <p className="text-[11.5px] text-[#334155] leading-relaxed line-clamp-2 bg-[#F3F7FC] px-2.5 py-1.5 rounded-lg border-l-2 border-l-[#38BDF8] border border-[#D3E1F0]">
+              {snippet}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+            {deadlineChip ? (
+              <span className="inline-flex items-center gap-1 font-bold text-[#0369A1] bg-[#E0F2FE]/80 border border-[#BAE6FD] px-2 py-0.5 rounded-md">
+                <Clock className="w-3 h-3 text-[#0EA5E9] shrink-0" />
+                <span>{deadlineChip}</span>
+              </span>
+            ) : (
+              <span />
+            )}
+
+            <span className="text-[10.5px] text-[#64748B] truncate max-w-[180px]">
+              {displaySender}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+export default function NotificationBell({
+  userEmail = null,
+  isAdmin = false,
+  activeTasks: propActiveTasks = null,
+  onOpenThread,
+  onNavigateTab,
+  onOpenQuickModal,
+  onOpenTask,
+  onOpenLogin,
+}) {
+  const rawCleanEmail = normalizeEmail(userEmail);
+  const cleanEmail = isValidEmailAddress(rawCleanEmail) ? rawCleanEmail : '';
+  const isGuest = !cleanEmail;
+
+  const cacheKey = `${NOTIF_CACHE_PREFIX}${cleanEmail}`;
+  const legacyCacheKey = `${LEGACY_NOTIF_CACHE_PREFIX}${cleanEmail}`;
+  const hiddenKey = `${HIDDEN_NOTIF_PREFIX}${cleanEmail}`;
+  const legacyHiddenKey = `${LEGACY_HIDDEN_NOTIF_PREFIX}${cleanEmail}`;
+
+  const portalData = usePortalData();
+  const mahasiswaMap = portalData?.mahasiswaMap || EMPTY_MAP;
+  const resolvedIsAdmin = Boolean(isAdmin || portalData?.isAdmin);
+  const ctxActiveTugasList = portalData?.activeTugasList;
+  const rawTasksSource = Array.isArray(propActiveTasks)
+    ? propActiveTasks
+    : Array.isArray(ctxActiveTugasList)
+    ? ctxActiveTugasList
+    : EMPTY_TASKS;
+
+  const [open, setOpen] = useState(false);
+  const [activeCategory, setActiveCategory] = useState(() => (isGuest ? 'tugas' : 'all'));
+  const [onlyUnread, setOnlyUnread] = useState(false);
+  const [focusedIndex, setFocusedIndex] = useState(-1);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [loadingInitial, setLoadingInitial] = useState(
+    () =>
+      !isGuest &&
+      isSupabaseConfigured &&
+      readScopedNotifications(cleanEmail, cacheKey, legacyCacheKey).length === 0
+  );
+  const [desktopPushEnabled, setDesktopPushEnabled] = useState(() =>
+    Boolean(readStorageJson(DESKTOP_PUSH_PREF_KEY, false))
+  );
+
+  const [hiddenIds, setHiddenIds] = useState(() =>
+    readScopedHiddenIds(cleanEmail, hiddenKey, legacyHiddenKey)
+  );
+
+  const [notifications, setNotifications] = useState(() =>
+    readScopedNotifications(cleanEmail, cacheKey, legacyCacheKey)
+  );
+
+  const dropdownRef = useRef(null);
+  const lastFetchRef = useRef(0);
+  const fetchSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
+  const markingAllRef = useRef(false);
+  const requestingPushRef = useRef(false);
+  const desktopPushRef = useRef(desktopPushEnabled);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    desktopPushRef.current = desktopPushEnabled;
+  }, [desktopPushEnabled]);
+
+  // Ticker 60 detik saat tab terlihat untuk hitung mundur tenggat & waktu relatif
+  useEffect(() => {
+    const tick = () => {
+      if (!document.hidden) setNowMs(Date.now());
+    };
+    const intervalId = window.setInterval(tick, 60000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, []);
+
+  const closeDropdown = useCallback(() => {
+    setOpen(false);
+    setFocusedIndex(-1);
+  }, []);
+
+  const handleToggleDropdown = useCallback(() => {
+    setOpen((prev) => {
+      const next = !prev;
+      if (next) setNowMs(Date.now());
+      return next;
+    });
+    setFocusedIndex(-1);
+  }, []);
+
+  const handleSelectCategory = useCallback((catId) => {
+    setActiveCategory(catId);
+    setFocusedIndex(-1);
+  }, []);
+
+  const handleToggleOnlyUnread = useCallback(() => {
+    setOnlyUnread((prev) => !prev);
+    setFocusedIndex(-1);
+  }, []);
+
+  const persistNotifCache = useCallback(
+    (list) => {
+      if (!cleanEmail) return;
+      writeSecureStorageJson(cacheKey, list.slice(0, MAX_CACHED_NOTIFS));
+    },
+    [cleanEmail, cacheKey]
+  );
+
+  const triggerBrowserDesktopNotif = useCallback((notif) => {
+    if (
+      !desktopPushRef.current ||
+      typeof window === 'undefined' ||
+      !('Notification' in window) ||
+      Notification.permission !== 'granted' ||
+      document.visibilityState === 'visible'
+    ) {
+      return;
+    }
+
+    const safeNotif = sanitizeNotificationRecord(notif);
+    if (!safeNotif) return;
+
+    const badgeMeta = getNotifBadgeMeta(safeNotif);
+    const title = `${badgeMeta.label}: ${safeNotif.title || 'Portal SIFP013'}`;
+    const body = safeNotif.message || 'Buka detail di Portal SIFP013.';
+    const tag = `sifp013-notif-${safeNotif.id}`;
+
+    const showFallback = () => {
+      try {
+        const desktopNotif = new Notification(title, { body, tag });
+        desktopNotif.onclick = () => {
+          window.focus();
+          desktopNotif.close();
+        };
+      } catch {
+        // Abaikan jika browser membatasi Notification constructor
+      }
+    };
+
+    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.ready
+        .then((reg) => reg.showNotification(title, { body, tag }))
+        .catch(showFallback);
+    } else {
+      showFallback();
+    }
+  }, []);
+
+  const handleToggleDesktopPush = async () => {
+    if (isGuest || typeof window === 'undefined' || !('Notification' in window)) return;
+    if (requestingPushRef.current) return;
+
+    if (desktopPushEnabled) {
+      setDesktopPushEnabled(false);
+      writeStorageJson(DESKTOP_PUSH_PREF_KEY, false);
+      return;
+    }
+
+    if (Notification.permission === 'granted') {
+      setDesktopPushEnabled(true);
+      writeStorageJson(DESKTOP_PUSH_PREF_KEY, true);
+      return;
+    }
+
+    if (Notification.permission !== 'denied') {
+      requestingPushRef.current = true;
+      try {
+        const permission = await Notification.requestPermission();
+        if (!isMountedRef.current) return;
+        const granted = permission === 'granted';
+        setDesktopPushEnabled(granted);
+        writeStorageJson(DESKTOP_PUSH_PREF_KEY, granted);
+      } catch {
+        // Abaikan jika browser menolak permintaan izin
+      } finally {
+        requestingPushRef.current = false;
+      }
+    }
+  };
+
+  const markSingleLocalAsRead = useCallback(
+    (notifId) => {
+      if (!cleanEmail || !notifId) return;
+      setNotifications((prev) => {
+        let changed = false;
+        const updated = prev.map((item) => {
+          if (item.id !== notifId || isNotifReadByUser(item, cleanEmail)) return item;
+          changed = true;
+          if (normalizeEmail(item.recipient_email) === 'all') {
+            const nextReadBy = Array.isArray(item.read_by) ? [...item.read_by] : [];
+            if (!nextReadBy.includes(cleanEmail)) nextReadBy.push(cleanEmail);
+            return { ...item, read_by: nextReadBy };
+          }
+          return { ...item, is_read: true };
+        });
+
+        if (changed) {
+          persistNotifCache(updated);
+          return updated;
+        }
+        return prev;
+      });
+    },
+    [cleanEmail, persistNotifCache]
+  );
+
+  const markLocalBatchAsRead = useCallback(
+    (categoryFilter = 'all') => {
+      if (!cleanEmail) return;
+      setNotifications((prev) => {
+        let changed = false;
+        const updated = prev.map((item) => {
+          const catMatch =
+            categoryFilter === 'all' ||
+            (item.category || 'forum').toLowerCase() === categoryFilter;
+          if (!catMatch || isNotifReadByUser(item, cleanEmail)) return item;
+
+          changed = true;
+          if (normalizeEmail(item.recipient_email) === 'all') {
+            const nextReadBy = Array.isArray(item.read_by) ? [...item.read_by] : [];
+            if (!nextReadBy.includes(cleanEmail)) nextReadBy.push(cleanEmail);
+            return { ...item, read_by: nextReadBy };
+          }
+          return { ...item, is_read: true };
+        });
+
+        if (changed) {
+          persistNotifCache(updated);
+          return updated;
+        }
+        return prev;
+      });
+    },
+    [cleanEmail, persistNotifCache]
+  );
+
+  const fetchNotifications = useCallback(async () => {
+    if (!cleanEmail || !isSupabaseConfigured) return;
+
+    const seq = ++fetchSeqRef.current;
+    lastFetchRef.current = Date.now();
+
+    try {
+      const { data, error } = await supabase
+        .from('portal_notifications')
+        .select(NOTIF_SELECT_COLUMNS)
+        .or(`recipient_email.ilike."${cleanEmail}",recipient_email.ilike.all`)
+        .order('created_at', { ascending: false })
+        .limit(MAX_CACHED_NOTIFS);
+
+      if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
+
+      if (!error && Array.isArray(data)) {
+        const sanitizedList = data.map(sanitizeNotificationRecord).filter(Boolean);
+        setNotifications(sanitizedList);
+        persistNotifCache(sanitizedList);
+      }
+    } catch {
+      // Pertahankan cache terakhir saat koneksi bermasalah
+    } finally {
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
+        setLoadingInitial(false);
+      }
+    }
+  }, [cleanEmail, persistNotifCache]);
+
+  useEffect(() => {
+    if (!cleanEmail) return undefined;
+
+    fetchNotifications();
+
+    const debouncedFetch = createDebouncedFn(() => {
+      fetchNotifications();
+    }, 300);
+
+    const unsubNotifEvent = onPortalEvent(
+      PORTAL_EVENTS.NOTIFICATIONS_UPDATED,
+      debouncedFetch
+    );
+
+    let channel = null;
+    if (isSupabaseConfigured) {
+      channel = supabase
+        .channel(`portal-notif-${cleanEmail}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'portal_notifications' },
+          (payload) => {
+            const row = payload.new || payload.old || {};
+            const targetEmail = normalizeEmail(row.recipient_email);
+            if (targetEmail && targetEmail !== cleanEmail && targetEmail !== 'all') {
+              return;
+            }
+
+            if (payload.eventType === 'INSERT' && payload.new) {
+              const incoming = sanitizeNotificationRecord(payload.new);
+              if (!incoming) return;
+              triggerBrowserDesktopNotif(incoming);
+
+              setNotifications((prev) => {
+                if (prev.some((n) => n.id === incoming.id)) return prev;
+                const next = [incoming, ...prev].slice(0, MAX_CACHED_NOTIFS);
+                persistNotifCache(next);
+                return next;
+              });
+            } else if (payload.eventType === 'UPDATE' && payload.new) {
+              const updatedRow = sanitizeNotificationRecord(payload.new);
+              if (!updatedRow) return;
+              setNotifications((prev) => {
+                const next = prev.map((n) =>
+                  n.id === updatedRow.id ? { ...n, ...updatedRow } : n
+                );
+                persistNotifCache(next);
+                return next;
+              });
+            } else if (payload.eventType === 'DELETE' && payload.old) {
+              setNotifications((prev) => {
+                const next = prev.filter((n) => n.id !== payload.old.id);
+                persistNotifCache(next);
+                return next;
+              });
+            }
+          }
+        )
+        .subscribe();
+    }
+
+    const handleVisibilityResume = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastFetchRef.current > 30000) {
+        fetchNotifications();
+      }
+    };
+
+    const handleStorageSync = (e) => {
+      if (e.key === cacheKey) {
+        const cached = readSecureStorageJson(cacheKey, []);
+        if (Array.isArray(cached)) {
+          setNotifications(cached.map(sanitizeNotificationRecord).filter(Boolean));
+        }
+      } else if (e.key === hiddenKey) {
+        const saved = readSecureStorageJson(hiddenKey, []);
+        if (Array.isArray(saved)) setHiddenIds(saved.map(String));
+      } else if (e.key === DESKTOP_PUSH_PREF_KEY) {
+        setDesktopPushEnabled(Boolean(readStorageJson(DESKTOP_PUSH_PREF_KEY, false)));
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityResume);
+    window.addEventListener('storage', handleStorageSync);
+    window.addEventListener('sifp013-notifications-updated', debouncedFetch);
+
+    return () => {
+      debouncedFetch.cancel();
+      unsubNotifEvent();
+      document.removeEventListener('visibilitychange', handleVisibilityResume);
+      window.removeEventListener('storage', handleStorageSync);
+      window.removeEventListener('sifp013-notifications-updated', debouncedFetch);
+      if (channel) {
+        supabase.removeChannel(channel);
+      }
+    };
+  }, [
+    cleanEmail,
+    cacheKey,
+    hiddenKey,
+    fetchNotifications,
+    persistNotifCache,
+    triggerBrowserDesktopNotif,
+  ]);
+
+  // Hitung daftar tugas aktif & status mendesak (< 24 jam) dari PortalContext
+  const { liveActiveTasks, liveUrgentCount } = useMemo(() => {
+    const entries = [];
+    let urgent = 0;
+
+    for (let i = 0; i < rawTasksSource.length; i += 1) {
+      const task = sanitizeActiveTaskItem(rawTasksSource[i]);
+      if (!task) continue;
+      const meta = getActiveTaskDeadlineMeta(task.deadline, nowMs);
+      if (meta.expired) continue;
+      if (meta.isUrgent) urgent += 1;
+      entries.push({ task, meta });
+    }
+
+    return {
+      liveActiveTasks: entries,
+      liveUrgentCount: urgent,
+    };
+  }, [rawTasksSource, nowMs]);
+
+  const visibleNotifications = useMemo(() => {
+    if (isGuest) return [];
+    const hiddenSet = new Set(hiddenIds.map(String));
+    const filteredVisible = notifications.filter((n) => !hiddenSet.has(String(n.id)));
+    return collapseRedundantNotifications(filteredVisible);
+  }, [isGuest, notifications, hiddenIds]);
+
+  const { totalUnread, unreadByCategory } = useMemo(() => {
+    const counts = { all: 0, forum: 0, tugas: 0, jadwal: 0, kegiatan: 0 };
+    if (isGuest) return { totalUnread: 0, unreadByCategory: counts };
+
+    for (let i = 0; i < visibleNotifications.length; i += 1) {
+      const n = visibleNotifications[i];
+      if (!isNotifReadByUser(n, cleanEmail)) {
+        counts.all += 1;
+        const cat = (n.category || 'forum').toLowerCase();
+        if (counts[cat] !== undefined) counts[cat] += 1;
+      }
+    }
+    return { totalUnread: counts.all, unreadByCategory: counts };
+  }, [isGuest, visibleNotifications, cleanEmail]);
+
+  const activeTaskCount = liveActiveTasks.length;
+  const totalBellBadge = totalUnread + activeTaskCount;
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const currentCleanTitle = document.title.replace(/^\(\d+\)\s*/, '');
+    document.title =
+      !isGuest && totalUnread > 0 ? `(${totalUnread}) ${currentCleanTitle}` : currentCleanTitle;
+
+    return () => {
+      document.title = document.title.replace(/^\(\d+\)\s*/, '');
+    };
+  }, [isGuest, totalUnread]);
+
+  const { recentList, earlierList, flatFilteredList, readCountInView } = useMemo(() => {
+    const filtered = visibleNotifications.filter((n) => {
+      const catOk =
+        activeCategory === 'all' || (n.category || 'forum').toLowerCase() === activeCategory;
+      if (!catOk) return false;
+      if (onlyUnread && isNotifReadByUser(n, cleanEmail)) return false;
+      return true;
+    });
+
+    const recent = [];
+    const earlier = [];
+    let readCount = 0;
+
+    for (let i = 0; i < filtered.length; i += 1) {
+      const item = filtered[i];
+      if (isNotifReadByUser(item, cleanEmail)) {
+        readCount += 1;
+      }
+      if (isToday(item.created_at, nowMs)) {
+        recent.push(item);
+      } else {
+        earlier.push(item);
+      }
+    }
+
+    return {
+      recentList: recent,
+      earlierList: earlier,
+      flatFilteredList: [...recent, ...earlier],
+      readCountInView: readCount,
+    };
+  }, [visibleNotifications, activeCategory, onlyUnread, cleanEmail, nowMs]);
+
+  const dispatchQuickModalForNonAdmin = useCallback(
+    (modalType, notif) => {
+      const detail = {
+        type: modalType,
+        targetId: notif?.target_id
+          ? sanitizePlainText(String(notif.target_id), { maxLen: 80 })
+          : null,
+        ts: Date.now(),
+      };
+
+      try {
+        sessionStorage.setItem(PENDING_QUICK_MODAL_KEY, JSON.stringify(detail));
+      } catch {
+        // Abaikan jika sessionStorage dibatasi
+      }
+
+      if (typeof onOpenQuickModal === 'function') {
+        onOpenQuickModal(modalType, notif);
+      }
+
+      onNavigateTab?.('beranda');
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sifp013-open-quick-modal', { detail }));
+      }
+    },
+    [onNavigateTab, onOpenQuickModal]
+  );
+
+  const safeNavigateTab = useCallback(
+    (tabCandidate) => {
+      const normalized = String(tabCandidate || '').trim().toLowerCase();
+      if (ALLOWED_NAV_TABS.has(normalized)) {
+        onNavigateTab?.(normalized);
+      }
+    },
+    [onNavigateTab]
+  );
+
+  const handleOpenTaskItem = useCallback(
+    (taskRawId = null) => {
+      closeDropdown();
+      if (typeof onOpenTask === 'function') {
+        onOpenTask(taskRawId);
+        return;
+      }
+      if (resolvedIsAdmin) {
+        safeNavigateTab('tugas');
+      } else {
+        dispatchQuickModalForNonAdmin('tugas', { target_id: taskRawId });
+      }
+    },
+    [closeDropdown, onOpenTask, resolvedIsAdmin, safeNavigateTab, dispatchQuickModalForNonAdmin]
+  );
+
+  const handleClickNotif = useCallback(
+    async (notif) => {
+      closeDropdown();
+
+      if (!isGuest && !isNotifReadByUser(notif, cleanEmail)) {
+        markSingleLocalAsRead(notif.id);
+        if (isSupabaseConfigured) {
+          try {
+            const { error } = await supabase.rpc('mark_portal_notif_read', {
+              p_notif_id: notif.id,
+              p_user_email: cleanEmail,
+            });
+            if (error && isMountedRef.current) {
+              fetchNotifications();
+            }
+          } catch {
+            // Biarkan status lokal tetap terbaca hingga sinkronisasi berikutnya
+          }
+        }
+      }
+
+      const cat = (notif.category || 'forum').trim().toLowerCase();
+      const rawTab = (notif.target_tab || '').trim().toLowerCase();
+
+      if (cat === 'forum' && notif.target_id) {
+        onOpenThread?.(notif.target_id);
+        return;
+      }
+
+      if (cat === 'pengumuman' || rawTab === 'pengumuman') {
+        safeNavigateTab('beranda');
+        return;
+      }
+
+      if (rawTab === 'forum' || rawTab === 'anggota' || rawTab === 'profil') {
+        safeNavigateTab(rawTab);
+        return;
+      }
+
+      const modalType = POPUP_TAB_TO_MODAL[rawTab] || POPUP_TAB_TO_MODAL[cat];
+      if (modalType) {
+        if (!resolvedIsAdmin) {
+          dispatchQuickModalForNonAdmin(modalType, notif);
+        } else {
+          safeNavigateTab(ADMIN_MODAL_TO_TAB[modalType] || rawTab || cat);
+        }
+        return;
+      }
+
+      if (rawTab) {
+        safeNavigateTab(rawTab);
+      } else if (cat !== 'forum') {
+        safeNavigateTab(cat);
+      }
+    },
+    [
+      closeDropdown,
+      isGuest,
+      cleanEmail,
+      markSingleLocalAsRead,
+      fetchNotifications,
+      onOpenThread,
+      safeNavigateTab,
+      resolvedIsAdmin,
+      dispatchQuickModalForNonAdmin,
+    ]
+  );
+
+  const handleDismissNotif = useCallback(
+    async (notif) => {
+      if (isGuest) return;
+      const idStr = String(notif.id);
+      setHiddenIds((prev) => {
+        if (prev.includes(idStr)) return prev;
+        const next = [idStr, ...prev].slice(0, 120);
+        writeSecureStorageJson(hiddenKey, next);
+        return next;
+      });
+
+      const recipient = normalizeEmail(notif.recipient_email);
+      if (recipient === cleanEmail) {
+        setNotifications((prev) => {
+          const next = prev.filter((item) => item.id !== notif.id);
+          persistNotifCache(next);
+          return next;
+        });
+        if (isSupabaseConfigured) {
+          try {
+            await supabase
+              .from('portal_notifications')
+              .delete()
+              .eq('id', notif.id)
+              .ilike('recipient_email', cleanEmail);
+          } catch {
+            // Tetap disembunyikan di sisi klien
+          }
+        }
+      } else if (!isNotifReadByUser(notif, cleanEmail)) {
+        markSingleLocalAsRead(notif.id);
+        if (isSupabaseConfigured) {
+          try {
+            await supabase.rpc('mark_portal_notif_read', {
+              p_notif_id: notif.id,
+              p_user_email: cleanEmail,
+            });
+          } catch {
+            // Tetap disembunyikan di sisi klien
+          }
+        }
+      }
+    },
+    [isGuest, cleanEmail, hiddenKey, persistNotifCache, markSingleLocalAsRead]
+  );
+
+  const handleClearReadInView = useCallback(() => {
+    if (isGuest) return;
+    const readIds = flatFilteredList
+      .filter((n) => isNotifReadByUser(n, cleanEmail))
+      .map((n) => String(n.id));
+    if (readIds.length === 0) return;
+
+    setHiddenIds((prev) => {
+      const merged = Array.from(new Set([...readIds, ...prev])).slice(0, 150);
+      writeSecureStorageJson(hiddenKey, merged);
+      return merged;
+    });
+  }, [isGuest, flatFilteredList, cleanEmail, hiddenKey]);
+
+  const handleMarkAllRead = async () => {
+    if (isGuest || markingAllRef.current || (unreadByCategory[activeCategory] || 0) === 0) {
+      return;
+    }
+
+    markingAllRef.current = true;
+    markLocalBatchAsRead(activeCategory);
+
+    try {
+      if (isSupabaseConfigured) {
+        const { error } = await supabase.rpc('mark_all_portal_notifs_read', {
+          p_user_email: cleanEmail,
+          p_category: activeCategory === 'all' ? null : activeCategory,
+        });
+
+        if (error && isMountedRef.current) {
+          fetchNotifications();
+        }
+      }
+    } catch {
+      // Pertahankan status baca lokal
+    } finally {
+      markingAllRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleOutside = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        closeDropdown();
+      }
+    };
+    const handleKeyNav = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeDropdown();
+        return;
+      }
+      if (flatFilteredList.length === 0) return;
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setFocusedIndex((prev) => (prev + 1) % flatFilteredList.length);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setFocusedIndex((prev) => (prev - 1 + flatFilteredList.length) % flatFilteredList.length);
+      } else if (e.key === 'Enter' && focusedIndex >= 0 && flatFilteredList[focusedIndex]) {
+        e.preventDefault();
+        handleClickNotif(flatFilteredList[focusedIndex]);
+      }
+    };
+
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside, { passive: true });
+    window.addEventListener('keydown', handleKeyNav);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      window.removeEventListener('keydown', handleKeyNav);
+    };
+  }, [open, flatFilteredList, focusedIndex, handleClickNotif, closeDropdown]);
+
+  const canUseDesktopNotif = !isGuest && typeof window !== 'undefined' && 'Notification' in window;
+  const isDesktopBlocked = canUseDesktopNotif && Notification.permission === 'denied';
+  const totalFilteredCount = flatFilteredList.length;
+  const showActiveTasksPanel =
+    activeCategory === 'tugas' || (isGuest && activeCategory === 'all');
+
+  const handleGuestLoginClick = () => {
+    closeDropdown();
+    if (typeof onOpenLogin === 'function') {
+      onOpenLogin();
+    } else {
+      safeNavigateTab('login');
+    }
+  };
+
+  return (
+    <div ref={dropdownRef} className="relative">
+      <button
+        type="button"
+        onClick={handleToggleDropdown}
+        aria-label="Pusat Notifikasi & Tugas Aktif"
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        title={
+          liveUrgentCount > 0
+            ? `Notifikasi (${liveUrgentCount} tugas mendesak)`
+            : 'Notifikasi & Tugas Aktif'
+        }
+        className={`relative p-2.5 rounded-xl border transition-all duration-200 active:scale-[0.96] cursor-pointer ${
+          open
+            ? 'bg-[#111E38] border-[#38BDF8] text-[#7DD3FC] shadow-[0_0_12px_rgba(56,189,248,0.25)]'
+            : 'bg-white/5 hover:bg-white/10 border-white/10 hover:border-[#38BDF8]/45 text-slate-200 hover:text-sky-300'
+        }`}
+      >
+        <Bell className="w-4 h-4" />
+        {totalBellBadge > 0 && (
+          <span
+            className={`absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black flex items-center justify-center ring-2 ring-[#0A1326] shadow-xs tabular-nums ${
+              liveUrgentCount > 0
+                ? 'bg-rose-500 text-white'
+                : 'bg-gradient-to-r from-[#38BDF8] to-[#0EA5E9] text-[#060A14]'
+            }`}
+          >
+            {totalBellBadge > 9 ? '9+' : totalBellBadge}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <div className="surface-sheen fixed inset-x-3 top-16 sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2.5 sm:w-[420px] z-50 bg-white rounded-2xl border border-[#B8CCE0] shadow-2xl overflow-hidden animate-fade-in">
+          {/* Header Obsidian & Cyber Blue */}
+          <div className="bg-gradient-to-r from-[#060A14] via-[#0A1326] to-[#0E1E3D] px-4 py-3 border-b-2 border-[#38BDF8] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Bell className="w-4 h-4 text-[#38BDF8] shrink-0" />
+              <h4 className="text-xs font-extrabold text-white uppercase tracking-wide truncate">
+                Notifikasi
+              </h4>
+              {!isGuest ? (
+                totalUnread > 0 ? (
+                  <span className="text-[10px] font-extrabold bg-[#38BDF8]/20 text-[#7DD3FC] border border-[#38BDF8]/40 px-2 py-0.5 rounded-full shrink-0 tabular-nums">
+                    {totalUnread} Baru
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-bold bg-white/10 text-[#B8CCE0] px-2 py-0.5 rounded-full shrink-0">
+                    Terbaca
+                  </span>
+                )
+              ) : (
+                <span className="text-[10px] font-extrabold bg-white/10 text-[#7DD3FC] border border-[#38BDF8]/30 px-2 py-0.5 rounded-full shrink-0 tabular-nums">
+                  {activeTaskCount} Tugas Aktif
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {!isGuest && (unreadByCategory[activeCategory] || 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMarkAllRead}
+                  title="Tandai semua dibaca"
+                  className="px-2 py-1 rounded-lg text-[11px] font-bold text-[#7DD3FC] hover:bg-white/10 inline-flex items-center gap-1 transition cursor-pointer"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  <span>Baca Semua</span>
+                </button>
+              )}
+
+              {canUseDesktopNotif && (
+                <button
+                  type="button"
+                  onClick={handleToggleDesktopPush}
+                  disabled={isDesktopBlocked}
+                  title={
+                    isDesktopBlocked
+                      ? 'Notifikasi browser diblokir'
+                      : desktopPushEnabled
+                      ? 'Matikan notifikasi desktop'
+                      : 'Aktifkan notifikasi desktop'
+                  }
+                  aria-label="Toggle notifikasi desktop"
+                  className={`p-1.5 rounded-lg transition cursor-pointer ${
+                    isDesktopBlocked
+                      ? 'text-[#64748B] opacity-50 cursor-not-allowed'
+                      : desktopPushEnabled
+                      ? 'bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/40'
+                      : 'text-[#B8CCE0] hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  {desktopPushEnabled ? (
+                    <BellRing className="w-3.5 h-3.5" />
+                  ) : (
+                    <BellOff className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={closeDropdown}
+                aria-label="Tutup Notifikasi"
+                className="p-1 rounded-lg text-[#B8CCE0] hover:text-white hover:bg-white/10 transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Bar Filter Kategori & Toggle Belum Dibaca */}
+          <div className="px-3 py-2 bg-[#E8F0F8] border-b border-[#D3E1F0] space-y-1.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {CATEGORY_TABS.map((cat) => {
+                const isActive = activeCategory === cat.id;
+                const pillCount =
+                  cat.id === 'tugas'
+                    ? (unreadByCategory.tugas || 0) + activeTaskCount
+                    : cat.id === 'all'
+                    ? totalUnread + (isGuest ? activeTaskCount : 0)
+                    : unreadByCategory[cat.id] || 0;
+                const isUrgentPill = cat.id === 'tugas' && liveUrgentCount > 0;
+
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => handleSelectCategory(cat.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 shrink-0 transition cursor-pointer ${
+                      isActive
+                        ? 'bg-[#0A1326] text-[#7DD3FC] ring-1 ring-[#38BDF8]/45 shadow-2xs'
+                        : 'bg-white/80 text-[#334155] hover:bg-white hover:text-[#0B1324] border border-[#D3E1F0]'
+                    }`}
+                  >
+                    <span>{cat.label}</span>
+                    {pillCount > 0 && (
+                      <span
+                        className={`text-[9.5px] font-black px-1.5 py-0.2 rounded-full tabular-nums ${
+                          isUrgentPill
+                            ? isActive
+                              ? 'bg-rose-500 text-white'
+                              : 'bg-rose-100 text-rose-700'
+                            : isActive
+                            ? 'bg-[#38BDF8] text-[#060A14]'
+                            : 'bg-[#E0F2FE] text-[#0369A1]'
+                        }`}
+                      >
+                        {pillCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {!isGuest && totalUnread > 0 && (
+              <div className="flex items-center justify-between pt-0.5">
+                <button
+                  type="button"
+                  aria-pressed={onlyUnread}
+                  onClick={handleToggleOnlyUnread}
+                  className={`text-[10.5px] font-bold px-2 py-0.5 rounded-md inline-flex items-center gap-1.5 transition cursor-pointer ${
+                    onlyUnread
+                      ? 'bg-[#0EA5E9] text-white shadow-2xs'
+                      : 'text-[#0369A1] hover:bg-white/70'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      onlyUnread ? 'bg-white' : 'bg-[#0EA5E9]'
+                    }`}
+                  />
+                  <span>{onlyUnread ? 'Belum dibaca saja' : 'Belum dibaca'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Konten Daftar: Tugas Aktif + Notifikasi */}
+          <div
+            role="listbox"
+            aria-label="Daftar Notifikasi dan Tugas Aktif"
+            className="max-h-[370px] overflow-y-auto overscroll-contain bg-[#F3F7FC]"
+          >
+            {/* Strip Ringkas Tugas Aktif di Tab Semua (Auth) */}
+            {!isGuest && activeCategory === 'all' && activeTaskCount > 0 && (
+              <button
+                type="button"
+                onClick={() => handleSelectCategory('tugas')}
+                className="w-full px-3.5 py-2.5 bg-[#F0F9FF] hover:bg-[#E0F2FE] border-b border-[#BAE6FD] flex items-center justify-between gap-2 text-left transition cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <ClipboardList className="w-4 h-4 text-[#0369A1] shrink-0" />
+                  <span className="text-xs font-extrabold text-[#0B1324] truncate tabular-nums">
+                    {activeTaskCount} Tugas Aktif
+                  </span>
+                  {liveUrgentCount > 0 && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200 shrink-0 tabular-nums">
+                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                      <span>{liveUrgentCount} Mendesak</span>
+                    </span>
+                  )}
+                </div>
+                <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#0369A1] shrink-0">
+                  <span>Buka</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </span>
+              </button>
+            )}
+
+            {/* Seksi Tugas Aktif di Tab Tugas & Mode Tamu */}
+            {showActiveTasksPanel && (
+              <div className="border-b border-[#D3E1F0]">
+                <div className="px-3.5 py-1.5 bg-[#E8F0F8]/90 border-b border-[#D3E1F0] flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-[#0369A1]" />
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#0B1324] tabular-nums">
+                      Tugas Aktif ({activeTaskCount})
+                    </span>
+                    {liveUrgentCount > 0 && (
+                      <span className="text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full bg-rose-100 text-rose-700 border border-rose-200 tabular-nums">
+                        {liveUrgentCount} &lt;24j
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenTaskItem(null)}
+                    className="text-[10.5px] font-bold text-[#0369A1] hover:text-[#0B1324] cursor-pointer"
+                  >
+                    Lihat Semua
+                  </button>
+                </div>
+
+                {activeTaskCount === 0 ? (
+                  <div className="px-4 py-5 text-center bg-white space-y-1">
+                    <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto" />
+                    <p className="text-xs font-extrabold text-[#0B1324]">Semua tugas selesai.</p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#D3E1F0]">
+                    {liveActiveTasks.slice(0, 6).map(({ task, meta }) => (
+                      <ActiveTaskRow
+                        key={task.id}
+                        task={task}
+                        meta={meta}
+                        onSelect={handleOpenTaskItem}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Konten Mode Tamu pada tab non-tugas */}
+            {isGuest ? (
+              !showActiveTasksPanel ? (
+                <div className="p-7 text-center space-y-2.5 bg-white">
+                  <Bell className="w-7 h-7 text-[#64748B] mx-auto opacity-60" />
+                  <p className="text-xs font-extrabold text-[#0B1324]">
+                    Masuk untuk notifikasi personal.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleGuestLoginClick}
+                    className="px-3.5 py-1.5 rounded-xl bg-[#0A1326] hover:bg-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>Masuk</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="px-3.5 py-2.5 bg-[#F3F7FC] flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-[#475569] font-medium">
+                    Masuk untuk checklist &amp; notifikasi.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleGuestLoginClick}
+                    className="px-2.5 py-1 rounded-lg bg-[#0A1326] text-[#7DD3FC] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <LogIn className="w-3 h-3" />
+                    <span>Masuk</span>
+                  </button>
+                </div>
+              )
+            ) : loadingInitial ? (
+              <NotifSkeletonList />
+            ) : totalFilteredCount === 0 ? (
+              !(activeCategory === 'tugas' && activeTaskCount > 0 && !onlyUnread) && (
+                <div className="p-7 text-center space-y-1">
+                  <Bell className="w-6 h-6 text-[#64748B] mx-auto opacity-60" />
+                  <p className="text-xs font-extrabold text-[#0B1324]">
+                    {onlyUnread ? 'Semua sudah dibaca.' : 'Belum ada notifikasi.'}
+                  </p>
+                </div>
+              )
+            ) : (
+              <div>
+                {recentList.length > 0 && (
+                  <div>
+                    <div className="px-3.5 py-1.5 bg-[#E8F0F8]/80 border-b border-[#D3E1F0] text-[10px] font-extrabold uppercase tracking-wider text-[#64748B] tabular-nums">
+                      Terbaru ({recentList.length})
+                    </div>
+                    <div className="divide-y divide-[#D3E1F0]">
+                      {recentList.map((notif, idx) => (
+                        <NotifItemRow
+                          key={notif.id}
+                          notif={notif}
+                          isUnread={!isNotifReadByUser(notif, cleanEmail)}
+                          isFocused={focusedIndex === idx}
+                          senderMhs={
+                            notif.sender_email
+                              ? mahasiswaMap[normalizeEmail(notif.sender_email)]
+                              : null
+                          }
+                          nowMs={nowMs}
+                          onSelect={handleClickNotif}
+                          onDismiss={handleDismissNotif}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {earlierList.length > 0 && (
+                  <div>
+                    <div className="px-3.5 py-1.5 bg-[#E8F0F8]/80 border-y border-[#D3E1F0] text-[10px] font-extrabold uppercase tracking-wider text-[#64748B] tabular-nums">
+                      Sebelumnya ({earlierList.length})
+                    </div>
+                    <div className="divide-y divide-[#D3E1F0]">
+                      {earlierList.map((notif, idx) => (
+                        <NotifItemRow
+                          key={notif.id}
+                          notif={notif}
+                          isUnread={!isNotifReadByUser(notif, cleanEmail)}
+                          isFocused={focusedIndex === recentList.length + idx}
+                          senderMhs={
+                            notif.sender_email
+                              ? mahasiswaMap[normalizeEmail(notif.sender_email)]
+                              : null
+                          }
+                          nowMs={nowMs}
+                          onSelect={handleClickNotif}
+                          onDismiss={handleDismissNotif}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Footer Pintasan & Bersihkan Dibaca */}
+          {!isGuest && totalFilteredCount > 0 && (
+            <div className="px-3.5 py-2 bg-white border-t border-[#D3E1F0] flex items-center justify-between gap-2 text-[10.5px] text-[#64748B]">
+              <span className="hidden sm:inline">
+                <strong className="text-[#334155]">↑↓</strong> pilih •{' '}
+                <strong className="text-[#334155]">Enter</strong> buka
+              </span>
+              {readCountInView > 0 ? (
+                <button
+                  type="button"
+                  onClick={handleClearReadInView}
+                  className="ml-auto inline-flex items-center gap-1 font-bold text-[#0369A1] hover:text-rose-600 transition cursor-pointer"
+                >
+                  <Eraser className="w-3 h-3" />
+                  <span>Bersihkan ({readCountInView})</span>
+                </button>
+              ) : (
+                <span className="ml-auto text-[10px] font-semibold text-[#64748B] tabular-nums">
+                  {totalFilteredCount} item
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

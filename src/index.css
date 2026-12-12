@@ -1,0 +1,331 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #F3F7FC;
+  --bg-surface: #FFFFFF;
+  --bg-muted: #E8F0F8;
+  --border-subtle: #D3E1F0;
+  --border-strong: #B8CCE0;
+  --text-primary: #0B1324;
+  --text-secondary: #334155;
+  --text-muted: #64748B;
+  --obsidian: #0A1326;
+  --obsidian-deep: #060A14;
+  --obsidian-hover: #111E38;
+  --accent-cyan: #38BDF8;
+  --accent-azure: #0EA5E9;
+  --accent-cyan-soft: #F0F9FF;
+  --accent-cyan-border: #BAE6FD;
+
+  /* Alias kompatibilitas variabel lama */
+  --accent-gold: #38BDF8;
+  --accent-gold-soft: #F0F9FF;
+  --accent-gold-border: #BAE6FD;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    scrollbar-width: thin;
+    scrollbar-color: #B8CCE0 #E8F0F8;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    overflow-x: clip;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-cyan);
+    outline-offset: 2px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #E8F0F8;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #B8CCE0;
+    border-radius: 9999px;
+    border: 2px solid #E8F0F8;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #0EA5E9;
+  }
+}
+
+/* Header, Banner, & Tombol Utama */
+.unpam-blue {
+  background: linear-gradient(135deg, #060A14 0%, #0A1326 52%, #0E1E3D 100%) !important;
+  color: #FFFFFF !important;
+  box-shadow:
+    inset 0 1px 0 0 rgba(125, 211, 252, 0.14),
+    0 10px 24px -12px rgba(6, 10, 20, 0.42);
+}
+
+/* Kartu Utama di Seluruh Halaman */
+.card-elevated {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.9),
+    0 8px 22px -12px rgba(10, 19, 38, 0.1),
+    0 1px 3px rgba(10, 19, 38, 0.04);
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s ease;
+}
+
+.surface-sheen {
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.78),
+    0 12px 28px -14px rgba(6, 10, 20, 0.22);
+}
+
+/* Pola Titik Cyan + Gradien Gelap Obsidian-Navy */
+.hero-pattern {
+  background-color: #0A1326 !important;
+  background-image:
+    radial-gradient(rgba(125, 211, 252, 0.16) 1px, transparent 1px),
+    radial-gradient(circle at 88% 18%, rgba(56, 189, 248, 0.24), transparent 48%),
+    linear-gradient(135deg, #060A14 0%, #0A1326 52%, #0E1E3D 100%) !important;
+  background-size: 18px 18px, 100% 100%, 100% 100%;
+}
+
+.scroll-fade-x {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 18px,
+    #000 calc(100% - 28px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 18px,
+    #000 calc(100% - 28px),
+    transparent 100%
+  );
+}
+
+/* Utilitas Gulir & Area Aman Mobile PWA */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Penyelarasan Otomatis Class Warna Lama ke SIF013 Cyber Blue & Obsidian */
+.bg-\[\#172A46\],
+.bg-\[\#181C24\],
+.bg-blue-900,
+.bg-blue-950,
+.hover\:bg-\[\#181C24\]:hover,
+.hover\:bg-blue-900:hover,
+.hover\:bg-blue-950:hover {
+  background-color: #0A1326 !important;
+}
+
+.bg-\[\#181C24\]\/95,
+.bg-\[\#181C24\]\/98 {
+  background-color: rgba(10, 19, 38, 0.96) !important;
+}
+
+.bg-\[\#344F73\],
+.bg-\[\#2B313E\],
+.bg-blue-800,
+.hover\:bg-\[\#2B313E\]:hover,
+.hover\:bg-blue-800:hover {
+  background-color: #111E38 !important;
+}
+
+.bg-\[\#FAF9F6\],
+.bg-\[\#F7F6F2\] {
+  background-color: #F3F7FC !important;
+}
+
+.bg-\[\#F1F4F8\],
+.bg-\[\#EFECE6\],
+.bg-slate-50,
+.bg-slate-100,
+.hover\:bg-\[\#EFECE6\]:hover {
+  background-color: #E8F0F8 !important;
+}
+
+.bg-\[\#FDF8EE\],
+.hover\:bg-\[\#FDF8EE\]:hover {
+  background-color: #F0F9FF !important;
+}
+
+.bg-\[\#C28B34\],
+.hover\:bg-\[\#C28B34\]:hover {
+  background-color: #38BDF8 !important;
+}
+
+.text-\[\#172A46\],
+.text-\[\#181C24\],
+.text-blue-900,
+.text-blue-950,
+.text-slate-900,
+.hover\:text-\[\#181C24\]:hover {
+  color: #0B1324 !important;
+}
+
+.text-\[\#344F73\],
+.text-\[\#4A505C\],
+.text-blue-800,
+.text-slate-700 {
+  color: #334155 !important;
+}
+
+.text-\[\#6686A8\],
+.text-\[\#767C89\],
+.text-slate-500,
+.text-slate-400 {
+  color: #64748B !important;
+}
+
+.text-\[\#CFCBC0\] {
+  color: #B8CCE0 !important;
+}
+
+.text-\[\#C28B34\] {
+  color: #0EA5E9 !important;
+}
+
+.fill-\[\#C28B34\] {
+  fill: #0EA5E9 !important;
+}
+
+.text-\[\#E8C584\] {
+  color: #7DD3FC !important;
+}
+
+.text-\[\#8A5E1B\] {
+  color: #0369A1 !important;
+}
+
+.border-\[\#181C24\] {
+  border-color: #0A1326 !important;
+}
+
+.border-\[\#2B313E\] {
+  border-color: #1E3A8A !important;
+}
+
+.border-\[\#A9BED2\]\/70,
+.border-\[\#A9BED2\]\/60,
+.border-\[\#E2DFD7\],
+.border-slate-200,
+.border-slate-300 {
+  border-color: #D3E1F0 !important;
+}
+
+.border-\[\#CFCBC0\] {
+  border-color: #B8CCE0 !important;
+}
+
+.border-\[\#E8D4AE\] {
+  border-color: #BAE6FD !important;
+}
+
+.border-yellow-400,
+.border-\[\#A9BED2\],
+.border-\[\#C28B34\],
+.hover\:border-\[\#C28B34\]:hover {
+  border-color: #38BDF8 !important;
+}
+
+.border-l-\[\#C28B34\] {
+  border-left-color: #0EA5E9 !important;
+}
+
+.border-b-\[\#C28B34\] {
+  border-bottom-color: #38BDF8 !important;
+}
+
+/* Animasi Halus, Staggered Entrance, Floating Widget & Route Progress */
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes routeProgress {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(25%);
+  }
+  100% {
+    transform: translateX(160%);
+  }
+}
+
+@keyframes sifpWidgetFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeSlideUp 0.25s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-card-enter {
+  animation: fadeSlideUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-route-progress {
+  animation: routeProgress 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-widget-float {
+  animation: sifpWidgetFloat 3.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .animate-fade-in,
+  .animate-card-enter,
+  .animate-route-progress,
+  .animate-widget-float,
+  .animate-pulse,
+  .animate-bounce {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+}

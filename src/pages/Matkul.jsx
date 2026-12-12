@@ -1,0 +1,748 @@
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { usePortalData } from '../context/PortalContext';
+import {
+  PORTAL_EVENTS,
+  copyToClipboard,
+  createActionRateLimiter,
+  createDebouncedFn,
+  onPortalEvent,
+  readStorageJson,
+  sanitizeHttpUrl,
+  sanitizePlainText,
+  writeStorageJson,
+} from '../utils/portalUtils';
+import {
+  BookOpen,
+  CalendarDays,
+  Check,
+  Clock,
+  Copy,
+  ExternalLink,
+  FolderKanban,
+  GraduationCap,
+  MapPin,
+  MessageCircle,
+  RefreshCw,
+  Search,
+  UserCheck,
+  X,
+} from 'lucide-react';
+
+const MATKUL_CACHE_KEY = 'sifp013_matkul_cache_v2';
+const MATKUL_SELECT_COLUMNS = 'id, nama, dosen, semester, modul';
+const JADWAL_SELECT_COLUMNS =
+  'id, semester, hari, jam, matkul, dosen, ruang, status_kelas, catatan_kelas';
+
+const DAY_ORDER = {
+  senin: 1,
+  selasa: 2,
+  rabu: 3,
+  kamis: 4,
+  jumat: 5,
+  "jum'at": 5,
+  sabtu: 6,
+  minggu: 7,
+};
+
+const DAY_TABS = ['ALL', 'TODAY', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+function sanitizeText(val, maxLen = 300) {
+  return sanitizePlainText(val, { maxLen });
+}
+
+function normalizeMatkulKey(name) {
+  return sanitizeText(name, 160).toLowerCase().replace(/\s+/g, ' ');
+}
+
+function normalizeDayLabel(rawHari) {
+  const clean = sanitizeText(rawHari, 30);
+  if (!clean) return '';
+  const lower = clean.toLowerCase();
+  if (lower.includes('senin')) return 'Senin';
+  if (lower.includes('selasa')) return 'Selasa';
+  if (lower.includes('rabu')) return 'Rabu';
+  if (lower.includes('kamis')) return 'Kamis';
+  if (lower.includes('jumat') || lower.includes("jum'at")) return 'Jumat';
+  if (lower.includes('sabtu')) return 'Sabtu';
+  if (lower.includes('minggu')) return 'Minggu';
+  return clean;
+}
+
+function normalizeModulItems(rawModul) {
+  if (!Array.isArray(rawModul)) return [];
+  const items = [];
+
+  for (let i = 0; i < rawModul.length; i += 1) {
+    const entry = rawModul[i];
+    if (typeof entry === 'string') {
+      const safeUrl = sanitizeHttpUrl(entry);
+      if (safeUrl) {
+        items.push({ judul: `Modul ${i + 1}`, url: safeUrl });
+      }
+      continue;
+    }
+
+    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      const judul =
+        sanitizeText(entry.judul || entry.nama || entry.title || entry.label || '', 80) ||
+        `Modul ${i + 1}`;
+      const safeUrl =
+        sanitizeHttpUrl(entry.link || entry.url || entry.href || entry.tautan || '') || '';
+      if (safeUrl || judul) {
+        items.push({ judul, url: safeUrl });
+      }
+    }
+  }
+
+  return items.slice(0, 20);
+}
+
+function isPlaceholderDosen(val) {
+  const lower = sanitizeText(val, 160).toLowerCase();
+  return !lower || lower === 'belum ditentukan' || lower === 'belum diatur' || lower === '-';
+}
+
+function normalizeMatkulRow(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+  const id = row.id ?? row.matkul_id;
+  if (id === null || id === undefined) return null;
+
+  const sksNum = Number(row.sks);
+  const smtNum = Number(row.semester);
+  const modulList = normalizeModulItems(row.modul);
+  const firstModulUrl = modulList.find((m) => m.url)?.url || '';
+
+  return {
+    id: String(id),
+    kode: sanitizeText(row.kode || row.kode_matkul || '', 40),
+    nama: sanitizeText(row.nama || row.nama_matkul || row.matkul || 'Mata Kuliah', 160),
+    sks: Number.isFinite(sksNum) && sksNum > 0 ? sksNum : 0,
+    semester: Number.isInteger(smtNum) && smtNum > 0 && smtNum <= 14 ? smtNum : null,
+    dosen: sanitizeText(row.dosen || row.nama_dosen || '', 160),
+    hari: normalizeDayLabel(row.hari || row.jadwal_hari || ''),
+    jam: sanitizeText(row.jam || row.waktu || row.jadwal_jam || '', 60),
+    ruang: sanitizeText(row.ruang || row.ruangan || '', 60),
+    status_kelas: sanitizeText(row.status_kelas || '', 24),
+    link_grup: sanitizeHttpUrl(row.link_grup || row.link_wa || '') || '',
+    link_materi: sanitizeHttpUrl(row.link_materi || row.link_rps || '') || firstModulUrl,
+    link_lms: sanitizeHttpUrl(row.link_lms || row.link_mentari || '') || '',
+    modul: modulList,
+  };
+}
+
+function mergeMatkulWithJadwal(matkulRows, jadwalRows) {
+  const jadwalBySmtAndName = new Map();
+  const jadwalByName = new Map();
+
+  if (Array.isArray(jadwalRows)) {
+    jadwalRows.forEach((j) => {
+      if (!j || typeof j !== 'object') return;
+      const nameKey = normalizeMatkulKey(j.matkul);
+      if (!nameKey) return;
+      const smtKey = `${Number(j.semester) || 0}::${nameKey}`;
+
+      if (!jadwalBySmtAndName.has(smtKey)) {
+        jadwalBySmtAndName.set(smtKey, j);
+      }
+      if (!jadwalByName.has(nameKey)) {
+        jadwalByName.set(nameKey, j);
+      }
+    });
+  }
+
+  return (Array.isArray(matkulRows) ? matkulRows : [])
+    .map((rawRow) => {
+      const base = normalizeMatkulRow(rawRow);
+      if (!base) return null;
+
+      const nameKey = normalizeMatkulKey(base.nama);
+      const matchedJadwal =
+        jadwalBySmtAndName.get(`${Number(base.semester) || 0}::${nameKey}`) ||
+        jadwalByName.get(nameKey) ||
+        null;
+
+      if (!matchedJadwal) return base;
+
+      const jadwalDosen = sanitizeText(matchedJadwal.dosen, 160);
+      const jadwalRuang = sanitizeText(matchedJadwal.ruang, 60);
+      const jadwalLink = sanitizeHttpUrl(matchedJadwal.catatan_kelas || '') || '';
+
+      return {
+        ...base,
+        dosen: isPlaceholderDosen(base.dosen) && !isPlaceholderDosen(jadwalDosen)
+          ? jadwalDosen
+          : base.dosen,
+        hari: base.hari || normalizeDayLabel(matchedJadwal.hari),
+        jam: base.jam || sanitizeText(matchedJadwal.jam, 60),
+        ruang: base.ruang || (jadwalRuang !== '-' ? jadwalRuang : ''),
+        status_kelas: base.status_kelas || sanitizeText(matchedJadwal.status_kelas, 24),
+        link_lms: base.link_lms || jadwalLink,
+      };
+    })
+    .filter(Boolean);
+}
+
+function readMatkulCache() {
+  const raw = readStorageJson(MATKUL_CACHE_KEY, []);
+  if (!Array.isArray(raw)) return [];
+  return raw.map(normalizeMatkulRow).filter(Boolean);
+}
+
+function writeMatkulCache(items) {
+  const clean = (Array.isArray(items) ? items : [])
+    .map(normalizeMatkulRow)
+    .filter(Boolean);
+  writeStorageJson(MATKUL_CACHE_KEY, clean);
+}
+
+function getTodayJakartaDay() {
+  try {
+    const dayStr = new Intl.DateTimeFormat('id-ID', {
+      weekday: 'long',
+      timeZone: 'Asia/Jakarta',
+    }).format(new Date());
+    return normalizeDayLabel(dayStr);
+  } catch {
+    return '';
+  }
+}
+
+export default function Matkul({ showAlert }) {
+  const portalCtx = usePortalData();
+  const aktifSmt = Number(portalCtx?.aktifSmt) || 3;
+  const kodeKelasDinamis = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
+
+  const [matkulList, setMatkulList] = useState(() => readMatkulCache());
+  const [loading, setLoading] = useState(
+    () => readMatkulCache().length === 0 && isSupabaseConfigured
+  );
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [selectedDay, setSelectedDay] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const [copiedId, setCopiedId] = useState('');
+
+  const isMountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
+  const copyTimerRef = useRef(null);
+  const lastFetchRef = useRef(0);
+  const refreshRateLimiterRef = useRef(createActionRateLimiter(1200));
+
+  const todayName = useMemo(() => getTodayJakartaDay(), []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  // Kueri terpisah matkul & jadwal_kuliah lalu digabung di klien (larangan embedded join tanpa FK)
+  const fetchMatkul = useCallback(async (isManual = false) => {
+    if (!isSupabaseConfigured) {
+      if (isMountedRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+      return;
+    }
+
+    if (isManual) {
+      if (!refreshRateLimiterRef.current.tryAcquire()) return;
+      setRefreshing(true);
+    }
+
+    const seq = ++fetchSeqRef.current;
+    lastFetchRef.current = Date.now();
+
+    try {
+      const [matkulRes, jadwalRes] = await Promise.all([
+        supabase
+          .from('matkul')
+          .select(MATKUL_SELECT_COLUMNS)
+          .order('nama', { ascending: true }),
+        supabase.from('jadwal_kuliah').select(JADWAL_SELECT_COLUMNS),
+      ]);
+
+      if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
+
+      if (!matkulRes.error && Array.isArray(matkulRes.data)) {
+        const merged = mergeMatkulWithJadwal(
+          matkulRes.data,
+          !jadwalRes.error && Array.isArray(jadwalRes.data) ? jadwalRes.data : []
+        );
+        setMatkulList(merged);
+        writeMatkulCache(merged);
+      }
+    } catch {
+      // Pertahankan cache terakhir saat koneksi bermasalah
+    } finally {
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchMatkul(false);
+
+    const debouncedFetch = createDebouncedFn(() => {
+      fetchMatkul(false);
+    }, 300);
+
+    const setupChannel = () => {
+      if (!isSupabaseConfigured) return null;
+      return supabase
+        .channel(`public-matkul-${Date.now()}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'matkul' },
+          debouncedFetch
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'jadwal_kuliah' },
+          debouncedFetch
+        )
+        .subscribe();
+    };
+
+    let channel = setupChannel();
+
+    const unsubAkademik = onPortalEvent(
+      PORTAL_EVENTS.AKADEMIK_UPDATED || 'sifp013-akademik-updated',
+      debouncedFetch
+    );
+    const unsubJadwal = onPortalEvent(PORTAL_EVENTS.JADWAL_UPDATED, debouncedFetch);
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastFetchRef.current > 15000) {
+        fetchMatkul(false);
+        if (channel) {
+          supabase.removeChannel(channel);
+          channel = setupChannel();
+        }
+      }
+    };
+
+    const handleStorageSync = (e) => {
+      if (e.key === MATKUL_CACHE_KEY) {
+        setMatkulList(readMatkulCache());
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('pageshow', handleResume);
+    window.addEventListener('storage', handleStorageSync);
+
+    return () => {
+      debouncedFetch.cancel();
+      unsubAkademik();
+      unsubJadwal();
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('pageshow', handleResume);
+      window.removeEventListener('storage', handleStorageSync);
+      if (channel) {
+        supabase.removeChannel(channel);
+      }
+    };
+  }, [fetchMatkul]);
+
+  const handleCopy = useCallback(
+    async (key, text, label) => {
+      if (!text) return;
+      const ok = await copyToClipboard(text);
+      if (!ok) {
+        showAlert?.(`Gagal menyalin ${label.toLowerCase()}.`, 'error');
+        return;
+      }
+      setCopiedId(key);
+      showAlert?.(`${label} tersalin.`, 'sukses');
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        if (isMountedRef.current) setCopiedId('');
+      }, 1800);
+    },
+    [showAlert]
+  );
+
+  const semesterMatkulList = useMemo(() => {
+    const hasSemesterField = matkulList.some((m) => m.semester !== null);
+    if (!hasSemesterField) return matkulList;
+    const matched = matkulList.filter(
+      (m) => m.semester === null || Number(m.semester) === Number(aktifSmt)
+    );
+    return matched.length > 0 ? matched : matkulList;
+  }, [matkulList, aktifSmt]);
+
+  const stats = useMemo(() => {
+    let totalSks = 0;
+    let totalModul = 0;
+    let todayCount = 0;
+
+    semesterMatkulList.forEach((m) => {
+      totalSks += m.sks || 0;
+      totalModul += Array.isArray(m.modul) ? m.modul.length : 0;
+      if (todayName && m.hari.toLowerCase() === todayName.toLowerCase()) {
+        todayCount += 1;
+      }
+    });
+
+    return {
+      totalMatkul: semesterMatkulList.length,
+      totalSks,
+      totalModul,
+      todayCount,
+    };
+  }, [semesterMatkulList, todayName]);
+
+  const filteredMatkul = useMemo(() => {
+    const q = deferredSearchQuery.trim().toLowerCase();
+
+    return semesterMatkulList
+      .filter((m) => {
+        if (selectedDay === 'TODAY') {
+          if (!todayName || m.hari.toLowerCase() !== todayName.toLowerCase()) {
+            return false;
+          }
+        } else if (selectedDay !== 'ALL') {
+          if (m.hari.toLowerCase() !== selectedDay.toLowerCase()) {
+            return false;
+          }
+        }
+
+        if (q) {
+          const hay = `${m.nama} ${m.kode} ${m.dosen} ${m.hari} ${m.ruang}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+
+        return true;
+      })
+      .sort((a, b) => {
+        const orderA = DAY_ORDER[a.hari.toLowerCase()] || 99;
+        const orderB = DAY_ORDER[b.hari.toLowerCase()] || 99;
+        if (orderA !== orderB) return orderA - orderB;
+        if (a.jam && b.jam && a.jam !== b.jam) return a.jam.localeCompare(b.jam);
+        return a.nama.localeCompare(b.nama, 'id');
+      });
+  }, [semesterMatkulList, selectedDay, deferredSearchQuery, todayName]);
+
+  const showModulStat = stats.totalSks === 0 && stats.totalModul > 0;
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-5 animate-fade-in">
+      {/* Header Navy & Sky-Blue */}
+      <div className="rounded-2xl bg-gradient-to-br from-[#060A14] via-[#0A1326] to-[#111E38] border border-[#38BDF8]/30 p-5 sm:p-6 text-white shadow-md relative overflow-hidden">
+        <div className="absolute -right-12 -top-12 w-44 h-44 rounded-full bg-[#38BDF8]/10 blur-2xl pointer-events-none" />
+
+        <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#7DD3FC] bg-[#38BDF8]/12 border border-[#38BDF8]/35 px-2.5 py-0.5 rounded-full">
+              <GraduationCap className="w-3 h-3 text-[#38BDF8]" />
+              <span>{kodeKelasDinamis} • Sistem Informasi</span>
+            </span>
+            <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight mt-2">
+              Mata Kuliah
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href="https://mentari.unpam.ac.id"
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="px-3 py-2 rounded-xl bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 text-[#7DD3FC] border border-[#38BDF8]/40 text-xs font-extrabold inline-flex items-center gap-1.5 transition-all"
+            >
+              <span>Mentari</span>
+              <ExternalLink className="w-3 h-3 text-[#38BDF8]" />
+            </a>
+
+            <a
+              href="https://my.unpam.ac.id"
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white border border-white/15 text-xs font-extrabold inline-flex items-center gap-1.5 transition-all"
+            >
+              <span>MyUNPAM</span>
+              <ExternalLink className="w-3 h-3 text-[#7DD3FC]" />
+            </a>
+
+            <button
+              type="button"
+              onClick={() => fetchMatkul(true)}
+              disabled={refreshing}
+              aria-label="Muat ulang mata kuliah"
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/15 text-[#CBD5E1] hover:text-white border border-white/15 transition-all cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#38BDF8]' : ''}`} />
+            </button>
+          </div>
+        </div>
+
+        {/* Statistik Ringkas */}
+        <div className="relative grid grid-cols-3 gap-2.5 mt-5 pt-4 border-t border-white/10">
+          <div className="bg-white/5 border border-white/10 rounded-xl px-3.5 py-2.5">
+            <span className="text-[11px] text-[#94A3B8] block font-semibold">Mata Kuliah</span>
+            <span className="text-lg font-extrabold text-white tabular-nums">
+              {stats.totalMatkul}
+            </span>
+          </div>
+          <div className="bg-white/5 border border-[#38BDF8]/25 rounded-xl px-3.5 py-2.5">
+            <span className="text-[11px] text-[#7DD3FC]/80 block font-semibold">
+              {showModulStat ? 'Total Modul' : 'Total SKS'}
+            </span>
+            <span className="text-lg font-extrabold text-[#7DD3FC] tabular-nums">
+              {showModulStat ? stats.totalModul : stats.totalSks}
+            </span>
+          </div>
+          <div className="bg-white/5 border border-emerald-400/25 rounded-xl px-3.5 py-2.5">
+            <span className="text-[11px] text-emerald-200/80 block font-semibold">
+              {todayName ? `Hari Ini (${todayName})` : 'Hari Ini'}
+            </span>
+            <span className="text-lg font-extrabold text-emerald-300 tabular-nums">
+              {stats.todayCount}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Pencarian & Filter Hari */}
+      <div className="card-elevated rounded-2xl p-4 border border-[#D3E1F0] bg-white space-y-3">
+        <div className="relative">
+          <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            maxLength={100}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari matkul, dosen, hari, ruang..."
+            aria-label="Cari mata kuliah"
+            className="w-full pl-10 pr-8 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-xs sm:text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-all"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Hapus pencarian"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0B1324] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {DAY_TABS.map((day) => {
+            const active = selectedDay === day;
+            const label =
+              day === 'ALL'
+                ? 'Semua'
+                : day === 'TODAY'
+                ? `Hari Ini${todayName ? ` (${todayName})` : ''}`
+                : day;
+
+            return (
+              <button
+                key={day}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSelectedDay(day)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                  active
+                    ? 'bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40 shadow-2xs'
+                    : 'bg-[#E8F0F8] text-[#334155] hover:text-[#0B1324] border border-transparent'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Grid Mata Kuliah */}
+      {loading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 animate-pulse" aria-hidden="true">
+          {[1, 2, 3, 4].map((n) => (
+            <div
+              key={n}
+              className="rounded-2xl p-5 bg-white border border-[#D3E1F0] space-y-3"
+            >
+              <div className="h-4 w-24 rounded bg-[#E8F0F8]" />
+              <div className="h-5 w-3/4 rounded bg-[#F3F7FC]" />
+              <div className="h-12 w-full rounded-xl bg-[#F3F7FC]" />
+            </div>
+          ))}
+        </div>
+      ) : filteredMatkul.length === 0 ? (
+        <div className="rounded-2xl p-8 text-center bg-white border border-[#D3E1F0] space-y-2">
+          <BookOpen className="w-8 h-8 text-[#0EA5E9] mx-auto" />
+          <p className="text-sm font-extrabold text-[#0B1324]">Belum ada mata kuliah cocok.</p>
+          {(searchQuery || selectedDay !== 'ALL') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setSelectedDay('ALL');
+              }}
+              className="mt-1 px-3.5 py-1.5 rounded-xl bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] text-xs font-extrabold cursor-pointer"
+            >
+              Reset Filter
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {filteredMatkul.map((mk) => {
+            const isToday =
+              Boolean(todayName) && mk.hari.toLowerCase() === todayName.toLowerCase();
+            const modulCount = Array.isArray(mk.modul) ? mk.modul.length : 0;
+
+            return (
+              <article
+                key={mk.id}
+                className={`rounded-2xl p-5 bg-white border transition-all flex flex-col justify-between gap-4 shadow-2xs ${
+                  isToday
+                    ? 'border-[#38BDF8] ring-1 ring-[#38BDF8]/25'
+                    : 'border-[#D3E1F0] hover:border-[#38BDF8]/60'
+                }`}
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {mk.kode && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(`kode-${mk.id}`, mk.kode, 'Kode')}
+                          className="inline-flex items-center gap-1 text-[11px] font-mono font-extrabold text-[#0369A1] bg-[#F0F9FF] hover:bg-[#E0F2FE] border border-[#BAE6FD] px-2.5 py-0.5 rounded-md transition cursor-pointer"
+                        >
+                          <span>{mk.kode}</span>
+                          {copiedId === `kode-${mk.id}` ? (
+                            <Check className="w-3 h-3 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3 h-3 text-[#0EA5E9]" />
+                          )}
+                        </button>
+                      )}
+
+                      {mk.sks > 0 && (
+                        <span className="text-[11px] font-extrabold text-[#334155] bg-[#E8F0F8] px-2.5 py-0.5 rounded-md">
+                          {mk.sks} SKS
+                        </span>
+                      )}
+
+                      {modulCount > 0 && (
+                        <span className="text-[11px] font-extrabold text-[#0369A1] bg-[#F0F9FF] border border-[#BAE6FD] px-2.5 py-0.5 rounded-md tabular-nums">
+                          {modulCount} Modul
+                        </span>
+                      )}
+                    </div>
+
+                    {isToday && (
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 px-2.5 py-0.5 rounded-full">
+                        Hari Ini
+                      </span>
+                    )}
+                  </div>
+
+                  <h3 className="text-base font-extrabold text-[#0B1324] leading-snug">
+                    {mk.nama}
+                  </h3>
+
+                  {mk.dosen && (
+                    <div className="flex items-center justify-between gap-2 text-xs text-[#334155]">
+                      <span className="inline-flex items-center gap-1.5 font-semibold truncate">
+                        <UserCheck className="w-3.5 h-3.5 text-[#0EA5E9] shrink-0" />
+                        <span className="truncate">{mk.dosen}</span>
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(`dosen-${mk.id}`, mk.dosen, 'Dosen')}
+                        aria-label={`Salin nama dosen ${mk.nama}`}
+                        className="p-1 rounded-lg hover:bg-[#F3F7FC] text-[#64748B] hover:text-[#0B1324] shrink-0 cursor-pointer"
+                      >
+                        {copiedId === `dosen-${mk.id}` ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-3 pt-3 border-t border-[#E8F0F8]">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#334155]">
+                    <span className="inline-flex items-center gap-1 bg-[#F3F7FC] border border-[#D3E1F0] px-2.5 py-1 rounded-lg">
+                      <CalendarDays className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                      <span>{mk.hari || 'Fleksibel'}</span>
+                    </span>
+
+                    {mk.jam && (
+                      <span className="inline-flex items-center gap-1 bg-[#F3F7FC] border border-[#D3E1F0] px-2.5 py-1 rounded-lg">
+                        <Clock className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                        <span>{mk.jam}</span>
+                      </span>
+                    )}
+
+                    {mk.ruang && (
+                      <span className="inline-flex items-center gap-1 bg-[#F3F7FC] border border-[#D3E1F0] px-2.5 py-1 rounded-lg">
+                        <MapPin className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                        <span>{mk.ruang}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {(mk.link_grup || mk.link_materi || mk.link_lms) && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {mk.link_grup && (
+                        <a
+                          href={mk.link_grup}
+                          target="_blank"
+                          rel="noopener noreferrer nofollow"
+                          className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-extrabold inline-flex items-center gap-1.5 transition-all"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>Grup WA</span>
+                        </a>
+                      )}
+
+                      {mk.link_materi && (
+                        <a
+                          href={mk.link_materi}
+                          target="_blank"
+                          rel="noopener noreferrer nofollow"
+                          className="px-3 py-1.5 rounded-xl bg-[#F0F9FF] hover:bg-[#E0F2FE] text-[#0369A1] border border-[#BAE6FD] text-xs font-extrabold inline-flex items-center gap-1.5 transition-all"
+                        >
+                          <FolderKanban className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                          <span>Materi / RPS</span>
+                        </a>
+                      )}
+
+                      {mk.link_lms && (
+                        <a
+                          href={mk.link_lms}
+                          target="_blank"
+                          rel="noopener noreferrer nofollow"
+                          className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/40 text-xs font-extrabold inline-flex items-center gap-1.5 transition-all"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 text-[#38BDF8]" />
+                          <span>Kelas LMS</span>
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

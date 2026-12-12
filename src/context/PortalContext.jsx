@@ -1,0 +1,1051 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  PORTAL_EVENTS,
+  createDebouncedFn,
+  normalizeEmail,
+  onPortalEvent,
+  readSecureStorageJson,
+  readStorageJson,
+  removeStorageKey,
+  sanitizeAvatarUrl,
+  sanitizePlainText,
+  writeSecureStorageJson,
+} from '../utils/portalUtils';
+
+const GLOBAL_CACHE_KEY = 'sifp013_portal_global_v2';
+const LEGACY_GLOBAL_CACHE_KEY = 'sifp013_portal_global_v1';
+const TUGAS_CACHE_KEY = 'tugas_kuliah_cache_v1';
+const FORUM_CACHE_KEY = 'sifp013_forum_cache_v2';
+const FORUM_PAGE_CACHE_KEY = 'sifp013_forum_cache_v3';
+const COMPLETED_TASKS_KEY = 'sifp013_completed_tasks';
+const PREFETCH_COOLDOWN_MS = 20000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const EMPTY_ARRAY = [];
+const EMPTY_MAP = {};
+
+const ADMIN_EMAIL = normalizeEmail(
+  import.meta.env?.VITE_ADMIN_EMAIL || 'admin@sifp013.com'
+);
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const TUGAS_SELECT_COLUMNS =
+  'id, semester, matkul, judul, deskripsi, deadline, link_kumpul, created_at, kategori, label, tanggal_mulai, jenis_kumpul';
+
+const DEFAULT_FITUR_FLAGS = {
+  modul_forum: true,
+  modul_kegiatan: true,
+  modul_seminar: true,
+  verifikasi_nim_eksternal: true,
+};
+
+const PortalContext = createContext(null);
+
+function sanitizeSemesterList(rawList) {
+  if (!Array.isArray(rawList)) return [1, 2, 3];
+  const valid = Array.from(
+    new Set(
+      rawList
+        .map((n) => Number(n))
+        .filter((n) => Number.isInteger(n) && n >= 1 && n <= 14)
+    )
+  ).sort((a, b) => a - b);
+  return valid.length > 0 ? valid : [1, 2, 3];
+}
+
+function sanitizeMahasiswaRecord(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+  const email = normalizeEmail(row.email);
+  return {
+    id: row.id ?? null,
+    no: row.no ?? null,
+    nim: sanitizePlainText(row.nim, { maxLen: 32, preserveNewlines: false }),
+    nama: sanitizePlainText(row.nama, { maxLen: 120, preserveNewlines: false }),
+    userId:
+      typeof row.userId === 'string'
+        ? sanitizePlainText(row.userId, { maxLen: 64, preserveNewlines: false })
+        : null,
+    username: sanitizePlainText(row.username, { maxLen: 60, preserveNewlines: false }),
+    nickname: sanitizePlainText(row.nickname, { maxLen: 60, preserveNewlines: false }),
+    email,
+    avatar_url: row.avatar_url ? sanitizeAvatarUrl(row.avatar_url) || null : null,
+    ...(row.jabatan !== undefined
+      ? { jabatan: sanitizePlainText(row.jabatan, { maxLen: 80, preserveNewlines: false }) }
+      : {}),
+    ...(row.panitia_kegiatan_id !== undefined
+      ? { panitia_kegiatan_id: row.panitia_kegiatan_id }
+      : {}),
+  };
+}
+
+function sanitizeTugasRecord(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+  const rawId = sanitizePlainText(String(row.rawId ?? row.id ?? ''), {
+    maxLen: 80,
+    preserveNewlines: false,
+  });
+  if (!rawId) return null;
+
+  const semesterNum = Number(row.semester);
+  const matkul =
+    sanitizePlainText(row.matkul || row.mata_kuliah || 'Umum', {
+      maxLen: 90,
+      preserveNewlines: false,
+    }) || 'Umum';
+
+  return {
+    id: `tugas_kuliah-${rawId}`,
+    rawId,
+    semester:
+      Number.isInteger(semesterNum) && semesterNum >= 1 && semesterNum <= 14
+        ? semesterNum
+        : null,
+    matkul,
+    mata_kuliah: matkul,
+    judul:
+      sanitizePlainText(row.judul || 'Tugas Tanpa Judul', {
+        maxLen: 140,
+        preserveNewlines: false,
+      }) || 'Tugas Tanpa Judul',
+    deskripsi: row.deskripsi ? sanitizePlainText(row.deskripsi, { maxLen: 450 }) : '',
+    deadline: row.deadline || null,
+    link_kumpul: typeof row.link_kumpul === 'string' ? row.link_kumpul.trim() : null,
+    created_at: row.created_at || null,
+    kategori:
+      sanitizePlainText(row.kategori || 'Mentari', {
+        maxLen: 40,
+        preserveNewlines: false,
+      }) || 'Mentari',
+    label: sanitizePlainText(row.label || '', { maxLen: 40, preserveNewlines: false }),
+    tanggal_mulai: row.tanggal_mulai || null,
+    jenis_kumpul:
+      sanitizePlainText(row.jenis_kumpul || 'mentari', {
+        maxLen: 32,
+        preserveNewlines: false,
+      }) || 'mentari',
+  };
+}
+
+function normalizeTugasList(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const deduped = [];
+  const seenKeys = new Set();
+
+  for (let i = 0; i < rawList.length; i += 1) {
+    const item = sanitizeTugasRecord(rawList[i]);
+    if (!item) continue;
+    const dedupeKey = `${item.rawId}::${item.judul.toLowerCase()}::${item.deadline || ''}`;
+    if (seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
+    deduped.push(item);
+  }
+
+  return deduped;
+}
+
+function buildMahasiswaMap(list) {
+  const map = {};
+  if (!Array.isArray(list)) return map;
+  for (let i = 0; i < list.length; i += 1) {
+    const clean = sanitizeMahasiswaRecord(list[i]);
+    if (clean?.email && !FORBIDDEN_KEYS.has(clean.email)) {
+      map[clean.email] = clean;
+    }
+  }
+  return map;
+}
+
+function normalizeFiturMap(raw) {
+  const merged = { ...DEFAULT_FITUR_FLAGS };
+  if (!raw) return merged;
+
+  if (Array.isArray(raw)) {
+    raw.forEach((item) => {
+      const key = sanitizePlainText(item?.kode || item?.id || '', {
+        maxLen: 64,
+        preserveNewlines: false,
+      });
+      if (key && !FORBIDDEN_KEYS.has(key) && typeof item?.aktif === 'boolean') {
+        merged[key] = item.aktif;
+      }
+    });
+    return merged;
+  }
+
+  if (typeof raw === 'object') {
+    if (Array.isArray(raw.items)) {
+      return normalizeFiturMap(raw.items);
+    }
+    if (raw.flags && typeof raw.flags === 'object' && !Array.isArray(raw.flags)) {
+      return normalizeFiturMap(raw.flags);
+    }
+    Object.entries(raw).forEach(([rawKey, val]) => {
+      const key = sanitizePlainText(rawKey, { maxLen: 64, preserveNewlines: false });
+      if (key && !FORBIDDEN_KEYS.has(key) && typeof val === 'boolean') {
+        merged[key] = val;
+      }
+    });
+  }
+
+  return merged;
+}
+
+function getScopedDoneKeys(userEmail) {
+  const cleanEmail = normalizeEmail(userEmail);
+  const scope = cleanEmail || 'guest';
+  return {
+    doneMapKey: `sifp013_tugas_done_v3_${scope}`,
+    legacyDoneIdsKey: cleanEmail ? `tugas_done_${cleanEmail}` : 'tugas_done_guest',
+  };
+}
+
+function collectLocalCompletedIds(userEmail) {
+  const doneSet = new Set();
+  const cleanEmail = normalizeEmail(userEmail);
+  if (!cleanEmail) return doneSet;
+
+  const { doneMapKey, legacyDoneIdsKey } = getScopedDoneKeys(cleanEmail);
+
+  const legacyCompletedMap = readSecureStorageJson(COMPLETED_TASKS_KEY, null);
+  if (
+    legacyCompletedMap &&
+    typeof legacyCompletedMap === 'object' &&
+    !Array.isArray(legacyCompletedMap)
+  ) {
+    Object.entries(legacyCompletedMap).forEach(([k, val]) => {
+      if (val) doneSet.add(String(k));
+    });
+  }
+
+  const scopedDoneMap = readStorageJson(doneMapKey, null);
+  if (scopedDoneMap && typeof scopedDoneMap === 'object' && !Array.isArray(scopedDoneMap)) {
+    Object.entries(scopedDoneMap).forEach(([k, entry]) => {
+      if (entry === true || (entry && typeof entry === 'object' && entry.done === true)) {
+        doneSet.add(String(k));
+      }
+    });
+  }
+
+  const legacyIds = readStorageJson(legacyDoneIdsKey, null);
+  if (Array.isArray(legacyIds)) {
+    legacyIds.forEach((id) => {
+      const cleanId = String(id ?? '').trim();
+      if (cleanId) doneSet.add(cleanId);
+    });
+  }
+
+  return doneSet;
+}
+
+function readGlobalCache(allowMahasiswa = false) {
+  const currentRaw = readSecureStorageJson(GLOBAL_CACHE_KEY, null);
+  const legacyRaw = currentRaw ? null : readSecureStorageJson(LEGACY_GLOBAL_CACHE_KEY, null);
+  if (legacyRaw) {
+    removeStorageKey(LEGACY_GLOBAL_CACHE_KEY);
+  }
+
+  const raw = currentRaw || legacyRaw;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+
+  const daftarSemester = sanitizeSemesterList(raw.daftarSemester);
+  const parsedAktif = Number(raw.aktifSmt);
+  const aktifSmt =
+    Number.isInteger(parsedAktif) && parsedAktif >= 1 && parsedAktif <= 14
+      ? parsedAktif
+      : daftarSemester[daftarSemester.length - 1] || 3;
+
+  const safeMhsList =
+    allowMahasiswa && Array.isArray(raw.mahasiswaList)
+      ? raw.mahasiswaList.map(sanitizeMahasiswaRecord).filter(Boolean)
+      : [];
+
+  let cachedTugasList = Array.isArray(raw.tugasList) ? normalizeTugasList(raw.tugasList) : [];
+  if (cachedTugasList.length === 0) {
+    const tugasCache = readSecureStorageJson(TUGAS_CACHE_KEY, null);
+    if (tugasCache && Array.isArray(tugasCache.tugasList)) {
+      cachedTugasList = normalizeTugasList(tugasCache.tugasList);
+    }
+  }
+
+  return {
+    daftarSemester,
+    aktifSmt,
+    matkulList: Array.isArray(raw.matkulList) ? raw.matkulList : [],
+    mahasiswaList: safeMhsList,
+    tugasList: cachedTugasList,
+    fiturKelas: normalizeFiturMap(raw.fiturKelas),
+  };
+}
+
+export function PortalProvider({
+  children,
+  userEmail,
+  userId,
+  isAdmin: isAdminProp,
+  isAuthenticated,
+  uiHandlers = {},
+}) {
+  const hasExplicitAuthProp =
+    typeof isAuthenticated === 'boolean' || userEmail !== undefined;
+
+  const [sessionEmail, setSessionEmail] = useState(() => normalizeEmail(userEmail));
+  const [sessionUserId, setSessionUserId] = useState(() =>
+    userId && UUID_PATTERN.test(String(userId).trim()) ? String(userId).trim() : null
+  );
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return undefined;
+
+    let active = true;
+
+    const syncFromSession = (session) => {
+      if (!active) return;
+      if (userEmail === undefined) {
+        setSessionEmail(normalizeEmail(session?.user?.email));
+      }
+      if (userId === undefined) {
+        const uid = session?.user?.id;
+        setSessionUserId(
+          uid && UUID_PATTERN.test(String(uid).trim()) ? String(uid).trim() : null
+        );
+      }
+    };
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => syncFromSession(data?.session))
+      .catch(() => syncFromSession(null));
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      syncFromSession(session);
+    });
+
+    return () => {
+      active = false;
+      subscription?.unsubscribe();
+    };
+  }, [userEmail, userId]);
+
+  const effectiveEmail =
+    userEmail !== undefined ? normalizeEmail(userEmail) : sessionEmail;
+  const isLoggedIn =
+    typeof isAuthenticated === 'boolean'
+      ? isAuthenticated
+      : hasExplicitAuthProp
+      ? Boolean(effectiveEmail)
+      : Boolean(sessionEmail);
+  const rawUid = userId !== undefined ? userId : sessionUserId;
+  const effectiveUserId =
+    isLoggedIn && rawUid && UUID_PATTERN.test(String(rawUid).trim())
+      ? String(rawUid).trim()
+      : null;
+  const effectiveIsAdmin =
+    typeof isAdminProp === 'boolean'
+      ? isAdminProp
+      : Boolean(isLoggedIn && effectiveEmail && effectiveEmail === ADMIN_EMAIL);
+
+  const [initial] = useState(() => readGlobalCache(isLoggedIn));
+
+  const [daftarSemester, setDaftarSemester] = useState(initial?.daftarSemester || [1, 2, 3]);
+  const [aktifSmt, setAktifSmt] = useState(initial?.aktifSmt || 3);
+  const [matkulList, setMatkulList] = useState(initial?.matkulList || []);
+  const [mahasiswaList, setMahasiswaList] = useState(initial?.mahasiswaList || []);
+  const [mahasiswaMap, setMahasiswaMap] = useState(() =>
+    buildMahasiswaMap(initial?.mahasiswaList || [])
+  );
+  const [tugasList, setTugasList] = useState(initial?.tugasList || []);
+  const [dbDoneTugasIds, setDbDoneTugasIds] = useState([]);
+  const [localDoneState, setLocalDoneState] = useState(() => ({
+    email: effectiveEmail,
+    ids: Array.from(collectLocalCompletedIds(effectiveEmail)),
+  }));
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [fiturKelas, setFiturKelas] = useState(
+    initial?.fiturKelas || { ...DEFAULT_FITUR_FLAGS }
+  );
+  const [globalLoading, setGlobalLoading] = useState(!initial && isSupabaseConfigured);
+
+  const isMountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
+  const tugasSeqRef = useRef(0);
+  const prefetchTimestampsRef = useRef({});
+  const prefetchInflightRef = useRef(new Set());
+  const latestSnapshotRef = useRef({
+    daftarSemester: initial?.daftarSemester || [1, 2, 3],
+    aktifSmt: initial?.aktifSmt || 3,
+    matkulList: initial?.matkulList || [],
+    mahasiswaList: initial?.mahasiswaList || [],
+    mahasiswaMap: buildMahasiswaMap(initial?.mahasiswaList || []),
+    tugasList: initial?.tugasList || [],
+    fiturKelas: initial?.fiturKelas || { ...DEFAULT_FITUR_FLAGS },
+  });
+
+  const uiHandlersRef = useRef(uiHandlers);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    uiHandlersRef.current = uiHandlers;
+  }, [uiHandlers]);
+
+  // Ticker ringan 60 detik untuk memutakhirkan hitung mundur & status mendesak tugas aktif
+  useEffect(() => {
+    const tick = () => {
+      if (!document.hidden) setNowMs(Date.now());
+    };
+    const intervalId = window.setInterval(tick, 60000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, []);
+
+  const persistGlobalSnapshot = useCallback((snap, includeMahasiswa) => {
+    const safeList = includeMahasiswa
+      ? Array.isArray(snap.mahasiswaList)
+        ? snap.mahasiswaList
+        : Object.values(snap.mahasiswaMap || {})
+      : [];
+
+    writeSecureStorageJson(GLOBAL_CACHE_KEY, {
+      daftarSemester: snap.daftarSemester,
+      aktifSmt: snap.aktifSmt,
+      matkulList: snap.matkulList,
+      mahasiswaList: safeList,
+      tugasList: snap.tugasList,
+      fiturKelas: snap.fiturKelas,
+    });
+  }, []);
+
+  // Pembaruan optimistik profil (avatar & nickname) langsung ke state global & cache lintas tab
+  const patchLocalProfile = useCallback(
+    (patch = {}) => {
+      if (!isLoggedIn || !patch || typeof patch !== 'object' || Array.isArray(patch)) {
+        return;
+      }
+
+      const targetEmail = normalizeEmail(patch.email || effectiveEmail);
+      const targetUid =
+        typeof patch.userId === 'string' && patch.userId.trim()
+          ? patch.userId.trim()
+          : effectiveUserId;
+
+      if (!targetEmail && !targetUid) return;
+
+      const hasNick = patch.nickname !== undefined;
+      const nextNick = hasNick
+        ? sanitizePlainText(patch.nickname || '', { maxLen: 60, preserveNewlines: false })
+        : undefined;
+
+      const hasAvatar = patch.avatar_url !== undefined || patch.avatarUrl !== undefined;
+      const rawAvatar = patch.avatar_url !== undefined ? patch.avatar_url : patch.avatarUrl;
+      const nextAvatar = hasAvatar
+        ? rawAvatar
+          ? sanitizeAvatarUrl(rawAvatar) || null
+          : null
+        : undefined;
+
+      if (!hasNick && !hasAvatar) return;
+
+      const prevSnap = latestSnapshotRef.current;
+      const prevList = Array.isArray(prevSnap.mahasiswaList) ? prevSnap.mahasiswaList : [];
+      if (prevList.length === 0) return;
+
+      let changed = false;
+      const nextList = prevList.map((m) => {
+        if (!m || typeof m !== 'object') return m;
+        const matchUid = Boolean(targetUid && m.userId && m.userId === targetUid);
+        const matchEmail = Boolean(targetEmail && normalizeEmail(m.email) === targetEmail);
+        if (!matchUid && !matchEmail) return m;
+
+        const updated = {
+          ...m,
+          ...(hasNick ? { nickname: nextNick } : {}),
+          ...(hasAvatar ? { avatar_url: nextAvatar } : {}),
+        };
+        if (updated.nickname !== m.nickname || updated.avatar_url !== m.avatar_url) {
+          changed = true;
+        }
+        return updated;
+      });
+
+      if (!changed) return;
+
+      const nextMap = buildMahasiswaMap(nextList);
+      const nextSnap = {
+        ...prevSnap,
+        mahasiswaList: nextList,
+        mahasiswaMap: nextMap,
+      };
+      latestSnapshotRef.current = nextSnap;
+
+      setMahasiswaList(nextList);
+      setMahasiswaMap(nextMap);
+      persistGlobalSnapshot(nextSnap, true);
+    },
+    [isLoggedIn, effectiveEmail, effectiveUserId, persistGlobalSnapshot]
+  );
+
+  // Sinkronisasi khusus tugas_kuliah (semua sesi) & tugas_mahasiswa (khusus login UUID valid)
+  const refreshTugasData = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+
+    const seq = ++tugasSeqRef.current;
+
+    try {
+      const [tugasOutcome, doneOutcome] = await Promise.all([
+        supabase
+          .from('tugas_kuliah')
+          .select(TUGAS_SELECT_COLUMNS)
+          .order('deadline', { ascending: true }),
+        isLoggedIn && effectiveUserId
+          ? supabase
+              .from('tugas_mahasiswa')
+              .select('done_ids')
+              .eq('user_id', effectiveUserId)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+      ]);
+
+      if (!isMountedRef.current || seq !== tugasSeqRef.current) return;
+
+      if (!tugasOutcome?.error && Array.isArray(tugasOutcome?.data)) {
+        const nextTugas = normalizeTugasList(tugasOutcome.data);
+        setTugasList(nextTugas);
+
+        const nextSnap = {
+          ...latestSnapshotRef.current,
+          tugasList: nextTugas,
+        };
+        latestSnapshotRef.current = nextSnap;
+        persistGlobalSnapshot(nextSnap, isLoggedIn);
+      }
+
+      if (isLoggedIn && effectiveUserId) {
+        if (!doneOutcome?.error) {
+          const nextDone = Array.isArray(doneOutcome?.data?.done_ids)
+            ? doneOutcome.data.done_ids
+                .map((id) => String(id ?? '').trim())
+                .filter(Boolean)
+            : [];
+          setDbDoneTugasIds(nextDone);
+        }
+      } else {
+        setDbDoneTugasIds([]);
+      }
+    } catch {
+      // Pertahankan cache terakhir saat koneksi bermasalah
+    }
+  }, [isLoggedIn, effectiveUserId, persistGlobalSnapshot]);
+
+  const refreshGlobalData = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+
+    const seq = ++fetchSeqRef.current;
+
+    try {
+      const [pengaturanOutcome, matkulOutcome, mhsOutcome, tugasOutcome, doneOutcome] =
+        await Promise.all([
+          supabase
+            .from('pengaturan')
+            .select('id, data')
+            .in('id', ['semester_jadwal', 'fitur_kelas']),
+          supabase
+            .from('matkul')
+            .select('id, nama, dosen, semester, modul')
+            .order('nama', { ascending: true }),
+          isLoggedIn
+            ? supabase
+                .from('mahasiswa')
+                .select('id, no, nim, nama, userId, username, email, nickname, avatar_url')
+                .order('nama', { ascending: true })
+            : Promise.resolve({ data: [], error: null }),
+          supabase
+            .from('tugas_kuliah')
+            .select(TUGAS_SELECT_COLUMNS)
+            .order('deadline', { ascending: true }),
+          isLoggedIn && effectiveUserId
+            ? supabase
+                .from('tugas_mahasiswa')
+                .select('done_ids')
+                .eq('user_id', effectiveUserId)
+                .maybeSingle()
+            : Promise.resolve({ data: null, error: null }),
+        ]);
+
+      if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
+
+      const prevSnap = latestSnapshotRef.current;
+
+      const pengaturanRows =
+        !pengaturanOutcome?.error && Array.isArray(pengaturanOutcome?.data)
+          ? pengaturanOutcome.data
+          : null;
+      const setRes = pengaturanRows?.find((r) => r?.id === 'semester_jadwal');
+      const fiturRes = pengaturanRows?.find((r) => r?.id === 'fitur_kelas');
+
+      const nextSmtList = pengaturanRows
+        ? sanitizeSemesterList(setRes?.data?.list)
+        : prevSnap.daftarSemester;
+      const nextAktifSmt = pengaturanRows
+        ? Number(setRes?.data?.aktif) || nextSmtList[nextSmtList.length - 1] || 3
+        : prevSnap.aktifSmt;
+
+      const nextMatkul =
+        !matkulOutcome?.error && Array.isArray(matkulOutcome?.data)
+          ? matkulOutcome.data
+          : prevSnap.matkulList;
+
+      const nextTugas =
+        !tugasOutcome?.error && Array.isArray(tugasOutcome?.data)
+          ? normalizeTugasList(tugasOutcome.data)
+          : prevSnap.tugasList;
+
+      let nextMhsList = [];
+      let nextMhsMap = {};
+      if (isLoggedIn) {
+        if (!mhsOutcome?.error && Array.isArray(mhsOutcome?.data)) {
+          nextMhsList = mhsOutcome.data.map(sanitizeMahasiswaRecord).filter(Boolean);
+          nextMhsMap = buildMahasiswaMap(nextMhsList);
+        } else {
+          nextMhsList = Array.isArray(prevSnap.mahasiswaList) ? prevSnap.mahasiswaList : [];
+          nextMhsMap = prevSnap.mahasiswaMap;
+        }
+      }
+
+      if (isLoggedIn && effectiveUserId) {
+        if (!doneOutcome?.error) {
+          const nextDone = Array.isArray(doneOutcome?.data?.done_ids)
+            ? doneOutcome.data.done_ids
+                .map((id) => String(id ?? '').trim())
+                .filter(Boolean)
+            : [];
+          setDbDoneTugasIds(nextDone);
+        }
+      } else {
+        setDbDoneTugasIds([]);
+      }
+
+      const nextFitur = pengaturanRows
+        ? normalizeFiturMap(fiturRes?.data)
+        : prevSnap.fiturKelas;
+
+      const nextSnap = {
+        daftarSemester: nextSmtList,
+        aktifSmt: nextAktifSmt,
+        matkulList: nextMatkul,
+        mahasiswaList: nextMhsList,
+        mahasiswaMap: nextMhsMap,
+        tugasList: nextTugas,
+        fiturKelas: nextFitur,
+      };
+      latestSnapshotRef.current = nextSnap;
+
+      setDaftarSemester(nextSmtList);
+      setAktifSmt(nextAktifSmt);
+      setMatkulList(nextMatkul);
+      setMahasiswaList(nextMhsList);
+      setMahasiswaMap(nextMhsMap);
+      setTugasList(nextTugas);
+      setFiturKelas(nextFitur);
+
+      persistGlobalSnapshot(nextSnap, isLoggedIn);
+    } catch {
+      // Pertahankan cache terakhir jika terjadi gangguan jaringan
+    } finally {
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
+        setGlobalLoading(false);
+      }
+    }
+  }, [isLoggedIn, effectiveUserId, persistGlobalSnapshot]);
+
+  useEffect(() => {
+    if (!isLoggedIn) {
+      latestSnapshotRef.current = {
+        ...latestSnapshotRef.current,
+        mahasiswaList: [],
+        mahasiswaMap: {},
+      };
+      removeStorageKey(FORUM_CACHE_KEY);
+      removeStorageKey(FORUM_PAGE_CACHE_KEY);
+      const existingCache = readGlobalCache(false);
+      if (existingCache) {
+        writeSecureStorageJson(GLOBAL_CACHE_KEY, {
+          ...existingCache,
+          mahasiswaList: [],
+        });
+      }
+    }
+
+    refreshGlobalData();
+
+    const debouncedRefresh = createDebouncedFn(() => {
+      refreshGlobalData();
+    }, 350);
+
+    const debouncedTugasRefresh = createDebouncedFn(() => {
+      refreshTugasData();
+    }, 300);
+
+    let channel = null;
+    if (isSupabaseConfigured) {
+      channel = supabase
+        .channel(`portal-global-sync-${isLoggedIn ? 'auth' : 'guest'}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'pengaturan' },
+          debouncedRefresh
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'matkul' },
+          debouncedRefresh
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'tugas_kuliah' },
+          debouncedTugasRefresh
+        );
+
+      if (isLoggedIn) {
+        channel.on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'mahasiswa' },
+          debouncedRefresh
+        );
+
+        if (effectiveUserId) {
+          channel.on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'tugas_mahasiswa',
+              filter: `user_id=eq.${effectiveUserId}`,
+            },
+            debouncedTugasRefresh
+          );
+        }
+      }
+
+      channel.subscribe();
+    }
+
+    const { doneMapKey, legacyDoneIdsKey } = getScopedDoneKeys(effectiveEmail);
+
+    const handleTaskStatusChanged = () => {
+      setLocalDoneState({
+        email: effectiveEmail,
+        ids: Array.from(collectLocalCompletedIds(effectiveEmail)),
+      });
+      debouncedTugasRefresh();
+    };
+
+    const handleProfileEvent = (detail) => {
+      if (detail && typeof detail === 'object') {
+        patchLocalProfile(detail);
+      }
+      debouncedRefresh();
+    };
+
+    const unsubProfile = onPortalEvent(PORTAL_EVENTS.PROFILE_UPDATED, handleProfileEvent);
+    const unsubAnggota = onPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED, debouncedRefresh);
+    const unsubFitur = onPortalEvent(PORTAL_EVENTS.FITUR_UPDATED, debouncedRefresh);
+    const unsubPengumuman = onPortalEvent(PORTAL_EVENTS.PENGUMUMAN_UPDATED, debouncedRefresh);
+    const unsubTugas = onPortalEvent(PORTAL_EVENTS.TUGAS_UPDATED, handleTaskStatusChanged);
+    const unsubAkademik = onPortalEvent(
+      PORTAL_EVENTS.AKADEMIK_UPDATED || 'sifp013-akademik-updated',
+      debouncedRefresh
+    );
+
+    const handleStorageSync = (e) => {
+      if (e.key === GLOBAL_CACHE_KEY && e.newValue) {
+        const synced = readGlobalCache(isLoggedIn);
+        if (synced) {
+          const syncedMap = isLoggedIn ? buildMahasiswaMap(synced.mahasiswaList) : {};
+          latestSnapshotRef.current = {
+            daftarSemester: synced.daftarSemester,
+            aktifSmt: synced.aktifSmt,
+            matkulList: synced.matkulList,
+            mahasiswaList: synced.mahasiswaList,
+            mahasiswaMap: syncedMap,
+            tugasList: synced.tugasList,
+            fiturKelas: synced.fiturKelas,
+          };
+          setDaftarSemester(synced.daftarSemester);
+          setAktifSmt(synced.aktifSmt);
+          setMatkulList(synced.matkulList);
+          setMahasiswaList(synced.mahasiswaList);
+          setMahasiswaMap(syncedMap);
+          setTugasList(synced.tugasList);
+          setFiturKelas(synced.fiturKelas);
+        }
+      } else if (
+        e.key === COMPLETED_TASKS_KEY ||
+        e.key === doneMapKey ||
+        e.key === legacyDoneIdsKey
+      ) {
+        setLocalDoneState({
+          email: effectiveEmail,
+          ids: Array.from(collectLocalCompletedIds(effectiveEmail)),
+        });
+        debouncedTugasRefresh();
+      } else if (e.key === TUGAS_CACHE_KEY && e.newValue) {
+        const tugasCache = readSecureStorageJson(TUGAS_CACHE_KEY, null);
+        if (tugasCache && Array.isArray(tugasCache.tugasList)) {
+          setTugasList(normalizeTugasList(tugasCache.tugasList));
+        }
+      }
+    };
+
+    window.addEventListener('storage', handleStorageSync);
+    window.addEventListener('profil-updated', debouncedRefresh);
+    window.addEventListener('sifp013-roster-updated', debouncedRefresh);
+    window.addEventListener('sifp013-akademik-updated', debouncedRefresh);
+    window.addEventListener('tugas-status-changed', handleTaskStatusChanged);
+
+    return () => {
+      debouncedRefresh.cancel();
+      debouncedTugasRefresh.cancel();
+      unsubProfile();
+      unsubAnggota();
+      unsubFitur();
+      unsubPengumuman();
+      unsubTugas();
+      unsubAkademik();
+      window.removeEventListener('storage', handleStorageSync);
+      window.removeEventListener('profil-updated', debouncedRefresh);
+      window.removeEventListener('sifp013-roster-updated', debouncedRefresh);
+      window.removeEventListener('sifp013-akademik-updated', debouncedRefresh);
+      window.removeEventListener('tugas-status-changed', handleTaskStatusChanged);
+      if (channel) {
+        supabase.removeChannel(channel);
+      }
+    };
+  }, [
+    isLoggedIn,
+    effectiveEmail,
+    effectiveUserId,
+    patchLocalProfile,
+    refreshGlobalData,
+    refreshTugasData,
+  ]);
+
+  const visibleMahasiswaList = isLoggedIn ? mahasiswaList : EMPTY_ARRAY;
+  const visibleMahasiswaMap = isLoggedIn ? mahasiswaMap : EMPTY_MAP;
+
+  // Gabungan checklist selesai personal (khusus user login; Mode Tamu selalu read-only kosong)
+  const doneTugasIds = useMemo(() => {
+    if (!isLoggedIn) return EMPTY_ARRAY;
+    const baseLocal =
+      localDoneState.email === effectiveEmail
+        ? localDoneState.ids
+        : Array.from(collectLocalCompletedIds(effectiveEmail));
+    const merged = new Set(baseLocal);
+    for (let i = 0; i < dbDoneTugasIds.length; i += 1) {
+      merged.add(String(dbDoneTugasIds[i]));
+    }
+    return Array.from(merged);
+  }, [isLoggedIn, effectiveEmail, localDoneState, dbDoneTugasIds]);
+
+  // Tugas aktif semester berjalan: belum melewati tenggat & belum selesai
+  const { activeTugasList, urgentTugasCount } = useMemo(() => {
+    const doneSet = new Set(doneTugasIds);
+    const active = [];
+    let urgent = 0;
+
+    for (let i = 0; i < tugasList.length; i += 1) {
+      const t = tugasList[i];
+      if (!t) continue;
+
+      if (t.semester !== null && aktifSmt && Number(t.semester) !== Number(aktifSmt)) {
+        continue;
+      }
+
+      if (doneSet.has(t.id) || doneSet.has(t.rawId)) {
+        continue;
+      }
+
+      let deadlineMs = Number.POSITIVE_INFINITY;
+      if (t.deadline) {
+        const parsed = new Date(t.deadline).getTime();
+        if (!Number.isNaN(parsed)) {
+          if (parsed <= nowMs) continue;
+          deadlineMs = parsed;
+          if (parsed - nowMs <= DAY_MS) {
+            urgent += 1;
+          }
+        }
+      }
+
+      active.push({ task: t, sortTs: deadlineMs });
+    }
+
+    active.sort((a, b) => a.sortTs - b.sortTs);
+
+    return {
+      activeTugasList: active.map((entry) => entry.task),
+      urgentTugasCount: urgent,
+    };
+  }, [tugasList, aktifSmt, doneTugasIds, nowMs]);
+
+  // Pre-fetch bundle JS sekaligus data Supabase saat hover / touch sebelum diklik
+  const prefetchTab = useCallback(async (tabId) => {
+    if (!tabId || typeof tabId !== 'string') return;
+
+    if (typeof uiHandlersRef.current?.prefetchChunk === 'function') {
+      uiHandlersRef.current.prefetchChunk(tabId);
+    }
+
+    if (!isSupabaseConfigured) return;
+    if (prefetchInflightRef.current.has(tabId)) return;
+
+    const now = Date.now();
+    if (now - (prefetchTimestampsRef.current[tabId] || 0) < PREFETCH_COOLDOWN_MS) return;
+
+    const snap = latestSnapshotRef.current;
+    prefetchInflightRef.current.add(tabId);
+
+    try {
+      if (tabId === 'tugas') {
+        const { data: tugasRes, error: tugasErr } = await supabase
+          .from('tugas_kuliah')
+          .select(TUGAS_SELECT_COLUMNS)
+          .order('deadline', { ascending: true });
+
+        if (!tugasErr && Array.isArray(tugasRes)) {
+          prefetchTimestampsRef.current[tabId] = Date.now();
+          const existing = readSecureStorageJson(TUGAS_CACHE_KEY, {});
+          writeSecureStorageJson(TUGAS_CACHE_KEY, {
+            ...(existing && typeof existing === 'object' && !Array.isArray(existing)
+              ? existing
+              : {}),
+            daftarSemester: snap.daftarSemester,
+            aktifSmt: snap.aktifSmt,
+            tugasList: tugasRes,
+          });
+        }
+      } else if (tabId === 'forum' && snap.fiturKelas?.modul_forum !== false) {
+        const [{ data: threadRes, error: threadErr }, { data: commentRes, error: commentErr }] =
+          await Promise.all([
+            supabase
+              .from('forum_threads')
+              .select(
+                'id, author_email, author_name, kategori, semester, matkul, judul, konten, upvotes, reactions, is_pinned, is_locked, solution_comment_id, link_lampiran, created_at'
+              )
+              .order('created_at', { ascending: false })
+              .limit(120),
+            supabase
+              .from('forum_comments')
+              .select(
+                'id, thread_id, parent_id, author_email, author_name, konten, is_solution, agrees, created_at'
+              )
+              .order('created_at', { ascending: true })
+              .limit(350),
+          ]);
+
+        if (!threadErr && !commentErr && Array.isArray(threadRes) && Array.isArray(commentRes)) {
+          prefetchTimestampsRef.current[tabId] = Date.now();
+          writeSecureStorageJson(FORUM_PAGE_CACHE_KEY, {
+            threads: threadRes,
+            comments: commentRes,
+            matkulList: snap.matkulList,
+            mahasiswaMap: snap.mahasiswaMap,
+            daftarSemester: snap.daftarSemester,
+            aktifSmt: snap.aktifSmt,
+            cachedAt: Date.now(),
+          });
+        }
+      } else {
+        prefetchTimestampsRef.current[tabId] = Date.now();
+      }
+    } catch {
+      // Abaikan jika offline atau gagal pre-fetch agar percobaan berikutnya bisa jalan
+    } finally {
+      prefetchInflightRef.current.delete(tabId);
+    }
+  }, []);
+
+  const isFiturAktif = useCallback(
+    (kode) => {
+      if (!kode || FORBIDDEN_KEYS.has(kode)) return true;
+      return fiturKelas[kode] !== false;
+    },
+    [fiturKelas]
+  );
+
+  const { setActiveTab, showConfirm, showAlert, showModal } = uiHandlers;
+
+  const contextValue = useMemo(
+    () => ({
+      isAuthenticated: isLoggedIn,
+      isAdmin: effectiveIsAdmin,
+      userEmail: effectiveEmail || null,
+      userId: effectiveUserId,
+      daftarSemester,
+      aktifSmt,
+      matkulList,
+      mahasiswaList: visibleMahasiswaList,
+      mahasiswaMap: visibleMahasiswaMap,
+      tugasList,
+      activeTugasList,
+      urgentTugasCount,
+      doneTugasIds,
+      fiturKelas,
+      isFiturAktif,
+      globalLoading,
+      patchLocalProfile,
+      refreshGlobalData,
+      refreshTugasData,
+      prefetchTab,
+      setActiveTab,
+      showConfirm,
+      showAlert,
+      showModal,
+    }),
+    [
+      isLoggedIn,
+      effectiveIsAdmin,
+      effectiveEmail,
+      effectiveUserId,
+      daftarSemester,
+      aktifSmt,
+      matkulList,
+      visibleMahasiswaList,
+      visibleMahasiswaMap,
+      tugasList,
+      activeTugasList,
+      urgentTugasCount,
+      doneTugasIds,
+      fiturKelas,
+      isFiturAktif,
+      globalLoading,
+      patchLocalProfile,
+      refreshGlobalData,
+      refreshTugasData,
+      prefetchTab,
+      setActiveTab,
+      showConfirm,
+      showAlert,
+      showModal,
+    ]
+  );
+
+  return <PortalContext.Provider value={contextValue}>{children}</PortalContext.Provider>;
+}
+
+// oxlint-disable-next-line react/only-export-components
+export function usePortalData() {
+  return useContext(PortalContext);
+}
