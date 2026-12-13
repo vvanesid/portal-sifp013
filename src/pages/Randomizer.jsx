@@ -57,6 +57,7 @@ const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const LOCAL_MUTATION_ECHO_MS = 4500;
 const HIGHLIGHT_DURATION_MS = 12000;
 const HEAD_CHECK_INTERVAL_MS = 8000;
+const STRICT_MODE_JOIN_DELAY_MS = 60;
 const RANDOMIZER_EVENT_NAME =
   PORTAL_EVENTS.RANDOMIZER_UPDATED || 'sifp013-randomizer-updated';
 
@@ -353,7 +354,7 @@ export default function Randomizer({
   );
   const [activeHistoryId, setActiveHistoryId] = useState(() => initialLatestArchive?.id || '');
   const [stashedPreview, setStashedPreview] = useState(null);
-  const [liveBanner, setLiveBanner] = useState(null); // { id, label, action }
+  const [liveBanner, setLiveBanner] = useState(null);
   const [highlightedId, setHighlightedId] = useState('');
   const [copiedAll, setCopiedAll] = useState(false);
 
@@ -532,7 +533,11 @@ export default function Randomizer({
           return;
         }
 
-        if (promoteNewer && current.auditInfo?.isSavedArchive && newest.id !== current.activeHistoryId) {
+        if (
+          promoteNewer &&
+          current.auditInfo?.isSavedArchive &&
+          newest.id !== current.activeHistoryId
+        ) {
           const currentTs = current.auditInfo?.timestamp
             ? new Date(current.auditInfo.timestamp).getTime()
             : 0;
@@ -657,7 +662,7 @@ export default function Randomizer({
             setActiveHistoryId('');
           }
           setLiveBanner(null);
-          showAlert?.('Arsip yang dibuka dihapus admin.', 'info');
+          showAlert?.('Arsip yang dibuka dihapus admin.', 'warning');
         }
       }
     },
@@ -738,7 +743,7 @@ export default function Randomizer({
               setStandaloneRealtimeStatus('offline');
             }
           });
-        }, 60)
+        }, STRICT_MODE_JOIN_DELAY_MS)
       : null;
 
     const unsubAnggota = onPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED, debouncedStudents);
@@ -1270,31 +1275,31 @@ export default function Randomizer({
     realtimeStatus === 'live'
       ? {
           label: 'Live',
-          cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40',
+          cls: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40',
           dotCls: 'bg-emerald-400 animate-pulse',
         }
       : realtimeStatus === 'connecting' || realtimeStatus === 'reconnecting'
       ? {
           label: 'Sinkron...',
-          cls: 'bg-amber-500/15 text-amber-200 border-amber-400/40',
+          cls: 'bg-amber-500/20 text-amber-200 border-amber-400/40',
           dotCls: 'bg-amber-400 animate-pulse',
         }
       : {
           label: 'Offline',
-          cls: 'bg-rose-500/15 text-rose-200 border-rose-400/40',
+          cls: 'bg-rose-500/20 text-rose-200 border-rose-400/40',
           dotCls: 'bg-rose-400',
         };
 
   return (
     <div className="max-w-5xl mx-auto space-y-5 animate-fade-in">
       {/* Header Obsidian & Cyber Blue */}
-      <div className="rounded-2xl bg-gradient-to-br from-[#060A14] via-[#0A1326] to-[#111E38] border border-[#38BDF8]/30 p-5 sm:p-6 text-white shadow-md relative overflow-hidden">
-        <div className="absolute -right-12 -top-12 w-44 h-44 rounded-full bg-[#38BDF8]/10 blur-2xl pointer-events-none" />
+      <div className="hero-pattern rounded-2xl p-5 sm:p-6 text-white border border-sky-400/25 shadow-[inset_0_1px_0_rgba(125,211,252,0.22),0_16px_36px_-16px_rgba(6,10,20,0.45)] relative overflow-hidden">
+        <div className="absolute -right-12 -top-12 w-44 h-44 rounded-full bg-[#38BDF8]/12 blur-2xl pointer-events-none" />
 
         <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#7DD3FC] bg-[#38BDF8]/12 border border-[#38BDF8]/35 px-2.5 py-0.5 rounded-full">
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#7DD3FC] bg-[#38BDF8]/15 border border-[#38BDF8]/35 px-2.5 py-0.5 rounded-full">
                 <ShieldCheck className="w-3 h-3 text-[#38BDF8]" />
                 <span>{kodeKelas} • CSPRNG</span>
               </span>
@@ -1332,7 +1337,7 @@ export default function Randomizer({
               disabled={refreshing}
               title="Muat ulang peserta & arsip"
               aria-label="Muat ulang peserta dan arsip"
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/15 text-[#CBD5E1] hover:text-white border border-white/15 transition-all cursor-pointer disabled:opacity-50"
+              className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/18 text-slate-200 hover:text-white border border-white/15 flex items-center justify-center transition-all active:scale-95 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#38BDF8]' : ''}`} />
             </button>
@@ -1340,14 +1345,14 @@ export default function Randomizer({
         </div>
       </div>
 
-      {/* Bar Kontrol Konfigurasi */}
-      <div className="card-elevated rounded-2xl p-5 border border-[#D3E1F0] bg-white space-y-4">
+      {/* Bar Kontrol Konfigurasi — Liquid Glass */}
+      <div className="liquid-glass-strong rounded-2xl p-5 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
           {/* Judul Sesi */}
           <div className="md:col-span-5">
             <label
               htmlFor={sessionTitleId}
-              className="block text-xs font-extrabold text-[#0B1324] mb-1"
+              className="block text-xs font-extrabold text-[var(--text-secondary)] mb-1"
             >
               Judul Sesi
             </label>
@@ -1358,22 +1363,24 @@ export default function Randomizer({
               value={sessionTitle}
               onChange={(e) => setSessionTitle(e.target.value)}
               placeholder="Mis. Proyek Rekayasa Web"
-              className="w-full px-3.5 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-xs sm:text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-all"
+              className="w-full px-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
             />
           </div>
 
           {/* Mode Pembagian */}
           <div className="md:col-span-4">
-            <span className="block text-xs font-extrabold text-[#0B1324] mb-1">Metode</span>
-            <div className="grid grid-cols-2 p-1 rounded-xl bg-[#E8F0F8] border border-[#D3E1F0]">
+            <span className="block text-xs font-extrabold text-[var(--text-secondary)] mb-1">
+              Metode
+            </span>
+            <div className="grid grid-cols-2 p-1 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)]">
               <button
                 type="button"
                 aria-pressed={splitMode === 'byGroupCount'}
                 onClick={() => setSplitMode('byGroupCount')}
                 className={`py-1.5 px-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
                   splitMode === 'byGroupCount'
-                    ? 'bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40'
-                    : 'text-[#334155] hover:text-[#0B1324]'
+                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 Jumlah
@@ -1384,8 +1391,8 @@ export default function Randomizer({
                 onClick={() => setSplitMode('byGroupSize')}
                 className={`py-1.5 px-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
                   splitMode === 'byGroupSize'
-                    ? 'bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40'
-                    : 'text-[#334155] hover:text-[#0B1324]'
+                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 Per Kelompok
@@ -1397,7 +1404,7 @@ export default function Randomizer({
           <div className="md:col-span-3">
             <label
               htmlFor={targetInputId}
-              className="block text-xs font-extrabold text-[#0B1324] mb-1"
+              className="block text-xs font-extrabold text-[var(--text-secondary)] mb-1"
             >
               {splitMode === 'byGroupCount' ? 'Total Kelompok' : 'Maks. Anggota'}
             </label>
@@ -1409,7 +1416,7 @@ export default function Randomizer({
                 max={Math.max(2, activeParticipants.length)}
                 value={groupCount}
                 onChange={(e) => setGroupCount(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm font-extrabold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] tabular-nums"
+                className="w-full px-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm font-extrabold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] tabular-nums transition-colors"
               />
             ) : (
               <input
@@ -1419,21 +1426,21 @@ export default function Randomizer({
                 max={Math.max(2, activeParticipants.length)}
                 value={groupSize}
                 onChange={(e) => setGroupSize(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm font-extrabold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] tabular-nums"
+                className="w-full px-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm font-extrabold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] tabular-nums transition-colors"
               />
             )}
           </div>
         </div>
 
         {/* Bar Opsi & Tombol Acak */}
-        <div className="pt-3 border-t border-[#E8F0F8] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-2 text-xs font-bold text-[#334155] cursor-pointer select-none">
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-[var(--text-secondary)] cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={autoLeader}
                 onChange={(e) => setAutoLeader(e.target.checked)}
-                className="rounded border-[#B8CCE0] text-[#0EA5E9] focus:ring-[#38BDF8]"
+                className="rounded border-[var(--border-strong)] accent-[#0EA5E9] focus:ring-[#38BDF8]"
               />
               <span>Tunjuk Ketua</span>
             </label>
@@ -1442,9 +1449,9 @@ export default function Randomizer({
               type="button"
               aria-expanded={participantDrawerOpen}
               onClick={() => setParticipantDrawerOpen((prev) => !prev)}
-              className="px-3 py-1.5 rounded-xl bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#0B1324] border border-[#B8CCE0] text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer tabular-nums"
+              className="btn-ghost px-3 py-1.5 text-xs tabular-nums"
             >
-              <UserCheck className="w-3.5 h-3.5 text-[#0369A1]" />
+              <UserCheck className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
               <span>
                 Peserta ({activeParticipants.length}/{students.length})
               </span>
@@ -1455,19 +1462,19 @@ export default function Randomizer({
             type="button"
             disabled={loadingRoster || activeParticipants.length < 2}
             onClick={handleGenerateGroups}
-            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] disabled:opacity-50 text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-sm cursor-pointer"
+            className="btn-primary px-5 py-2.5 text-xs font-extrabold"
           >
-            <Shuffle className="w-4 h-4 text-[#38BDF8]" />
+            <Shuffle className="w-4 h-4" />
             <span>Acak Sekarang</span>
           </button>
         </div>
 
         {/* Panel Filter Peserta */}
         {participantDrawerOpen && (
-          <div className="p-4 rounded-xl bg-[#F3F7FC] border border-[#D3E1F0] space-y-3 animate-fade-in">
+          <div className="liquid-glass-subtle p-4 rounded-xl space-y-3 animate-fade-in">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="relative flex-1">
-                <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   maxLength={80}
@@ -1475,14 +1482,14 @@ export default function Randomizer({
                   aria-label="Cari peserta berdasarkan nama atau NIM"
                   onChange={(e) => setParticipantSearch(e.target.value)}
                   placeholder="Cari nama atau NIM..."
-                  className="w-full pl-8 pr-7 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324] focus:outline-none focus:border-[#38BDF8]"
+                  className="w-full pl-8 pr-7 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8]"
                 />
                 {participantSearch && (
                   <button
                     type="button"
                     onClick={() => setParticipantSearch('')}
                     aria-label="Hapus pencarian peserta"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1493,14 +1500,14 @@ export default function Randomizer({
                 <button
                   type="button"
                   onClick={() => setExcludedIds(new Set())}
-                  className="px-2.5 py-1.5 rounded-lg bg-white border border-[#B8CCE0] text-[11px] font-extrabold text-[#0369A1] cursor-pointer"
+                  className="btn-ghost px-2.5 py-1.5 text-[11px]"
                 >
                   Pilih Semua
                 </button>
                 <button
                   type="button"
                   onClick={() => setExcludedIds(new Set(students.map((s) => s.id)))}
-                  className="px-2.5 py-1.5 rounded-lg bg-white border border-[#B8CCE0] text-[11px] font-extrabold text-[#64748B] cursor-pointer"
+                  className="btn-ghost px-2.5 py-1.5 text-[11px] text-[var(--text-muted)]"
                 >
                   Kosongkan
                 </button>
@@ -1508,12 +1515,12 @@ export default function Randomizer({
             </div>
 
             {loadingRoster ? (
-              <div className="py-6 flex items-center justify-center gap-2 text-xs font-bold text-[#64748B]">
+              <div className="py-6 flex items-center justify-center gap-2 text-xs font-bold text-[var(--text-muted)]">
                 <Loader2 className="w-4 h-4 animate-spin text-[#0EA5E9]" />
                 <span>Memuat peserta...</span>
               </div>
             ) : filteredDrawerStudents.length === 0 ? (
-              <div className="py-6 text-center text-xs font-semibold text-[#64748B] bg-white rounded-xl border border-dashed border-[#B8CCE0]">
+              <div className="py-6 text-center text-xs font-semibold text-[var(--text-muted)] bg-[var(--bg-surface)] rounded-xl border border-dashed border-[var(--border-strong)]">
                 {students.length === 0 ? 'Daftar peserta kosong.' : 'Peserta tidak ditemukan.'}
               </div>
             ) : (
@@ -1527,23 +1534,23 @@ export default function Randomizer({
                       type="button"
                       aria-pressed={included}
                       onClick={() => toggleExcludeStudent(s.id)}
-                      className={`px-2.5 py-2 rounded-lg border text-left flex items-center gap-2 transition-all cursor-pointer ${
+                      className={`px-2.5 py-2 rounded-xl border text-left flex items-center gap-2 transition-all cursor-pointer ${
                         included
-                          ? 'bg-white border-[#BAE6FD] text-[#0B1324]'
-                          : 'bg-[#E8F0F8]/60 border-transparent text-[#64748B] opacity-70'
+                          ? 'bg-[var(--bg-surface)] border-[#38BDF8]/45 text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-muted)]/60 border-transparent text-[var(--text-muted)] opacity-70'
                       }`}
                     >
                       {included ? (
-                        <CheckSquare className="w-3.5 h-3.5 text-[#0EA5E9] shrink-0" />
+                        <CheckSquare className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
                       ) : (
-                        <Square className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
+                        <Square className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                       )}
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-extrabold truncate">
                           {idx + 1}. {s.nama}
                         </p>
                         <div className="flex items-center gap-1.5 mt-0.5">
-                          <span className="text-[10.5px] font-mono text-[#475569] truncate">
+                          <span className="text-[10.5px] font-mono text-[var(--text-muted)] truncate">
                             {shownNim || 'Tanpa NIM'}
                           </span>
                         </div>
@@ -1562,39 +1569,39 @@ export default function Randomizer({
         <div
           className={`space-y-4 animate-fade-in transition-all duration-300 ${
             liveBanner && liveBanner.id === activeHistoryId
-              ? 'ring-2 ring-[#38BDF8]/65 rounded-2xl p-2 sm:p-2.5 bg-[#F0F9FF]/50'
+              ? 'ring-2 ring-[#38BDF8]/60 rounded-2xl p-2 sm:p-2.5 bg-sky-500/8'
               : ''
           }`}
         >
           {/* Bar Aksi, Status Live & Kode Audit */}
-          <div className="rounded-2xl p-4 bg-white border border-[#D3E1F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="liquid-glass-strong rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-extrabold text-[#0B1324] truncate">
+                <h3 className="text-sm font-extrabold text-[var(--text-primary)] truncate">
                   {auditInfo?.judul}
                 </h3>
 
                 {auditInfo?.hash && (
-                  <span className="text-[10px] font-mono font-extrabold bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 px-2 py-0.5 rounded-md">
+                  <span className="badge-info text-[10px] font-mono font-extrabold px-2 py-0.5 rounded-full">
                     #{auditInfo.hash}
                   </span>
                 )}
 
                 {!auditInfo?.isSavedArchive && (
-                  <span className="text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
+                  <span className="badge-warning text-[10px] font-extrabold px-2 py-0.5 rounded-full">
                     Preview Lokal
                   </span>
                 )}
 
                 {liveBanner && liveBanner.id === activeHistoryId && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-2 py-0.5 rounded-full animate-fade-in">
-                    <Sparkles className="w-3 h-3 text-[#0EA5E9]" />
+                  <span className="badge-success inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full animate-fade-in">
+                    <Sparkles className="w-3 h-3" />
                     <span>{liveBanner.label}</span>
                   </span>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#64748B] font-semibold">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)] font-semibold">
                 <span>
                   {formatWibTimestamp(auditInfo?.timestamp)} • {auditInfo?.totalPeserta} peserta
                 </span>
@@ -1603,7 +1610,7 @@ export default function Randomizer({
                   <button
                     type="button"
                     onClick={handleRestoreStashedPreview}
-                    className="inline-flex items-center gap-1 text-[#0369A1] hover:text-[#0B1324] font-extrabold underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[#0284C7] dark:text-[#7DD3FC] font-extrabold hover:underline cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
                     <span>Kembalikan Preview</span>
@@ -1616,12 +1623,12 @@ export default function Randomizer({
               <button
                 type="button"
                 onClick={handleCopyAll}
-                className="px-3 py-2 rounded-xl bg-[#F0F9FF] hover:bg-[#E0F2FE] text-[#0369A1] border border-[#BAE6FD] text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                className={`${copiedAll ? 'btn-success' : 'btn-ghost'} px-3 py-2 text-xs`}
               >
                 {copiedAll ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <Check className="w-3.5 h-3.5" />
                 ) : (
-                  <Copy className="w-3.5 h-3.5" />
+                  <Copy className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                 )}
                 <span>{copiedAll ? 'Tersalin' : 'Salin'}</span>
               </button>
@@ -1629,9 +1636,9 @@ export default function Randomizer({
               <button
                 type="button"
                 onClick={handleExportCsv}
-                className="px-3 py-2 rounded-xl bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#0B1324] border border-[#B8CCE0] text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                className="btn-ghost px-3 py-2 text-xs"
               >
-                <Download className="w-3.5 h-3.5 text-[#0369A1]" />
+                <Download className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                 <span>CSV</span>
               </button>
 
@@ -1640,12 +1647,12 @@ export default function Randomizer({
                   type="button"
                   disabled={savingHistory}
                   onClick={handleSaveHistory}
-                  className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  className="btn-success px-3.5 py-2 text-xs font-extrabold"
                 >
                   {savingHistory ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#38BDF8]" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <Save className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    <Save className="w-3.5 h-3.5" />
                   )}
                   <span>{savingHistory ? 'Menyimpan...' : 'Simpan'}</span>
                 </button>
@@ -1659,23 +1666,23 @@ export default function Randomizer({
               <div
                 key={grp.nomor}
                 style={{ animationDelay: `${Math.min(grpIdx, 8) * 25}ms` }}
-                className="animate-card-enter rounded-2xl overflow-hidden bg-white border border-[#D3E1F0] shadow-2xs flex flex-col"
+                className="animate-card-enter liquid-glass rounded-2xl overflow-hidden flex flex-col"
               >
-                <div className="bg-gradient-to-r from-[#0A1326] to-[#111E38] px-4 py-3 border-b border-[#38BDF8]/30 flex items-center justify-between">
+                <div className="px-4 py-3 bg-[var(--bg-muted)]/70 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="w-6 h-6 rounded-lg bg-[#38BDF8]/15 border border-[#38BDF8]/40 text-[#7DD3FC] text-xs font-extrabold inline-flex items-center justify-center tabular-nums shrink-0">
+                    <span className="w-6 h-6 rounded-lg badge-info text-xs font-extrabold inline-flex items-center justify-center tabular-nums shrink-0">
                       {grp.nomor}
                     </span>
-                    <span className="text-xs font-extrabold text-white tracking-wide truncate">
+                    <span className="text-xs font-extrabold text-[var(--text-primary)] tracking-wide truncate">
                       {grp.namaKelompok || `Kelompok ${grp.nomor}`}
                     </span>
                   </div>
-                  <span className="text-[11px] font-bold text-[#7DD3FC] tabular-nums shrink-0">
+                  <span className="text-[11px] font-bold text-[var(--text-muted)] tabular-nums shrink-0">
                     {grp.anggota.length} org
                   </span>
                 </div>
 
-                <ul className="divide-y divide-[#F1F5F9] p-2.5 flex-1">
+                <ul className="divide-y divide-[var(--border-subtle)] p-2.5 flex-1">
                   {grp.anggota.map((m, idx) => {
                     const shownNim = formatVisibleNim(m.nim);
                     return (
@@ -1684,18 +1691,18 @@ export default function Randomizer({
                         className="px-2 py-2 flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
-                          <p className="text-xs font-extrabold text-[#0B1324] truncate">
+                          <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
                             {idx + 1}. {m.nama}
                           </p>
                           {shownNim && (
-                            <p className="text-[10.5px] font-mono text-[#64748B] pl-3.5">
+                            <p className="text-[10.5px] font-mono text-[var(--text-muted)] pl-3.5">
                               {shownNim}
                             </p>
                           )}
                         </div>
 
                         {m.isLeader && (
-                          <span className="text-[10px] font-extrabold text-[#0369A1] bg-[#F0F9FF] border border-[#BAE6FD] px-2 py-0.5 rounded-full shrink-0">
+                          <span className="badge-info text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
                             Ketua
                           </span>
                         )}
@@ -1710,13 +1717,13 @@ export default function Randomizer({
       )}
 
       {/* Arsip Pembagian Tersimpan (Real-Time) */}
-      <div className="rounded-2xl p-5 bg-white border border-[#D3E1F0] space-y-3">
+      <div className="liquid-glass-strong rounded-2xl p-5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 text-xs font-extrabold text-[#0B1324]">
-            <History className="w-4 h-4 text-[#0EA5E9]" />
+          <div className="flex items-center gap-2 text-xs font-extrabold text-[var(--text-primary)]">
+            <History className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8]" />
             <span>Arsip Kelompok ({historyList.length})</span>
             {realtimeStatus === 'live' && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+              <span className="badge-success inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full">
                 <Radio className="w-3 h-3" />
                 <span>Real-time</span>
               </span>
@@ -1726,7 +1733,7 @@ export default function Randomizer({
           <div className="flex items-center gap-2">
             {historyList.length > 2 && (
               <div className="relative flex-1 sm:w-52">
-                <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   maxLength={80}
@@ -1734,14 +1741,14 @@ export default function Randomizer({
                   aria-label="Cari arsip kelompok"
                   onChange={(e) => setHistorySearch(e.target.value)}
                   placeholder="Cari judul atau anggota..."
-                  className="w-full pl-8 pr-7 py-1.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-xs text-[#0B1324] focus:outline-none focus:border-[#38BDF8]"
+                  className="w-full pl-8 pr-7 py-1.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8]"
                 />
                 {historySearch && (
                   <button
                     type="button"
                     onClick={() => setHistorySearch('')}
                     aria-label="Hapus pencarian arsip"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1754,7 +1761,7 @@ export default function Randomizer({
                 type="button"
                 disabled={refreshing}
                 onClick={handleManualRefresh}
-                className="px-2.5 py-1.5 rounded-xl bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#0369A1] border border-[#B8CCE0] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                className="btn-ghost px-2.5 py-1.5 text-[11px]"
               >
                 <RefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`} />
                 <span>Muat Ulang</span>
@@ -1766,15 +1773,15 @@ export default function Randomizer({
         {loadingHistory ? (
           <div className="space-y-2 animate-pulse" aria-hidden="true">
             {[1, 2].map((n) => (
-              <div key={n} className="h-14 rounded-xl bg-[#E8F0F8]/70" />
+              <div key={n} className="h-14 rounded-xl bg-[var(--bg-muted)] opacity-70" />
             ))}
           </div>
         ) : filteredHistoryList.length === 0 ? (
-          <div className="py-6 text-center text-xs font-semibold text-[#64748B] bg-[#F3F7FC] rounded-xl border border-dashed border-[#B8CCE0]">
+          <div className="py-6 text-center text-xs font-semibold text-[var(--text-muted)] bg-[var(--bg-subtle)] rounded-xl border border-dashed border-[var(--border-strong)]">
             {historyList.length === 0 ? 'Belum ada arsip tersimpan.' : 'Arsip tidak ditemukan.'}
           </div>
         ) : (
-          <div className="divide-y divide-[#E8F0F8]">
+          <div className="divide-y divide-[var(--border-subtle)]">
             {filteredHistoryList.map((item) => {
               const isSelected = activeHistoryId === item.id;
               const isFresh = highlightedId === item.id;
@@ -1785,10 +1792,10 @@ export default function Randomizer({
                   key={item.id}
                   className={`py-2.5 px-2.5 -mx-2.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-colors ${
                     isFresh
-                      ? 'bg-[#F0F9FF] ring-1 ring-[#38BDF8]/50'
+                      ? 'bg-sky-500/12 ring-1 ring-[#38BDF8]/50'
                       : isSelected
-                      ? 'bg-[#F3F7FC]'
-                      : 'hover:bg-[#F3F7FC]/60'
+                      ? 'bg-[var(--bg-muted)]/60'
+                      : 'hover:bg-[var(--bg-muted)]/40'
                   }`}
                 >
                   <div className="min-w-0 flex-1">
@@ -1809,14 +1816,14 @@ export default function Randomizer({
                               setEditHistoryTitle('');
                             }
                           }}
-                          className="flex-1 px-2.5 py-1 bg-white border border-[#38BDF8] rounded-lg text-xs font-bold text-[#0B1324] focus:outline-none"
+                          className="flex-1 px-2.5 py-1 bg-[var(--bg-surface)] border border-[#38BDF8] rounded-lg text-xs font-bold text-[var(--text-primary)] focus:outline-none"
                         />
                         <button
                           type="button"
                           disabled={savingEditId === item.id}
                           onClick={() => handleSaveEditHistory(item)}
                           aria-label="Simpan judul arsip"
-                          className="p-1.5 rounded-lg bg-[#0A1326] text-[#7DD3FC] cursor-pointer disabled:opacity-50"
+                          className="btn-success w-7 h-7 p-0"
                         >
                           {savingEditId === item.id ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1831,35 +1838,35 @@ export default function Randomizer({
                             setEditHistoryTitle('');
                           }}
                           aria-label="Batal edit judul"
-                          className="p-1.5 rounded-lg bg-[#E8F0F8] text-[#334155] cursor-pointer"
+                          className="btn-ghost w-7 h-7 p-0"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     ) : (
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-extrabold text-[#0B1324] truncate">
+                        <span className="text-xs font-extrabold text-[var(--text-primary)] truncate">
                           {item.judul || 'Pembagian Kelompok'}
                         </span>
                         {item.audit_hash && (
-                          <span className="text-[10px] font-mono font-bold text-[#0369A1] bg-[#F0F9FF] border border-[#BAE6FD] px-1.5 py-0.5 rounded">
+                          <span className="badge-info text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full">
                             #{item.audit_hash}
                           </span>
                         )}
                         {isFresh && (
-                          <span className="text-[10px] font-extrabold text-[#0369A1] bg-[#E0F2FE] border border-[#BAE6FD] px-1.5 py-0.5 rounded-full">
+                          <span className="badge-success text-[10px] font-extrabold px-1.5 py-0.5 rounded-full">
                             Baru
                           </span>
                         )}
                         {isSelected && (
-                          <span className="text-[10px] font-extrabold text-[#7DD3FC] bg-[#0A1326] px-1.5 py-0.5 rounded-full">
+                          <span className="bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] text-[10px] font-extrabold px-2 py-0.5 rounded-full">
                             Tampil
                           </span>
                         )}
                       </div>
                     )}
 
-                    <p className="text-[11px] text-[#64748B] tabular-nums mt-0.5">
+                    <p className="text-[11px] text-[var(--text-muted)] tabular-nums mt-0.5">
                       {item.jumlah_kelompok} kelompok • {item.total_peserta} peserta •{' '}
                       {formatWibTimestamp(item.created_at)}
                     </p>
@@ -1869,9 +1876,9 @@ export default function Randomizer({
                     <button
                       type="button"
                       onClick={() => handleLoadHistoryItem(item)}
-                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                      className="btn-ghost px-3 py-1.5 text-xs"
                     >
-                      <Users className="w-3.5 h-3.5" />
+                      <Users className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                       <span>Buka</span>
                     </button>
 
@@ -1880,7 +1887,7 @@ export default function Randomizer({
                         type="button"
                         onClick={() => handleStartEditHistory(item)}
                         aria-label={`Ubah judul ${item.judul || 'arsip'}`}
-                        className="p-1.5 rounded-xl bg-[#F0F9FF] hover:bg-[#0EA5E9] text-[#0369A1] hover:text-white border border-[#BAE6FD] transition-all cursor-pointer"
+                        className="badge-warning hover:opacity-90 w-8 h-8 rounded-xl flex items-center justify-center transition-all cursor-pointer"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>
@@ -1892,7 +1899,7 @@ export default function Randomizer({
                         disabled={deletingHistoryId === item.id}
                         onClick={() => handleRequestDeleteHistory(item)}
                         aria-label={`Hapus arsip ${item.judul || 'kelompok'}`}
-                        className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-all cursor-pointer disabled:opacity-50"
+                        className="badge-danger hover:opacity-90 w-8 h-8 rounded-xl flex items-center justify-center transition-all cursor-pointer disabled:opacity-50"
                       >
                         {deletingHistoryId === item.id ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />

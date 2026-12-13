@@ -154,8 +154,8 @@ function evaluatePasswordStrength(pass) {
     return {
       score: 0,
       label: '',
-      color: 'bg-[#D3E1F0]',
-      textColor: 'text-[#64748B]',
+      color: 'bg-[var(--bg-muted)]',
+      textColor: 'text-[var(--text-muted)]',
       checks,
     };
   }
@@ -171,7 +171,7 @@ function evaluatePasswordStrength(pass) {
       score: 1,
       label: 'Min. 8 Karakter',
       color: 'bg-rose-500',
-      textColor: 'text-rose-600',
+      textColor: 'text-rose-600 dark:text-rose-400',
       checks,
     };
   }
@@ -180,7 +180,7 @@ function evaluatePasswordStrength(pass) {
       score: 1,
       label: 'Lemah',
       color: 'bg-rose-500',
-      textColor: 'text-rose-600',
+      textColor: 'text-rose-600 dark:text-rose-400',
       checks,
     };
   }
@@ -189,7 +189,7 @@ function evaluatePasswordStrength(pass) {
       score: 2,
       label: 'Sedang',
       color: 'bg-amber-500',
-      textColor: 'text-amber-700',
+      textColor: 'text-amber-600 dark:text-amber-400',
       checks,
     };
   }
@@ -197,7 +197,7 @@ function evaluatePasswordStrength(pass) {
     score: 3,
     label: 'Kuat',
     color: 'bg-emerald-500',
-    textColor: 'text-emerald-700',
+    textColor: 'text-emerald-600 dark:text-emerald-400',
     checks,
   };
 }
@@ -490,11 +490,9 @@ function AvatarCropModal({
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, size, size);
 
-    // Latar gelap Obsidian
     ctx.fillStyle = '#060A14';
     ctx.fillRect(0, 0, size, size);
 
-    // Gambar sumber
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, drawX, drawY, drawW, drawH);
@@ -669,7 +667,7 @@ function AvatarCropModal({
             type="button"
             disabled={isSubmitting || !isAdjusted}
             onClick={handleResetCrop}
-            className="px-3 py-2 rounded-xl bg-[#E8F0F8] hover:bg-[#D3E1F0] text-[#334155] border border-[#B8CCE0] text-xs font-extrabold inline-flex items-center gap-1.5 transition disabled:opacity-45 cursor-pointer"
+            className="btn-ghost px-3 py-2 text-xs"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset</span>
@@ -680,7 +678,7 @@ function AvatarCropModal({
               type="button"
               disabled={isSubmitting}
               onClick={onClose}
-              className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#F3F7FC] text-[#334155] border border-[#B8CCE0] text-xs font-bold transition disabled:opacity-50 cursor-pointer"
+              className="btn-ghost px-3.5 py-2 text-xs"
             >
               Batal
             </button>
@@ -689,12 +687,12 @@ function AvatarCropModal({
               data-autofocus="true"
               disabled={!imgReady || isSubmitting}
               onClick={handleConfirm}
-              className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold inline-flex items-center gap-1.5 transition active:scale-[0.98] disabled:opacity-55 cursor-pointer shadow-2xs"
+              className="btn-success px-4 py-2 text-xs font-extrabold"
             >
               {isSubmitting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#38BDF8]" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Check className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <Check className="w-3.5 h-3.5" />
               )}
               <span>{isSubmitting ? uploadStage || 'Mengunggah...' : 'Potong & Simpan'}</span>
             </button>
@@ -705,7 +703,7 @@ function AvatarCropModal({
       <div className="space-y-4">
         {/* Area Kanvas Crop 1:1 */}
         <div className="flex flex-col items-center">
-          <div className="relative w-full max-w-[280px] aspect-square rounded-2xl overflow-hidden border-2 border-[#0A1326] bg-[#060A14] shadow-md">
+          <div className="relative w-full max-w-[280px] aspect-square rounded-2xl overflow-hidden border border-[var(--border-strong)] bg-[#060A14] shadow-md">
             {!imgReady ? (
               <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[#7DD3FC]">
                 <Loader2 className="w-6 h-6 animate-spin" />
@@ -740,29 +738,29 @@ function AvatarCropModal({
             )}
           </div>
 
-          <p className="mt-2 text-[11px] font-semibold text-[#64748B] inline-flex items-center gap-1.5">
-            <Move className="w-3 h-3 text-[#0EA5E9]" />
-            <span>Seret foto untuk atur posisi • Hasil 512×512 px</span>
+          <p className="mt-2 text-[11px] font-semibold text-[var(--text-muted)] inline-flex items-center gap-1.5">
+            <Move className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8]" />
+            <span>Seret untuk atur posisi • Hasil 512×512 px</span>
           </p>
         </div>
 
         {/* Kontrol Zoom + Pratinjau Avatar Mini */}
-        <div className="p-3.5 rounded-xl bg-white border border-[#D3E1F0] flex items-center gap-3">
+        <div className="liquid-glass-subtle p-3.5 rounded-xl flex items-center gap-3">
           <div className="shrink-0 flex flex-col items-center gap-1">
             <canvas
               ref={miniCanvasRef}
               aria-label="Pratinjau avatar lingkaran"
               className="w-12 h-12 rounded-full border-2 border-[#38BDF8] bg-[#0A1326] shadow-2xs"
             />
-            <span className="text-[9.5px] font-bold text-[#64748B]">Pratinjau</span>
+            <span className="text-[9.5px] font-bold text-[var(--text-muted)]">Pratinjau</span>
           </div>
 
           <div className="flex-1 min-w-0 space-y-1.5">
             <div className="flex items-center justify-between text-[11px]">
-              <label htmlFor={zoomSliderId} className="font-extrabold text-[#0B1324]">
+              <label htmlFor={zoomSliderId} className="font-extrabold text-[var(--text-primary)]">
                 Zoom
               </label>
-              <span className="font-mono font-bold text-[#0369A1] tabular-nums">
+              <span className="font-mono font-bold text-[#0284C7] dark:text-[#7DD3FC] tabular-nums">
                 {Math.round(zoom * 100)}%
               </span>
             </div>
@@ -773,7 +771,7 @@ function AvatarCropModal({
                 disabled={isSubmitting || zoom <= MIN_ZOOM}
                 onClick={() => applyZoom(Number((zoom - 0.15).toFixed(2)))}
                 aria-label="Perkecil"
-                className="p-1 rounded-lg bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#334155] border border-[#D3E1F0] disabled:opacity-40 cursor-pointer"
+                className="btn-ghost p-1.5"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
               </button>
@@ -795,7 +793,7 @@ function AvatarCropModal({
                 disabled={isSubmitting || zoom >= MAX_ZOOM}
                 onClick={() => applyZoom(Number((zoom + 0.15).toFixed(2)))}
                 aria-label="Perbesar"
-                className="p-1 rounded-lg bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#334155] border border-[#D3E1F0] disabled:opacity-40 cursor-pointer"
+                className="btn-ghost p-1.5"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
@@ -1101,7 +1099,7 @@ function ProfilContent({
   const handleSwitchTab = (targetTab) => {
     if (targetTab === activeSubTab) return;
     if (activeSubTab === 'profil' && hasProfileChanges) {
-      notify('Simpan atau reset perubahan profil dulu.', 'error');
+      notify('Simpan atau reset perubahan profil dulu.', 'warning');
       return;
     }
     setActiveSubTab(targetTab);
@@ -1394,7 +1392,7 @@ function ProfilContent({
     const guard = readOtpGuard(otpGuardKey);
     if (guard.cooldownUntil > Date.now()) {
       const waitSec = Math.ceil((guard.cooldownUntil - Date.now()) / 1000);
-      notify(`Tunggu ${waitSec} detik untuk kirim ulang OTP.`, 'error');
+      notify(`Tunggu ${waitSec} detik untuk kirim ulang OTP.`, 'warning');
       return;
     }
 
@@ -1596,15 +1594,15 @@ function ProfilContent({
     return (
       <div className="max-w-2xl mx-auto">
         <div
-          className="card-elevated rounded-2xl p-5 sm:p-6 space-y-5 animate-pulse border border-[#D3E1F0] bg-white"
+          className="liquid-glass-strong rounded-2xl p-5 sm:p-6 space-y-5 animate-pulse"
           aria-hidden="true"
         >
           <div className="flex justify-between items-center">
-            <div className="h-10 w-40 rounded-xl bg-[#E8F0F8]" />
-            <div className="h-10 w-44 rounded-xl bg-[#F3F7FC]" />
+            <div className="h-10 w-40 rounded-xl bg-[var(--bg-muted)]" />
+            <div className="h-10 w-44 rounded-xl bg-[var(--bg-muted)]" />
           </div>
-          <div className="h-32 rounded-2xl bg-[#E8F0F8]" />
-          <div className="h-16 rounded-xl bg-[#F3F7FC]" />
+          <div className="h-32 rounded-2xl bg-[var(--bg-muted)]" />
+          <div className="h-16 rounded-xl bg-[var(--bg-muted)] opacity-75" />
         </div>
       </div>
     );
@@ -1623,501 +1621,516 @@ function ProfilContent({
 
   return (
     <div className="max-w-2xl mx-auto space-y-5 animate-fade-in">
-      <div className="card-elevated rounded-2xl p-5 sm:p-6 border border-[#D3E1F0] bg-white">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 shrink-0 shadow-2xs">
-              <User className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-xl font-extrabold text-[#0B1324]">Akun Saya</h2>
-              <span className="text-[11px] font-bold text-[#0369A1]">
-                {kodeKelas} • UNPAM
-              </span>
-            </div>
-          </div>
+      <div className="liquid-glass-strong rounded-2xl overflow-hidden">
+        {/* Garis Aksen Atas */}
+        <div
+          aria-hidden="true"
+          className="h-[2.5px] w-full bg-gradient-to-r from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]"
+        />
 
-          <div className="grid grid-cols-2 bg-[#E8F0F8] border border-[#D3E1F0] p-1 rounded-xl w-full sm:w-auto">
-            <button
-              type="button"
-              aria-pressed={activeSubTab === 'profil'}
-              onClick={() => handleSwitchTab('profil')}
-              className={`px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
-                activeSubTab === 'profil'
-                  ? 'bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40 shadow-2xs'
-                  : 'text-[#334155] hover:text-[#0B1324]'
-              }`}
-            >
-              <User className="w-3.5 h-3.5" />
-              <span>Profil</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={activeSubTab === 'pengaturan'}
-              onClick={() => handleSwitchTab('pengaturan')}
-              className={`px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
-                activeSubTab === 'pengaturan'
-                  ? 'bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40 shadow-2xs'
-                  : 'text-[#334155] hover:text-[#0B1324]'
-              }`}
-            >
-              <Shield className="w-3.5 h-3.5" />
-              <span>Keamanan</span>
-            </button>
-          </div>
-        </div>
-
-        {/* TAB 1: PROFIL */}
-        {activeSubTab === 'profil' && (
-          <form onSubmit={handleSaveCustomization} className="space-y-5 animate-fade-in">
-            <div className="p-5 rounded-2xl bg-gradient-to-br from-[#060A14] via-[#0A1326] to-[#111E38] text-white border border-[#38BDF8]/30 flex flex-col sm:flex-row items-center gap-4 shadow-sm relative overflow-hidden">
-              <div className="absolute -right-10 -top-10 w-36 h-36 rounded-full bg-[#38BDF8]/10 blur-2xl pointer-events-none" />
-              <div className="relative shrink-0">
-                <SafeAvatar
-                  src={avatarUrl}
-                  alt={previewName}
-                  className="w-20 h-20 rounded-full object-cover border-2 border-[#38BDF8] shadow-md bg-[#0A1326]"
-                  fallback={
-                    <div className="w-20 h-20 rounded-full bg-[#111E38] text-[#7DD3FC] font-extrabold text-2xl flex items-center justify-center border-2 border-[#38BDF8]/60 shadow-md">
-                      {getInitials(previewName)}
-                    </div>
-                  }
-                />
-
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={uploadingAvatar}
-                  aria-label="Ganti foto profil"
-                  title="Ganti & potong foto"
-                  className="absolute -bottom-1 -right-1 p-2 rounded-full bg-[#38BDF8] text-[#060A14] hover:bg-[#7DD3FC] shadow-md transition-transform active:scale-95 cursor-pointer disabled:opacity-60"
-                >
-                  {uploadingAvatar ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Camera className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              </div>
-
-              <div className="text-center sm:text-left min-w-0 flex-1 relative">
-                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                  <h3 className="font-extrabold text-lg truncate text-white">{previewName}</h3>
-                  {nickname.trim() && (
-                    <span className="text-[11px] bg-[#38BDF8]/15 text-[#7DD3FC] border border-[#38BDF8]/40 px-2 py-0.5 rounded-full font-bold">
-                      @{nickname.trim()}
-                    </span>
-                  )}
-                  {hasProfileChanges && (
-                    <span className="text-[10px] bg-amber-400 text-[#060A14] px-2 py-0.5 rounded-full font-extrabold">
-                      Draft
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-[#94A3B8] mt-0.5 truncate">{namaAsli}</p>
-                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mt-2.5 text-[11px]">
-                  {profil?.nim && (
-                    <button
-                      type="button"
-                      onClick={() => handleCopyText('nim', String(profil.nim))}
-                      className="bg-white/10 hover:bg-white/15 border border-[#38BDF8]/35 px-2.5 py-0.5 rounded-md font-mono text-[#7DD3FC] inline-flex items-center gap-1.5 transition cursor-pointer"
-                    >
-                      <span>{profil.nim}</span>
-                      {copiedField === 'nim' ? (
-                        <Check className="w-3 h-3 text-emerald-400" />
-                      ) : (
-                        <Copy className="w-3 h-3 text-[#38BDF8]" />
-                      )}
-                    </button>
-                  )}
-                  {normalizedEmail && (
-                    <button
-                      type="button"
-                      onClick={() => handleCopyText('email', normalizedEmail)}
-                      className="bg-white/10 hover:bg-white/15 px-2.5 py-0.5 rounded-md text-[#CBD5E1] truncate max-w-[230px] inline-flex items-center gap-1.5 transition cursor-pointer"
-                    >
-                      <span className="truncate">{normalizedEmail}</span>
-                      {copiedField === 'email' ? (
-                        <Check className="w-3 h-3 text-emerald-400 shrink-0" />
-                      ) : (
-                        <Copy className="w-3 h-3 text-[#94A3B8] shrink-0" />
-                      )}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="p-4 bg-[#F3F7FC] rounded-xl border border-[#D3E1F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <span className="text-xs font-extrabold text-[#0B1324] block">Foto Profil</span>
-                <span className="text-[11px] text-[#64748B]">
-                  JPG / PNG / WebP • Maks. 10 MB • Crop 1:1
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={handleSelectAvatar}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={uploadingAvatar}
-                  className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-xs font-extrabold inline-flex items-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-60"
-                >
-                  {uploadingAvatar ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Crop className="w-3.5 h-3.5" />
-                  )}
-                  <span>{uploadingAvatar ? uploadStage || 'Mengunggah...' : 'Pilih Foto'}</span>
-                </button>
-
-                {avatarUrl && (
-                  <button
-                    type="button"
-                    disabled={uploadingAvatar}
-                    onClick={() => setAvatarUrl('')}
-                    className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-extrabold inline-flex items-center gap-1 transition-all active:scale-[0.98] cursor-pointer disabled:opacity-60"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Hapus</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label
-                  htmlFor={nicknameFieldId}
-                  className="text-xs font-extrabold text-[#0B1324] flex items-center gap-1.5"
-                >
-                  <AtSign className="w-3.5 h-3.5 text-[#0EA5E9]" />
-                  <span>Nickname</span>
-                </label>
-                <span className="text-[11px] font-mono text-[#64748B] tabular-nums">
-                  {nickname.length}/25
-                </span>
-              </div>
-              <input
-                id={nicknameFieldId}
-                type="text"
-                maxLength={25}
-                value={nickname}
-                onChange={(e) => setNickname(sanitizeNickname(e.target.value))}
-                placeholder="Nama panggilan"
-                className="w-full px-3.5 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-all"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#F3F7FC] p-4 rounded-xl border border-[#D3E1F0] text-sm">
-              <div>
-                <span className="text-[11px] text-[#64748B] block">Nama Lengkap</span>
-                <span className="font-extrabold text-[#0B1324]">{namaAsli}</span>
+        <div className="p-5 sm:p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
+                <User className="w-5 h-5" />
               </div>
               <div>
-                <span className="text-[11px] text-[#64748B] block">NIM</span>
-                <span className="font-mono font-extrabold text-[#0B1324]">
-                  {profil?.nim || '-'}
+                <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-primary)] tracking-tight">
+                  Akun Saya
+                </h2>
+                <span className="text-[11px] font-bold text-[#0284C7] dark:text-[#7DD3FC]">
+                  {kodeKelas} • UNPAM
                 </span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
-              {hasProfileChanges && !savingProfil && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNickname(savedSnapshot.nickname);
-                    setAvatarUrl(savedSnapshot.avatarUrl);
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-[#E8F0F8] hover:bg-[#D3E1F0] text-[#334155] hover:text-[#0B1324] border border-[#B8CCE0] text-xs font-extrabold inline-flex items-center gap-1.5 transition-all cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset</span>
-                </button>
-              )}
-
+            <div className="grid grid-cols-2 bg-[var(--bg-muted)] border border-[var(--border-subtle)] p-1 rounded-xl w-full sm:w-auto">
               <button
-                type="submit"
-                disabled={savingProfil || uploadingAvatar || !hasProfileChanges}
-                className="flex-1 bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 font-extrabold py-2.5 px-4 rounded-xl transition-all active:scale-[0.99] shadow-xs text-xs flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                type="button"
+                aria-pressed={activeSubTab === 'profil'}
+                onClick={() => handleSwitchTab('profil')}
+                className={`px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
+                  activeSubTab === 'profil'
+                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
               >
-                {savingProfil ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
-                ) : (
-                  <Save className="w-4 h-4 text-[#38BDF8]" />
-                )}
-                <span>
-                  {savingProfil ? 'Menyimpan...' : hasProfileChanges ? 'Simpan' : 'Tersimpan'}
-                </span>
+                <User className="w-3.5 h-3.5" />
+                <span>Profil</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={activeSubTab === 'pengaturan'}
+                onClick={() => handleSwitchTab('pengaturan')}
+                className={`px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
+                  activeSubTab === 'pengaturan'
+                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Shield className="w-3.5 h-3.5" />
+                <span>Keamanan</span>
               </button>
             </div>
-          </form>
-        )}
+          </div>
 
-        {/* TAB 2: KEAMANAN */}
-        {activeSubTab === 'pengaturan' && (
-          <div className="space-y-5 animate-fade-in">
-            <div className="p-4 rounded-xl bg-[#F3F7FC] border border-[#D3E1F0] flex items-center justify-between gap-3 text-sm">
-              <div className="min-w-0">
-                <span className="text-[11px] text-[#64748B] flex items-center gap-1 font-bold">
-                  <Mail className="w-3.5 h-3.5 text-[#0EA5E9]" /> Email Aktif
-                </span>
-                <span className="font-extrabold text-[#0B1324] block mt-0.5 truncate">
-                  {normalizedEmail || '-'}
-                </span>
-              </div>
-              <span className="text-[11px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full shrink-0">
-                Terverifikasi
-              </span>
-            </div>
-
-            <form onSubmit={handleRequestOtp} className="space-y-4">
-              <div>
-                <label
-                  htmlFor={newEmailFieldId}
-                  className="text-xs font-extrabold text-[#0B1324] mb-1 flex items-center gap-1.5"
-                >
-                  <Mail className="w-3.5 h-3.5 text-[#0EA5E9]" />
-                  <span>Email Baru (Opsional)</span>
-                </label>
-                <input
-                  id={newEmailFieldId}
-                  type="email"
-                  autoComplete="email"
-                  maxLength={100}
-                  value={emailBaru}
-                  onChange={(e) => setEmailBaru(e.target.value)}
-                  disabled={otpSent}
-                  placeholder="nama@email.com"
-                  className="w-full px-3.5 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] disabled:bg-[#E8F0F8] disabled:text-[#64748B] transition-all"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor={newPassFieldId}
-                    className="text-xs font-extrabold text-[#0B1324] mb-1 flex items-center gap-1.5"
-                  >
-                    <Lock className="w-3.5 h-3.5 text-[#0EA5E9]" />
-                    <span>Sandi Baru</span>
-                  </label>
-                  <div className="relative">
-                    <input
-                      id={newPassFieldId}
-                      type={showPass ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      maxLength={128}
-                      value={passwordBaru}
-                      onChange={(e) => setPasswordBaru(e.target.value)}
-                      disabled={otpSent}
-                      placeholder="Min. 8 karakter"
-                      className="w-full pl-3.5 pr-10 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] disabled:bg-[#E8F0F8] disabled:text-[#64748B] transition-all"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPass((prev) => !prev)}
-                      aria-label={showPass ? 'Sembunyikan sandi' : 'Lihat sandi'}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0B1324] cursor-pointer"
-                    >
-                      {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-
-                  {passwordBaru && (
-                    <div className="mt-2 space-y-1.5">
-                      <div className="grid grid-cols-3 gap-1">
-                        {[1, 2, 3].map((step) => (
-                          <div
-                            key={step}
-                            className={`h-1 rounded-full transition-colors ${
-                              passStrength.score >= step ? passStrength.color : 'bg-[#D3E1F0]'
-                            }`}
-                          />
-                        ))}
+          {/* TAB 1: PROFIL */}
+          {activeSubTab === 'profil' && (
+            <form onSubmit={handleSaveCustomization} className="space-y-5 animate-fade-in">
+              <div className="p-5 rounded-2xl hero-pattern text-white border border-sky-400/25 flex flex-col sm:flex-row items-center gap-4 shadow-[inset_0_1px_0_rgba(125,211,252,0.2)] relative overflow-hidden">
+                <div className="absolute -right-10 -top-10 w-36 h-36 rounded-full bg-[#38BDF8]/12 blur-2xl pointer-events-none" />
+                <div className="relative shrink-0">
+                  <SafeAvatar
+                    src={avatarUrl}
+                    alt={previewName}
+                    className="w-20 h-20 rounded-full object-cover border-2 border-[#38BDF8] shadow-md bg-[#0A1326]"
+                    fallback={
+                      <div className="w-20 h-20 rounded-full bg-[#111E38] text-[#7DD3FC] font-extrabold text-2xl flex items-center justify-center border-2 border-[#38BDF8]/60 shadow-md">
+                        {getInitials(previewName)}
                       </div>
-                      <span
-                        className={`text-[10.5px] font-extrabold block ${passStrength.textColor}`}
-                      >
-                        {passStrength.label}
-                      </span>
-                      <div className="flex flex-wrap gap-1 text-[10px]">
-                        <span
-                          className={`px-1.5 py-0.5 rounded font-bold ${
-                            passStrength.checks.minLen
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-[#E8F0F8] text-[#64748B]'
-                          }`}
-                        >
-                          8+ Karakter
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded font-bold ${
-                            passStrength.checks.mixedCase
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-[#E8F0F8] text-[#64748B]'
-                          }`}
-                        >
-                          Huruf Besar/Kecil
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded font-bold ${
-                            passStrength.checks.number
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-[#E8F0F8] text-[#64748B]'
-                          }`}
-                        >
-                          Angka
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <label
-                    htmlFor={confirmPassFieldId}
-                    className="text-xs font-extrabold text-[#0B1324] mb-1 flex items-center gap-1.5"
-                  >
-                    <Lock className="w-3.5 h-3.5 text-[#0EA5E9]" />
-                    <span>Konfirmasi Sandi</span>
-                  </label>
-                  <input
-                    id={confirmPassFieldId}
-                    type={showPass ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    maxLength={128}
-                    value={konfirmasiPassword}
-                    onChange={(e) => setKonfirmasiPassword(e.target.value)}
-                    disabled={otpSent}
-                    placeholder="Ulangi sandi"
-                    className={`w-full px-3.5 py-2.5 bg-[#F3F7FC] focus:bg-white border rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 disabled:bg-[#E8F0F8] disabled:text-[#64748B] transition-all ${
-                      isPasswordMismatch
-                        ? 'border-rose-400 focus:ring-rose-200 focus:border-rose-500'
-                        : 'border-[#B8CCE0] focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]'
-                    }`}
+                    }
                   />
-                </div>
-              </div>
-
-              {isPasswordMismatch && (
-                <p className="text-[11px] font-bold text-rose-600 flex items-center gap-1">
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span>Konfirmasi sandi tidak cocok.</span>
-                </p>
-              )}
-
-              <p className="text-[11px] font-semibold text-[#0369A1] bg-[#F0F9FF] border border-[#BAE6FD] px-3 py-2 rounded-xl">
-                Akun keluar otomatis setelah sandi diubah.
-              </p>
-
-              {!otpSent && (
-                <button
-                  type="submit"
-                  disabled={sendingOtp || isPasswordMismatch}
-                  className="w-full bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 font-extrabold py-2.5 px-4 rounded-xl transition-all active:scale-[0.99] shadow-xs text-xs flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
-                >
-                  {sendingOtp ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
-                  ) : (
-                    <Send className="w-4 h-4 text-[#38BDF8]" />
-                  )}
-                  <span>{sendingOtp ? 'Mengirim...' : 'Kirim OTP'}</span>
-                </button>
-              )}
-            </form>
-
-            {otpSent && (
-              <form
-                onSubmit={handleVerifyAndSaveSecurity}
-                className="p-4 bg-[#F0F9FF] border border-[#BAE6FD] rounded-xl space-y-3 animate-fade-in"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor={otpFieldId}
-                    className="flex items-center gap-2 text-[#0B1324] font-extrabold text-xs"
-                  >
-                    <KeyRound className="w-4 h-4 text-[#0EA5E9]" />
-                    <span>OTP 8-Digit ({normalizedEmail})</span>
-                  </label>
 
                   <button
                     type="button"
-                    disabled={otpCooldown > 0 || sendingOtp}
-                    onClick={triggerSendOtp}
-                    className="text-[11px] font-extrabold text-[#0369A1] hover:text-[#0B1324] disabled:text-[#64748B] disabled:cursor-not-allowed cursor-pointer"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploadingAvatar}
+                    aria-label="Ganti foto profil"
+                    title="Ganti & potong foto"
+                    className="absolute -bottom-1 -right-1 p-2 rounded-full bg-[#38BDF8] text-[#060A14] hover:bg-[#7DD3FC] shadow-md transition-transform active:scale-95 cursor-pointer disabled:opacity-60"
                   >
-                    {sendingOtp
-                      ? 'Mengirim...'
-                      : otpCooldown > 0
-                      ? `Ulang (${otpCooldown}d)`
-                      : 'Kirim Ulang'}
+                    {uploadingAvatar ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Camera className="w-3.5 h-3.5" />
+                    )}
                   </button>
                 </div>
 
-                {isOtpLocked && (
-                  <div
-                    role="alert"
-                    className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-1.5"
-                  >
-                    <ShieldAlert className="w-4 h-4 shrink-0" />
-                    <span>OTP terkunci. Minta kode baru.</span>
-                  </div>
-                )}
-
-                <input
-                  ref={otpInputRef}
-                  id={otpFieldId}
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={8}
-                  disabled={isOtpLocked || verifying}
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                  placeholder="12345678"
-                  className="w-full px-4 py-2.5 bg-white border border-[#B8CCE0] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] disabled:bg-[#E8F0F8]"
-                />
-
-                <div className="flex gap-2">
-                  <button
-                    type="submit"
-                    disabled={verifying || isOtpLocked || otpCode.trim().length < 8}
-                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-2.5 px-4 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.99] disabled:opacity-60 cursor-pointer"
-                  >
-                    {verifying ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="w-4 h-4" />
+                <div className="text-center sm:text-left min-w-0 flex-1 relative">
+                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                    <h3 className="font-extrabold text-lg truncate text-white">{previewName}</h3>
+                    {nickname.trim() && (
+                      <span className="text-[11px] bg-[#38BDF8]/15 text-[#7DD3FC] border border-[#38BDF8]/40 px-2 py-0.5 rounded-full font-bold">
+                        @{nickname.trim()}
+                      </span>
                     )}
-                    <span>{verifying ? 'Memverifikasi...' : 'Verifikasi'}</span>
+                    {hasProfileChanges && (
+                      <span className="text-[10px] bg-amber-400 text-[#060A14] px-2 py-0.5 rounded-full font-extrabold">
+                        Draft
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#94A3B8] mt-0.5 truncate">{namaAsli}</p>
+                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mt-2.5 text-[11px]">
+                    {profil?.nim && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText('nim', String(profil.nim))}
+                        className="bg-white/10 hover:bg-white/15 border border-[#38BDF8]/35 px-2.5 py-0.5 rounded-lg font-mono text-[#7DD3FC] inline-flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <span>{profil.nim}</span>
+                        {copiedField === 'nim' ? (
+                          <Check className="w-3 h-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3 h-3 text-[#38BDF8]" />
+                        )}
+                      </button>
+                    )}
+                    {normalizedEmail && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText('email', normalizedEmail)}
+                        className="bg-white/10 hover:bg-white/15 px-2.5 py-0.5 rounded-lg text-[#CBD5E1] truncate max-w-[230px] inline-flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <span className="truncate">{normalizedEmail}</span>
+                        {copiedField === 'email' ? (
+                          <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                        ) : (
+                          <Copy className="w-3 h-3 text-[#94A3B8] shrink-0" />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="liquid-glass-subtle p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <span className="text-xs font-extrabold text-[var(--text-primary)] block">
+                    Foto Profil
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    JPG / PNG / WebP • Maks. 10 MB • Crop 1:1
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleSelectAvatar}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploadingAvatar}
+                    className="btn-primary px-3.5 py-2 text-xs"
+                  >
+                    {uploadingAvatar ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Crop className="w-3.5 h-3.5" />
+                    )}
+                    <span>{uploadingAvatar ? uploadStage || 'Mengunggah...' : 'Pilih Foto'}</span>
                   </button>
+
+                  {avatarUrl && (
+                    <button
+                      type="button"
+                      disabled={uploadingAvatar}
+                      onClick={() => setAvatarUrl('')}
+                      className="badge-danger hover:opacity-90 active:scale-[0.97] px-3 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label
+                    htmlFor={nicknameFieldId}
+                    className="text-xs font-extrabold text-[var(--text-secondary)] flex items-center gap-1.5"
+                  >
+                    <AtSign className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                    <span>Nickname</span>
+                  </label>
+                  <span className="text-[11px] font-mono text-[var(--text-muted)] tabular-nums">
+                    {nickname.length}/25
+                  </span>
+                </div>
+                <input
+                  id={nicknameFieldId}
+                  type="text"
+                  maxLength={25}
+                  value={nickname}
+                  onChange={(e) => setNickname(sanitizeNickname(e.target.value))}
+                  placeholder="Nama panggilan"
+                  className="w-full px-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+                />
+              </div>
+
+              <div className="liquid-glass-subtle grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl text-sm">
+                <div>
+                  <span className="text-[11px] text-[var(--text-muted)] block">Nama Lengkap</span>
+                  <span className="font-extrabold text-[var(--text-primary)]">{namaAsli}</span>
+                </div>
+                <div>
+                  <span className="text-[11px] text-[var(--text-muted)] block">NIM</span>
+                  <span className="font-mono font-extrabold text-[var(--text-primary)]">
+                    {profil?.nim || '-'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                {hasProfileChanges && !savingProfil && (
                   <button
                     type="button"
                     onClick={() => {
-                      setOtpSent(false);
-                      setOtpCode('');
-                      setOtpAttempts(0);
-                      setOtpCooldown(0);
-                      writeOtpGuard(otpGuardKey, { attempts: 0, cooldownUntil: 0 });
+                      setNickname(savedSnapshot.nickname);
+                      setAvatarUrl(savedSnapshot.avatarUrl);
                     }}
-                    className="px-4 py-2.5 bg-white border border-[#B8CCE0] text-[#334155] hover:bg-[#0A1326] hover:text-[#7DD3FC] font-extrabold rounded-xl text-xs transition-all cursor-pointer"
+                    className="btn-ghost px-4 py-2.5 text-xs"
                   >
-                    Batal
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset</span>
                   </button>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={savingProfil || uploadingAvatar || !hasProfileChanges}
+                  className="btn-success flex-1 py-2.5 px-4 text-xs font-extrabold"
+                >
+                  {savingProfil ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4" />
+                  )}
+                  <span>
+                    {savingProfil ? 'Menyimpan...' : hasProfileChanges ? 'Simpan' : 'Tersimpan'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* TAB 2: KEAMANAN */}
+          {activeSubTab === 'pengaturan' && (
+            <div className="space-y-5 animate-fade-in">
+              <div className="liquid-glass-subtle p-4 rounded-xl flex items-center justify-between gap-3 text-sm">
+                <div className="min-w-0">
+                  <span className="text-[11px] text-[var(--text-muted)] flex items-center gap-1 font-bold">
+                    <Mail className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                    <span>Email Aktif</span>
+                  </span>
+                  <span className="font-extrabold text-[var(--text-primary)] block mt-0.5 truncate">
+                    {normalizedEmail || '-'}
+                  </span>
                 </div>
+                <span className="badge-success text-[11px] font-extrabold px-2.5 py-1 rounded-full shrink-0">
+                  Terverifikasi
+                </span>
+              </div>
+
+              <form onSubmit={handleRequestOtp} className="space-y-4">
+                <div>
+                  <label
+                    htmlFor={newEmailFieldId}
+                    className="text-xs font-extrabold text-[var(--text-secondary)] mb-1 flex items-center gap-1.5"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                    <span>Email Baru (Opsional)</span>
+                  </label>
+                  <input
+                    id={newEmailFieldId}
+                    type="email"
+                    autoComplete="email"
+                    maxLength={100}
+                    value={emailBaru}
+                    onChange={(e) => setEmailBaru(e.target.value)}
+                    disabled={otpSent}
+                    placeholder="nama@email.com"
+                    className="w-full px-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor={newPassFieldId}
+                      className="text-xs font-extrabold text-[var(--text-secondary)] mb-1 flex items-center gap-1.5"
+                    >
+                      <Lock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                      <span>Sandi Baru</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        id={newPassFieldId}
+                        type={showPass ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        maxLength={128}
+                        value={passwordBaru}
+                        onChange={(e) => setPasswordBaru(e.target.value)}
+                        disabled={otpSent}
+                        placeholder="Min. 8 karakter"
+                        className="w-full pl-3.5 pr-10 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPass((prev) => !prev)}
+                        aria-label={showPass ? 'Sembunyikan sandi' : 'Lihat sandi'}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                      >
+                        {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+
+                    {passwordBaru && (
+                      <div className="mt-2 space-y-1.5">
+                        <div className="grid grid-cols-3 gap-1">
+                          {[1, 2, 3].map((step) => (
+                            <div
+                              key={step}
+                              className={`h-1 rounded-full transition-colors ${
+                                passStrength.score >= step
+                                  ? passStrength.color
+                                  : 'bg-[var(--bg-muted)]'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <span
+                          className={`text-[10.5px] font-extrabold block ${passStrength.textColor}`}
+                        >
+                          {passStrength.label}
+                        </span>
+                        <div className="flex flex-wrap gap-1 text-[10px]">
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-bold ${
+                              passStrength.checks.minLen
+                                ? 'badge-success'
+                                : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            8+ Karakter
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-bold ${
+                              passStrength.checks.mixedCase
+                                ? 'badge-success'
+                                : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            Huruf Besar/Kecil
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-bold ${
+                              passStrength.checks.number
+                                ? 'badge-success'
+                                : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            Angka
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor={confirmPassFieldId}
+                      className="text-xs font-extrabold text-[var(--text-secondary)] mb-1 flex items-center gap-1.5"
+                    >
+                      <Lock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                      <span>Konfirmasi Sandi</span>
+                    </label>
+                    <input
+                      id={confirmPassFieldId}
+                      type={showPass ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      maxLength={128}
+                      value={konfirmasiPassword}
+                      onChange={(e) => setKonfirmasiPassword(e.target.value)}
+                      disabled={otpSent}
+                      placeholder="Ulangi sandi"
+                      className={`w-full px-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors ${
+                        isPasswordMismatch
+                          ? 'border-rose-400 focus:ring-rose-400/30 focus:border-rose-500'
+                          : 'border-[var(--border-strong)] focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                {isPasswordMismatch && (
+                  <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>Konfirmasi sandi tidak cocok.</span>
+                  </p>
+                )}
+
+                <p className="badge-warning text-[11px] font-semibold px-3 py-2 rounded-xl">
+                  Akun keluar otomatis setelah sandi diubah.
+                </p>
+
+                {!otpSent && (
+                  <button
+                    type="submit"
+                    disabled={sendingOtp || isPasswordMismatch}
+                    className="btn-primary w-full py-2.5 px-4 text-xs font-extrabold"
+                  >
+                    {sendingOtp ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Send className="w-4 h-4" />
+                    )}
+                    <span>{sendingOtp ? 'Mengirim...' : 'Kirim OTP'}</span>
+                  </button>
+                )}
               </form>
-            )}
-          </div>
-        )}
+
+              {otpSent && (
+                <form
+                  onSubmit={handleVerifyAndSaveSecurity}
+                  className="liquid-glass-subtle p-4 border border-[#38BDF8]/45 rounded-xl space-y-3 animate-fade-in"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor={otpFieldId}
+                      className="flex items-center gap-2 text-[var(--text-primary)] font-extrabold text-xs"
+                    >
+                      <KeyRound className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                      <span>OTP 8-Digit ({normalizedEmail})</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={otpCooldown > 0 || sendingOtp}
+                      onClick={triggerSendOtp}
+                      className="text-[11px] font-extrabold text-[#0284C7] dark:text-[#7DD3FC] hover:underline disabled:text-[var(--text-muted)] disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      {sendingOtp
+                        ? 'Mengirim...'
+                        : otpCooldown > 0
+                        ? `Ulang (${otpCooldown}d)`
+                        : 'Kirim Ulang'}
+                    </button>
+                  </div>
+
+                  {isOtpLocked && (
+                    <div
+                      role="alert"
+                      className="p-2.5 rounded-lg badge-danger text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <ShieldAlert className="w-4 h-4 shrink-0" />
+                      <span>OTP terkunci. Minta kode baru.</span>
+                    </div>
+                  )}
+
+                  <input
+                    ref={otpInputRef}
+                    id={otpFieldId}
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={8}
+                    disabled={isOtpLocked || verifying}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                    placeholder="12345678"
+                    className="w-full px-4 py-2.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] disabled:bg-[var(--bg-muted)]"
+                  />
+
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      disabled={verifying || isOtpLocked || otpCode.trim().length < 8}
+                      className="btn-success flex-1 py-2.5 px-4 text-xs font-extrabold"
+                    >
+                      {verifying ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4" />
+                      )}
+                      <span>{verifying ? 'Memverifikasi...' : 'Verifikasi'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOtpSent(false);
+                        setOtpCode('');
+                        setOtpAttempts(0);
+                        setOtpCooldown(0);
+                        writeOtpGuard(otpGuardKey, { attempts: 0, cooldownUntil: 0 });
+                      }}
+                      className="btn-ghost px-4 py-2.5 text-xs"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Modal Crop Foto Profil (HTML5 Canvas 1:1 -> ImgBB) */}

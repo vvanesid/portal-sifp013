@@ -57,15 +57,16 @@ const LEGACY_FITUR_CACHE_KEY = 'sifp013_admin_fitur_kelas_cache_v2';
 const AKADEMIK_EVENT_NAME = PORTAL_EVENTS.AKADEMIK_UPDATED || 'sifp013-akademik-updated';
 const RANDOMIZER_EVENT_NAME =
   PORTAL_EVENTS.RANDOMIZER_UPDATED || 'sifp013-randomizer-updated';
+const STRICT_MODE_JOIN_DELAY_MS = 60;
 
 const TUGAS_COLUMNS =
   'id, semester, matkul, judul, deskripsi, deadline, link_kumpul, created_at, kategori, label, tanggal_mulai, jenis_kumpul';
 const RANDOMIZER_COLUMNS = 'id, judul, groups, created_at';
 
 const PRIORITAS_OPTIONS = [
-  { id: 'Penting', badgeCls: 'bg-rose-50 text-rose-700 border-rose-200' },
-  { id: 'Akademik', badgeCls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/40' },
-  { id: 'Info', badgeCls: 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]' },
+  { id: 'Penting', badgeCls: 'badge-danger' },
+  { id: 'Akademik', badgeCls: 'badge-info' },
+  { id: 'Info', badgeCls: 'badge-info' },
 ];
 
 const DEFAULT_MODULE_FLAGS = [
@@ -198,7 +199,7 @@ function getDeadlineMeta(item, nowMs = Date.now()) {
     return {
       key: 'active',
       label: 'Aktif',
-      badgeCls: 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]',
+      badgeCls: 'badge-info',
     };
   }
   const diffMs = deadlineMs - nowMs;
@@ -206,20 +207,20 @@ function getDeadlineMeta(item, nowMs = Date.now()) {
     return {
       key: 'overdue',
       label: 'Lewat',
-      badgeCls: 'bg-rose-50 text-rose-700 border-rose-200',
+      badgeCls: 'badge-danger',
     };
   }
   if (diffMs <= 24 * 60 * 60 * 1000) {
     return {
       key: 'urgent',
       label: '< 24 Jam',
-      badgeCls: 'bg-amber-50 text-amber-800 border-amber-200',
+      badgeCls: 'badge-warning',
     };
   }
   return {
     key: 'active',
     label: 'Aktif',
-    badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    badgeCls: 'badge-success',
   };
 }
 
@@ -575,31 +576,37 @@ export default function AdminFiturKelas({
 
     const debouncedFetch = createDebouncedFn(fetchAll, 300);
 
+    let cancelled = false;
     let channel = null;
-    if (isSupabaseConfigured) {
-      channel = supabase
-        .channel(`admin-fitur-sync-${Date.now()}`)
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'pengaturan' },
-          debouncedFetch
-        )
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'tugas_kuliah' },
-          debouncedFetch
-        );
 
-      if (!hasPortalRandomizerSync) {
-        channel.on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'riwayat_randomizer' },
-          debouncedFetch
-        );
-      }
+    const joinTimer = isSupabaseConfigured
+      ? window.setTimeout(() => {
+          if (cancelled || !isMountedRef.current) return;
+          const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          channel = supabase
+            .channel(`admin-fitur-sync-${uid}`)
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'pengaturan' },
+              debouncedFetch
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'tugas_kuliah' },
+              debouncedFetch
+            );
 
-      channel.subscribe();
-    }
+          if (!hasPortalRandomizerSync) {
+            channel.on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'riwayat_randomizer' },
+              debouncedFetch
+            );
+          }
+
+          channel.subscribe();
+        }, STRICT_MODE_JOIN_DELAY_MS)
+      : null;
 
     const handleStorage = (e) => {
       if (e.key === FITUR_CACHE_KEY && isMountedRef.current) {
@@ -617,6 +624,8 @@ export default function AdminFiturKelas({
 
     window.addEventListener('storage', handleStorage);
     return () => {
+      cancelled = true;
+      if (joinTimer) window.clearTimeout(joinTimer);
       debouncedFetch.cancel();
       window.removeEventListener('storage', handleStorage);
       if (channel) supabase.removeChannel(channel);
@@ -1312,24 +1321,26 @@ export default function AdminFiturKelas({
   }, [tugasList, selectedSmt, aktifSmt, deferredTgSearch]);
 
   const inputCls =
-    'w-full px-3.5 py-2 bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-all';
+    'w-full px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
+  const editInputCls =
+    'w-full px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
 
   return (
     <div className="animate-fade-in space-y-5">
       {/* Top Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#D3E1F0]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-subtle)]">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onBack}
-            className="text-xs text-[#0B1324] font-bold flex items-center gap-1.5 bg-[#E8F0F8] hover:bg-[#0A1326] hover:text-[#7DD3FC] border border-[#B8CCE0] px-3.5 py-2 rounded-xl w-fit transition-all duration-200 active:scale-[0.98] group cursor-pointer"
+            className="btn-ghost px-3.5 py-2 text-xs group"
           >
             <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
             <span>Menu Admin</span>
           </button>
 
           {availableTabs.length > 1 && (
-            <div className="inline-flex p-1 rounded-xl bg-[#E8F0F8] border border-[#D3E1F0]">
+            <div className="inline-flex p-1 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)]">
               {availableTabs.map((tab) => {
                 const IconComp = tab.icon;
                 const active = activeTab === tab.id;
@@ -1341,8 +1352,8 @@ export default function AdminFiturKelas({
                     onClick={() => setActiveTab(tab.id)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer ${
                       active
-                        ? 'bg-[#0A1326] text-[#7DD3FC] shadow-2xs'
-                        : 'text-[#334155] hover:text-[#0B1324]'
+                        ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     <IconComp className="w-3.5 h-3.5" />
@@ -1355,7 +1366,7 @@ export default function AdminFiturKelas({
         </div>
 
         {activeTab === 'tugas' && (
-          <div className="inline-flex items-center gap-1 bg-[#F3F7FC] border border-[#D3E1F0] p-1 rounded-xl w-fit">
+          <div className="inline-flex items-center gap-1 bg-[var(--bg-muted)] border border-[var(--border-subtle)] p-1 rounded-xl w-fit">
             {daftarSemester.map((smt) => (
               <button
                 key={smt}
@@ -1364,8 +1375,8 @@ export default function AdminFiturKelas({
                 onClick={() => setPickedSmt(smt)}
                 className={`px-2.5 py-1 rounded-lg text-xs font-extrabold transition cursor-pointer ${
                   Number(selectedSmt) === Number(smt)
-                    ? 'bg-[#0A1326] text-[#7DD3FC]'
-                    : 'text-[#334155] hover:text-[#0B1324]'
+                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 SMT {smt}
@@ -1379,14 +1390,18 @@ export default function AdminFiturKelas({
       {activeTab === 'fitur' && isAdmin && (
         <div className="space-y-6">
           {/* Sakelar Modul Portal */}
-          <section className="bg-[#F3F7FC] p-5 rounded-2xl border border-[#D3E1F0] space-y-3.5">
+          <section className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5">
             <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 shrink-0">
+              <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
                 <Sliders className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-extrabold text-[#0B1324]">Kontrol Fitur Portal</h3>
-                <p className="text-xs text-[#64748B]">Atur modul aktif secara real-time.</p>
+                <h3 className="text-base font-extrabold text-[var(--text-primary)]">
+                  Kontrol Fitur Portal
+                </h3>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Atur modul aktif secara real-time.
+                </p>
               </div>
             </div>
 
@@ -1397,20 +1412,20 @@ export default function AdminFiturKelas({
                 return (
                   <div
                     key={mod.key}
-                    className={`p-4 rounded-xl border transition-colors flex items-start justify-between gap-3 ${
-                      aktif
-                        ? 'bg-white border-[#D3E1F0]'
-                        : 'bg-[#E8F0F8]/60 border-[#B8CCE0] opacity-80'
+                    className={`liquid-glass p-4 rounded-xl transition-all flex items-start justify-between gap-3 ${
+                      aktif ? '' : 'opacity-70'
                     }`}
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-2">
-                        <Layers className="w-3.5 h-3.5 text-[#0369A1] shrink-0" />
-                        <h4 className="font-extrabold text-xs sm:text-sm text-[#0B1324]">
+                        <Layers className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
+                        <h4 className="font-extrabold text-xs sm:text-sm text-[var(--text-primary)]">
                           {mod.label}
                         </h4>
                       </div>
-                      <p className="text-xs text-[#64748B] leading-relaxed">{mod.description}</p>
+                      <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                        {mod.description}
+                      </p>
                     </div>
 
                     <button
@@ -1418,18 +1433,14 @@ export default function AdminFiturKelas({
                       aria-pressed={aktif}
                       disabled={isBusy}
                       onClick={() => handleToggleModule(mod)}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border inline-flex items-center gap-1.5 shrink-0 transition cursor-pointer disabled:opacity-60 ${
-                        aktif
-                          ? 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/45 hover:bg-[#111E38]'
-                          : 'bg-white text-[#64748B] border-[#B8CCE0] hover:text-[#0B1324]'
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 transition cursor-pointer disabled:opacity-60 ${
+                        aktif ? 'badge-success hover:opacity-90' : 'btn-ghost'
                       }`}
                     >
                       {isBusy ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#38BDF8]" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : (
-                        <Power
-                          className={`w-3.5 h-3.5 ${aktif ? 'text-emerald-400' : 'text-[#64748B]'}`}
-                        />
+                        <Power className="w-3.5 h-3.5" />
                       )}
                       <span>{aktif ? 'Aktif' : 'Nonaktif'}</span>
                     </button>
@@ -1440,30 +1451,30 @@ export default function AdminFiturKelas({
           </section>
 
           {/* Arsip Acak Kelompok (Real-Time Sync) */}
-          <section className="bg-[#F3F7FC] p-5 rounded-2xl border border-[#D3E1F0] space-y-3.5">
+          <section className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-xl bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 shrink-0">
+                <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
                   <History className="w-5 h-5" />
                 </div>
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-base font-extrabold text-[#0B1324] tabular-nums">
+                    <h3 className="text-base font-extrabold text-[var(--text-primary)] tabular-nums">
                       Arsip Acak Kelompok ({randomizerHistoryList.length})
                     </h3>
                     {randomizerStatus === 'live' ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
+                      <span className="badge-success inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
                         <Radio className="w-3 h-3" />
                         <span>Live</span>
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
+                      <span className="badge-warning inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
                         <WifiOff className="w-3 h-3" />
                         <span>{randomizerStatus === 'offline' ? 'Offline' : 'Sinkron...'}</span>
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-[#64748B]">
+                  <p className="text-xs text-[var(--text-muted)]">
                     Edit atau hapus arsip langsung tersiarkan ke semua pengguna.
                   </p>
                 </div>
@@ -1474,9 +1485,9 @@ export default function AdminFiturKelas({
                   <button
                     type="button"
                     onClick={() => ctxSetActiveTab('randomizer')}
-                    className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer"
+                    className="btn-primary px-3 py-1.5 text-xs font-extrabold"
                   >
-                    <Shuffle className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    <Shuffle className="w-3.5 h-3.5" />
                     <span>Buka Randomizer</span>
                   </button>
                 )}
@@ -1486,7 +1497,7 @@ export default function AdminFiturKelas({
                   disabled={refreshingRand}
                   onClick={handleRefreshRandomizer}
                   aria-label="Muat ulang arsip acak kelompok"
-                  className="p-2 rounded-xl bg-white hover:bg-[#E8F0F8] text-[#0369A1] border border-[#B8CCE0] transition cursor-pointer disabled:opacity-50"
+                  className="btn-ghost w-8 h-8 p-0"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${refreshingRand ? 'animate-spin' : ''}`} />
                 </button>
@@ -1495,7 +1506,7 @@ export default function AdminFiturKelas({
 
             {randomizerHistoryList.length > 2 && (
               <div className="relative max-w-xs">
-                <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   maxLength={80}
@@ -1503,14 +1514,14 @@ export default function AdminFiturKelas({
                   aria-label="Cari arsip acak kelompok"
                   onChange={(e) => setRandomizerSearch(e.target.value)}
                   placeholder="Cari judul atau anggota..."
-                  className="w-full pl-8 pr-7 py-1.5 bg-white border border-[#B8CCE0] rounded-xl text-xs text-[#0B1324] focus:outline-none focus:border-[#38BDF8]"
+                  className="w-full pl-8 pr-7 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8]"
                 />
                 {randomizerSearch && (
                   <button
                     type="button"
                     onClick={() => setRandomizerSearch('')}
                     aria-label="Hapus pencarian arsip kelompok"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1519,13 +1530,13 @@ export default function AdminFiturKelas({
             )}
 
             {filteredRandomizerList.length === 0 ? (
-              <div className="p-6 bg-white border border-dashed border-[#B8CCE0] rounded-xl text-center text-xs font-semibold text-[#64748B]">
+              <div className="p-6 bg-[var(--bg-surface)]/70 border border-dashed border-[var(--border-strong)] rounded-xl text-center text-xs font-semibold text-[var(--text-muted)]">
                 {randomizerHistoryList.length === 0
                   ? 'Belum ada arsip tersimpan.'
                   : 'Arsip tidak ditemukan.'}
               </div>
             ) : (
-              <div className="divide-y divide-[#E8F0F8] rounded-xl bg-white border border-[#D3E1F0] overflow-hidden">
+              <div className="liquid-glass divide-y divide-[var(--border-subtle)] rounded-xl overflow-hidden">
                 {filteredRandomizerList.map((item) => {
                   const isEditing = editingRandId === item.id;
                   const isBusy = busyRandId === item.id;
@@ -1533,7 +1544,7 @@ export default function AdminFiturKelas({
                   return (
                     <div
                       key={item.id}
-                      className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-[#F3F7FC]/70 transition-colors"
+                      className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-[var(--bg-muted)]/45 transition-colors"
                     >
                       <div className="min-w-0 flex-1">
                         {isEditing ? (
@@ -1553,14 +1564,14 @@ export default function AdminFiturKelas({
                                   setEditRandTitle('');
                                 }
                               }}
-                              className="flex-1 px-2.5 py-1 bg-white border border-[#38BDF8] rounded-lg text-xs font-bold text-[#0B1324] focus:outline-none"
+                              className="flex-1 px-2.5 py-1 bg-[var(--bg-surface)] border border-[#38BDF8] rounded-lg text-xs font-bold text-[var(--text-primary)] focus:outline-none"
                             />
                             <button
                               type="button"
                               disabled={isBusy}
                               onClick={() => handleSimpanEditRandomizer(item)}
                               aria-label="Simpan judul arsip"
-                              className="p-1.5 rounded-lg bg-[#0A1326] text-[#7DD3FC] cursor-pointer disabled:opacity-50"
+                              className="btn-success w-7 h-7 p-0"
                             >
                               {isBusy ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1575,17 +1586,17 @@ export default function AdminFiturKelas({
                                 setEditRandTitle('');
                               }}
                               aria-label="Batal edit judul"
-                              className="p-1.5 rounded-lg bg-[#E8F0F8] text-[#334155] cursor-pointer"
+                              className="btn-ghost w-7 h-7 p-0"
                             >
                               <X className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         ) : (
-                          <p className="text-xs sm:text-sm font-extrabold text-[#0B1324] truncate">
+                          <p className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
                             {item.judul}
                           </p>
                         )}
-                        <p className="text-[11px] text-[#64748B] tabular-nums mt-0.5">
+                        <p className="text-[11px] text-[var(--text-muted)] tabular-nums mt-0.5">
                           {item.jumlah_kelompok} kelompok • {item.total_peserta} peserta •{' '}
                           {formatWibShort(item.created_at)}
                         </p>
@@ -1600,7 +1611,7 @@ export default function AdminFiturKelas({
                               setEditingRandId(item.id);
                               setEditRandTitle(item.judul || '');
                             }}
-                            className="text-xs bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] font-bold px-2.5 py-1.5 rounded-xl hover:bg-[#0EA5E9] hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            className="badge-warning hover:opacity-90 text-xs font-bold px-2.5 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Edit</span>
@@ -1611,7 +1622,7 @@ export default function AdminFiturKelas({
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleHapusRandomizer(item)}
-                          className="text-xs bg-rose-50 text-rose-700 border border-rose-200 font-bold px-2.5 py-1.5 rounded-xl hover:bg-rose-600 hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          className="badge-danger hover:opacity-90 text-xs font-bold px-2.5 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                         >
                           {isBusy ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1631,15 +1642,15 @@ export default function AdminFiturKelas({
           {/* Form Pengumuman Kelas */}
           <form
             onSubmit={handleTambahPengumuman}
-            className="bg-[#E8F0F8]/75 p-5 rounded-2xl border border-[#D3E1F0] space-y-3.5"
+            className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
           >
-            <h3 className="font-extrabold text-[#0B1324] text-sm">
+            <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
               Terbitkan Pengumuman {kodeKelas}
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Judul Pengumuman *
                 </label>
                 <input
@@ -1653,11 +1664,13 @@ export default function AdminFiturKelas({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">Prioritas</label>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Prioritas
+                </label>
                 <select
                   value={prioritas}
                   onChange={(e) => setPrioritas(e.target.value)}
-                  className={`${inputCls} font-bold text-[#0369A1]`}
+                  className={`${inputCls} font-bold`}
                 >
                   {PRIORITAS_OPTIONS.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -1668,7 +1681,7 @@ export default function AdminFiturKelas({
               </div>
 
               <div className="sm:col-span-3">
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Isi Pengumuman *
                 </label>
                 <textarea
@@ -1682,7 +1695,7 @@ export default function AdminFiturKelas({
               </div>
 
               <div className="sm:col-span-3">
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Tautan Lampiran (Opsional)
                 </label>
                 <input
@@ -1698,12 +1711,12 @@ export default function AdminFiturKelas({
             <button
               type="submit"
               disabled={saving}
-              className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 font-bold px-5 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer shadow-2xs"
+              className="btn-success px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
-                <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <Plus className="w-4 h-4 text-[#38BDF8]" />
+                <Plus className="w-4 h-4" />
               )}
               <span>{saving ? 'Menerbitkan...' : 'Terbitkan'}</span>
             </button>
@@ -1712,14 +1725,14 @@ export default function AdminFiturKelas({
           {/* Arsip Pengumuman */}
           <section>
             <div className="flex items-center gap-3 mb-4">
-              <div className="p-2.5 rounded-xl bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 shrink-0">
+              <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
                 <Megaphone className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-lg font-extrabold text-[#0B1324] tabular-nums">
+                <h3 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tabular-nums">
                   Arsip Pengumuman ({pengumumanList.length})
                 </h3>
-                <p className="text-xs text-[#64748B] mt-0.5">
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
                   Pengumuman aktif teratas tampil di banner Beranda.
                 </p>
               </div>
@@ -1728,11 +1741,11 @@ export default function AdminFiturKelas({
             {loading ? (
               <div className="space-y-3 animate-pulse" aria-hidden="true">
                 {[1, 2].map((n) => (
-                  <div key={n} className="h-24 rounded-2xl bg-[#E8F0F8]/70" />
+                  <div key={n} className="h-24 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
                 ))}
               </div>
             ) : pengumumanList.length === 0 ? (
-              <div className="p-8 bg-[#F3F7FC] border-2 border-dashed border-[#B8CCE0] rounded-2xl text-center text-xs text-[#64748B]">
+              <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
                 Belum ada pengumuman.
               </div>
             ) : (
@@ -1748,10 +1761,8 @@ export default function AdminFiturKelas({
                     <div
                       key={item.id}
                       style={{ animationDelay: `${Math.min(idx, 8) * 30}ms` }}
-                      className={`animate-card-enter card-elevated p-4 rounded-2xl border transition-colors ${
-                        item.aktif
-                          ? 'border-[#D3E1F0] hover:border-[#38BDF8]/60'
-                          : 'border-[#D3E1F0] opacity-65'
+                      className={`animate-card-enter liquid-glass p-4 rounded-2xl transition-all ${
+                        item.aktif ? 'hover:border-[#38BDF8]/60' : 'opacity-65'
                       }`}
                     >
                       {!isEditing ? (
@@ -1759,21 +1770,21 @@ export default function AdminFiturKelas({
                           <div className="min-w-0 space-y-1.5 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span
-                                className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full border ${prioMeta.badgeCls}`}
+                                className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full ${prioMeta.badgeCls}`}
                               >
                                 {item.prioritas || 'Info'}
                               </span>
                               <span
-                                className={`text-[10.5px] font-bold px-2.5 py-0.5 rounded-full border ${
+                                className={`text-[10.5px] font-bold px-2.5 py-0.5 rounded-full ${
                                   item.aktif
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                    : 'bg-[#E8F0F8] text-[#64748B] border-[#D3E1F0]'
+                                    ? 'badge-success'
+                                    : 'bg-[var(--bg-muted)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
                                 }`}
                               >
                                 {item.aktif ? 'Tayang' : 'Disembunyikan'}
                               </span>
                               {item.created_at && (
-                                <span className="text-[11px] text-[#64748B]">
+                                <span className="text-[11px] text-[var(--text-muted)]">
                                   •{' '}
                                   {new Date(item.created_at).toLocaleDateString('id-ID', {
                                     day: 'numeric',
@@ -1784,15 +1795,19 @@ export default function AdminFiturKelas({
                               )}
                             </div>
 
-                            <h4 className="font-extrabold text-[#0B1324] text-sm">{item.judul}</h4>
-                            <p className="text-xs text-[#334155] whitespace-pre-line">{item.isi}</p>
+                            <h4 className="font-extrabold text-[var(--text-primary)] text-sm">
+                              {item.judul}
+                            </h4>
+                            <p className="text-xs text-[var(--text-secondary)] whitespace-pre-line">
+                              {item.isi}
+                            </p>
 
                             {safeUrl && (
                               <a
                                 href={safeUrl}
                                 target="_blank"
                                 rel="noopener noreferrer nofollow"
-                                className="text-xs text-[#0369A1] hover:underline font-bold inline-flex items-center gap-1 pt-0.5"
+                                className="text-xs text-[#0284C7] dark:text-[#7DD3FC] hover:underline font-bold inline-flex items-center gap-1 pt-0.5"
                               >
                                 <ExternalLink className="w-3 h-3" />
                                 <span>Buka Lampiran</span>
@@ -1805,9 +1820,13 @@ export default function AdminFiturKelas({
                               type="button"
                               disabled={busyPengumumanId === item.id}
                               onClick={() => handleTogglePengumumanAktif(item)}
-                              className="text-xs bg-[#F3F7FC] text-[#0B1324] border border-[#B8CCE0] font-bold px-2.5 py-1.5 rounded-xl hover:bg-[#0A1326] hover:text-[#7DD3FC] transition-colors inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                              className="btn-ghost text-xs px-2.5 py-1.5"
                             >
-                              <Bell className="w-3.5 h-3.5" />
+                              {busyPengumumanId === item.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Bell className="w-3.5 h-3.5" />
+                              )}
                               <span>{item.aktif ? 'Sembunyikan' : 'Tayangkan'}</span>
                             </button>
 
@@ -1823,14 +1842,12 @@ export default function AdminFiturKelas({
                                 ].filter(Boolean);
                                 handleCopyText(item.id, lines.join('\n'), 'Pengumuman disalin.');
                               }}
-                              className={`text-xs border font-bold px-2.5 py-1.5 rounded-xl transition-colors inline-flex items-center gap-1 cursor-pointer ${
-                                copiedId === item.id
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  : 'bg-[#F3F7FC] text-[#334155] border-[#D3E1F0] hover:bg-[#0A1326] hover:text-[#7DD3FC]'
-                              }`}
+                              className={`${
+                                copiedId === item.id ? 'btn-success' : 'btn-ghost'
+                              } text-xs px-2.5 py-1.5`}
                             >
                               {copiedId === item.id ? (
-                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                <Check className="w-3.5 h-3.5" />
                               ) : (
                                 <Copy className="w-3.5 h-3.5" />
                               )}
@@ -1848,7 +1865,7 @@ export default function AdminFiturKelas({
                                   link_tautan: item.link_tautan || '',
                                 });
                               }}
-                              className="text-xs bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] font-bold px-3 py-1.5 rounded-xl hover:bg-[#0EA5E9] hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                              className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                               <span>Edit</span>
@@ -1857,7 +1874,7 @@ export default function AdminFiturKelas({
                             <button
                               type="button"
                               onClick={() => handleHapusPengumuman(item)}
-                              className="text-xs bg-rose-50 text-rose-700 border border-rose-200 font-bold px-3 py-1.5 rounded-xl hover:bg-rose-600 hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                              className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                               <span>Hapus</span>
@@ -1865,10 +1882,10 @@ export default function AdminFiturKelas({
                           </div>
                         </div>
                       ) : (
-                        <div className="space-y-3 bg-[#E8F0F8]/75 p-3.5 rounded-xl border border-[#D3E1F0]">
+                        <div className="liquid-glass-subtle space-y-3 p-3.5 rounded-xl">
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <div className="sm:col-span-2">
-                              <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                              <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                                 Judul
                               </label>
                               <input
@@ -1878,11 +1895,11 @@ export default function AdminFiturKelas({
                                 onChange={(e) =>
                                   setEditAnnDraft((p) => ({ ...p, judul: e.target.value }))
                                 }
-                                className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0B1324]"
+                                className={`${editInputCls} font-bold`}
                               />
                             </div>
                             <div>
-                              <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                              <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                                 Prioritas
                               </label>
                               <select
@@ -1890,7 +1907,7 @@ export default function AdminFiturKelas({
                                 onChange={(e) =>
                                   setEditAnnDraft((p) => ({ ...p, prioritas: e.target.value }))
                                 }
-                                className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0369A1]"
+                                className={`${editInputCls} font-bold`}
                               >
                                 {PRIORITAS_OPTIONS.map((p) => (
                                   <option key={p.id} value={p.id}>
@@ -1900,7 +1917,7 @@ export default function AdminFiturKelas({
                               </select>
                             </div>
                             <div className="sm:col-span-3">
-                              <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                              <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                                 Isi
                               </label>
                               <textarea
@@ -1910,11 +1927,11 @@ export default function AdminFiturKelas({
                                 onChange={(e) =>
                                   setEditAnnDraft((p) => ({ ...p, isi: e.target.value }))
                                 }
-                                className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                                className={editInputCls}
                               />
                             </div>
                             <div className="sm:col-span-3">
-                              <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                              <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                                 Link Lampiran
                               </label>
                               <input
@@ -1923,7 +1940,7 @@ export default function AdminFiturKelas({
                                 onChange={(e) =>
                                   setEditAnnDraft((p) => ({ ...p, link_tautan: e.target.value }))
                                 }
-                                className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                                className={editInputCls}
                               />
                             </div>
                           </div>
@@ -1933,12 +1950,12 @@ export default function AdminFiturKelas({
                               type="button"
                               disabled={savingEdit}
                               onClick={() => handleSimpanEditPengumuman(item.id)}
-                              className="bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                              className="btn-success text-xs px-3.5 py-1.5"
                             >
                               {savingEdit ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#38BDF8]" />
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
                               ) : (
-                                <Check className="w-3.5 h-3.5 text-[#38BDF8]" />
+                                <Check className="w-3.5 h-3.5" />
                               )}
                               <span>{savingEdit ? 'Menyimpan...' : 'Simpan'}</span>
                             </button>
@@ -1948,7 +1965,7 @@ export default function AdminFiturKelas({
                                 setEditingAnnId(null);
                                 setEditAnnDraft(null);
                               }}
-                              className="bg-white border border-[#B8CCE0] text-[#334155] text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 hover:bg-[#F3F7FC] cursor-pointer"
+                              className="btn-ghost text-xs px-3.5 py-1.5"
                             >
                               <X className="w-3.5 h-3.5" />
                               <span>Batal</span>
@@ -1970,15 +1987,15 @@ export default function AdminFiturKelas({
         <div className="space-y-5">
           <form
             onSubmit={handleTambahPengurus}
-            className="bg-[#E8F0F8]/75 p-5 rounded-2xl border border-[#D3E1F0] space-y-3.5"
+            className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
           >
-            <h3 className="font-extrabold text-[#0B1324] text-sm">
+            <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
               Tambah Pengurus Kelas {kodeKelas}
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Jabatan *
                 </label>
                 <input
@@ -1993,7 +2010,7 @@ export default function AdminFiturKelas({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Nama Mahasiswa *
                 </label>
                 <input
@@ -2011,12 +2028,12 @@ export default function AdminFiturKelas({
             <button
               type="submit"
               disabled={saving}
-              className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 font-bold px-5 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer shadow-2xs"
+              className="btn-success px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
-                <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <Plus className="w-4 h-4 text-[#38BDF8]" />
+                <Plus className="w-4 h-4" />
               )}
               <span>{saving ? 'Menyimpan...' : 'Tambah Pengurus'}</span>
             </button>
@@ -2024,10 +2041,10 @@ export default function AdminFiturKelas({
 
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40">
+              <div className="w-9 h-9 rounded-xl badge-warning flex items-center justify-center">
                 <Award className="w-4 h-4" />
               </div>
-              <h3 className="text-base font-extrabold text-[#0B1324] tabular-nums">
+              <h3 className="text-base font-extrabold text-[var(--text-primary)] tabular-nums">
                 Struktur Pengurus ({pengurusList.length})
               </h3>
             </div>
@@ -2043,10 +2060,12 @@ export default function AdminFiturKelas({
                   ].join('\n');
                   handleCopyText('pengurus-all', text, 'Struktur pengurus disalin.');
                 }}
-                className="px-3 py-1.5 rounded-xl bg-[#F3F7FC] hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                className={`${
+                  copiedId === 'pengurus-all' ? 'btn-success' : 'btn-primary'
+                } px-3.5 py-1.5 text-xs`}
               >
                 {copiedId === 'pengurus-all' ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <Check className="w-3.5 h-3.5" />
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
@@ -2056,7 +2075,7 @@ export default function AdminFiturKelas({
           </div>
 
           {pengurusList.length === 0 ? (
-            <div className="p-8 bg-[#F3F7FC] border-2 border-dashed border-[#B8CCE0] rounded-2xl text-center text-xs text-[#64748B]">
+            <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
               Belum ada data pengurus.
             </div>
           ) : (
@@ -2067,20 +2086,20 @@ export default function AdminFiturKelas({
                   <div
                     key={item.id}
                     style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className="animate-card-enter card-elevated p-4 rounded-2xl border border-[#D3E1F0] hover:border-[#38BDF8]/60 transition-colors"
+                    className="animate-card-enter liquid-glass p-4 rounded-2xl hover:border-[#38BDF8]/60 transition-colors"
                   >
                     {!isEditing ? (
                       <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">
-                          <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#0369A1] bg-[#F0F9FF] border border-[#BAE6FD] px-2 py-0.5 rounded-md inline-block">
+                          <span className="badge-warning text-[10.5px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full inline-block">
                             {item.jabatan}
                           </span>
-                          <p className="font-extrabold text-sm text-[#0B1324] mt-1.5 truncate">
+                          <p className="font-extrabold text-sm text-[var(--text-primary)] mt-1.5 truncate">
                             {item.nama}
                           </p>
                         </div>
 
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
                             onClick={() => {
@@ -2088,7 +2107,7 @@ export default function AdminFiturKelas({
                               setEditPgDraft({ jabatan: item.jabatan, nama: item.nama });
                             }}
                             aria-label="Edit pengurus"
-                            className="p-2 rounded-xl bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] hover:bg-[#0EA5E9] hover:text-white transition cursor-pointer"
+                            className="badge-warning hover:opacity-90 w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
@@ -2096,7 +2115,7 @@ export default function AdminFiturKelas({
                             type="button"
                             onClick={() => handleHapusPengurus(item)}
                             aria-label="Hapus pengurus"
-                            className="p-2 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-600 hover:text-white transition cursor-pointer"
+                            className="badge-danger hover:opacity-90 w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -2112,7 +2131,7 @@ export default function AdminFiturKelas({
                           onChange={(e) =>
                             setEditPgDraft((p) => ({ ...p, jabatan: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 bg-[#F3F7FC] border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0369A1]"
+                          className={`${editInputCls} font-bold`}
                         />
                         <input
                           type="text"
@@ -2122,16 +2141,20 @@ export default function AdminFiturKelas({
                           onChange={(e) =>
                             setEditPgDraft((p) => ({ ...p, nama: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 bg-[#F3F7FC] border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0B1324]"
+                          className={`${editInputCls} font-bold`}
                         />
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             disabled={savingEdit}
                             onClick={() => handleSimpanEditPengurus(item.id)}
-                            className="px-3 py-1.5 rounded-lg bg-[#0A1326] text-[#7DD3FC] text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                            className="btn-success px-3 py-1.5 text-xs"
                           >
-                            <Check className="w-3.5 h-3.5" />
+                            {savingEdit ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Check className="w-3.5 h-3.5" />
+                            )}
                             <span>Simpan</span>
                           </button>
                           <button
@@ -2140,7 +2163,7 @@ export default function AdminFiturKelas({
                               setEditingPgId(null);
                               setEditPgDraft(null);
                             }}
-                            className="px-3 py-1.5 rounded-lg bg-[#E8F0F8] text-[#334155] text-xs font-bold cursor-pointer"
+                            className="btn-ghost px-3 py-1.5 text-xs"
                           >
                             Batal
                           </button>
@@ -2160,15 +2183,15 @@ export default function AdminFiturKelas({
         <div className="space-y-5">
           <form
             onSubmit={handleTambahTugas}
-            className="bg-[#E8F0F8]/75 p-5 rounded-2xl border border-[#D3E1F0] space-y-3.5"
+            className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
           >
-            <h3 className="font-extrabold text-[#0B1324] text-sm">
+            <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
               Tambah Tugas Kuliah (SMT {selectedSmt})
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Mata Kuliah *
                 </label>
                 <input
@@ -2183,11 +2206,13 @@ export default function AdminFiturKelas({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">Kategori</label>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Kategori
+                </label>
                 <select
                   value={tgKategori}
                   onChange={(e) => setTgKategori(e.target.value)}
-                  className={`${inputCls} font-bold text-[#0369A1]`}
+                  className={`${inputCls} font-bold`}
                 >
                   {KATEGORI_TUGAS_OPTIONS.map((k) => (
                     <option key={k} value={k}>
@@ -2198,11 +2223,13 @@ export default function AdminFiturKelas({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">Bentuk</label>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Bentuk
+                </label>
                 <select
                   value={tgLabel}
                   onChange={(e) => setTgLabel(e.target.value)}
-                  className={`${inputCls} font-bold text-[#0B1324]`}
+                  className={`${inputCls} font-bold`}
                 >
                   {LABEL_TUGAS_OPTIONS.map((l) => (
                     <option key={l} value={l}>
@@ -2213,7 +2240,7 @@ export default function AdminFiturKelas({
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Judul Tugas *
                 </label>
                 <input
@@ -2228,7 +2255,9 @@ export default function AdminFiturKelas({
 
               <div>
                 <div className="flex items-center justify-between gap-1 mb-1">
-                  <label className="block text-[11px] font-bold text-[#334155]">Deadline *</label>
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)]">
+                    Deadline *
+                  </label>
                   <div className="flex items-center gap-1">
                     {[
                       { label: '+1h', days: 1 },
@@ -2239,7 +2268,7 @@ export default function AdminFiturKelas({
                         key={preset.label}
                         type="button"
                         onClick={() => setTgDeadline(getDeadlineOffset(preset.days))}
-                        className="text-[10px] font-extrabold px-1.5 py-0.2 rounded bg-white hover:bg-[#0A1326] text-[#0369A1] hover:text-[#7DD3FC] border border-[#B8CCE0] cursor-pointer transition"
+                        className="badge-info hover:opacity-90 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md cursor-pointer transition"
                       >
                         {preset.label}
                       </button>
@@ -2255,13 +2284,13 @@ export default function AdminFiturKelas({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Pengumpulan
                 </label>
                 <select
                   value={tgJenisKumpul}
                   onChange={(e) => setTgJenisKumpul(e.target.value)}
-                  className={`${inputCls} font-bold text-[#0B1324]`}
+                  className={`${inputCls} font-bold`}
                 >
                   {JENIS_KUMPUL_OPTIONS.map((opt) => (
                     <option key={opt.id} value={opt.id}>
@@ -2272,7 +2301,7 @@ export default function AdminFiturKelas({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Mulai (Opsional)
                 </label>
                 <input
@@ -2284,7 +2313,7 @@ export default function AdminFiturKelas({
               </div>
 
               <div className="sm:col-span-3">
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Link Kumpul (Opsional)
                 </label>
                 <input
@@ -2297,7 +2326,7 @@ export default function AdminFiturKelas({
               </div>
 
               <div className="sm:col-span-2 lg:col-span-4">
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Catatan (Opsional)
                 </label>
                 <input
@@ -2314,23 +2343,23 @@ export default function AdminFiturKelas({
             <button
               type="submit"
               disabled={saving}
-              className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 font-bold px-5 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer shadow-2xs"
+              className="btn-success px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
-                <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <Plus className="w-4 h-4 text-[#38BDF8]" />
+                <Plus className="w-4 h-4" />
               )}
               <span>{saving ? 'Menyimpan...' : 'Publikasikan Tugas'}</span>
             </button>
           </form>
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <h3 className="text-base font-extrabold text-[#0B1324] tabular-nums">
+            <h3 className="text-base font-extrabold text-[var(--text-primary)] tabular-nums">
               Daftar Tugas SMT {selectedSmt} ({filteredTugasList.length})
             </h3>
             <div className="relative w-full sm:w-56">
-              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 maxLength={80}
@@ -2338,14 +2367,14 @@ export default function AdminFiturKelas({
                 aria-label="Cari tugas kuliah"
                 onChange={(e) => setTgSearch(e.target.value)}
                 placeholder="Cari tugas / matkul..."
-                className="w-full pl-8 pr-7 py-2 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-xs text-[#0B1324] focus:bg-white focus:outline-none focus:border-[#38BDF8]"
+                className="w-full pl-8 pr-7 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8] transition-colors"
               />
               {tgSearch && (
                 <button
                   type="button"
                   onClick={() => setTgSearch('')}
                   aria-label="Hapus pencarian"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0B1324] cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -2356,11 +2385,11 @@ export default function AdminFiturKelas({
           {loading ? (
             <div className="space-y-2.5 animate-pulse" aria-hidden="true">
               {[1, 2].map((n) => (
-                <div key={n} className="h-24 rounded-2xl bg-[#E8F0F8]/70" />
+                <div key={n} className="h-24 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
               ))}
             </div>
           ) : filteredTugasList.length === 0 ? (
-            <div className="p-8 bg-[#F3F7FC] border-2 border-dashed border-[#B8CCE0] rounded-2xl text-center text-xs text-[#64748B]">
+            <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
               Belum ada tugas pada Semester {selectedSmt}.
             </div>
           ) : (
@@ -2375,32 +2404,40 @@ export default function AdminFiturKelas({
                   <div
                     key={item.id}
                     style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className="animate-card-enter card-elevated p-4 rounded-2xl border border-[#D3E1F0] hover:border-[#38BDF8]/60 transition-colors"
+                    className={`animate-card-enter liquid-glass p-4 rounded-2xl transition-colors ${
+                      meta.key === 'urgent'
+                        ? 'border-amber-400/55 bg-amber-500/8 dark:bg-amber-500/12'
+                        : 'hover:border-[#38BDF8]/60'
+                    }`}
                   >
                     {!isEditing ? (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0 space-y-1 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[11px] font-extrabold bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 px-2.5 py-0.5 rounded-full">
+                            <span className="badge-info text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
                               {item.kategori || 'Mentari'}
                             </span>
                             <span
-                              className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full border ${meta.badgeCls}`}
+                              className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full ${meta.badgeCls}`}
                             >
                               {meta.label}
                             </span>
                           </div>
-                          <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#0369A1]">
+                          <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#0284C7] dark:text-[#7DD3FC]">
                             {item.matkul}
                           </p>
-                          <h4 className="font-extrabold text-sm text-[#0B1324]">{item.judul}</h4>
+                          <h4 className="font-extrabold text-sm text-[var(--text-primary)]">
+                            {item.judul}
+                          </h4>
                           {item.deskripsi && (
-                            <p className="text-xs text-[#334155] line-clamp-2">{item.deskripsi}</p>
+                            <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
+                              {item.deskripsi}
+                            </p>
                           )}
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#64748B]">
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-muted)]">
                             {!Number.isNaN(dObj.getTime()) && (
-                              <span className="inline-flex items-center gap-1 font-semibold text-[#0B1324]">
-                                <CalendarClock className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                              <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
+                                <CalendarClock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                                 <span>
                                   {dObj.toLocaleDateString('id-ID', {
                                     weekday: 'short',
@@ -2421,7 +2458,7 @@ export default function AdminFiturKelas({
                                 href={safeUrl}
                                 target="_blank"
                                 rel="noopener noreferrer nofollow"
-                                className="text-[#0369A1] hover:underline font-bold inline-flex items-center gap-1"
+                                className="text-[#0284C7] dark:text-[#7DD3FC] hover:underline font-bold inline-flex items-center gap-1"
                               >
                                 <ExternalLink className="w-3 h-3" />
                                 <span>Link Kumpul</span>
@@ -2447,7 +2484,7 @@ export default function AdminFiturKelas({
                                 deskripsi: item.deskripsi || '',
                               });
                             }}
-                            className="text-xs bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] font-bold px-3 py-1.5 rounded-xl hover:bg-[#0EA5E9] hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Edit</span>
@@ -2456,7 +2493,7 @@ export default function AdminFiturKelas({
                           <button
                             type="button"
                             onClick={() => handleHapusTugas(item)}
-                            className="text-xs bg-rose-50 text-rose-700 border border-rose-200 font-bold px-3 py-1.5 rounded-xl hover:bg-rose-600 hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Hapus</span>
@@ -2464,10 +2501,10 @@ export default function AdminFiturKelas({
                         </div>
                       </div>
                     ) : (
-                      <div className="space-y-3 bg-[#E8F0F8]/75 p-3.5 rounded-xl border border-[#D3E1F0]">
+                      <div className="liquid-glass-subtle space-y-3 p-3.5 rounded-xl">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                           <div className="sm:col-span-2">
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Mata Kuliah
                             </label>
                             <input
@@ -2477,11 +2514,11 @@ export default function AdminFiturKelas({
                               onChange={(e) =>
                                 setEditTgDraft((p) => ({ ...p, matkul: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0B1324]"
+                              className={`${editInputCls} font-bold`}
                             />
                           </div>
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Kategori
                             </label>
                             <select
@@ -2489,7 +2526,7 @@ export default function AdminFiturKelas({
                               onChange={(e) =>
                                 setEditTgDraft((p) => ({ ...p, kategori: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0369A1]"
+                              className={`${editInputCls} font-bold`}
                             >
                               {KATEGORI_TUGAS_OPTIONS.map((k) => (
                                 <option key={k} value={k}>
@@ -2499,7 +2536,7 @@ export default function AdminFiturKelas({
                             </select>
                           </div>
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Deadline
                             </label>
                             <input
@@ -2508,11 +2545,11 @@ export default function AdminFiturKelas({
                               onChange={(e) =>
                                 setEditTgDraft((p) => ({ ...p, deadline: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
                           <div className="sm:col-span-2">
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Judul
                             </label>
                             <input
@@ -2522,11 +2559,11 @@ export default function AdminFiturKelas({
                               onChange={(e) =>
                                 setEditTgDraft((p) => ({ ...p, judul: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0B1324]"
+                              className={`${editInputCls} font-bold`}
                             />
                           </div>
                           <div className="sm:col-span-2">
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Link Kumpul
                             </label>
                             <input
@@ -2535,11 +2572,11 @@ export default function AdminFiturKelas({
                               onChange={(e) =>
                                 setEditTgDraft((p) => ({ ...p, link_kumpul: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
                           <div className="sm:col-span-2 lg:col-span-4">
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Catatan
                             </label>
                             <input
@@ -2549,7 +2586,7 @@ export default function AdminFiturKelas({
                               onChange={(e) =>
                                 setEditTgDraft((p) => ({ ...p, deskripsi: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
                         </div>
@@ -2559,12 +2596,12 @@ export default function AdminFiturKelas({
                             type="button"
                             disabled={savingEdit}
                             onClick={() => handleSimpanEditTugas(item.id)}
-                            className="bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                            className="btn-success text-xs px-3.5 py-1.5"
                           >
                             {savingEdit ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#38BDF8]" />
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              <Check className="w-3.5 h-3.5 text-[#38BDF8]" />
+                              <Check className="w-3.5 h-3.5" />
                             )}
                             <span>{savingEdit ? 'Menyimpan...' : 'Simpan'}</span>
                           </button>
@@ -2574,7 +2611,7 @@ export default function AdminFiturKelas({
                               setEditingTgId(null);
                               setEditTgDraft(null);
                             }}
-                            className="bg-white border border-[#B8CCE0] text-[#334155] text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 hover:bg-[#F3F7FC] cursor-pointer"
+                            className="btn-ghost text-xs px-3.5 py-1.5"
                           >
                             <X className="w-3.5 h-3.5" />
                             <span>Batal</span>

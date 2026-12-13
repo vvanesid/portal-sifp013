@@ -239,7 +239,7 @@ function evaluatePasswordPolicy(pwd, context = {}) {
       label: 'Terlalu umum',
       widthCls: 'w-1/3',
       barCls: 'bg-rose-500',
-      textCls: 'text-rose-600',
+      textCls: 'text-rose-600 dark:text-rose-400',
       checks,
     };
   }
@@ -254,7 +254,7 @@ function evaluatePasswordPolicy(pwd, context = {}) {
       label: 'Hindari NIM/username',
       widthCls: 'w-1/3',
       barCls: 'bg-rose-500',
-      textCls: 'text-rose-600',
+      textCls: 'text-rose-600 dark:text-rose-400',
       checks,
     };
   }
@@ -272,7 +272,7 @@ function evaluatePasswordPolicy(pwd, context = {}) {
       label: 'Lemah',
       widthCls: 'w-1/3',
       barCls: 'bg-rose-500',
-      textCls: 'text-rose-600',
+      textCls: 'text-rose-600 dark:text-rose-400',
       checks,
     };
   }
@@ -282,7 +282,7 @@ function evaluatePasswordPolicy(pwd, context = {}) {
       label: 'Sedang',
       widthCls: 'w-2/3',
       barCls: 'bg-amber-500',
-      textCls: 'text-amber-700',
+      textCls: 'text-amber-600 dark:text-amber-400',
       checks,
     };
   }
@@ -291,7 +291,7 @@ function evaluatePasswordPolicy(pwd, context = {}) {
     label: 'Kuat',
     widthCls: 'w-full',
     barCls: 'bg-emerald-500',
-    textCls: 'text-emerald-700',
+    textCls: 'text-emerald-600 dark:text-emerald-400',
     checks,
   };
 }
@@ -1036,33 +1036,48 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
 
   return (
     <div className="max-w-md mx-auto py-6 sm:py-8 animate-fade-in">
-      <div className="card-elevated rounded-2xl overflow-hidden border border-[#D3E1F0] shadow-lg bg-white">
-        {/* Header */}
-        <div className="bg-gradient-to-br from-[#060A14] via-[#0A1326] to-[#111E38] px-6 py-5 border-b border-[#38BDF8]/30 relative overflow-hidden">
-          <div className="absolute -right-10 -top-10 w-36 h-36 rounded-full bg-[#38BDF8]/10 blur-2xl pointer-events-none" />
-          <div className="relative flex items-center justify-between gap-2">
-            <div>
-              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-[#7DD3FC] bg-[#38BDF8]/12 border border-[#38BDF8]/35 px-2.5 py-0.5 rounded-full">
-                <ShieldCheck className="w-3 h-3 text-[#38BDF8]" />
-                <span>03SIFP013 • UNPAM</span>
-              </span>
-              <h2 className="text-xl font-extrabold text-white tracking-tight mt-2">
-                {mode === 'login' ? 'Masuk Portal' : 'Daftar Akun'}
-              </h2>
-            </div>
+      <div className="liquid-glass-strong rounded-2xl overflow-hidden">
+        {/* Garis Aksen Atas Semantik */}
+        <div
+          aria-hidden="true"
+          className={`h-[2.5px] w-full bg-gradient-to-r ${
+            mode === 'register'
+              ? 'from-emerald-400 via-[#38BDF8] to-[#0EA5E9]'
+              : 'from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]'
+          }`}
+        />
+
+        {/* Header Minimalis Adaptif */}
+        <div className="px-6 pt-5 pb-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+          <div>
+            <span className="badge-info inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full">
+              <ShieldCheck className="w-3 h-3" />
+              <span>03SIFP013 • UNPAM</span>
+            </span>
+            <h2 className="text-xl font-extrabold text-[var(--text-primary)] tracking-tight mt-2">
+              {mode === 'login' ? 'Masuk Portal' : 'Daftar Akun'}
+            </h2>
+          </div>
+
+          <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
+            {mode === 'login' ? (
+              <LogIn className="w-5 h-5" />
+            ) : (
+              <UserPlus className="w-5 h-5" />
+            )}
           </div>
         </div>
 
         <div className="p-6 sm:p-7 space-y-5">
           {/* Tab Masuk / Daftar */}
-          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#E8F0F8] border border-[#D3E1F0]">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)]">
             <button
               type="button"
               onClick={() => switchMode('login')}
               className={`py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                 mode === 'login'
-                  ? 'bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40 shadow-2xs'
-                  : 'text-[#334155] hover:text-[#0B1324]'
+                  ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <LogIn className="w-3.5 h-3.5" />
@@ -1074,8 +1089,8 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
               onClick={() => switchMode('register')}
               className={`py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                 mode === 'register'
-                  ? 'bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40 shadow-2xs'
-                  : 'text-[#334155] hover:text-[#0B1324]'
+                  ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <UserPlus className="w-3.5 h-3.5" />
@@ -1086,9 +1101,9 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
           {successMsg && (
             <div
               role="status"
-              className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 flex items-center gap-2 animate-fade-in"
+              className="p-3 rounded-xl badge-success text-xs font-bold flex items-center gap-2 animate-fade-in"
             >
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{successMsg}</span>
             </div>
           )}
@@ -1096,9 +1111,9 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
           {errorMsg && (
             <div
               role="alert"
-              className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700 flex items-center gap-2 animate-fade-in"
+              className="p-3 rounded-xl badge-danger text-xs font-bold flex items-center gap-2 animate-fade-in"
             >
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>{errorMsg}</span>
             </div>
           )}
@@ -1108,12 +1123,12 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
               <div>
                 <label
                   htmlFor={loginIdFieldId}
-                  className="block text-xs font-bold text-[#0B1324] mb-1"
+                  className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
                 >
                   Username / NIM / Email
                 </label>
                 <div className="relative">
-                  <User className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <User className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id={loginIdFieldId}
                     type="text"
@@ -1122,7 +1137,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     placeholder="username / NIM / email"
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-all"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
                   />
                 </div>
               </div>
@@ -1131,18 +1146,18 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                 <div className="flex items-center justify-between mb-1">
                   <label
                     htmlFor={loginPwdFieldId}
-                    className="block text-xs font-bold text-[#0B1324]"
+                    className="block text-xs font-bold text-[var(--text-secondary)]"
                   >
                     Kata Sandi
                   </label>
                   {capsLockOn && (
-                    <span className="text-[10px] font-extrabold text-amber-800 bg-amber-50 border border-amber-300 px-1.5 rounded">
+                    <span className="badge-warning text-[10px] font-extrabold px-2 py-0.5 rounded-full">
                       CapsLock
                     </span>
                   )}
                 </div>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id={loginPwdFieldId}
                     type={showPassword ? 'text' : 'password'}
@@ -1153,12 +1168,12 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                     onKeyDown={handlePasswordKeyEvent}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Kata sandi"
-                    className="w-full pl-10 pr-10 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-all"
+                    className="w-full pl-10 pr-10 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="text-[#64748B] hover:text-[#0B1324] absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)] absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer transition-colors"
                     aria-label={showPassword ? 'Sembunyikan sandi' : 'Tampilkan sandi'}
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1167,12 +1182,12 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
               </div>
 
               <div className="flex items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-2 text-xs text-[#334155] font-semibold cursor-pointer select-none">
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] font-semibold cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={rememberUser}
                     onChange={(e) => setRememberUser(e.target.checked)}
-                    className="rounded border-[#B8CCE0] text-[#0EA5E9] focus:ring-[#38BDF8]"
+                    className="rounded border-[var(--border-strong)] accent-[#0EA5E9] focus:ring-[#38BDF8]"
                   />
                   <span>Ingat akun</span>
                 </label>
@@ -1181,7 +1196,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                   type="button"
                   disabled={resettingPwd || resetCooldown > 0}
                   onClick={handleForgotPassword}
-                  className="text-xs font-bold text-[#0369A1] hover:text-[#0B1324] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  className="text-xs font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 >
                   <KeyRound className="w-3 h-3" />
                   <span>
@@ -1197,12 +1212,12 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
               <button
                 type="submit"
                 disabled={loading || loginLockSeconds > 0}
-                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] disabled:opacity-60 text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer shadow-sm"
+                className="btn-primary w-full py-2.5 px-4 text-xs font-extrabold"
               >
                 {loading ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+                  <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <LogIn className="w-4 h-4 text-[#38BDF8]" />
+                  <LogIn className="w-4 h-4" />
                 )}
                 <span>
                   {loginLockSeconds > 0
@@ -1213,12 +1228,12 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                 </span>
               </button>
 
-              <p className="text-center text-xs text-[#64748B] pt-1">
+              <p className="text-center text-xs text-[var(--text-muted)] pt-1">
                 Belum punya akun?{' '}
                 <button
                   type="button"
                   onClick={() => switchMode('register')}
-                  className="font-extrabold text-[#0369A1] hover:text-[#0B1324] underline cursor-pointer"
+                  className="font-extrabold text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
                 >
                   Daftar
                 </button>
@@ -1229,9 +1244,11 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
               {/* Dropdown Mahasiswa */}
               <div ref={dropdownRef} className="relative">
                 <div className="flex items-center justify-between mb-1">
-                  <span className="block text-xs font-bold text-[#0B1324]">Nama Mahasiswa</span>
+                  <span className="block text-xs font-bold text-[var(--text-secondary)]">
+                    Nama Mahasiswa
+                  </span>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] font-bold text-[#0369A1] bg-[#F0F9FF] border border-[#BAE6FD] px-2 py-0.5 rounded-full tabular-nums">
+                    <span className="badge-info text-[10px] font-bold px-2 py-0.5 rounded-full tabular-nums">
                       {availableStudents.length} tersedia
                     </span>
                     <button
@@ -1239,7 +1256,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                       onClick={() => fetchRoster(true)}
                       disabled={syncingRoster}
                       aria-label="Muat ulang daftar mahasiswa"
-                      className="p-1 rounded-lg bg-[#F3F7FC] hover:bg-[#E8F0F8] border border-[#D3E1F0] text-[#0369A1] cursor-pointer disabled:opacity-50"
+                      className="btn-ghost w-6 h-6 p-0"
                     >
                       <RefreshCw
                         className={`w-3 h-3 ${syncingRoster ? 'animate-spin' : ''}`}
@@ -1256,25 +1273,25 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                   onKeyDown={handleDropdownKeyDown}
                   className={`w-full px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2 transition-all cursor-pointer ${
                     dropdownOpen
-                      ? 'bg-white border-[#38BDF8] ring-2 ring-[#38BDF8]/30'
-                      : 'bg-[#F3F7FC] hover:bg-white border-[#B8CCE0]'
+                      ? 'bg-[var(--bg-surface)] border-[#38BDF8] ring-2 ring-[#38BDF8]/30'
+                      : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface)] border-[var(--border-strong)]'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <BadgeCheck className="w-4 h-4 text-[#0EA5E9] shrink-0" />
+                    <BadgeCheck className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
                     {selectedStudent ? (
                       <div className="min-w-0">
-                        <p className="text-sm font-extrabold text-[#0B1324] truncate">
+                        <p className="text-sm font-extrabold text-[var(--text-primary)] truncate">
                           {selectedStudent.nama}
                         </p>
                         {selectedStudent.nim && (
-                          <p className="text-[11px] font-semibold text-[#0369A1]">
+                          <p className="text-[11px] font-mono font-semibold text-[#0284C7] dark:text-[#7DD3FC]">
                             {selectedStudent.nim}
                           </p>
                         )}
                       </div>
                     ) : (
-                      <span className="text-sm text-[#64748B] truncate">
+                      <span className="text-sm text-[var(--text-muted)] truncate">
                         {loadingRoster
                           ? 'Memuat...'
                           : rosterError
@@ -1299,13 +1316,13 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                             handleClearSelectedStudent(e);
                           }
                         }}
-                        className="p-1 rounded-lg hover:bg-[#E8F0F8] text-[#64748B] hover:text-[#0B1324]"
+                        className="p-1 rounded-lg hover:bg-[var(--bg-muted)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       >
                         <X className="w-3.5 h-3.5" />
                       </span>
                     )}
                     <ChevronDown
-                      className={`w-4 h-4 text-[#64748B] transition-transform duration-200 ${
+                      className={`w-4 h-4 text-[var(--text-muted)] transition-transform duration-200 ${
                         dropdownOpen ? 'rotate-180 text-[#0EA5E9]' : ''
                       }`}
                     />
@@ -1313,7 +1330,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                 </button>
 
                 {rosterError && (
-                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] font-bold text-rose-600 bg-rose-50 border border-rose-200 px-2.5 py-1.5 rounded-lg">
+                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] font-bold badge-danger px-2.5 py-1.5 rounded-lg">
                     <span>{rosterError}</span>
                     <button
                       type="button"
@@ -1326,10 +1343,10 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                 )}
 
                 {dropdownOpen && (
-                  <div className="absolute z-30 mt-1.5 w-full bg-white rounded-2xl shadow-xl border border-[#B8CCE0] overflow-hidden animate-fade-in">
-                    <div className="p-2.5 bg-[#E8F0F8]/80 border-b border-[#D3E1F0] space-y-1.5">
+                  <div className="liquid-glass-strong absolute z-30 mt-1.5 w-full rounded-2xl overflow-hidden animate-fade-in">
+                    <div className="p-2.5 bg-[var(--bg-muted)]/60 border-b border-[var(--border-subtle)] space-y-1.5">
                       <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           ref={dropdownSearchInputRef}
                           type="text"
@@ -1342,21 +1359,21 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                           }}
                           placeholder="Cari nama / NIM..."
                           aria-label="Cari nama atau NIM mahasiswa"
-                          className="w-full pl-8 pr-7 py-1.5 bg-white border border-[#B8CCE0] rounded-xl text-xs text-[#0B1324] focus:outline-none focus:border-[#38BDF8]"
+                          className="w-full pl-8 pr-7 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8]"
                         />
                         {dropdownSearch && (
                           <button
                             type="button"
                             aria-label="Hapus pencarian"
                             onClick={() => setDropdownSearch('')}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0B1324] cursor-pointer"
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between text-[10.5px] px-0.5 text-[#64748B] font-semibold">
+                      <div className="flex items-center justify-between text-[10.5px] px-0.5 text-[var(--text-muted)] font-semibold">
                         <span>{filteredDropdownStudents.length} tersedia</span>
                         <span>{registeredCount} aktif</span>
                       </div>
@@ -1365,10 +1382,10 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                     <div
                       role="listbox"
                       aria-label="Daftar mahasiswa tersedia"
-                      className="max-h-56 overflow-y-auto divide-y divide-[#F1F5F9]"
+                      className="max-h-56 overflow-y-auto divide-y divide-[var(--border-subtle)]"
                     >
                       {filteredDropdownStudents.length === 0 ? (
-                        <div className="p-4 text-center text-xs text-[#64748B]">
+                        <div className="p-4 text-center text-xs text-[var(--text-muted)]">
                           Tidak ditemukan.
                         </div>
                       ) : (
@@ -1385,10 +1402,10 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                               onClick={() => handleSelectStudent(m)}
                               className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
                                 isSelected
-                                  ? 'bg-[#F0F9FF]'
+                                  ? 'bg-sky-500/14'
                                   : isHighlighted
-                                  ? 'bg-[#F3F7FC]'
-                                  : 'hover:bg-[#F3F7FC]'
+                                  ? 'bg-[var(--bg-muted)]/60'
+                                  : 'hover:bg-[var(--bg-muted)]/50'
                               }`}
                             >
                               <div className="flex items-center gap-2.5 min-w-0">
@@ -1396,16 +1413,18 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                                   {getInitials(m.nama)}
                                 </span>
                                 <div className="min-w-0">
-                                  <p className="text-xs font-extrabold text-[#0B1324] truncate">
+                                  <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
                                     {m.nama}
                                   </p>
-                                  <p className="text-[11px] font-mono text-[#64748B] truncate">
+                                  <p className="text-[11px] font-mono text-[var(--text-muted)] truncate">
                                     {m.nim || '03SIFP013'}
                                   </p>
                                 </div>
                               </div>
 
-                              {isSelected && <Check className="w-4 h-4 text-[#0EA5E9] shrink-0" />}
+                              {isSelected && (
+                                <Check className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
+                              )}
                             </button>
                           );
                         })
@@ -1420,7 +1439,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                   <div className="flex items-center justify-between mb-1">
                     <label
                       htmlFor={regUserFieldId}
-                      className="block text-xs font-bold text-[#0B1324]"
+                      className="block text-xs font-bold text-[var(--text-secondary)]"
                     >
                       Username
                     </label>
@@ -1434,7 +1453,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                           );
                           if (suggested) setRegUsername(suggested);
                         }}
-                        className="text-[10px] font-extrabold text-[#0369A1] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                        className="text-[10px] font-extrabold text-[#0284C7] dark:text-[#7DD3FC] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
                       >
                         <Sparkles className="w-2.5 h-2.5" />
                         <span>Saran</span>
@@ -1442,7 +1461,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                     )}
                   </div>
                   <div className="relative">
-                    <User className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <User className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       id={regUserFieldId}
                       type="text"
@@ -1451,13 +1470,15 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                       value={regUsername}
                       onChange={(e) => setRegUsername(e.target.value.replace(/\s+/g, ''))}
                       placeholder="username"
-                      className="w-full pl-10 pr-3 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-all"
+                      className="w-full pl-10 pr-3 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
                     />
                   </div>
                   {usernameStatus && (
                     <p
                       className={`text-[10px] font-bold mt-1 ${
-                        usernameStatus.ok ? 'text-emerald-700' : 'text-rose-600'
+                        usernameStatus.ok
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
                       }`}
                     >
                       {usernameStatus.text}
@@ -1468,19 +1489,19 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                 <div>
                   <label
                     htmlFor={regNimFieldId}
-                    className="block text-xs font-bold text-[#0B1324] mb-1"
+                    className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
                   >
                     NIM
                   </label>
                   <div className="relative">
-                    <Hash className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Hash className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       id={regNimFieldId}
                       type="text"
                       readOnly
                       value={regNim}
                       placeholder="Otomatis"
-                      className="w-full pl-10 pr-3 py-2.5 border border-[#D3E1F0] rounded-xl text-sm bg-[#E8F0F8]/70 text-[#334155] font-mono font-bold cursor-not-allowed"
+                      className="w-full pl-10 pr-3 py-2.5 border border-[var(--border-subtle)] rounded-xl text-sm bg-[var(--bg-muted)] text-[var(--text-secondary)] font-mono font-bold cursor-not-allowed"
                     />
                   </div>
                 </div>
@@ -1489,12 +1510,12 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
               <div>
                 <label
                   htmlFor={regEmailFieldId}
-                  className="block text-xs font-bold text-[#0B1324] mb-1"
+                  className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
                 >
                   Email
                 </label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id={regEmailFieldId}
                     type="email"
@@ -1503,10 +1524,10 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                     value={regEmail}
                     onChange={(e) => setRegEmail(e.target.value)}
                     placeholder="nama@email.com"
-                    className={`w-full pl-10 pr-3.5 py-2.5 bg-[#F3F7FC] focus:bg-white border rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 transition-all ${
+                    className={`w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors ${
                       emailStatus && !emailStatus.ok
-                        ? 'border-rose-300 focus:ring-rose-400/30 focus:border-rose-500'
-                        : 'border-[#B8CCE0] focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]'
+                        ? 'border-rose-400 focus:ring-rose-400/30 focus:border-rose-500'
+                        : 'border-[var(--border-strong)] focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]'
                     }`}
                   />
                 </div>
@@ -1514,7 +1535,9 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                   <div className="flex items-center justify-between gap-2 mt-1">
                     <p
                       className={`text-[10px] font-bold ${
-                        emailStatus.ok ? 'text-emerald-700' : 'text-rose-600'
+                        emailStatus.ok
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
                       }`}
                     >
                       {emailStatus.text}
@@ -1526,7 +1549,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                           setIdentifier(regEmail.trim());
                           switchMode('login');
                         }}
-                        className="text-[10px] font-extrabold text-[#0369A1] hover:underline inline-flex items-center gap-0.5 cursor-pointer shrink-0"
+                        className="text-[10px] font-extrabold text-[#0284C7] dark:text-[#7DD3FC] hover:underline inline-flex items-center gap-0.5 cursor-pointer shrink-0"
                       >
                         <span>Masuk</span>
                         <ArrowRight className="w-2.5 h-2.5" />
@@ -1540,7 +1563,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                 <div className="flex items-center justify-between mb-1">
                   <label
                     htmlFor={regPwdFieldId}
-                    className="block text-xs font-bold text-[#0B1324]"
+                    className="block text-xs font-bold text-[var(--text-secondary)]"
                   >
                     Kata Sandi
                   </label>
@@ -1551,7 +1574,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                   )}
                 </div>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id={regPwdFieldId}
                     type={showRegPassword ? 'text' : 'password'}
@@ -1560,12 +1583,12 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                     value={regPassword}
                     onChange={(e) => setRegPassword(e.target.value)}
                     placeholder="Min. 8 karakter (huruf + angka)"
-                    className="w-full pl-10 pr-10 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-all"
+                    className="w-full pl-10 pr-10 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
                   />
                   <button
                     type="button"
                     onClick={() => setShowRegPassword((prev) => !prev)}
-                    className="text-[#64748B] hover:text-[#0B1324] absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)] absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer transition-colors"
                     aria-label={showRegPassword ? 'Sembunyikan sandi' : 'Tampilkan sandi'}
                   >
                     {showRegPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1573,35 +1596,35 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                 </div>
                 {passwordPolicy && (
                   <div className="mt-1.5 space-y-1.5">
-                    <div className="w-full h-1 bg-[#E2E8F0] rounded-full overflow-hidden">
+                    <div className="w-full h-1 bg-[var(--bg-muted)] rounded-full overflow-hidden">
                       <div
                         className={`h-full transition-all duration-300 ${passwordPolicy.widthCls} ${passwordPolicy.barCls}`}
                       />
                     </div>
                     <div className="flex flex-wrap gap-1 text-[10px] font-bold">
                       <span
-                        className={`px-1.5 py-0.5 rounded ${
+                        className={`px-2 py-0.5 rounded-full ${
                           passwordPolicy.checks.minLen
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-[#E8F0F8] text-[#64748B]'
+                            ? 'badge-success'
+                            : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
                         }`}
                       >
                         8+ Karakter
                       </span>
                       <span
-                        className={`px-1.5 py-0.5 rounded ${
+                        className={`px-2 py-0.5 rounded-full ${
                           passwordPolicy.checks.hasLetter
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-[#E8F0F8] text-[#64748B]'
+                            ? 'badge-success'
+                            : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
                         }`}
                       >
                         Huruf
                       </span>
                       <span
-                        className={`px-1.5 py-0.5 rounded ${
+                        className={`px-2 py-0.5 rounded-full ${
                           passwordPolicy.checks.hasNumber
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-[#E8F0F8] text-[#64748B]'
+                            ? 'badge-success'
+                            : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
                         }`}
                       >
                         Angka
@@ -1615,14 +1638,16 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                 <div className="flex items-center justify-between mb-1">
                   <label
                     htmlFor={regConfirmFieldId}
-                    className="block text-xs font-bold text-[#0B1324]"
+                    className="block text-xs font-bold text-[var(--text-secondary)]"
                   >
                     Konfirmasi Sandi
                   </label>
                   {passwordsMatch !== null && (
                     <span
                       className={`text-[10px] font-extrabold ${
-                        passwordsMatch ? 'text-emerald-700' : 'text-rose-600'
+                        passwordsMatch
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
                       }`}
                     >
                       {passwordsMatch ? 'Cocok' : 'Tidak cocok'}
@@ -1630,7 +1655,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                   )}
                 </div>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id={regConfirmFieldId}
                     type={showRegPassword ? 'text' : 'password'}
@@ -1639,7 +1664,11 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                     value={regConfirmPassword}
                     onChange={(e) => setRegConfirmPassword(e.target.value)}
                     placeholder="Ulangi sandi"
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-all"
+                    className={`w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors ${
+                      passwordsMatch === false
+                        ? 'border-rose-400 focus:ring-rose-400/30 focus:border-rose-500'
+                        : 'border-[var(--border-strong)] focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]'
+                    }`}
                   />
                 </div>
               </div>
@@ -1647,22 +1676,22 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
               <button
                 type="submit"
                 disabled={isRegisterSubmitBlocked}
-                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] disabled:opacity-50 text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer mt-1 shadow-sm"
+                className="btn-success w-full py-2.5 px-4 text-xs font-extrabold mt-1"
               >
                 {loading ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+                  <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <UserPlus className="w-4 h-4 text-[#38BDF8]" />
+                  <UserPlus className="w-4 h-4" />
                 )}
                 <span>{loading ? 'Mendaftar...' : 'Daftar'}</span>
               </button>
 
-              <p className="text-center text-xs text-[#64748B] pt-1">
+              <p className="text-center text-xs text-[var(--text-muted)] pt-1">
                 Sudah punya akun?{' '}
                 <button
                   type="button"
                   onClick={() => switchMode('login')}
-                  className="font-extrabold text-[#0369A1] hover:text-[#0B1324] underline cursor-pointer"
+                  className="font-extrabold text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
                 >
                   Masuk
                 </button>

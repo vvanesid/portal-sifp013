@@ -47,6 +47,7 @@ const LEGACY_MAHASISWA_CACHE_KEY = 'sifp013_admin_mahasiswa_cache_v2';
 const ROSTER_CACHE_KEY = 'sifp013_mhs_roster_v5';
 const ANGGOTA_CACHE_KEY = 'sifp013_anggota_cache_v4';
 const AKADEMIK_EVENT_NAME = PORTAL_EVENTS.AKADEMIK_UPDATED || 'sifp013-akademik-updated';
+const STRICT_MODE_JOIN_DELAY_MS = 60;
 
 const MAHASISWA_COLUMNS = 'id, no, nim, nama, userId, username, email, nickname, avatar_url';
 const SAFE_EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
@@ -304,20 +305,27 @@ export default function AdminMahasiswa({
 
     const debouncedFetch = createDebouncedFn(fetchAll, 300);
 
-    const channel = isSupabaseConfigured
-      ? supabase
-          .channel(`admin-mahasiswa-sync-${Date.now()}`)
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'mahasiswa' },
-            debouncedFetch
-          )
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'pengaturan', filter: 'id=eq.semester_jadwal' },
-            debouncedFetch
-          )
-          .subscribe()
+    let cancelled = false;
+    let channel = null;
+
+    const joinTimer = isSupabaseConfigured
+      ? window.setTimeout(() => {
+          if (cancelled || !isMountedRef.current) return;
+          const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          channel = supabase
+            .channel(`admin-mahasiswa-sync-${uid}`)
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'mahasiswa' },
+              debouncedFetch
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'pengaturan', filter: 'id=eq.semester_jadwal' },
+              debouncedFetch
+            )
+            .subscribe();
+        }, STRICT_MODE_JOIN_DELAY_MS)
       : null;
 
     const handleStorage = (e) => {
@@ -333,6 +341,8 @@ export default function AdminMahasiswa({
 
     window.addEventListener('storage', handleStorage);
     return () => {
+      cancelled = true;
+      if (joinTimer) window.clearTimeout(joinTimer);
       debouncedFetch.cancel();
       window.removeEventListener('storage', handleStorage);
       if (channel) supabase.removeChannel(channel);
@@ -538,7 +548,7 @@ export default function AdminMahasiswa({
       return;
     }
     if (!resetPwdLimiterRef.current.tryAcquire()) {
-      showAlert?.('Tunggu sebentar sebelum kirim ulang.', 'info');
+      showAlert?.('Tunggu sebentar sebelum kirim ulang.', 'warning');
       return;
     }
 
@@ -658,7 +668,7 @@ export default function AdminMahasiswa({
       return;
     }
     if (daftarSemester.includes(smtNum)) {
-      showAlert?.(`Semester ${smtNum} sudah ada.`, 'error');
+      showAlert?.(`Semester ${smtNum} sudah ada.`, 'warning');
       return;
     }
     await saveSemesterSettings(
@@ -749,23 +759,25 @@ export default function AdminMahasiswa({
   }, [kodeKelas, filteredList, showAlert]);
 
   const inputCls =
-    'w-full px-3.5 py-2 bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-all';
+    'w-full px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
+  const editInputCls =
+    'w-full px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
 
   return (
     <div className="animate-fade-in space-y-5">
       {/* Top Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#D3E1F0]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-subtle)]">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onBack}
-            className="text-xs text-[#0B1324] font-bold flex items-center gap-1.5 bg-[#E8F0F8] hover:bg-[#0A1326] hover:text-[#7DD3FC] border border-[#B8CCE0] px-3.5 py-2 rounded-xl w-fit transition-all duration-200 active:scale-[0.98] group cursor-pointer"
+            className="btn-ghost px-3.5 py-2 text-xs group"
           >
             <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
             <span>Menu Admin</span>
           </button>
 
-          <div className="inline-flex p-1 rounded-xl bg-[#E8F0F8] border border-[#D3E1F0]">
+          <div className="inline-flex p-1 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)]">
             {[
               { id: 'mhs', label: 'Data Mahasiswa', icon: Users },
               { id: 'akun', label: 'Akun Login', icon: KeyRound },
@@ -781,8 +793,8 @@ export default function AdminMahasiswa({
                   onClick={() => setActiveTab(tab.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer ${
                     active
-                      ? 'bg-[#0A1326] text-[#7DD3FC] shadow-2xs'
-                      : 'text-[#334155] hover:text-[#0B1324]'
+                      ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <IconComp className="w-3.5 h-3.5" />
@@ -793,7 +805,7 @@ export default function AdminMahasiswa({
           </div>
         </div>
 
-        <span className="text-xs font-extrabold bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 px-3 py-1 rounded-full w-fit">
+        <span className="badge-info text-xs font-extrabold px-3 py-1 rounded-full w-fit">
           {kodeKelas} • SMT {aktifSmt}
         </span>
       </div>
@@ -804,15 +816,15 @@ export default function AdminMahasiswa({
           {activeTab === 'mhs' && (
             <form
               onSubmit={handleTambah}
-              className="bg-[#E8F0F8]/75 p-5 rounded-2xl border border-[#D3E1F0] space-y-3.5"
+              className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
             >
-              <h3 className="font-extrabold text-[#0B1324] text-sm">
+              <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
                 Tambah Mahasiswa {kodeKelas}
               </h3>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                     No Absen
                   </label>
                   <input
@@ -827,7 +839,7 @@ export default function AdminMahasiswa({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                     NIM Mahasiswa *
                   </label>
                   <input
@@ -841,7 +853,7 @@ export default function AdminMahasiswa({
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                     Nama Lengkap *
                   </label>
                   <input
@@ -855,7 +867,7 @@ export default function AdminMahasiswa({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                     Nickname (Opsional)
                   </label>
                   <input
@@ -872,12 +884,12 @@ export default function AdminMahasiswa({
               <button
                 type="submit"
                 disabled={saving}
-                className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 font-bold px-5 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer shadow-2xs"
+                className="btn-success px-5 py-2.5 text-xs font-extrabold"
               >
                 {saving ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+                  <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <Plus className="w-4 h-4 text-[#38BDF8]" />
+                  <Plus className="w-4 h-4" />
                 )}
                 <span>{saving ? 'Menyimpan...' : 'Simpan Mahasiswa'}</span>
               </button>
@@ -886,24 +898,24 @@ export default function AdminMahasiswa({
 
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 shrink-0">
+              <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
                 <GraduationCap className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-lg font-extrabold text-[#0B1324] tabular-nums">
+                <h3 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tabular-nums">
                   {activeTab === 'akun'
                     ? `Akun Login (${filteredList.length})`
                     : `Direktori ${kodeKelas} (${filteredList.length})`}
                 </h3>
-                <p className="text-xs text-[#64748B] mt-0.5">
-                  Master data anggota, akun login & semester.
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                  Master data anggota, akun login &amp; semester.
                 </p>
               </div>
             </div>
 
             {mahasiswaList.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-xl bg-[#F3F7FC] p-1 border border-[#D3E1F0]">
+                <div className="inline-flex rounded-xl bg-[var(--bg-muted)] p-1 border border-[var(--border-subtle)]">
                   {[
                     { id: 'all', label: 'Semua', count: counts.all },
                     { id: 'active', label: 'Aktif', count: counts.active },
@@ -916,8 +928,8 @@ export default function AdminMahasiswa({
                       onClick={() => setAccountFilter(tab.id)}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer tabular-nums ${
                         accountFilter === tab.id
-                          ? 'bg-[#0A1326] text-[#7DD3FC]'
-                          : 'text-[#334155] hover:text-[#0B1324]'
+                          ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       <span>{tab.label}</span>
@@ -927,7 +939,7 @@ export default function AdminMahasiswa({
                 </div>
 
                 <div className="relative flex-1 sm:w-52">
-                  <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     maxLength={80}
@@ -935,14 +947,14 @@ export default function AdminMahasiswa({
                     aria-label="Cari mahasiswa berdasarkan NIM, nama, username, atau email"
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Cari NIM / nama / email..."
-                    className="w-full pl-8 pr-7 py-2 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-xs text-[#0B1324] focus:bg-white focus:outline-none focus:border-[#38BDF8]"
+                    className="w-full pl-8 pr-7 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8] transition-colors"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
                       aria-label="Hapus pencarian"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0B1324] cursor-pointer"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -952,15 +964,13 @@ export default function AdminMahasiswa({
                 <button
                   type="button"
                   onClick={handleCopyDirectory}
-                  className={`text-xs font-bold px-3 py-2 rounded-xl border inline-flex items-center gap-1.5 transition cursor-pointer ${
-                    copiedDirectory
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-[#F0F9FF] hover:bg-[#0A1326] text-[#0369A1] hover:text-[#7DD3FC] border-[#BAE6FD]'
-                  }`}
+                  className={`${
+                    copiedDirectory ? 'btn-success' : 'btn-primary'
+                  } text-xs px-3.5 py-2`}
                 >
                   {copiedDirectory ? (
                     <>
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <Check className="w-3.5 h-3.5" />
                       <span>Tersalin</span>
                     </>
                   ) : (
@@ -977,11 +987,11 @@ export default function AdminMahasiswa({
           {loading ? (
             <div className="space-y-2.5 animate-pulse" aria-hidden="true">
               {[1, 2, 3, 4].map((n) => (
-                <div key={n} className="h-16 rounded-2xl bg-[#E8F0F8]/70" />
+                <div key={n} className="h-16 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
               ))}
             </div>
           ) : filteredList.length === 0 ? (
-            <div className="p-8 bg-[#F3F7FC] border-2 border-dashed border-[#B8CCE0] rounded-2xl text-center text-xs text-[#64748B]">
+            <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
               {mahasiswaList.length === 0 ? 'Belum ada data mahasiswa.' : 'Data tidak ditemukan.'}
             </div>
           ) : (
@@ -995,16 +1005,14 @@ export default function AdminMahasiswa({
                   <div
                     key={item.id}
                     style={{ animationDelay: `${Math.min(idx, 10) * 20}ms` }}
-                    className="animate-card-enter card-elevated p-3.5 rounded-2xl border border-[#D3E1F0] hover:border-[#38BDF8]/60 transition-colors"
+                    className="animate-card-enter liquid-glass p-3.5 rounded-2xl hover:border-[#38BDF8]/60 transition-colors"
                   >
                     {!isEditing ? (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0 flex items-center gap-3">
                           <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center font-extrabold text-xs shrink-0 border tabular-nums ${
-                              hasAccount
-                                ? 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/45'
-                                : 'bg-[#E8F0F8] text-[#0369A1] border-[#B8CCE0]'
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center font-extrabold text-xs shrink-0 tabular-nums ${
+                              hasAccount ? 'badge-success' : 'badge-info'
                             }`}
                           >
                             {item.no ?? idx + 1}
@@ -1012,21 +1020,19 @@ export default function AdminMahasiswa({
 
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <h4 className="font-extrabold text-[#0B1324] text-sm truncate">
+                              <h4 className="font-extrabold text-[var(--text-primary)] text-sm truncate">
                                 {item.nama}
                               </h4>
 
                               {(item.nickname || item.username) && (
-                                <span className="text-[10.5px] font-bold bg-[#F3F7FC] text-[#334155] border border-[#D3E1F0] px-2 py-0.5 rounded-full">
+                                <span className="text-[10.5px] font-bold bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full">
                                   @{item.nickname || item.username}
                                 </span>
                               )}
 
                               <span
-                                className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
-                                  hasAccount
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                                className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                                  hasAccount ? 'badge-success' : 'badge-warning'
                                 }`}
                               >
                                 {hasAccount && <CheckCircle2 className="w-3 h-3" />}
@@ -1034,14 +1040,14 @@ export default function AdminMahasiswa({
                               </span>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-0.5 text-xs text-[#64748B]">
-                              <span className="inline-flex items-center gap-1 font-mono font-semibold text-[#334155]">
-                                <Hash className="w-3 h-3 text-[#0EA5E9]" />
+                            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-0.5 text-xs text-[var(--text-muted)]">
+                              <span className="inline-flex items-center gap-1 font-mono font-semibold text-[var(--text-secondary)]">
+                                <Hash className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8]" />
                                 <span>{item.nim || '-'}</span>
                               </span>
                               {item.email && (
                                 <span className="inline-flex items-center gap-1 truncate">
-                                  <Mail className="w-3 h-3 text-[#0369A1] shrink-0" />
+                                  <Mail className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
                                   <span className="truncate">{item.email}</span>
                                 </span>
                               )}
@@ -1058,9 +1064,13 @@ export default function AdminMahasiswa({
                                     type="button"
                                     disabled={isBusy}
                                     onClick={() => handleSendPasswordReset(item)}
-                                    className="text-xs bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] font-bold px-3 py-1.5 rounded-xl hover:bg-[#0EA5E9] hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                    className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                   >
-                                    <KeyRound className="w-3.5 h-3.5" />
+                                    {isBusy ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <KeyRound className="w-3.5 h-3.5" />
+                                    )}
                                     <span>Reset Sandi</span>
                                   </button>
                                 )}
@@ -1068,14 +1078,18 @@ export default function AdminMahasiswa({
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => handleUnlinkAkun(item)}
-                                  className="text-xs bg-rose-50 text-rose-700 border border-rose-200 font-bold px-3 py-1.5 rounded-xl hover:bg-rose-600 hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                  className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                 >
-                                  <Unlink className="w-3.5 h-3.5" />
+                                  {isBusy ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Unlink className="w-3.5 h-3.5" />
+                                  )}
                                   <span>Unlink</span>
                                 </button>
                               </>
                             ) : (
-                              <span className="text-[11px] font-semibold text-[#64748B] px-2">
+                              <span className="text-[11px] font-semibold text-[var(--text-muted)] px-2">
                                 Belum tertaut
                               </span>
                             )
@@ -1084,7 +1098,7 @@ export default function AdminMahasiswa({
                               <button
                                 type="button"
                                 onClick={() => startEdit(item)}
-                                className="text-xs bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] font-bold px-3 py-1.5 rounded-xl hover:bg-[#0EA5E9] hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                                className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                                 <span>Edit</span>
@@ -1093,7 +1107,7 @@ export default function AdminMahasiswa({
                               <button
                                 type="button"
                                 onClick={() => handleHapus(item)}
-                                className="text-xs bg-rose-50 text-rose-700 border border-rose-200 font-bold px-3 py-1.5 rounded-xl hover:bg-rose-600 hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                                className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                                 <span>Hapus</span>
@@ -1103,10 +1117,10 @@ export default function AdminMahasiswa({
                         </div>
                       </div>
                     ) : (
-                      <div className="space-y-3 bg-[#E8F0F8]/75 p-3.5 rounded-xl border border-[#D3E1F0]">
+                      <div className="liquid-glass-subtle space-y-3 p-3.5 rounded-xl">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               No
                             </label>
                             <input
@@ -1117,12 +1131,12 @@ export default function AdminMahasiswa({
                               onChange={(e) =>
                                 setEditDraft((prev) => ({ ...prev, no: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0B1324]"
+                              className={`${editInputCls} font-bold`}
                             />
                           </div>
 
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               NIM
                             </label>
                             <input
@@ -1135,12 +1149,12 @@ export default function AdminMahasiswa({
                                   nim: normalizeNim(e.target.value),
                                 }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-mono font-bold text-[#0B1324]"
+                              className={`${editInputCls} font-mono font-bold`}
                             />
                           </div>
 
                           <div className="sm:col-span-2">
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Nama Lengkap
                             </label>
                             <input
@@ -1150,12 +1164,12 @@ export default function AdminMahasiswa({
                               onChange={(e) =>
                                 setEditDraft((prev) => ({ ...prev, nama: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0B1324]"
+                              className={`${editInputCls} font-bold`}
                             />
                           </div>
 
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Nickname
                             </label>
                             <input
@@ -1165,12 +1179,12 @@ export default function AdminMahasiswa({
                               onChange={(e) =>
                                 setEditDraft((prev) => ({ ...prev, nickname: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
 
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Username
                             </label>
                             <input
@@ -1183,12 +1197,12 @@ export default function AdminMahasiswa({
                                   username: e.target.value.replace(/\s+/g, ''),
                                 }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
 
                           <div className="sm:col-span-2 lg:col-span-6">
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Email Terdaftar
                             </label>
                             <input
@@ -1198,7 +1212,7 @@ export default function AdminMahasiswa({
                               onChange={(e) =>
                                 setEditDraft((prev) => ({ ...prev, email: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
                         </div>
@@ -1208,12 +1222,12 @@ export default function AdminMahasiswa({
                             type="button"
                             disabled={savingEdit}
                             onClick={() => handleSimpanEdit(item.id)}
-                            className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                            className="btn-success text-xs px-3.5 py-1.5"
                           >
                             {savingEdit ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#38BDF8]" />
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              <Check className="w-3.5 h-3.5 text-[#38BDF8]" />
+                              <Check className="w-3.5 h-3.5" />
                             )}
                             <span>{savingEdit ? 'Menyimpan...' : 'Simpan'}</span>
                           </button>
@@ -1223,7 +1237,7 @@ export default function AdminMahasiswa({
                               setEditingId(null);
                               setEditDraft(null);
                             }}
-                            className="bg-white border border-[#B8CCE0] text-[#334155] text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 hover:bg-[#F3F7FC] cursor-pointer"
+                            className="btn-ghost text-xs px-3.5 py-1.5"
                           >
                             <X className="w-3.5 h-3.5" />
                             <span>Batal</span>
@@ -1242,17 +1256,17 @@ export default function AdminMahasiswa({
       {/* ==================== TAB 3: PENGATURAN SEMESTER ==================== */}
       {activeTab === 'settings' && (
         <div className="space-y-5">
-          <div className="bg-[#F3F7FC] p-5 rounded-2xl border border-[#D3E1F0] space-y-4">
+          <div className="liquid-glass-subtle p-5 rounded-2xl space-y-4">
             <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 shrink-0">
+              <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
                 <Settings className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-extrabold text-[#0B1324]">
+                <h3 className="text-base font-extrabold text-[var(--text-primary)]">
                   Semester Aktif ({kodeKelas})
                 </h3>
-                <p className="text-xs text-[#64748B]">
-                  Menentukan kode kelas, jadwal, tugas & matkul default.
+                <p className="text-xs text-[var(--text-muted)]">
+                  Menentukan kode kelas, jadwal, tugas &amp; matkul default.
                 </p>
               </div>
             </div>
@@ -1265,8 +1279,8 @@ export default function AdminMahasiswa({
                     key={smt}
                     className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border transition ${
                       isActive
-                        ? 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/60 shadow-2xs'
-                        : 'bg-white text-[#0B1324] border-[#D3E1F0]'
+                        ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] border-transparent shadow-2xs'
+                        : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[#38BDF8]/60'
                     }`}
                   >
                     <button
@@ -1281,7 +1295,7 @@ export default function AdminMahasiswa({
                       }
                       className="text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-default"
                     >
-                      {isActive && <CheckCircle2 className="w-3.5 h-3.5 text-[#38BDF8]" />}
+                      {isActive && <CheckCircle2 className="w-3.5 h-3.5" />}
                       <span>Semester {smt}</span>
                     </button>
 
@@ -1291,7 +1305,7 @@ export default function AdminMahasiswa({
                         disabled={savingSettings}
                         onClick={() => handleRemoveSemester(smt)}
                         aria-label={`Hapus Semester ${smt}`}
-                        className="p-0.5 rounded hover:bg-rose-50 text-[#64748B] hover:text-rose-600 cursor-pointer"
+                        className="p-0.5 rounded hover:bg-rose-500/15 text-[var(--text-muted)] hover:text-rose-500 transition cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -1310,14 +1324,18 @@ export default function AdminMahasiswa({
                 aria-label="Nomor semester baru"
                 onChange={(e) => setNewSemesterInput(e.target.value)}
                 placeholder="Tambah SMT (1–14)"
-                className="w-44 px-3.5 py-2 bg-white border border-[#B8CCE0] rounded-xl text-xs font-bold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                className="w-44 px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
               />
               <button
                 type="submit"
                 disabled={savingSettings || !newSemesterInput}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="btn-success px-4 py-2 text-xs font-extrabold"
               >
-                <Plus className="w-3.5 h-3.5 text-[#38BDF8]" />
+                {savingSettings ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5" />
+                )}
                 <span>Tambah</span>
               </button>
             </form>

@@ -38,6 +38,7 @@ import {
   ExternalLink,
   Eye,
   Flame,
+  Loader2,
   Lock,
   MessageSquare,
   Pin,
@@ -61,6 +62,7 @@ const MAX_COMMENT_LENGTH = 3000;
 const MAX_VISUAL_NEST_DEPTH = 3;
 const TYPING_THROTTLE_MS = 1800;
 const TYPING_EXPIRE_MS = 3500;
+const STRICT_MODE_JOIN_DELAY_MS = 60;
 
 const REACTION_ITEMS = [
   { key: 'like', emoji: '👍', label: 'Suka' },
@@ -247,20 +249,20 @@ const CommentNode = memo(function CommentNode({
     visualDepth === 0
       ? ''
       : visualDepth === 1
-      ? 'ml-3 sm:ml-6 pl-3 border-l-2 border-[#BAE6FD]'
+      ? 'ml-3 sm:ml-6 pl-3 border-l-2 border-[#38BDF8]/45'
       : visualDepth === 2
-      ? 'ml-3 sm:ml-5 pl-3 border-l-2 border-[#D3E1F0]'
-      : 'ml-2 sm:ml-4 pl-2.5 border-l-2 border-[#E8F0F8]';
+      ? 'ml-3 sm:ml-5 pl-3 border-l-2 border-[var(--border-strong)]'
+      : 'ml-2 sm:ml-4 pl-2.5 border-l-2 border-[var(--border-subtle)]';
 
   return (
     <div id={`comment-node-${node.id}`} className={`space-y-2.5 ${indentClass}`}>
       <div
-        className={`rounded-2xl border p-3.5 sm:p-4 transition ${
+        className={`liquid-glass rounded-2xl p-3.5 sm:p-4 transition-all ${
           isOfficialSolution
-            ? 'bg-emerald-50/75 border-emerald-300 ring-1 ring-emerald-200/70'
+            ? 'ring-1 ring-emerald-500/45 border-emerald-400/60 bg-emerald-500/6 dark:bg-emerald-500/10'
             : isTopAgreed
-            ? 'bg-[#F0F9FF]/75 border-[#38BDF8]/65'
-            : 'bg-white border-[#D3E1F0] hover:border-[#B8CCE0]'
+            ? 'ring-1 ring-[#38BDF8]/40 border-[#38BDF8]/55'
+            : 'hover:border-[var(--border-strong)]'
         }`}
       >
         {/* Header Komentar */}
@@ -269,19 +271,19 @@ const CommentNode = memo(function CommentNode({
             <SafeAvatar
               src={authorInfo.avatarUrl}
               alt={authorInfo.displayName}
-              className="w-6 h-6 rounded-full object-cover border border-[#D3E1F0] shrink-0 bg-white"
+              className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
               fallback={
                 <span className="w-6 h-6 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
                   {getInitials(authorInfo.displayName)}
                 </span>
               }
             />
-            <span className="text-xs font-extrabold text-[#0B1324] truncate max-w-[160px] sm:max-w-[220px]">
+            <span className="text-xs font-extrabold text-[var(--text-primary)] truncate max-w-[160px] sm:max-w-[220px]">
               {authorInfo.displayName}
             </span>
 
             {isThreadCreator && (
-              <span className="text-[9.5px] font-extrabold px-1.5 py-0.2 rounded bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40">
+              <span className="badge-info text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full">
                 Pembuat
               </span>
             )}
@@ -289,22 +291,22 @@ const CommentNode = memo(function CommentNode({
             <ContributorBadge points={authorInfo.points} email={node.author_email} compact />
 
             {isOfficialSolution && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-600 text-white shadow-2xs">
+              <span className="badge-success inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
                 <CheckCircle2 className="w-3 h-3" />
                 <span>Solusi</span>
               </span>
             )}
 
             {isTopAgreed && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#F0F9FF] text-[#0369A1] border border-[#38BDF8]">
+              <span className="badge-info inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
                 <Award className="w-3 h-3" />
                 <span>Teratas</span>
               </span>
             )}
 
             {node.isOrphan && (
-              <span className="text-[10px] font-semibold text-[#64748B] bg-[#F3F7FC] px-1.5 py-0.5 rounded border border-[#D3E1F0]">
-                Balasan lanjutan
+              <span className="text-[10px] font-semibold text-[var(--text-muted)] bg-[var(--bg-muted)] px-2 py-0.5 rounded-full border border-[var(--border-subtle)]">
+                Lanjutan
               </span>
             )}
           </div>
@@ -312,7 +314,7 @@ const CommentNode = memo(function CommentNode({
           <div className="flex items-center gap-1.5 shrink-0">
             <span
               title={formatFullTimestamp(node.created_at)}
-              className="text-[11px] text-[#64748B]"
+              className="text-[11px] text-[var(--text-muted)]"
             >
               {isTemp ? 'Mengirim...' : formatTimeShort(node.created_at)}
             </span>
@@ -337,10 +339,10 @@ const CommentNode = memo(function CommentNode({
                   onCancelEditComment();
                 }
               }}
-              className="w-full p-2.5 bg-[#F3F7FC] focus:bg-white border border-[#38BDF8] rounded-xl text-xs sm:text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+              className="w-full p-2.5 bg-[var(--bg-surface)] border border-[#38BDF8] rounded-xl text-xs sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
             />
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-semibold text-[#64748B] tabular-nums">
+              <span className="text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
                 {editingCommentText.length}/{MAX_COMMENT_LENGTH}
               </span>
               <div className="flex items-center gap-1.5">
@@ -348,7 +350,7 @@ const CommentNode = memo(function CommentNode({
                   type="button"
                   onClick={onCancelEditComment}
                   disabled={savingCommentEdit}
-                  className="px-2.5 py-1 rounded-lg bg-[#E8F0F8] hover:bg-[#D3E1F0] text-[#334155] text-xs font-bold cursor-pointer"
+                  className="btn-ghost px-2.5 py-1 text-xs"
                 >
                   Batal
                 </button>
@@ -356,9 +358,13 @@ const CommentNode = memo(function CommentNode({
                   type="button"
                   onClick={() => onConfirmEditComment(node)}
                   disabled={savingCommentEdit}
-                  className="px-3 py-1 rounded-lg bg-[#0A1326] hover:bg-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                  className="btn-success px-3 py-1 text-xs"
                 >
-                  <Check className="w-3 h-3" />
+                  {savingCommentEdit ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Check className="w-3 h-3" />
+                  )}
                   <span>{savingCommentEdit ? 'Menyimpan...' : 'Simpan'}</span>
                 </button>
               </div>
@@ -367,7 +373,7 @@ const CommentNode = memo(function CommentNode({
         ) : (
           <div
             data-quotable-author={authorInfo.displayName}
-            className="text-xs sm:text-[13.5px] text-[#1E293B] leading-relaxed whitespace-pre-line break-words select-text"
+            className="text-xs sm:text-[13.5px] text-[var(--text-primary)] leading-relaxed whitespace-pre-line break-words select-text"
           >
             <FormattedText text={node.konten} maxChars={1600} />
           </div>
@@ -375,7 +381,7 @@ const CommentNode = memo(function CommentNode({
 
         {/* Bar Aksi Komentar */}
         {!isEditingThis && (
-          <div className="mt-2.5 pt-2 border-t border-[#F1F5F9] flex flex-wrap items-center justify-between gap-2">
+          <div className="mt-2.5 pt-2.5 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
@@ -384,13 +390,11 @@ const CommentNode = memo(function CommentNode({
                 onClick={(e) => onToggleAgree(e, node, thread)}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition active:scale-[0.97] cursor-pointer disabled:opacity-50 ${
                   hasAgreed
-                    ? 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/50'
-                    : 'bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#334155] border-[#D3E1F0]'
+                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] border-transparent shadow-2xs'
+                    : 'bg-[var(--bg-muted)]/75 hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
                 }`}
               >
-                <ThumbsUp
-                  className={`w-3 h-3 ${hasAgreed ? 'fill-[#38BDF8] text-[#38BDF8]' : ''}`}
-                />
+                <ThumbsUp className={`w-3 h-3 ${hasAgreed ? 'fill-current' : ''}`} />
                 <span>Setuju</span>
                 {agreeEmails.length > 0 && (
                   <span className="tabular-nums opacity-90">({agreeEmails.length})</span>
@@ -402,10 +406,10 @@ const CommentNode = memo(function CommentNode({
                   type="button"
                   aria-pressed={isOfficialSolution}
                   onClick={() => onToggleSolution(thread.id, node.id)}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition active:scale-[0.97] cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition active:scale-[0.97] cursor-pointer ${
                     isOfficialSolution
-                      ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
-                      : 'bg-white hover:bg-emerald-50 text-[#334155] hover:text-emerald-700 border-[#D3E1F0] hover:border-emerald-300'
+                      ? 'btn-success'
+                      : 'bg-[var(--bg-subtle)] hover:bg-emerald-500/12 text-[var(--text-secondary)] hover:text-emerald-600 dark:hover:text-emerald-400 border border-[var(--border-subtle)]'
                   }`}
                 >
                   <CheckCircle2 className="w-3 h-3" />
@@ -417,7 +421,7 @@ const CommentNode = memo(function CommentNode({
                 <button
                   type="button"
                   onClick={() => onReplyToComment(node, authorInfo.displayName)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-[#334155] hover:text-[#0B1324] hover:bg-[#E8F0F8] transition cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition cursor-pointer"
                 >
                   <Reply className="w-3 h-3" />
                   <span>Balas</span>
@@ -428,7 +432,7 @@ const CommentNode = memo(function CommentNode({
                 <button
                   type="button"
                   onClick={() => onQuoteComment(node, authorInfo.displayName)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-[#64748B] hover:text-[#0369A1] hover:bg-[#F0F9FF] transition cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-[var(--text-muted)] hover:text-[#0284C7] dark:hover:text-[#7DD3FC] hover:bg-sky-500/10 transition cursor-pointer"
                 >
                   <Quote className="w-3 h-3" />
                   <span>Kutip</span>
@@ -442,7 +446,7 @@ const CommentNode = memo(function CommentNode({
                   type="button"
                   onClick={() => onStartEditComment(node)}
                   aria-label="Edit balasan"
-                  className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0369A1] hover:bg-[#F0F9FF] transition cursor-pointer"
+                  className="w-7 h-7 rounded-lg text-[var(--text-muted)] hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-500/12 flex items-center justify-center transition cursor-pointer"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
                 </button>
@@ -450,7 +454,7 @@ const CommentNode = memo(function CommentNode({
                   type="button"
                   onClick={() => onRequestDeleteComment(node)}
                   aria-label="Hapus balasan"
-                  className="p-1.5 rounded-lg text-[#64748B] hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                  className="w-7 h-7 rounded-lg text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/12 flex items-center justify-center transition cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -467,7 +471,7 @@ const CommentNode = memo(function CommentNode({
             type="button"
             aria-expanded={!collapsed}
             onClick={() => setCollapsed((prev) => !prev)}
-            className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0369A1] hover:text-[#0B1324] px-2 py-0.5 rounded-md hover:bg-[#F0F9FF] transition cursor-pointer"
+            className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline px-2 py-0.5 rounded-lg hover:bg-sky-500/10 transition cursor-pointer"
           >
             {collapsed ? (
               <>
@@ -652,38 +656,44 @@ export default function ThreadDetailModal({
     writeSessionReplyDraft(threadId, replyText);
   }, [threadId, replyText]);
 
-  // Supabase Realtime Broadcast untuk indikator sedang mengetik
+  // Supabase Realtime Broadcast untuk indikator sedang mengetik (dengan jeda 60ms StrictMode guard)
   useEffect(() => {
     if (!threadId || !isSupabaseConfigured) return undefined;
 
-    const channel = supabase.channel(`forum-typing-${threadId}`, {
-      config: { broadcast: { self: false } },
-    });
+    let cancelled = false;
+    let channel = null;
 
-    channel
-      .on('broadcast', { event: 'typing' }, ({ payload }) => {
-        if (!isMountedRef.current || !payload || typeof payload !== 'object') return;
-        const senderEmail = normalizeEmail(payload.email);
-        if (!senderEmail || senderEmail === normalizedUserEmail) return;
+    const joinTimer = window.setTimeout(() => {
+      if (cancelled || !isMountedRef.current) return;
+      channel = supabase.channel(`forum-typing-${threadId}`, {
+        config: { broadcast: { self: false } },
+      });
 
-        const cleanName = sanitizeModalInput(
-          payload.name || senderEmail.split('@')[0],
-          40,
-          false
-        );
-        if (!cleanName) return;
+      channel
+        .on('broadcast', { event: 'typing' }, ({ payload }) => {
+          if (cancelled || !isMountedRef.current || !payload || typeof payload !== 'object') return;
+          const senderEmail = normalizeEmail(payload.email);
+          if (!senderEmail || senderEmail === normalizedUserEmail) return;
 
-        setTypingUsers((prev) => ({
-          ...prev,
-          [senderEmail]: {
-            name: cleanName,
-            ts: Date.now(),
-          },
-        }));
-      })
-      .subscribe();
+          const cleanName = sanitizeModalInput(
+            payload.name || senderEmail.split('@')[0],
+            40,
+            false
+          );
+          if (!cleanName) return;
 
-    typingChannelRef.current = channel;
+          setTypingUsers((prev) => ({
+            ...prev,
+            [senderEmail]: {
+              name: cleanName,
+              ts: Date.now(),
+            },
+          }));
+        })
+        .subscribe();
+
+      typingChannelRef.current = channel;
+    }, STRICT_MODE_JOIN_DELAY_MS);
 
     const cleanupInterval = window.setInterval(() => {
       const now = Date.now();
@@ -704,9 +714,15 @@ export default function ThreadDetailModal({
     }, 1000);
 
     return () => {
+      cancelled = true;
+      window.clearTimeout(joinTimer);
       window.clearInterval(cleanupInterval);
-      typingChannelRef.current = null;
-      supabase.removeChannel(channel);
+      if (typingChannelRef.current === channel) {
+        typingChannelRef.current = null;
+      }
+      if (channel) {
+        supabase.removeChannel(channel);
+      }
     };
   }, [threadId, normalizedUserEmail]);
 
@@ -1228,6 +1244,12 @@ export default function ThreadDetailModal({
 
   if (!thread || typeof document === 'undefined') return null;
 
+  const topAccentLine = officialSolutionComment
+    ? 'from-emerald-400 via-emerald-500 to-teal-400'
+    : thread.is_locked
+    ? 'from-amber-400 via-amber-500 to-orange-400'
+    : 'from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]';
+
   return createPortal(
     <div
       role="dialog"
@@ -1244,7 +1266,7 @@ export default function ThreadDetailModal({
           onClose();
         }
       }}
-      className="fixed inset-0 z-[9995] bg-[#060A14]/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-5 animate-fade-in"
+      className="fixed inset-0 z-[9995] bg-[#060A14]/65 backdrop-blur-xs flex items-center justify-center p-2 sm:p-5 animate-fade-in"
     >
       {/* Floating Highlight-to-Quote Button */}
       {selectionQuote && (
@@ -1261,28 +1283,34 @@ export default function ThreadDetailModal({
             left: `${selectionQuote.left}px`,
             zIndex: 10010,
           }}
-          className="px-3 py-1.5 rounded-full bg-[#0A1326] hover:bg-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/70 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xl transition active:scale-95 cursor-pointer"
+          className="btn-primary px-3 py-1.5 rounded-full text-xs font-extrabold shadow-xl"
         >
-          <Quote className="w-3.5 h-3.5 text-[#38BDF8]" />
+          <Quote className="w-3.5 h-3.5" />
           <span>Kutip</span>
         </button>
       )}
 
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[92vh] bg-[#F8FBFF] rounded-2xl sm:rounded-3xl border border-[#B8CCE0] shadow-2xl flex flex-col overflow-hidden"
+        className="liquid-glass-strong w-full max-w-4xl max-h-[92vh] rounded-2xl sm:rounded-3xl flex flex-col overflow-hidden animate-card-enter"
       >
+        {/* Garis Aksen Semantik Tipis */}
+        <div
+          aria-hidden="true"
+          className={`h-[2.5px] w-full bg-gradient-to-r ${topAccentLine} shrink-0`}
+        />
+
         {/* Top Navigation & Badges Bar */}
-        <div className="px-4 sm:px-6 py-3 bg-white border-b border-[#D3E1F0] flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 sm:px-6 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            <div className="inline-flex items-center rounded-xl bg-[#F3F7FC] border border-[#D3E1F0] p-0.5 shrink-0">
+            <div className="inline-flex items-center rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)] p-0.5 shrink-0">
               <button
                 type="button"
                 onClick={onPrevThread}
                 disabled={!hasPrevThread}
                 aria-label="Thread sebelumnya"
                 title="Thread sebelumnya (←)"
-                className="p-1.5 rounded-lg text-[#0B1324] hover:bg-white disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
+                className="p-1.5 rounded-lg text-[var(--text-primary)] hover:bg-[var(--bg-surface)] disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -1292,7 +1320,7 @@ export default function ThreadDetailModal({
                 disabled={!hasNextThread}
                 aria-label="Thread berikutnya"
                 title="Thread berikutnya (→)"
-                className="p-1.5 rounded-lg text-[#0B1324] hover:bg-white disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
+                className="p-1.5 rounded-lg text-[var(--text-primary)] hover:bg-[var(--bg-surface)] disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -1306,30 +1334,30 @@ export default function ThreadDetailModal({
               {getKategoriLabel(thread.kategori)}
             </span>
 
-            <span className="text-[10.5px] font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-2 py-0.5 rounded-md shrink-0">
+            <span className="badge-info text-[10.5px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
               SMT {thread.semester || 3}
             </span>
 
-            <span className="text-[10.5px] font-bold bg-[#F3F7FC] text-[#334155] border border-[#D3E1F0] px-2 py-0.5 rounded-md truncate max-w-[150px] sm:max-w-[230px]">
+            <span className="text-[10.5px] font-bold bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full truncate max-w-[150px] sm:max-w-[230px]">
               {thread.matkul || 'Umum'}
             </span>
 
             {thread.is_pinned && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 px-2 py-0.5 rounded-full shrink-0">
+              <span className="badge-info inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
                 <Pin className="w-2.5 h-2.5" />
                 <span className="hidden sm:inline">Semat</span>
               </span>
             )}
 
             {thread.is_locked && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-[#E8F0F8] text-[#475569] border border-[#CBD5E1] px-2 py-0.5 rounded-full shrink-0">
+              <span className="badge-warning inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
                 <Lock className="w-2.5 h-2.5" />
                 <span className="hidden sm:inline">Terkunci</span>
               </span>
             )}
 
             {(officialSolutionComment || topAgreedCommentId) && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full shrink-0">
+              <span className="badge-success inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
                 <CheckCircle2 className="w-2.5 h-2.5" />
                 <span className="hidden sm:inline">Terjawab</span>
               </span>
@@ -1340,7 +1368,7 @@ export default function ThreadDetailModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup detail thread"
-            className="p-2 rounded-xl bg-[#F3F7FC] hover:bg-[#0A1326] text-[#334155] hover:text-[#7DD3FC] border border-[#D3E1F0] transition cursor-pointer shrink-0"
+            className="btn-ghost w-8 h-8 p-0 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1354,18 +1382,18 @@ export default function ThreadDetailModal({
           }}
           onMouseUp={evaluateTextSelection}
           onKeyUp={evaluateTextSelection}
-          className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5"
+          className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-5"
         >
           <div ref={quotableAreaRef} className="space-y-5">
             {/* Kartu Utama Thread */}
-            <section className="bg-white rounded-2xl border border-[#D3E1F0] p-4 sm:p-6 shadow-2xs space-y-4">
+            <section className="liquid-glass rounded-2xl p-4 sm:p-6 space-y-4">
               {/* Author & Moderation Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#F1F5F9]">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <SafeAvatar
                     src={authorInfo.avatarUrl}
                     alt={authorInfo.displayName}
-                    className="w-9 h-9 rounded-full object-cover border border-[#D3E1F0] shrink-0 bg-white"
+                    className="w-9 h-9 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
                     fallback={
                       <span className="w-9 h-9 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 text-xs font-extrabold inline-flex items-center justify-center shrink-0">
                         {getInitials(authorInfo.displayName)}
@@ -1374,7 +1402,7 @@ export default function ThreadDetailModal({
                   />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs sm:text-sm font-extrabold text-[#0B1324] truncate">
+                      <span className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
                         {authorInfo.displayName}
                       </span>
                       <ContributorBadge
@@ -1384,7 +1412,7 @@ export default function ThreadDetailModal({
                         compact
                       />
                     </div>
-                    <p className="text-[11px] text-[#64748B]">
+                    <p className="text-[11px] text-[var(--text-muted)]">
                       {formatFullTimestamp(thread.created_at)} ({formatTimeShort(thread.created_at)})
                     </p>
                   </div>
@@ -1396,9 +1424,9 @@ export default function ThreadDetailModal({
                       <button
                         type="button"
                         onClick={handleStartEditThread}
-                        className="px-2.5 py-1.5 rounded-xl bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#0B1324] border border-[#D3E1F0] text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                        className="badge-warning hover:opacity-90 px-2.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition active:scale-[0.97] cursor-pointer"
                       >
-                        <Edit3 className="w-3.5 h-3.5 text-[#0369A1]" />
+                        <Edit3 className="w-3.5 h-3.5" />
                         <span>Edit</span>
                       </button>
                     )}
@@ -1409,10 +1437,8 @@ export default function ThreadDetailModal({
                           type="button"
                           aria-pressed={Boolean(thread.is_pinned)}
                           onClick={() => onTogglePin(thread)}
-                          className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer ${
-                            thread.is_pinned
-                              ? 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/45'
-                              : 'bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#334155] border-[#D3E1F0]'
+                          className={`px-2.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition active:scale-[0.97] cursor-pointer ${
+                            thread.is_pinned ? 'badge-info' : 'btn-ghost'
                           }`}
                         >
                           <Pin className="w-3.5 h-3.5" />
@@ -1423,10 +1449,8 @@ export default function ThreadDetailModal({
                           type="button"
                           aria-pressed={Boolean(thread.is_locked)}
                           onClick={() => onToggleLock(thread)}
-                          className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer ${
-                            thread.is_locked
-                              ? 'bg-amber-50 text-amber-800 border-amber-300'
-                              : 'bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#334155] border-[#D3E1F0]'
+                          className={`px-2.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition active:scale-[0.97] cursor-pointer ${
+                            thread.is_locked ? 'badge-warning' : 'btn-ghost'
                           }`}
                         >
                           {thread.is_locked ? (
@@ -1448,7 +1472,7 @@ export default function ThreadDetailModal({
                       <button
                         type="button"
                         onClick={() => onRequestDeleteThread(thread)}
-                        className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                        className="badge-danger hover:opacity-90 px-2.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition active:scale-[0.97] cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>Hapus</span>
@@ -1469,9 +1493,9 @@ export default function ThreadDetailModal({
                       aria-label="Judul thread"
                       onChange={(e) => setEditJudul(e.target.value)}
                       placeholder="Judul thread..."
-                      className="w-full px-3.5 py-2.5 pr-16 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm font-bold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                      className="w-full px-3.5 py-2.5 pr-16 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
                     />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-[#64748B] tabular-nums">
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
                       {editJudul.length}/{MAX_JUDUL_LENGTH}
                     </span>
                   </div>
@@ -1481,7 +1505,7 @@ export default function ThreadDetailModal({
                       <button
                         type="button"
                         onClick={() => handleInsertEditSnippet('**', '**', 'teks tebal')}
-                        className="px-2.5 py-1 rounded-lg bg-[#F3F7FC] hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        className="btn-ghost px-2.5 py-1 text-[11px]"
                       >
                         <Bold className="w-3 h-3" />
                         <span>Tebal</span>
@@ -1489,7 +1513,7 @@ export default function ThreadDetailModal({
                       <button
                         type="button"
                         onClick={() => handleInsertEditSnippet('`', '`', 'kode')}
-                        className="px-2.5 py-1 rounded-lg bg-[#F3F7FC] hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        className="btn-ghost px-2.5 py-1 text-[11px]"
                       >
                         <Code className="w-3 h-3" />
                         <span>Kode</span>
@@ -1497,7 +1521,7 @@ export default function ThreadDetailModal({
                       <button
                         type="button"
                         onClick={() => handleInsertEditSnippet('\n> ', '', 'Kutipan')}
-                        className="px-2.5 py-1 rounded-lg bg-[#F3F7FC] hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        className="btn-ghost px-2.5 py-1 text-[11px]"
                       >
                         <Quote className="w-3 h-3" />
                         <span>Kutipan</span>
@@ -1505,15 +1529,15 @@ export default function ThreadDetailModal({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <div className="inline-flex p-0.5 rounded-lg bg-[#E8F0F8] border border-[#D3E1F0]">
+                      <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-muted)] border border-[var(--border-subtle)]">
                         <button
                           type="button"
                           aria-pressed={editComposerTab === 'write'}
                           onClick={() => setEditComposerTab('write')}
                           className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold cursor-pointer ${
                             editComposerTab === 'write'
-                              ? 'bg-[#0A1326] text-[#7DD3FC]'
-                              : 'text-[#334155]'
+                              ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
+                              : 'text-[var(--text-secondary)]'
                           }`}
                         >
                           Tulis
@@ -1524,26 +1548,26 @@ export default function ThreadDetailModal({
                           onClick={() => setEditComposerTab('preview')}
                           className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
                             editComposerTab === 'preview'
-                              ? 'bg-[#0A1326] text-[#7DD3FC]'
-                              : 'text-[#334155]'
+                              ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
+                              : 'text-[var(--text-secondary)]'
                           }`}
                         >
                           <Eye className="w-2.5 h-2.5" />
                           <span>Pratinjau</span>
                         </button>
                       </div>
-                      <span className="text-[10px] font-semibold text-[#64748B] tabular-nums">
+                      <span className="text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
                         {editKonten.length}/{MAX_KONTEN_LENGTH}
                       </span>
                     </div>
                   </div>
 
                   {editComposerTab === 'preview' ? (
-                    <div className="w-full min-h-[110px] p-3.5 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-sm text-[#334155] leading-relaxed whitespace-pre-line">
+                    <div className="w-full min-h-[110px] p-3.5 bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-secondary)] leading-relaxed whitespace-pre-line">
                       {editKonten.trim() ? (
                         <InlineFormattedSnippet text={editKonten} />
                       ) : (
-                        <span className="text-xs text-[#64748B]">Kosong.</span>
+                        <span className="text-xs text-[var(--text-muted)]">Kosong.</span>
                       )}
                     </div>
                   ) : (
@@ -1554,21 +1578,21 @@ export default function ThreadDetailModal({
                       value={editKonten}
                       aria-label="Konten thread"
                       onChange={(e) => setEditKonten(e.target.value)}
-                      className="w-full p-3.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                      className="w-full p-3.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
                     />
                   )}
 
                   {/* Edit Lampiran */}
-                  <div className="p-3 bg-[#F3F7FC] rounded-xl border border-[#D3E1F0] space-y-2">
+                  <div className="liquid-glass-subtle p-3 rounded-xl space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#0B1324] inline-flex items-center gap-1.5">
-                        <UploadCloud className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                      <span className="text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                        <UploadCloud className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                         <span>Lampiran (Maks {MAX_ATTACHMENTS})</span>
                       </span>
                       <button
                         type="button"
                         onClick={() => setShowEditUploadHelper((prev) => !prev)}
-                        className="text-[11px] font-bold text-[#0369A1] bg-white border border-[#BAE6FD] px-2 py-0.5 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                        className="btn-ghost text-[11px] px-2 py-0.5"
                       >
                         <span>{showEditUploadHelper ? 'Tutup Host' : 'Host Upload'}</span>
                       </button>
@@ -1607,10 +1631,10 @@ export default function ThreadDetailModal({
                                   )
                                 }
                                 placeholder={`Link lampiran #${idx + 1}...`}
-                                className="w-full px-3 py-1.5 pr-20 bg-white border border-[#B8CCE0] rounded-xl text-xs text-[#0B1324]"
+                                className="w-full px-3 py-1.5 pr-20 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)]"
                               />
                               {info && (
-                                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded bg-[#0A1326] text-[#7DD3FC]">
+                                <span className="badge-info absolute right-2 top-1/2 -translate-y-1/2 text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full">
                                   {info.platformLabel}
                                 </span>
                               )}
@@ -1623,7 +1647,7 @@ export default function ThreadDetailModal({
                                   prev.length <= 1 ? [''] : prev.filter((_, i) => i !== idx)
                                 )
                               }
-                              className="p-1.5 rounded-lg bg-white hover:bg-rose-50 text-[#64748B] hover:text-rose-600 border border-[#D3E1F0] cursor-pointer"
+                              className="w-8 h-8 rounded-lg badge-danger flex items-center justify-center cursor-pointer shrink-0"
                             >
                               <X className="w-3.5 h-3.5" />
                             </button>
@@ -1636,7 +1660,7 @@ export default function ThreadDetailModal({
                       <button
                         type="button"
                         onClick={() => setEditLinks((prev) => [...prev, ''])}
-                        className="text-[11px] font-bold text-[#0369A1] inline-flex items-center gap-1 cursor-pointer"
+                        className="btn-ghost text-[11px] px-2.5 py-1"
                       >
                         <Plus className="w-3 h-3" />
                         <span>
@@ -1659,29 +1683,33 @@ export default function ThreadDetailModal({
                       type="button"
                       onClick={() => setIsEditingThread(false)}
                       disabled={savingThreadEdit}
-                      className="px-3.5 py-2 rounded-xl bg-[#E8F0F8] hover:bg-[#D3E1F0] text-[#334155] text-xs font-bold cursor-pointer"
+                      className="btn-ghost px-3.5 py-2 text-xs"
                     >
                       Batal
                     </button>
                     <button
                       type="submit"
                       disabled={savingThreadEdit}
-                      className="px-4 py-2 rounded-xl bg-[#0A1326] hover:bg-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                      className="btn-success px-4 py-2 text-xs"
                     >
-                      <Check className="w-3.5 h-3.5" />
+                      {savingThreadEdit ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Check className="w-3.5 h-3.5" />
+                      )}
                       <span>{savingThreadEdit ? 'Menyimpan...' : 'Simpan'}</span>
                     </button>
                   </div>
                 </form>
               ) : (
                 <div className="space-y-3">
-                  <h2 className="text-lg sm:text-xl font-extrabold text-[#0B1324] leading-snug">
+                  <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-primary)] leading-snug">
                     {thread.judul}
                   </h2>
 
                   <div
                     data-quotable-author={authorInfo.displayName}
-                    className="text-sm text-[#1E293B] leading-relaxed whitespace-pre-line break-words select-text"
+                    className="text-sm text-[var(--text-secondary)] leading-relaxed whitespace-pre-line break-words select-text"
                   >
                     <FormattedText text={thread.konten} maxChars={10000} />
                   </div>
@@ -1697,7 +1725,7 @@ export default function ThreadDetailModal({
               )}
 
               {/* Bar Upvote, Reaksi Emoji Cepat, Bookmark & Bagikan */}
-              <div className="pt-3.5 border-t border-[#E8F0F8] flex flex-wrap items-center justify-between gap-2.5">
+              <div className="pt-3.5 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -1705,13 +1733,11 @@ export default function ThreadDetailModal({
                     onClick={(e) => onToggleUpvote(e, thread)}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold border transition active:scale-[0.97] cursor-pointer ${
                       isUpvoted
-                        ? 'bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border-[#38BDF8]/50'
-                        : 'bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#0B1324] border-[#D3E1F0]'
+                        ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] border-transparent shadow-2xs'
+                        : 'bg-[var(--bg-muted)]/75 hover:bg-[var(--bg-muted)] text-[var(--text-primary)] border-[var(--border-subtle)]'
                     }`}
                   >
-                    <Flame
-                      className={`w-3.5 h-3.5 ${isUpvoted ? 'fill-[#38BDF8] text-[#38BDF8]' : ''}`}
-                    />
+                    <Flame className={`w-3.5 h-3.5 ${isUpvoted ? 'fill-current' : ''}`} />
                     <span className="tabular-nums">{upvoteList.length}</span>
                   </button>
 
@@ -1736,8 +1762,8 @@ export default function ThreadDetailModal({
                           onClick={() => onToggleReaction(thread.id, item.key)}
                           className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-bold border transition active:scale-[0.95] cursor-pointer ${
                             active
-                              ? 'bg-[#F0F9FF] text-[#0369A1] border-[#38BDF8]'
-                              : 'bg-white hover:bg-[#F3F7FC] text-[#334155] border-[#D3E1F0]'
+                              ? 'badge-info'
+                              : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
                           }`}
                         >
                           <span>{item.emoji}</span>
@@ -1755,20 +1781,18 @@ export default function ThreadDetailModal({
                     type="button"
                     aria-pressed={Boolean(isBookmarked)}
                     onClick={(e) => onToggleBookmark(e, thread.id)}
-                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 transition cursor-pointer ${
-                      isBookmarked
-                        ? 'bg-[#F0F9FF] text-[#0369A1] border-[#38BDF8]'
-                        : 'bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#334155] border-[#D3E1F0]'
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                      isBookmarked ? 'badge-info' : 'btn-ghost'
                     }`}
                   >
-                    <Bookmark className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-[#0EA5E9]' : ''}`} />
+                    <Bookmark className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
                     <span>{isBookmarked ? 'Tersimpan' : 'Simpan'}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={(e) => onShareThreadInfo(e, thread)}
-                    className="px-2.5 py-1.5 rounded-xl bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#334155] hover:text-[#0B1324] border border-[#D3E1F0] text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                    className="btn-ghost px-2.5 py-1.5 text-xs"
                   >
                     <Share2 className="w-3.5 h-3.5" />
                     <span>Salin Link</span>
@@ -1779,13 +1803,13 @@ export default function ThreadDetailModal({
 
             {/* Sorotan Solusi Resmi (Jika Ada) */}
             {officialSolutionComment && (
-              <div className="rounded-2xl bg-emerald-50 border border-emerald-300 p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="badge-success rounded-2xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                  <div className="p-1.5 rounded-xl bg-emerald-600 text-white shrink-0 mt-0.5">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 mt-0.5">
                     <ShieldCheck className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-xs font-extrabold text-emerald-900">
+                    <p className="text-xs font-extrabold">
                       Solusi Resmi •{' '}
                       {
                         resolveAuthorProfile(
@@ -1794,7 +1818,7 @@ export default function ThreadDetailModal({
                         ).displayName
                       }
                     </p>
-                    <p className="text-xs text-emerald-800 line-clamp-2 mt-0.5">
+                    <p className="text-xs opacity-90 line-clamp-2 mt-0.5">
                       <InlineFormattedSnippet text={officialSolutionComment.konten} />
                     </p>
                   </div>
@@ -1808,7 +1832,7 @@ export default function ThreadDetailModal({
                     );
                     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                   }}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shrink-0 cursor-pointer transition"
+                  className="btn-success px-3 py-1.5 text-xs shrink-0"
                 >
                   Lihat Jawaban
                 </button>
@@ -1819,8 +1843,8 @@ export default function ThreadDetailModal({
             <section className="space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <MessageSquare className="w-4 h-4 text-[#0369A1]" />
-                  <h3 className="text-sm font-extrabold text-[#0B1324] tabular-nums">
+                  <MessageSquare className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                  <h3 className="text-sm font-extrabold text-[var(--text-primary)] tabular-nums">
                     Diskusi ({comments.length})
                   </h3>
                 </div>
@@ -1831,23 +1855,21 @@ export default function ThreadDetailModal({
                       type="button"
                       aria-pressed={onlyAgreedComments}
                       onClick={() => setOnlyAgreedComments((prev) => !prev)}
-                      className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition cursor-pointer tabular-nums ${
-                        onlyAgreedComments
-                          ? 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/45'
-                          : 'bg-white text-[#334155] border-[#D3E1F0] hover:bg-[#F3F7FC]'
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition cursor-pointer tabular-nums ${
+                        onlyAgreedComments ? 'badge-success' : 'btn-ghost'
                       }`}
                     >
                       Disetujui ({agreedOrSolvedCount})
                     </button>
                   )}
 
-                  <div className="inline-flex items-center gap-1 bg-white border border-[#D3E1F0] rounded-xl px-2 py-1">
-                    <ArrowDownUp className="w-3 h-3 text-[#64748B]" />
+                  <div className="inline-flex items-center gap-1 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl px-2.5 py-1">
+                    <ArrowDownUp className="w-3 h-3 text-[var(--text-muted)]" />
                     <select
                       value={commentSort}
                       onChange={(e) => setCommentSort(e.target.value)}
                       aria-label="Urutkan balasan"
-                      className="text-[11px] font-bold text-[#0B1324] bg-transparent focus:outline-none cursor-pointer"
+                      className="text-[11px] font-bold text-[var(--text-primary)] bg-transparent focus:outline-none cursor-pointer"
                     >
                       <option value="terbaik">Terbaik</option>
                       <option value="terlama">Terlama</option>
@@ -1858,8 +1880,8 @@ export default function ThreadDetailModal({
               </div>
 
               {commentTree.length === 0 ? (
-                <div className="rounded-2xl bg-white border border-dashed border-[#B8CCE0] p-7 text-center">
-                  <p className="text-xs font-semibold text-[#64748B]">
+                <div className="rounded-2xl bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] p-7 text-center">
+                  <p className="text-xs font-semibold text-[var(--text-muted)]">
                     {onlyAgreedComments
                       ? 'Belum ada jawaban yang disetujui.'
                       : 'Belum ada balasan.'}
@@ -1902,10 +1924,10 @@ export default function ThreadDetailModal({
         </div>
 
         {/* Footer Composer Balasan & Realtime Typing Indicator */}
-        <div className="px-4 sm:px-6 py-3.5 bg-white border-t border-[#D3E1F0] shrink-0 space-y-2.5">
+        <div className="px-4 sm:px-6 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 shrink-0 space-y-2.5">
           {typingNamesList.length > 0 && (
-            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0369A1] animate-fade-in">
-              <Sparkles className="w-3.5 h-3.5 text-[#0EA5E9] animate-pulse" />
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#0284C7] dark:text-[#7DD3FC] animate-fade-in">
+              <Sparkles className="w-3.5 h-3.5 animate-pulse" />
               <span>
                 {typingNamesList.length === 1
                   ? `${typingNamesList[0]} sedang mengetik...`
@@ -1915,8 +1937,8 @@ export default function ThreadDetailModal({
           )}
 
           {isGuest ? (
-            <div className="flex items-center justify-between gap-3 bg-[#F3F7FC] border border-[#D3E1F0] rounded-2xl px-4 py-2.5">
-              <span className="text-xs font-semibold text-[#334155]">
+            <div className="flex items-center justify-between gap-3 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-4 py-2.5">
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
                 Masuk untuk ikut berdiskusi.
               </span>
               <button
@@ -1925,32 +1947,32 @@ export default function ThreadDetailModal({
                   onClose();
                   requireLogin?.('forum', 'Masuk untuk membalas thread.');
                 }}
-                className="px-3.5 py-1.5 rounded-xl bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold shrink-0 cursor-pointer"
+                className="btn-primary px-3.5 py-1.5 text-xs shrink-0"
               >
                 Masuk
               </button>
             </div>
           ) : thread.is_locked && !isAdmin ? (
-            <div className="flex items-center gap-2 bg-[#F3F7FC] border border-[#D3E1F0] rounded-2xl px-4 py-2.5 text-xs font-bold text-[#64748B]">
+            <div className="badge-warning flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold">
               <Lock className="w-4 h-4 shrink-0" />
               <span>Thread dikunci moderator.</span>
             </div>
           ) : (
             <form onSubmit={handleSubmitReply} className="space-y-2">
               {replyTarget && (
-                <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#F0F9FF] border border-[#BAE6FD] text-xs">
+                <div className="badge-info flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl text-xs">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <CornerDownRight className="w-3.5 h-3.5 text-[#0369A1] shrink-0" />
-                    <span className="font-extrabold text-[#0369A1] shrink-0">
-                      Membalas {replyTarget.authorName}:
+                    <CornerDownRight className="w-3.5 h-3.5 shrink-0" />
+                    <span className="font-extrabold shrink-0">
+                      Balas {replyTarget.authorName}:
                     </span>
-                    <span className="text-[#475569] truncate">"{replyTarget.snippet}"</span>
+                    <span className="opacity-85 truncate">"{replyTarget.snippet}"</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setReplyTarget(null)}
                     aria-label="Batalkan target balasan"
-                    className="p-0.5 rounded text-[#64748B] hover:text-[#0B1324] cursor-pointer shrink-0"
+                    className="p-0.5 rounded hover:bg-black/10 cursor-pointer shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1963,7 +1985,7 @@ export default function ThreadDetailModal({
                   <button
                     type="button"
                     onClick={() => handleInsertReplySnippet('**', '**', 'teks tebal')}
-                    className="px-2 py-1 rounded-lg bg-[#F3F7FC] hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#D3E1F0] text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                    className="btn-ghost px-2 py-1 text-[11px]"
                   >
                     <Bold className="w-3 h-3" />
                     <span className="hidden sm:inline">Tebal</span>
@@ -1971,7 +1993,7 @@ export default function ThreadDetailModal({
                   <button
                     type="button"
                     onClick={() => handleInsertReplySnippet('`', '`', 'kode')}
-                    className="px-2 py-1 rounded-lg bg-[#F3F7FC] hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#D3E1F0] text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                    className="btn-ghost px-2 py-1 text-[11px]"
                   >
                     <Code className="w-3 h-3" />
                     <span className="hidden sm:inline">Kode</span>
@@ -1979,7 +2001,7 @@ export default function ThreadDetailModal({
                   <button
                     type="button"
                     onClick={() => handleInsertReplySnippet('\n> ', '', 'Kutipan')}
-                    className="px-2 py-1 rounded-lg bg-[#F3F7FC] hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#D3E1F0] text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                    className="btn-ghost px-2 py-1 text-[11px]"
                   >
                     <Quote className="w-3 h-3" />
                     <span className="hidden sm:inline">Kutipan</span>
@@ -1987,22 +2009,22 @@ export default function ThreadDetailModal({
                   <button
                     type="button"
                     onClick={() => handleInsertReplySnippet('@', '', '')}
-                    className="px-2 py-1 rounded-lg bg-[#F3F7FC] hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#D3E1F0] text-[11px] font-bold transition cursor-pointer"
+                    className="btn-ghost px-2 py-1 text-[11px]"
                   >
                     @Mention
                   </button>
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <div className="inline-flex p-0.5 rounded-lg bg-[#E8F0F8] border border-[#D3E1F0]">
+                  <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-muted)] border border-[var(--border-subtle)]">
                     <button
                       type="button"
                       aria-pressed={replyTab === 'write'}
                       onClick={() => setReplyTab('write')}
                       className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold transition cursor-pointer ${
                         replyTab === 'write'
-                          ? 'bg-[#0A1326] text-[#7DD3FC]'
-                          : 'text-[#334155]'
+                          ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
+                          : 'text-[var(--text-secondary)]'
                       }`}
                     >
                       Tulis
@@ -2013,8 +2035,8 @@ export default function ThreadDetailModal({
                       onClick={() => setReplyTab('preview')}
                       className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer ${
                         replyTab === 'preview'
-                          ? 'bg-[#0A1326] text-[#7DD3FC]'
-                          : 'text-[#334155]'
+                          ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
+                          : 'text-[var(--text-secondary)]'
                       }`}
                     >
                       <Eye className="w-2.5 h-2.5" />
@@ -2022,7 +2044,7 @@ export default function ThreadDetailModal({
                     </button>
                   </div>
 
-                  <span className="text-[10px] font-semibold text-[#64748B] tabular-nums">
+                  <span className="text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
                     {replyText.length}/{MAX_COMMENT_LENGTH}
                   </span>
                 </div>
@@ -2030,12 +2052,12 @@ export default function ThreadDetailModal({
 
               {/* Popup Autocomplete @Mention */}
               {mentionState && filteredMentions.length > 0 && replyTab === 'write' && (
-                <div className="bg-white border border-[#B8CCE0] rounded-xl shadow-lg overflow-hidden animate-fade-in">
-                  <div className="px-3 py-1 bg-[#E8F0F8] border-b border-[#D3E1F0] flex items-center justify-between text-[10px] font-bold text-[#334155]">
+                <div className="liquid-glass-strong rounded-xl overflow-hidden animate-fade-in">
+                  <div className="px-3 py-1 bg-[var(--bg-muted)]/70 border-b border-[var(--border-subtle)] flex items-center justify-between text-[10px] font-bold text-[var(--text-muted)]">
                     <span>Mention</span>
                     <span>↑↓ • Enter</span>
                   </div>
-                  <div className="max-h-36 overflow-y-auto divide-y divide-[#F1F5F9]">
+                  <div className="max-h-36 overflow-y-auto divide-y divide-[var(--border-subtle)]">
                     {filteredMentions.map((cand, idx) => {
                       const active = idx === mentionActiveIdx;
                       return (
@@ -2047,25 +2069,27 @@ export default function ThreadDetailModal({
                             handleSelectReplyMention(cand);
                           }}
                           className={`w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 transition cursor-pointer ${
-                            active ? 'bg-[#F0F9FF]' : 'hover:bg-[#F3F7FC]'
+                            active
+                              ? 'bg-sky-500/14'
+                              : 'hover:bg-[var(--bg-muted)]/55'
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <SafeAvatar
                               src={cand.avatarUrl}
                               alt={cand.label}
-                              className="w-5 h-5 rounded-full object-cover border border-[#D3E1F0] shrink-0 bg-white"
+                              className="w-5 h-5 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
                               fallback={
                                 <span className="w-5 h-5 rounded-full bg-[#0A1326] text-[#7DD3FC] text-[9px] font-extrabold inline-flex items-center justify-center shrink-0">
                                   {getInitials(cand.label)}
                                 </span>
                               }
                             />
-                            <span className="text-xs font-extrabold text-[#0B1324] truncate">
+                            <span className="text-xs font-extrabold text-[var(--text-primary)] truncate">
                               {cand.label}
                             </span>
                           </div>
-                          <span className="text-[11px] font-bold text-[#0369A1] bg-[#F0F9FF] border border-[#BAE6FD] px-1.5 py-0.2 rounded-md shrink-0">
+                          <span className="badge-info text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0">
                             @{cand.handle}
                           </span>
                         </button>
@@ -2077,11 +2101,11 @@ export default function ThreadDetailModal({
 
               <div className="flex items-end gap-2">
                 {replyTab === 'preview' ? (
-                  <div className="flex-1 min-h-[54px] max-h-32 overflow-y-auto p-3 bg-[#F3F7FC] border border-[#B8CCE0] rounded-2xl text-xs sm:text-sm text-[#334155] whitespace-pre-line">
+                  <div className="flex-1 min-h-[54px] max-h-32 overflow-y-auto p-3 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-2xl text-xs sm:text-sm text-[var(--text-secondary)] whitespace-pre-line">
                     {replyText.trim() ? (
                       <InlineFormattedSnippet text={replyText} />
                     ) : (
-                      <span className="text-xs text-[#64748B]">Kosong.</span>
+                      <span className="text-xs text-[var(--text-muted)]">Kosong.</span>
                     )}
                   </div>
                 ) : (
@@ -2154,16 +2178,20 @@ export default function ThreadDetailModal({
                         ? `Balas ${replyTarget.authorName}... (Ctrl+Enter kirim)`
                         : 'Tulis balasan... (@mention, Ctrl+Enter kirim)'
                     }
-                    className="flex-1 p-3 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-2xl text-xs sm:text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] resize-none"
+                    className="flex-1 p-3 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-2xl text-xs sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] resize-none transition-colors"
                   />
                 )}
 
                 <button
                   type="submit"
                   disabled={sendingReply || !replyText.trim()}
-                  className="px-4 py-3 rounded-2xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] disabled:opacity-50 text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition active:scale-[0.98] cursor-pointer shrink-0"
+                  className="btn-primary px-4 py-3 rounded-2xl text-xs font-extrabold shrink-0"
                 >
-                  <Send className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  {sendingReply ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
                   <span>{sendingReply ? 'Kirim...' : 'Kirim'}</span>
                 </button>
               </div>

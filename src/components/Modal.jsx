@@ -25,31 +25,35 @@ function getPayloadTheme(type) {
   if (normalized === 'sukses' || normalized === 'success') {
     return {
       defaultTitle: 'Berhasil',
-      borderAccent: 'border-emerald-400',
-      iconWrap: 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300',
+      accentLine: 'from-emerald-400 via-emerald-500 to-teal-400',
+      iconWrap: 'badge-success',
+      btnClass: 'btn-success',
       Icon: CheckCircle2,
     };
   }
   if (normalized === 'error' || normalized === 'danger') {
     return {
       defaultTitle: 'Gagal',
-      borderAccent: 'border-rose-500',
-      iconWrap: 'bg-rose-500/15 border-rose-400/40 text-rose-300',
+      accentLine: 'from-rose-400 via-rose-500 to-red-500',
+      iconWrap: 'badge-danger',
+      btnClass: 'btn-danger',
       Icon: AlertCircle,
     };
   }
   if (normalized === 'warning' || normalized === 'peringatan') {
     return {
       defaultTitle: 'Perhatian',
-      borderAccent: 'border-amber-400',
-      iconWrap: 'bg-amber-500/15 border-amber-400/40 text-amber-300',
+      accentLine: 'from-amber-400 via-amber-500 to-orange-400',
+      iconWrap: 'badge-warning',
+      btnClass: 'btn-warning',
       Icon: AlertTriangle,
     };
   }
   return {
     defaultTitle: 'Informasi',
-    borderAccent: 'border-[#38BDF8]',
-    iconWrap: 'bg-[#38BDF8]/15 border-[#38BDF8]/40 text-[#7DD3FC]',
+    accentLine: 'from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]',
+    iconWrap: 'badge-info',
+    btnClass: 'btn-primary',
     Icon: Info,
   };
 }
@@ -249,9 +253,10 @@ export default function Modal({
     payloadObj?.icon ||
     (PayloadIcon ? <PayloadIcon className="w-4 h-4" /> : null);
 
-  const headerBorderClass = payloadTheme?.borderAccent || 'border-[#38BDF8]';
-  const iconWrapClass =
-    payloadTheme?.iconWrap || 'bg-[#38BDF8]/15 border-[#38BDF8]/40 text-[#7DD3FC]';
+  const accentLineClass =
+    payloadTheme?.accentLine || 'from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]';
+  const iconWrapClass = payloadTheme?.iconWrap || 'badge-info';
+  const defaultBtnClass = payloadTheme?.btnClass || 'btn-primary';
 
   const resolvedFooter =
     footer !== null && footer !== undefined
@@ -263,7 +268,7 @@ export default function Modal({
           <button
             type="button"
             onClick={() => onCloseRef.current?.()}
-            className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:opacity-95 text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-extrabold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] cursor-pointer"
+            className={`${defaultBtnClass} px-4 py-2 text-xs`}
           >
             {safeCloseText}
           </button>
@@ -292,42 +297,51 @@ export default function Modal({
       data-portal-modal="true"
       onPointerDown={handleBackdropPointerDown}
       onClick={handleBackdropClick}
-      className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-4 bg-[#060A14]/80 backdrop-blur-xs animate-fade-in"
+      className="fixed inset-0 z-[10000] flex items-center justify-center p-3.5 sm:p-5 bg-[#060A14]/65 backdrop-blur-xs animate-fade-in"
     >
       <div
         ref={dialogRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className={`surface-sheen w-full ${maxWidthClass} max-h-[90vh] max-h-[92dvh] flex flex-col rounded-2xl bg-white border border-[#D3E1F0] shadow-2xl overflow-hidden animate-card-enter focus:outline-none`}
+        className={`liquid-glass-strong relative w-full ${maxWidthClass} max-h-[90vh] max-h-[92dvh] flex flex-col rounded-2xl overflow-hidden animate-card-enter focus:outline-none`}
       >
-        {/* Header Obsidian & Cyber Blue */}
+        {/* Garis Aksen Semantik Halus */}
+        <div
+          aria-hidden="true"
+          className={`h-[2.5px] w-full bg-gradient-to-r ${accentLineClass} shrink-0`}
+        />
+
+        {/* Header Minimalis */}
         {(safeTitle || !resolvedHideCloseButton) && (
-          <div
-            className={`bg-gradient-to-r from-[#0A1326] to-[#111E38] hero-pattern px-4 sm:px-5 py-3.5 border-b-2 ${headerBorderClass} flex items-center justify-between gap-3 shrink-0`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
+          <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
               {resolvedIcon && (
-                <div className={`p-2 rounded-xl border shrink-0 ${iconWrapClass}`}>
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${iconWrapClass}`}
+                >
                   {resolvedIcon}
                 </div>
               )}
 
               <div className="min-w-0">
                 {safeBadge && (
-                  <span className="inline-block mb-0.5 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-[#38BDF8]/20 text-[#7DD3FC] border border-[#38BDF8]/40">
+                  <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider badge-info">
                     {safeBadge}
                   </span>
                 )}
                 {safeTitle && (
                   <h3
                     id={titleId}
-                    className="text-sm sm:text-base font-extrabold text-white truncate leading-snug"
+                    className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] truncate leading-snug"
                   >
                     {safeTitle}
                   </h3>
                 )}
                 {safeSubtitle && (
-                  <p id={descId} className="text-[11px] text-[#94A3B8] truncate mt-0.5">
+                  <p
+                    id={descId}
+                    className="text-xs text-[var(--text-muted)] truncate mt-0.5"
+                  >
                     {safeSubtitle}
                   </p>
                 )}
@@ -340,7 +354,7 @@ export default function Modal({
                 onClick={() => onCloseRef.current?.()}
                 title="Tutup (Esc)"
                 aria-label="Tutup dialog"
-                className="p-1.5 rounded-lg text-[#94A3B8] hover:text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] transition cursor-pointer shrink-0"
+                className="w-8 h-8 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -350,7 +364,7 @@ export default function Modal({
 
         {/* Body */}
         <div
-          className={`flex-1 overflow-y-auto overscroll-contain bg-[#F3F7FC] p-4 sm:p-5 ${resolvedBodyClassName}`}
+          className={`flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:py-5 text-[var(--text-primary)] ${resolvedBodyClassName}`}
         >
           {children !== undefined && children !== null ? (
             children
@@ -359,7 +373,7 @@ export default function Modal({
           ) : safePayloadMessage ? (
             <p
               id={safeSubtitle ? undefined : descId}
-              className="text-xs sm:text-sm font-semibold text-[#0B1324] leading-relaxed whitespace-pre-line break-words"
+              className="text-xs sm:text-sm font-medium text-[var(--text-secondary)] leading-relaxed whitespace-pre-line break-words"
             >
               {safePayloadMessage}
             </p>
@@ -368,7 +382,7 @@ export default function Modal({
 
         {/* Footer */}
         {resolvedFooter && (
-          <div className="px-4 sm:px-5 py-3 bg-white border-t border-[#D3E1F0] flex items-center justify-end gap-2 shrink-0">
+          <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex items-center justify-end gap-2 shrink-0">
             {resolvedFooter}
           </div>
         )}

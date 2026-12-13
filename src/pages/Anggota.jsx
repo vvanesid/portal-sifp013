@@ -26,6 +26,7 @@ import {
 
 const ANGGOTA_CACHE_KEY = 'sifp013_anggota_cache_v4';
 const LEGACY_ANGGOTA_CACHE_KEY = 'sifp013_anggota_cache_v3';
+const STRICT_MODE_JOIN_DELAY_MS = 60;
 const MAHASISWA_PUBLIC_COLUMNS =
   'id, no, nim, nama, username, nickname, avatar_url, userId';
 
@@ -209,10 +210,14 @@ export default function Anggota({ showAlert }) {
 
     const debouncedFetch = createDebouncedFn(fetchAnggota, 300);
 
+    let cancelled = false;
+    let channel = null;
+
     const setupChannel = () => {
-      if (!isSupabaseConfigured) return null;
+      if (!isSupabaseConfigured || cancelled || !isMountedRef.current) return null;
+      const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       return supabase
-        .channel(`public-anggota-realtime-${Date.now()}`)
+        .channel(`public-anggota-realtime-${uid}`)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'mahasiswa' },
@@ -226,7 +231,9 @@ export default function Anggota({ showAlert }) {
         .subscribe();
     };
 
-    let channel = setupChannel();
+    const joinTimer = window.setTimeout(() => {
+      channel = setupChannel();
+    }, STRICT_MODE_JOIN_DELAY_MS);
 
     const unsubAnggota = onPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED, debouncedFetch);
     const unsubProfil = onPortalEvent(PORTAL_EVENTS.PROFILE_UPDATED, debouncedFetch);
@@ -258,6 +265,8 @@ export default function Anggota({ showAlert }) {
     window.addEventListener('profil-updated', debouncedFetch);
 
     return () => {
+      cancelled = true;
+      window.clearTimeout(joinTimer);
       debouncedFetch.cancel();
       unsubAnggota();
       unsubProfil();
@@ -361,273 +370,289 @@ export default function Anggota({ showAlert }) {
   const hasActiveFilter = Boolean(search.trim()) || statusFilter !== 'all';
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="space-y-5 animate-fade-in">
       {/* Struktur Pengurus Kelas */}
       {pengurusEnriched.length > 0 && (
-        <div className="card-elevated rounded-2xl p-5 sm:p-6">
-          <div className="flex items-center gap-2.5 mb-4">
-            <div className="p-2 rounded-xl bg-[#EFECE6] text-[#C28B34] border border-[#E2DFD7]">
-              <Award className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base sm:text-lg font-extrabold text-[#181C24]">
+        <div className="liquid-glass-strong rounded-2xl overflow-hidden">
+          <div
+            aria-hidden="true"
+            className="h-[2.5px] w-full bg-gradient-to-r from-amber-400 via-[#38BDF8] to-[#0EA5E9]"
+          />
+
+          <div className="p-5 sm:p-6 space-y-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl badge-warning flex items-center justify-center shrink-0">
+                <Award className="w-5 h-5" />
+              </div>
+              <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tracking-tight">
                 Pengurus Kelas {kodeKelas}
               </h2>
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            {pengurusEnriched.map((p, idx) => (
-              <div
-                key={`${p.jabatan}-${p.nama}-${idx}`}
-                style={{ animationDelay: `${Math.min(idx, 7) * 35}ms` }}
-                className="animate-card-enter p-4 rounded-xl bg-gradient-to-br from-[#F7F6F2] to-[#EFECE6]/80 border border-[#E2DFD7] hover:border-[#C28B34]/60 hover:-translate-y-0.5 transition-all duration-200 flex items-center gap-3"
-              >
-                <SafeAvatar
-                  src={p.avatarUrl}
-                  alt={p.nama}
-                  className="w-10 h-10 rounded-xl object-cover border border-[#C28B34]/50 shrink-0 bg-white shadow-xs"
-                  fallback={
-                    <div className="w-10 h-10 rounded-xl unpam-blue text-[#E8C584] font-extrabold text-xs flex items-center justify-center shrink-0 shadow-xs">
-                      {getInitials(p.nama)}
-                    </div>
-                  }
-                />
-                <div className="min-w-0">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#8A5E1B] block truncate">
-                    {p.jabatan}
-                  </span>
-                  <p className="font-bold text-[#181C24] text-sm truncate mt-0.5">{p.nama}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              {pengurusEnriched.map((p, idx) => (
+                <div
+                  key={`${p.jabatan}-${p.nama}-${idx}`}
+                  style={{ animationDelay: `${Math.min(idx, 7) * 35}ms` }}
+                  className="animate-card-enter liquid-glass-subtle p-4 rounded-xl hover:border-[#38BDF8]/60 hover:-translate-y-0.5 transition-all duration-200 flex items-center gap-3"
+                >
+                  <SafeAvatar
+                    src={p.avatarUrl}
+                    alt={p.nama}
+                    className="w-10 h-10 rounded-xl object-cover border border-[#38BDF8]/45 shrink-0 bg-[var(--bg-surface)]"
+                    fallback={
+                      <div className="w-10 h-10 rounded-xl bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 font-extrabold text-xs flex items-center justify-center shrink-0">
+                        {getInitials(p.nama)}
+                      </div>
+                    }
+                  />
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-300 block truncate">
+                      {p.jabatan}
+                    </span>
+                    <p className="font-bold text-[var(--text-primary)] text-sm truncate mt-0.5">
+                      {p.nama}
+                    </p>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
       )}
 
       {/* Direktori Mahasiswa */}
-      <div className="card-elevated rounded-2xl p-5 sm:p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="p-2 rounded-xl bg-[#EFECE6] text-[#C28B34] border border-[#E2DFD7]">
-              <Users className="w-5 h-5" />
-            </div>
-            <h2 className="text-base sm:text-lg font-extrabold text-[#181C24]">
-              Direktori Mahasiswa
-            </h2>
-            <span className="text-xs font-extrabold bg-[#EFECE6] text-[#181C24] border border-[#E2DFD7] px-2.5 py-0.5 rounded-full tabular-nums">
-              {mahasiswaList.length} Anggota
-            </span>
-            {mahasiswaList.length > 0 && (
-              <span className="text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 tabular-nums">
-                <CheckCircle2 className="w-3 h-3" />
-                {activeAccountCount} Aktif
+      <div className="liquid-glass-strong rounded-2xl overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="h-[2.5px] w-full bg-gradient-to-r from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]"
+        />
+
+        <div className="p-5 sm:p-6">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="w-9 h-9 rounded-xl badge-info flex items-center justify-center shrink-0">
+                <Users className="w-5 h-5" />
+              </div>
+              <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tracking-tight">
+                Direktori Mahasiswa
+              </h2>
+              <span className="badge-info text-xs font-extrabold px-2.5 py-0.5 rounded-full tabular-nums">
+                {mahasiswaList.length} Anggota
               </span>
-            )}
-          </div>
-
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-            <div className="scroll-fade-x inline-flex p-1 rounded-xl bg-[#EFECE6] border border-[#E2DFD7] text-[11px] font-bold overflow-x-auto no-scrollbar">
-              {[
-                { id: 'all', label: 'Semua' },
-                { id: 'active', label: 'Akun Aktif' },
-                { id: 'unclaimed', label: 'Belum Aktivasi' },
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  aria-pressed={statusFilter === tab.id}
-                  onClick={() => setStatusFilter(tab.id)}
-                  className={`px-2.5 py-1 rounded-lg whitespace-nowrap transition-all duration-200 active:scale-[0.97] cursor-pointer ${
-                    statusFilter === tab.id
-                      ? 'bg-[#181C24] text-[#E8C584] shadow-2xs'
-                      : 'text-[#4A505C] hover:text-[#181C24]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="relative w-full sm:w-60">
-              <Search className="w-4 h-4 text-[#767C89] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                maxLength={80}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari nama, username, NIM..."
-                aria-label="Cari mahasiswa berdasarkan nama, username, atau NIM"
-                className="w-full pl-9 pr-8 py-2 bg-[#F7F6F2] border border-[#CFCBC0] rounded-xl text-xs font-medium text-[#181C24] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#C28B34]/40 focus:border-[#C28B34] transition-all"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch('')}
-                  className="text-[#767C89] hover:text-[#181C24] absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
-                  aria-label="Hapus pencarian"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+              {mahasiswaList.length > 0 && (
+                <span className="badge-success text-xs font-bold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 tabular-nums">
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>{activeAccountCount} Aktif</span>
+                </span>
               )}
             </div>
 
-            {filteredMhs.length > 0 && (
-              <button
-                type="button"
-                onClick={handleCopyDirectory}
-                className="px-3 py-2 rounded-xl bg-[#EFECE6] hover:bg-[#181C24] text-[#181C24] hover:text-white border border-[#CFCBC0] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer shrink-0"
-              >
-                {copiedKey === 'directory' ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Tersalin</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 text-[#C28B34]" />
-                    <span>Salin Daftar</span>
-                  </>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <div className="scroll-fade-x inline-flex p-1 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[11px] font-bold overflow-x-auto no-scrollbar">
+                {[
+                  { id: 'all', label: 'Semua' },
+                  { id: 'active', label: 'Akun Aktif' },
+                  { id: 'unclaimed', label: 'Belum Aktivasi' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-pressed={statusFilter === tab.id}
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`px-2.5 py-1 rounded-lg whitespace-nowrap transition-all duration-200 active:scale-[0.97] cursor-pointer ${
+                      statusFilter === tab.id
+                        ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative w-full sm:w-60">
+                <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Cari nama, username, NIM..."
+                  aria-label="Cari mahasiswa berdasarkan nama, username, atau NIM"
+                  className="w-full pl-9 pr-8 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)] absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                    aria-label="Hapus pencarian"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 )}
-              </button>
-            )}
-          </div>
-        </div>
+              </div>
 
-        {hasActiveFilter && !loading && (
-          <div className="flex items-center justify-between gap-2 mb-3 text-xs text-[#4A505C]">
-            <span>
-              <b className="text-[#181C24]">{filteredMhs.length}</b> dari {mahasiswaList.length}{' '}
-              anggota
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setSearch('');
-                setStatusFilter('all');
-              }}
-              className="inline-flex items-center gap-1 font-bold text-[#8A5E1B] hover:text-[#181C24] cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Reset</span>
-            </button>
+              {filteredMhs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleCopyDirectory}
+                  className={`${
+                    copiedKey === 'directory' ? 'btn-success' : 'btn-primary'
+                  } px-3.5 py-2 text-xs shrink-0`}
+                >
+                  {copiedKey === 'directory' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Tersalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Salin Daftar</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           </div>
-        )}
 
-        {loading ? (
-          <div className="space-y-2.5" aria-hidden="true">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <div
-                key={n}
-                className="h-14 rounded-xl bg-[#EFECE6]/70 border border-[#E2DFD7] animate-pulse"
-              />
-            ))}
-          </div>
-        ) : filteredMhs.length === 0 ? (
-          <div className="p-8 bg-[#F7F6F2] border-2 border-dashed border-[#CFCBC0] rounded-2xl text-center space-y-3">
-            <p className="text-xs font-bold text-[#4A505C]">Anggota tidak ditemukan.</p>
-            {hasActiveFilter && (
+          {hasActiveFilter && !loading && (
+            <div className="flex items-center justify-between gap-2 mb-3 text-xs text-[var(--text-secondary)]">
+              <span>
+                <b className="text-[var(--text-primary)]">{filteredMhs.length}</b> dari{' '}
+                {mahasiswaList.length} anggota
+              </span>
               <button
                 type="button"
                 onClick={() => {
                   setSearch('');
                   setStatusFilter('all');
                 }}
-                className="px-3.5 py-1.5 rounded-xl bg-[#EFECE6] hover:bg-[#181C24] text-[#181C24] hover:text-white border border-[#CFCBC0] text-xs font-bold transition-all cursor-pointer"
+                className="btn-ghost px-2.5 py-1 text-[11px]"
               >
-                Reset Filter
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset</span>
               </button>
-            )}
-          </div>
-        ) : (
-          <div className="overflow-x-auto border rounded-xl border-[#E2DFD7]">
-            <table className="min-w-full divide-y divide-[#E2DFD7]">
-              <thead className="bg-[#EFECE6]/85">
-                <tr>
-                  <th className="px-4 py-3 text-left text-[11px] font-extrabold text-[#4A505C] uppercase w-14">
-                    No
-                  </th>
-                  <th className="px-4 py-3 text-left text-[11px] font-extrabold text-[#4A505C] uppercase">
-                    NIM
-                  </th>
-                  <th className="px-4 py-3 text-left text-[11px] font-extrabold text-[#4A505C] uppercase">
-                    Nama Mahasiswa
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="bg-white divide-y divide-[#E2DFD7]">
-                {filteredMhs.map((m, idx) => {
-                  const jabatan = jabatanByNamaMap.get(m.nama?.trim().toLowerCase() || '');
-                  const displayHandle = m.nickname || m.username;
-                  const nimCopyId = `nim-${m.id || idx}`;
+            </div>
+          )}
 
-                  return (
-                    <tr
-                      key={m.id || idx}
-                      style={{ animationDelay: `${Math.min(idx, 10) * 20}ms` }}
-                      className="animate-card-enter hover:bg-[#EFECE6]/55 transition-colors"
-                    >
-                      <td className="px-4 py-3 whitespace-nowrap text-xs font-medium text-[#767C89] tabular-nums">
-                        {m.no ?? idx + 1}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-xs font-mono text-[#4A505C]">
-                        <button
-                          type="button"
-                          onClick={() => triggerCopyFeedback(nimCopyId, String(m.nim || ''))}
-                          title="Salin NIM"
-                          aria-label={`Salin NIM ${m.nama}`}
-                          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[#EFECE6] text-[#4A505C] hover:text-[#181C24] transition cursor-pointer"
-                        >
-                          <span>{m.nim || '-'}</span>
-                          {copiedKey === nimCopyId ? (
-                            <Check className="w-3 h-3 text-emerald-600" />
-                          ) : (
-                            <Copy className="w-3 h-3 opacity-50" />
-                          )}
-                        </button>
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-sm font-bold text-[#181C24]">
-                        <div className="flex items-center gap-2.5">
-                          <SafeAvatar
-                            src={m.avatar_url}
-                            alt={m.nama}
-                            className="w-8 h-8 rounded-full object-cover border border-[#E2DFD7] shrink-0 bg-white"
-                            fallback={
-                              <div className="w-8 h-8 rounded-full bg-[#EFECE6] border border-[#E2DFD7] text-[#181C24] text-xs font-extrabold flex items-center justify-center shrink-0">
-                                {getInitials(displayHandle || m.nama)}
-                              </div>
-                            }
-                          />
+          {loading ? (
+            <div className="space-y-2.5" aria-hidden="true">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <div
+                  key={n}
+                  className="h-14 rounded-xl bg-[var(--bg-muted)] opacity-70 animate-pulse"
+                />
+              ))}
+            </div>
+          ) : filteredMhs.length === 0 ? (
+            <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-3">
+              <p className="text-xs font-bold text-[var(--text-muted)]">Anggota tidak ditemukan.</p>
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setStatusFilter('all');
+                  }}
+                  className="btn-primary px-3.5 py-1.5 text-xs"
+                >
+                  Reset Filter
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="liquid-glass overflow-x-auto rounded-2xl">
+              <table className="min-w-full divide-y divide-[var(--border-subtle)]">
+                <thead className="bg-[var(--bg-muted)]/70">
+                  <tr>
+                    <th className="px-4 py-3 text-left text-[11px] font-extrabold text-[var(--text-secondary)] uppercase w-14">
+                      No
+                    </th>
+                    <th className="px-4 py-3 text-left text-[11px] font-extrabold text-[var(--text-secondary)] uppercase">
+                      NIM
+                    </th>
+                    <th className="px-4 py-3 text-left text-[11px] font-extrabold text-[var(--text-secondary)] uppercase">
+                      Nama Mahasiswa
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)]">
+                  {filteredMhs.map((m, idx) => {
+                    const jabatan = jabatanByNamaMap.get(m.nama?.trim().toLowerCase() || '');
+                    const displayHandle = m.nickname || m.username;
+                    const nimCopyId = `nim-${m.id || idx}`;
 
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span>{m.nama}</span>
-                            {displayHandle && (
-                              <span className="text-[11px] bg-[#EFECE6] text-[#4A505C] border border-[#E2DFD7] px-2 py-0.5 rounded-full font-semibold">
-                                @{displayHandle}
-                              </span>
+                    return (
+                      <tr
+                        key={m.id || idx}
+                        style={{ animationDelay: `${Math.min(idx, 10) * 20}ms` }}
+                        className="animate-card-enter hover:bg-[var(--bg-muted)]/45 transition-colors"
+                      >
+                        <td className="px-4 py-3 whitespace-nowrap text-xs font-medium text-[var(--text-muted)] tabular-nums">
+                          {m.no ?? idx + 1}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-xs font-mono text-[var(--text-secondary)]">
+                          <button
+                            type="button"
+                            onClick={() => triggerCopyFeedback(nimCopyId, String(m.nim || ''))}
+                            title="Salin NIM"
+                            aria-label={`Salin NIM ${m.nama}`}
+                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition cursor-pointer"
+                          >
+                            <span>{m.nim || '-'}</span>
+                            {copiedKey === nimCopyId ? (
+                              <Check className="w-3 h-3 text-emerald-500" />
+                            ) : (
+                              <Copy className="w-3 h-3 opacity-50" />
                             )}
-                            {jabatan && (
-                              <span className="text-[10px] bg-[#FDF8EE] text-[#8A5E1B] border border-[#E8D4AE] px-2 py-0.5 rounded-full font-extrabold">
-                                {jabatan}
-                              </span>
-                            )}
-                            {m.hasAccount && (
-                              <span
-                                title="Akun aktif"
-                                aria-label="Akun aktif"
-                                className="w-2 h-2 rounded-full bg-emerald-500 inline-block"
-                              />
-                            )}
+                          </button>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-sm font-bold text-[var(--text-primary)]">
+                          <div className="flex items-center gap-2.5">
+                            <SafeAvatar
+                              src={m.avatar_url}
+                              alt={m.nama}
+                              className="w-8 h-8 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
+                              fallback={
+                                <div className="w-8 h-8 rounded-full bg-[#0A1326] border border-[#38BDF8]/35 text-[#7DD3FC] text-xs font-extrabold flex items-center justify-center shrink-0">
+                                  {getInitials(displayHandle || m.nama)}
+                                </div>
+                              }
+                            />
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span>{m.nama}</span>
+                              {displayHandle && (
+                                <span className="text-[11px] bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full font-semibold">
+                                  @{displayHandle}
+                                </span>
+                              )}
+                              {jabatan && (
+                                <span className="badge-warning text-[10px] px-2 py-0.5 rounded-full font-extrabold">
+                                  {jabatan}
+                                </span>
+                              )}
+                              {m.hasAccount && (
+                                <span
+                                  title="Akun aktif"
+                                  aria-label="Akun aktif"
+                                  className="w-2 h-2 rounded-full bg-emerald-500 inline-block"
+                                />
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

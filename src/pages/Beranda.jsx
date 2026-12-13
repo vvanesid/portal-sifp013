@@ -69,6 +69,7 @@ import {
   Radio,
   RefreshCw,
   Sparkles,
+  Loader2,
 } from 'lucide-react';
 
 const NAMA_HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -78,6 +79,7 @@ const MAKRAB_STATUS_CACHE_KEY = 'makrab_status_cache';
 const QUICK_WIDGET_POS_KEY = 'sifp013_quick_widget_pos_v3';
 const PENDING_QUICK_MODAL_KEY = 'sifp013_pending_quick_modal';
 const WIDGET_BTN_SIZE = 52;
+const STRICT_MODE_JOIN_DELAY_MS = 60;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -350,22 +352,22 @@ function getDeadlineBadge(deadlineStr) {
   if (Number.isNaN(target.getTime())) {
     return {
       text: 'Terjadwal',
-      cls: 'bg-[#E8F0F8] text-[#0B1324] border border-[#D3E1F0]',
+      cls: 'bg-[var(--bg-muted)] text-[var(--text-primary)] border border-[var(--border-subtle)]',
     };
   }
   const diffDays = Math.ceil((target - now) / (1000 * 60 * 60 * 24));
   if (diffDays < 0) {
-    return { text: 'Terlewat', cls: 'bg-red-50 text-red-700 border border-red-200' };
+    return { text: 'Terlewat', cls: 'badge-danger' };
   }
   if (diffDays === 0) {
-    return { text: 'Hari Ini', cls: 'bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/45' };
+    return { text: 'Hari Ini', cls: 'badge-warning' };
   }
   if (diffDays === 1) {
-    return { text: 'Besok', cls: 'bg-[#111E38] text-white border border-[#1E3A8A]/60' };
+    return { text: 'Besok', cls: 'badge-warning' };
   }
   return {
     text: `H-${diffDays}`,
-    cls: 'bg-[#E8F0F8] text-[#0B1324] border border-[#D3E1F0]',
+    cls: 'badge-info',
   };
 }
 
@@ -379,7 +381,7 @@ function getTugasScheduleBadge(tugasItem) {
           day: 'numeric',
           month: 'short',
         })}`,
-        cls: 'bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD]',
+        cls: 'badge-info',
       };
     }
   }
@@ -427,14 +429,14 @@ function getKelasStatusBadge(statusKelas) {
   if (statusKelas === 'Online') {
     return {
       label: 'Online',
-      cls: 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]',
-      icon: <Wifi className="w-3 h-3 text-[#0EA5E9]" />,
+      cls: 'badge-info',
+      icon: <Wifi className="w-3 h-3" />,
     };
   }
   if (statusKelas === 'Diliburkan') {
     return {
       label: 'Diliburkan',
-      cls: 'bg-red-50 text-red-700 border-red-200',
+      cls: 'badge-danger',
       icon: <Ban className="w-3 h-3" />,
     };
   }
@@ -753,39 +755,51 @@ export default function Beranda({
     };
   }, []);
 
-  // Supabase Realtime Presence untuk hitung user online
+  // Supabase Realtime Presence untuk hitung user online (dengan jeda 60ms StrictMode guard)
   useEffect(() => {
     if (!isSupabaseConfigured) return undefined;
 
-    const presenceKey = getOrCreatePresenceKey(validUserId, userEmail);
-    const presenceChannel = supabase.channel('online-kelas-sifp013', {
-      config: {
-        presence: { key: presenceKey },
-      },
-    });
-    presenceChannelRef.current = presenceChannel;
+    let cancelled = false;
+    let presenceChannel = null;
 
-    presenceChannel
-      .on('presence', { event: 'sync' }, () => {
-        if (!isMountedRef.current) return;
-        const state = presenceChannel.presenceState();
-        const count = Object.keys(state).length;
-        setOnlineCount(Math.max(1, count));
-      })
-      .subscribe(async (status) => {
-        if (status === 'SUBSCRIBED') {
-          await presenceChannel
-            .track({
-              ...presenceTrackPayloadRef.current,
-              online_at: new Date().toISOString(),
-            })
-            .catch(() => {});
-        }
+    const joinTimer = window.setTimeout(() => {
+      if (cancelled || !isMountedRef.current) return;
+      const presenceKey = getOrCreatePresenceKey(validUserId, userEmail);
+      presenceChannel = supabase.channel('online-kelas-sifp013', {
+        config: {
+          presence: { key: presenceKey },
+        },
       });
+      presenceChannelRef.current = presenceChannel;
+
+      presenceChannel
+        .on('presence', { event: 'sync' }, () => {
+          if (!isMountedRef.current || cancelled || !presenceChannel) return;
+          const state = presenceChannel.presenceState();
+          const count = Object.keys(state).length;
+          setOnlineCount(Math.max(1, count));
+        })
+        .subscribe(async (status) => {
+          if (status === 'SUBSCRIBED' && !cancelled && presenceChannel) {
+            await presenceChannel
+              .track({
+                ...presenceTrackPayloadRef.current,
+                online_at: new Date().toISOString(),
+              })
+              .catch(() => {});
+          }
+        });
+    }, STRICT_MODE_JOIN_DELAY_MS);
 
     return () => {
-      presenceChannelRef.current = null;
-      supabase.removeChannel(presenceChannel);
+      cancelled = true;
+      window.clearTimeout(joinTimer);
+      if (presenceChannelRef.current === presenceChannel) {
+        presenceChannelRef.current = null;
+      }
+      if (presenceChannel) {
+        supabase.removeChannel(presenceChannel);
+      }
     };
   }, [validUserId, userEmail]);
 
@@ -918,49 +932,52 @@ export default function Beranda({
   };
 
   // Kontrak Event Quick Modal dari NotificationBell & Navbar (sifp013-open-quick-modal)
-  const consumePendingQuickModal = useCallback((explicitPayload = null) => {
-    let payload = explicitPayload;
-    if (!payload && typeof window !== 'undefined') {
-      try {
-        const raw = window.sessionStorage.getItem(PENDING_QUICK_MODAL_KEY);
-        if (raw) {
-          payload = JSON.parse(raw);
+  const consumePendingQuickModal = useCallback(
+    (explicitPayload = null) => {
+      let payload = explicitPayload;
+      if (!payload && typeof window !== 'undefined') {
+        try {
+          const raw = window.sessionStorage.getItem(PENDING_QUICK_MODAL_KEY);
+          if (raw) {
+            payload = JSON.parse(raw);
+          }
+        } catch {
+          payload = null;
         }
-      } catch {
-        payload = null;
       }
-    }
 
-    if (typeof window !== 'undefined') {
-      try {
-        window.sessionStorage.removeItem(PENDING_QUICK_MODAL_KEY);
-      } catch {
-        // Abaikan jika sessionStorage tidak tersedia
+      if (typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.removeItem(PENDING_QUICK_MODAL_KEY);
+        } catch {
+          // Abaikan jika sessionStorage tidak tersedia
+        }
       }
-    }
 
-    if (!payload || typeof payload !== 'object') return;
+      if (!payload || typeof payload !== 'object') return;
 
-    const rawType = String(payload.type || payload.kategori || '')
-      .trim()
-      .toLowerCase();
+      const rawType = String(payload.type || payload.kategori || '')
+        .trim()
+        .toLowerCase();
 
-    setFloatingOpen(false);
+      setFloatingOpen(false);
 
-    if (rawType === 'jadwal') {
-      setModalJadwalHari(payload.hari || 'Semua');
-      setQuickDetailModal({ type: 'jadwal' });
-    } else if (rawType === 'tugas') {
-      setModalTugasKategori(payload.subKategori || 'Semua');
-      setQuickDetailModal({ type: 'tugas' });
-    } else if (rawType === 'kegiatan' || rawType === 'event') {
-      setQuickDetailModal({ type: 'event' });
-    } else if (rawType === 'kelompok' && showRandomizerWidget) {
-      setModalKelompokIndex(0);
-      setKelompokSearch(payload.query || '');
-      setQuickDetailModal({ type: 'kelompok' });
-    }
-  }, [showRandomizerWidget]);
+      if (rawType === 'jadwal') {
+        setModalJadwalHari(payload.hari || 'Semua');
+        setQuickDetailModal({ type: 'jadwal' });
+      } else if (rawType === 'tugas') {
+        setModalTugasKategori(payload.subKategori || 'Semua');
+        setQuickDetailModal({ type: 'tugas' });
+      } else if (rawType === 'kegiatan' || rawType === 'event') {
+        setQuickDetailModal({ type: 'event' });
+      } else if (rawType === 'kelompok' && showRandomizerWidget) {
+        setModalKelompokIndex(0);
+        setKelompokSearch(payload.query || '');
+        setQuickDetailModal({ type: 'kelompok' });
+      }
+    },
+    [showRandomizerWidget]
+  );
 
   useEffect(() => {
     consumePendingQuickModal();
@@ -1388,7 +1405,7 @@ export default function Beranda({
       }
     };
 
-    const joinTimer = window.setTimeout(setupChannels, 60);
+    const joinTimer = window.setTimeout(setupChannels, STRICT_MODE_JOIN_DELAY_MS);
 
     const handleResume = () => {
       if (document.visibilityState === 'visible') {
@@ -1871,7 +1888,7 @@ export default function Beranda({
     switch (quickDetailModal.type) {
       case 'jadwal':
         return {
-          title: `Jadwal Kuliah • Semester ${aktifSmt}`,
+          title: `Jadwal • Semester ${aktifSmt}`,
           subtitle: `${jadwalSemesterIni.length} Mata Kuliah`,
           icon: <Calendar className="w-4 h-4" />,
           maxWidthClass: 'max-w-2xl',
@@ -1928,18 +1945,18 @@ export default function Beranda({
 
   return (
     <div className="space-y-5 animate-fade-in">
-      {/* 1. HERO HEADER — SIF013 CYBER BLUE & OBSIDIAN */}
-      <div className="bg-gradient-to-br from-[#060A14] via-[#0A1326] to-[#0E1E3D] hero-pattern rounded-2xl p-5 sm:p-6 text-white shadow-lg border border-[#1E3A8A]/60 border-b-4 border-b-[#38BDF8] relative overflow-hidden">
-        <div className="pointer-events-none absolute -right-12 -top-12 w-56 h-56 rounded-full bg-[#38BDF8]/12 blur-2xl" />
+      {/* 1. HERO HEADER — OBSIDIAN & CYBER BLUE WITH GLASS DEPTH */}
+      <div className="hero-pattern rounded-2xl p-5 sm:p-6 text-white border border-sky-400/25 shadow-[inset_0_1px_0_rgba(125,211,252,0.22),0_16px_36px_-16px_rgba(6,10,20,0.45)] relative overflow-hidden">
+        <div className="pointer-events-none absolute -right-12 -top-12 w-56 h-56 rounded-full bg-[#38BDF8]/14 blur-2xl" />
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5 sm:gap-4">
+          <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
             {!isGuest && (
               <SafeAvatar
                 src={customAvatar}
                 alt={displayName}
-                className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border-2 border-[#38BDF8] shadow-[0_0_20px_rgba(56,189,248,0.28)] shrink-0 bg-[#0A1326]"
+                className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border-2 border-[#38BDF8]/80 shadow-[0_0_20px_rgba(56,189,248,0.24)] shrink-0 bg-[#0A1326]"
                 fallback={
-                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[#111E38] border border-[#38BDF8]/45 flex items-center justify-center font-black text-xl text-[#7DD3FC] shrink-0">
+                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[#111E38] border border-[#38BDF8]/40 flex items-center justify-center font-black text-xl text-[#7DD3FC] shrink-0">
                     {displayName.charAt(0).toUpperCase()}
                   </div>
                 }
@@ -1947,17 +1964,17 @@ export default function Beranda({
             )}
 
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2 mb-1">
-                <span className="bg-gradient-to-r from-[#38BDF8] to-[#0EA5E9] text-[#060A14] text-[11px] px-2.5 py-0.5 rounded-md font-extrabold tracking-wide shadow-2xs">
+              <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                <span className="bg-gradient-to-r from-[#38BDF8] to-[#0EA5E9] text-[#060A14] text-[10.5px] px-2.5 py-0.5 rounded-full font-extrabold tracking-wide">
                   {kodeKelasDinamis}
                 </span>
                 {profilMhs?.nim && (
-                  <span className="bg-black/45 border border-[#38BDF8]/35 text-[#E0F2FE] text-[11px] px-2.5 py-0.5 rounded-md font-mono">
+                  <span className="bg-white/10 border border-white/15 text-[#E0F2FE] text-[10.5px] px-2.5 py-0.5 rounded-full font-mono">
                     {profilMhs.nim}
                   </span>
                 )}
                 {isAdmin && (
-                  <span className="bg-red-600 text-white text-[11px] px-2.5 py-0.5 rounded-md font-bold">
+                  <span className="bg-rose-500/90 text-white text-[10.5px] px-2.5 py-0.5 rounded-full font-extrabold">
                     ADMIN
                   </span>
                 )}
@@ -1967,8 +1984,7 @@ export default function Beranda({
                 Halo, {displayName}!
               </h1>
 
-              {/* Baris metadata pasif terpadu */}
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#B8CCE0] mt-1">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#CBD5E1] mt-1">
                 <span>
                   {nowDate.toLocaleDateString('id-ID', {
                     weekday: 'long',
@@ -1978,8 +1994,8 @@ export default function Beranda({
                   })}
                 </span>
                 <span className="text-white/25">•</span>
-                <span className="inline-flex items-center gap-1.5 text-[#7DD3FC] font-semibold tabular-nums">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#38BDF8] animate-pulse" />
+                <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold tabular-nums">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                   <span>{onlineCount} Online</span>
                 </span>
                 <span className="text-white/25">•</span>
@@ -1993,7 +2009,7 @@ export default function Beranda({
                     <span>{totalMahasiswa} Mahasiswa</span>
                   </button>
                 ) : (
-                  <span className="inline-flex items-center gap-1 text-[#B8CCE0] font-medium tabular-nums">
+                  <span className="inline-flex items-center gap-1 text-[#CBD5E1] font-medium tabular-nums">
                     <Users className="w-3.5 h-3.5 text-[#38BDF8]" />
                     <span>{totalMahasiswa} Mahasiswa</span>
                   </span>
@@ -2008,20 +2024,20 @@ export default function Beranda({
               type="button"
               aria-pressed={reminderEnabled}
               onClick={toggleReminder}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] inline-flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-all duration-200 active:scale-[0.97] inline-flex items-center gap-1.5 cursor-pointer ${
                 reminderEnabled
-                  ? 'bg-[#0EA5E9]/20 border-[#38BDF8]/55 text-[#7DD3FC]'
-                  : 'bg-white/10 hover:bg-white/15 border-white/15 text-[#F3F7FC]'
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                  : 'bg-white/10 hover:bg-white/15 border-white/15 text-slate-100'
               }`}
             >
               {reminderEnabled ? (
                 <>
-                  <Bell className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  <Bell className="w-3.5 h-3.5 text-emerald-300" />
                   <span>Pengingat Aktif</span>
                 </>
               ) : (
                 <>
-                  <BellOff className="w-3.5 h-3.5 text-[#B8CCE0]" />
+                  <BellOff className="w-3.5 h-3.5 text-slate-300" />
                   <span>Pengingat</span>
                 </>
               )}
@@ -2031,7 +2047,7 @@ export default function Beranda({
               <button
                 type="button"
                 onClick={() => setActiveTab('admin-panel')}
-                className="bg-red-600 hover:bg-red-700 text-white font-bold px-3.5 py-2 rounded-xl shadow-sm transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] flex items-center gap-1.5 text-xs whitespace-nowrap cursor-pointer"
+                className="btn-danger px-3.5 py-2 text-xs whitespace-nowrap"
               >
                 <ShieldCheck className="w-4 h-4" />
                 <span>Admin Panel</span>
@@ -2040,7 +2056,7 @@ export default function Beranda({
               <button
                 type="button"
                 onClick={() => setActiveTab('login')}
-                className="bg-gradient-to-r from-[#38BDF8] to-[#0EA5E9] hover:from-[#7DD3FC] hover:to-[#38BDF8] text-[#060A14] font-extrabold px-3.5 py-2 rounded-xl shadow-sm transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] flex items-center gap-1.5 text-xs whitespace-nowrap cursor-pointer"
+                className="btn-primary px-3.5 py-2 text-xs whitespace-nowrap"
               >
                 <LogIn className="w-4 h-4" />
                 <span>Masuk</span>
@@ -2049,7 +2065,7 @@ export default function Beranda({
               <button
                 type="button"
                 onClick={() => setActiveTab('profil')}
-                className="bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold px-3.5 py-2 rounded-xl transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] flex items-center gap-1.5 text-xs whitespace-nowrap cursor-pointer"
+                className="bg-white/10 hover:bg-white/18 border border-white/20 text-white font-bold px-3.5 py-2 rounded-xl transition-all duration-200 active:scale-[0.97] flex items-center gap-1.5 text-xs whitespace-nowrap cursor-pointer"
               >
                 <User className="w-3.5 h-3.5 text-[#38BDF8]" />
                 <span>Profil</span>
@@ -2060,24 +2076,24 @@ export default function Beranda({
       </div>
 
       {/* 2. PENGUMUMAN KELAS */}
-      <div className="card-elevated border-l-4 border-l-[#0EA5E9] rounded-2xl p-4 sm:px-5 sm:py-4">
+      <div className="liquid-glass border-l-[3px] border-l-[#0EA5E9] rounded-2xl p-4 sm:px-5 sm:py-4">
         <div className="flex items-start sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3 flex-1 min-w-0">
-            <div className="p-2 bg-[#F0F9FF] text-[#0EA5E9] border border-[#BAE6FD] rounded-xl shrink-0 shadow-2xs">
-              <Megaphone className="w-4 h-4 sm:w-5 sm:h-5" />
+            <div className="w-9 h-9 rounded-xl badge-info flex items-center justify-center shrink-0">
+              <Megaphone className="w-4 h-4" />
             </div>
 
             {!isEditingInfo ? (
               <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider bg-[#0A1326] text-[#7DD3FC] px-2 py-0.5 rounded-md">
+                  <span className="badge-info text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full">
                     Pengumuman
                   </span>
-                  <h2 className="font-extrabold text-[#0B1324] text-sm">
+                  <h2 className="font-extrabold text-[var(--text-primary)] text-sm">
                     {pengumuman.judul}
                   </h2>
                   {pengumuman.updatedAt && (
-                    <span className="text-[11px] text-[#64748B] font-semibold">
+                    <span className="text-[11px] text-[var(--text-muted)] font-medium">
                       •{' '}
                       {new Date(pengumuman.updatedAt).toLocaleDateString('id-ID', {
                         day: 'numeric',
@@ -2088,7 +2104,7 @@ export default function Beranda({
                     </span>
                   )}
                 </div>
-                <p className="text-xs sm:text-sm text-[#334155] mt-1 whitespace-pre-line leading-relaxed">
+                <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1 whitespace-pre-line leading-relaxed">
                   {pengumuman.isi}
                 </p>
               </div>
@@ -2103,7 +2119,7 @@ export default function Beranda({
                     if (e.key === 'Escape') setIsEditingInfo(false);
                   }}
                   aria-label="Judul pengumuman"
-                  className="w-full px-3 py-1.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm font-bold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/35 focus:border-[#0EA5E9] transition-all"
+                  className="w-full px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
                   placeholder="Judul..."
                 />
                 <textarea
@@ -2115,7 +2131,7 @@ export default function Beranda({
                     if (e.key === 'Escape') setIsEditingInfo(false);
                   }}
                   aria-label="Isi pengumuman"
-                  className="w-full px-3 py-1.5 bg-[#F3F7FC] focus:bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#334155] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/35 focus:border-[#0EA5E9] transition-all"
+                  className="w-full px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
                   placeholder="Isi pengumuman..."
                 />
                 <div className="flex gap-2">
@@ -2123,15 +2139,19 @@ export default function Beranda({
                     type="button"
                     onClick={handleSaveInfo}
                     disabled={savingInfo}
-                    className="bg-[#0A1326] hover:bg-[#111E38] text-white text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer transition-all active:scale-[0.98] disabled:opacity-60"
+                    className="btn-success text-xs px-3.5 py-1.5"
                   >
-                    <Check className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    {savingInfo ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5" />
+                    )}
                     <span>{savingInfo ? 'Menyimpan...' : 'Simpan'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setIsEditingInfo(false)}
-                    className="bg-[#E8F0F8] border border-[#B8CCE0] text-[#334155] text-xs font-bold px-3 py-1.5 rounded-lg inline-flex items-center gap-1 hover:bg-[#D3E1F0] cursor-pointer transition-all active:scale-[0.98]"
+                    className="btn-ghost text-xs px-3 py-1.5"
                   >
                     <X className="w-3.5 h-3.5" />
                     <span>Batal</span>
@@ -2145,7 +2165,7 @@ export default function Beranda({
             <button
               type="button"
               onClick={handleStartEditInfo}
-              className="text-xs bg-[#E8F0F8] hover:bg-[#0A1326] text-[#0B1324] hover:text-white border border-[#D3E1F0] font-bold px-3 py-1.5 rounded-lg inline-flex items-center gap-1 shrink-0 transition-all duration-200 active:scale-[0.98] cursor-pointer"
+              className="btn-warning text-xs px-3 py-1.5 shrink-0"
             >
               <Edit3 className="w-3.5 h-3.5" />
               <span>Edit</span>
@@ -2154,39 +2174,31 @@ export default function Beranda({
         </div>
       </div>
 
-      {/* 3. BARIS UTAMA: JADWAL KULIAH & DEADLINE TUGAS (SEJAJAR) */}
+      {/* 3. BARIS UTAMA: JADWAL KULIAH & DEADLINE TUGAS */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* JADWAL KULIAH */}
-        <div className="lg:col-span-7 card-elevated rounded-2xl p-5 sm:p-6 flex flex-col">
+        <div className="lg:col-span-7 liquid-glass rounded-2xl p-5 sm:p-6 flex flex-col">
           <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#0A1326] border border-[#38BDF8]/40 text-[#38BDF8] flex items-center justify-center shrink-0 shadow-2xs">
+              <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
                 <Calendar className="w-5 h-5" />
               </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-base sm:text-lg font-extrabold text-[#0B1324]">
-                    Jadwal Kuliah
-                  </h2>
-                  <span
-                    className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full tracking-wide ${
-                      effectiveMode === 'today'
-                        ? 'bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/45'
-                        : 'bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD]'
-                    }`}
-                  >
-                    {effectiveMode === 'today'
-                      ? `Hari Ini • ${targetDayName}`
-                      : effectiveMode === 'tomorrow'
-                      ? `Besok • ${targetDayName}`
-                      : `Terdekat • ${targetDayName}`}
-                  </span>
-                </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
+                  Jadwal Kuliah
+                </h2>
+                <span className="badge-info text-[11px] font-bold px-2.5 py-0.5 rounded-full">
+                  {effectiveMode === 'today'
+                    ? `Hari Ini • ${targetDayName}`
+                    : effectiveMode === 'tomorrow'
+                    ? `Besok • ${targetDayName}`
+                    : `Terdekat • ${targetDayName}`}
+                </span>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 flex-wrap">
-              <div className="inline-flex items-center bg-[#E8F0F8] border border-[#D3E1F0] p-0.5 rounded-xl">
+              <div className="inline-flex items-center bg-[var(--bg-muted)] border border-[var(--border-subtle)] p-0.5 rounded-xl">
                 {scheduleFilterTabs.map((tab) => {
                   const isSelected = effectiveMode === tab.id;
                   return (
@@ -2199,8 +2211,8 @@ export default function Beranda({
                       }
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
                         isSelected
-                          ? 'bg-[#0A1326] text-[#7DD3FC] shadow-2xs'
-                          : 'text-[#334155] hover:text-[#0B1324]'
+                          ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       {tab.label}
@@ -2212,7 +2224,7 @@ export default function Beranda({
               <button
                 type="button"
                 onClick={handleOpenJadwalModal}
-                className="group text-xs font-bold text-[#0B1324] hover:text-white bg-[#E8F0F8] hover:bg-[#0A1326] border border-[#D3E1F0] px-3 py-1.5 rounded-xl inline-flex items-center gap-1 transition-all duration-200 active:scale-[0.98] cursor-pointer"
+                className="btn-ghost group text-xs px-3 py-1.5"
               >
                 <span>Semua</span>
                 <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -2221,8 +2233,8 @@ export default function Beranda({
           </div>
 
           {effectiveMode === 'upcoming' && emptyOffDaysNote && (
-            <div className="mb-3 px-3.5 py-2 rounded-xl bg-[#F0F9FF] border border-[#BAE6FD] flex items-center gap-2 text-xs font-semibold text-[#0369A1]">
-              <Calendar className="w-3.5 h-3.5 text-[#0EA5E9] shrink-0" />
+            <div className="mb-3 px-3.5 py-2 rounded-xl badge-info flex items-center gap-2 text-xs font-semibold">
+              <Calendar className="w-3.5 h-3.5 shrink-0" />
               <span>
                 {emptyOffDaysNote} • Berikutnya: {targetDayName}
               </span>
@@ -2235,21 +2247,21 @@ export default function Beranda({
                 {[1, 2].map((n) => (
                   <div
                     key={n}
-                    className="p-4 rounded-xl bg-[#E8F0F8]/70 border border-[#D3E1F0] h-20 animate-pulse"
+                    className="p-4 rounded-xl bg-[var(--bg-muted)] h-20 animate-pulse"
                   />
                 ))}
               </div>
             ) : displayedSchedule.length === 0 ? (
-              <div className="p-5 bg-[#E8F0F8]/60 border border-dashed border-[#B8CCE0] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 text-xs font-semibold text-[#334155]">
-                  <Calendar className="w-4 h-4 text-[#64748B] shrink-0" />
+              <div className="p-5 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-xs font-semibold text-[var(--text-secondary)]">
+                  <Calendar className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
                   <span>Tidak ada jadwal {targetDayName}.</span>
                 </div>
                 {nearestUpcomingDay && (
                   <button
                     type="button"
                     onClick={() => setScheduleTab('upcoming')}
-                    className="text-xs font-bold text-[#0369A1] hover:text-[#0B1324] bg-[#F0F9FF] hover:bg-[#BAE6FD]/50 border border-[#BAE6FD] px-3 py-1.5 rounded-lg inline-flex items-center gap-1 self-start sm:self-auto transition-colors cursor-pointer"
+                    className="btn-primary text-xs px-3 py-1.5 self-start sm:self-auto"
                   >
                     <span>Jadwal {nearestUpcomingDay}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -2257,7 +2269,7 @@ export default function Beranda({
                 )}
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 {displayedSchedule.map((item, idx) => {
                   const statusBadge = getKelasStatusBadge(item.status_kelas);
                   const cleanLinkCatatan = sanitizeHttpUrl(item.catatan_kelas);
@@ -2281,10 +2293,10 @@ export default function Beranda({
                       style={{ animationDelay: `${Math.min(idx, 6) * 35}ms` }}
                       className={`animate-card-enter p-4 rounded-xl border transition-all duration-200 hover:-translate-y-0.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                         item.status_kelas === 'Diliburkan'
-                          ? 'border-red-200 bg-red-50/40'
+                          ? 'badge-danger'
                           : isOngoing
-                          ? 'border-[#0EA5E9] border-l-4 border-l-[#0EA5E9] bg-[#F0F9FF]/90 shadow-xs'
-                          : 'border-[#D3E1F0] hover:border-[#0EA5E9]/65 bg-[#E8F0F8]/60 hover:bg-[#E8F0F8]'
+                          ? 'bg-sky-500/10 border-[#38BDF8]/60 border-l-[3px] border-l-[#0EA5E9]'
+                          : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[#38BDF8]/55'
                       }`}
                     >
                       <div className="space-y-1 flex-1 min-w-0">
@@ -2292,28 +2304,28 @@ export default function Beranda({
                           <h3
                             className={`font-extrabold text-sm sm:text-[15px] ${
                               item.status_kelas === 'Diliburkan'
-                                ? 'line-through text-[#64748B]'
-                                : 'text-[#0B1324]'
+                                ? 'line-through opacity-75'
+                                : 'text-[var(--text-primary)]'
                             }`}
                           >
                             {item.matkul}
                           </h3>
 
                           {isOngoing && (
-                            <span className="text-[10px] font-extrabold bg-[#38BDF8] text-[#060A14] px-2 py-0.5 rounded-full inline-flex items-center gap-1 shadow-2xs">
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#060A14] animate-pulse" />
+                            <span className="badge-success text-[10px] font-extrabold px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                               <span>Berlangsung</span>
                             </span>
                           )}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#334155]">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
                           <span className="flex items-center gap-1">
-                            <User className="w-3.5 h-3.5 text-[#64748B]" />
+                            <User className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                             {item.dosen || '-'}
                           </span>
-                          <span className="flex items-center gap-1 font-semibold text-[#0B1324]">
-                            <MapPin className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                          <span className="flex items-center gap-1 font-semibold text-[var(--text-primary)]">
+                            <MapPin className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                             Ruang {item.ruang || '-'}
                           </span>
                         </div>
@@ -2325,13 +2337,13 @@ export default function Beranda({
                                 href={cleanLinkCatatan}
                                 target="_blank"
                                 rel="noopener noreferrer nofollow"
-                                className="inline-flex items-center gap-1 text-xs font-bold text-[#0B1324] hover:bg-[#0A1326] hover:text-white bg-white px-2.5 py-1 rounded-lg border border-[#B8CCE0] transition-all"
+                                className="btn-ghost text-xs px-2.5 py-1"
                               >
-                                <ExternalLink className="w-3 h-3" />
+                                <ExternalLink className="w-3 h-3 text-[#0EA5E9]" />
                                 <span>Link Kelas</span>
                               </a>
                             ) : (
-                              <p className="text-xs text-[#334155] bg-white border border-[#D3E1F0] px-2.5 py-1 rounded-lg inline-block">
+                              <p className="text-xs text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-2.5 py-1 rounded-lg inline-block">
                                 {safeTextCatatan}
                               </p>
                             )}
@@ -2342,14 +2354,14 @@ export default function Beranda({
                       <div className="flex items-center gap-2 shrink-0">
                         {statusBadge && (
                           <span
-                            className={`text-xs font-bold px-2.5 py-1.5 rounded-lg border inline-flex items-center justify-center gap-1 ${statusBadge.cls}`}
+                            className={`text-xs font-bold px-2.5 py-1.5 rounded-lg inline-flex items-center justify-center gap-1 ${statusBadge.cls}`}
                           >
                             {statusBadge.icon}
                             <span>{statusBadge.label}</span>
                           </span>
                         )}
 
-                        <div className="bg-[#0A1326] text-white px-3 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap flex items-center gap-1.5 shadow-2xs">
+                        <div className="bg-[#0A1326] dark:bg-[#13203C] text-white border border-sky-400/25 px-3 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap flex items-center gap-1.5">
                           <Clock className="w-3.5 h-3.5 text-[#38BDF8]" />
                           <span>{item.jam}</span>
                         </div>
@@ -2363,18 +2375,18 @@ export default function Beranda({
         </div>
 
         {/* DEADLINE TUGAS */}
-        <div className="lg:col-span-5 card-elevated rounded-2xl p-5 sm:p-6 flex flex-col">
+        <div className="lg:col-span-5 liquid-glass rounded-2xl p-5 sm:p-6 flex flex-col">
           <div className="flex items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 flex items-center justify-center shrink-0 shadow-2xs">
+              <div className="w-10 h-10 rounded-xl badge-warning flex items-center justify-center shrink-0">
                 <CheckSquare className="w-5 h-5" />
               </div>
               <div className="flex items-center gap-2">
-                <h2 className="font-extrabold text-[#0B1324] text-base sm:text-lg">
+                <h2 className="font-extrabold text-[var(--text-primary)] text-base sm:text-lg">
                   Deadline Tugas
                 </h2>
                 {upcomingTugas.length > 0 && (
-                  <span className="text-[11px] font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-2 py-0.5 rounded-full tabular-nums">
+                  <span className="badge-warning text-[11px] font-extrabold px-2 py-0.5 rounded-full tabular-nums">
                     {upcomingTugas.length}
                   </span>
                 )}
@@ -2384,7 +2396,7 @@ export default function Beranda({
             <button
               type="button"
               onClick={handleOpenTugasModal}
-              className="group text-xs font-bold text-[#0B1324] hover:text-white bg-[#E8F0F8] hover:bg-[#0A1326] border border-[#D3E1F0] px-3 py-1.5 rounded-xl inline-flex items-center gap-1 cursor-pointer transition-all duration-200 active:scale-[0.98]"
+              className="btn-ghost group text-xs px-3 py-1.5"
             >
               <span>Semua</span>
               <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -2393,8 +2405,8 @@ export default function Beranda({
 
           <div className="flex-1 flex flex-col justify-center">
             {upcomingTugas.length === 0 ? (
-              <div className="p-5 rounded-xl bg-[#E8F0F8]/60 border border-dashed border-[#B8CCE0] flex items-center gap-2.5 text-xs font-semibold text-[#334155]">
-                <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0" />
+              <div className="p-5 rounded-xl badge-success flex items-center gap-2.5 text-xs font-semibold">
+                <CheckSquare className="w-4 h-4 shrink-0" />
                 <span>Semua tugas selesai.</span>
               </div>
             ) : (
@@ -2419,29 +2431,27 @@ export default function Beranda({
                         }
                       }}
                       style={{ animationDelay: `${Math.min(idx, 6) * 35}ms` }}
-                      className="animate-card-enter p-3.5 rounded-xl border border-[#D3E1F0] hover:border-[#0EA5E9]/70 hover:-translate-y-0.5 active:scale-[0.99] bg-[#E8F0F8]/60 hover:bg-[#E8F0F8] cursor-pointer transition-all duration-200 space-y-2"
+                      className="animate-card-enter p-3.5 rounded-xl border border-[var(--border-subtle)] hover:border-[#38BDF8]/65 hover:-translate-y-0.5 active:scale-[0.99] bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface)] cursor-pointer transition-all duration-200 space-y-2"
                     >
-                      {/* Baris Atas: Nama Mata Kuliah & Badge Waktu Seragam */}
                       <div className="flex items-start justify-between gap-2">
-                        <h3 className="font-extrabold text-[#0B1324] text-xs sm:text-sm leading-snug line-clamp-1">
+                        <h3 className="font-extrabold text-[var(--text-primary)] text-xs sm:text-sm leading-snug line-clamp-1">
                           {t.matkul}
                         </h3>
                         <span
-                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md whitespace-nowrap shrink-0 ${badge.cls}`}
+                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${badge.cls}`}
                         >
                           {badge.text}
                         </span>
                       </div>
 
-                      {/* Baris Bawah: Pertemuan/Judul, Tenggat & Aksi Ringkas */}
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                          <span className="text-[11px] font-bold bg-white text-[#0B1324] border border-[#D3E1F0] px-2 py-0.5 rounded-md truncate max-w-[140px]">
+                          <span className="text-[11px] font-bold bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-md truncate max-w-[140px]">
                             {t.judul}
                           </span>
                           {deadlineText && (
-                            <span className="text-[11px] font-medium text-[#334155] inline-flex items-center gap-1 truncate">
-                              <Clock className="w-3 h-3 text-[#0EA5E9] shrink-0" />
+                            <span className="text-[11px] font-medium text-[var(--text-secondary)] inline-flex items-center gap-1 truncate">
+                              <Clock className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
                               <span>{deadlineText}</span>
                             </span>
                           )}
@@ -2453,7 +2463,7 @@ export default function Beranda({
                             target="_blank"
                             rel="noopener noreferrer nofollow"
                             onClick={(e) => e.stopPropagation()}
-                            className="text-[10px] font-bold bg-[#0A1326] hover:bg-[#111E38] text-[#7DD3FC] px-2.5 py-1 rounded-lg inline-flex items-center gap-1 shrink-0 transition-colors"
+                            className="btn-primary text-[10px] px-2.5 py-1 shrink-0"
                           >
                             <SubmitIcon className="w-3 h-3" />
                             <span>{submitBtn.label}</span>
@@ -2488,7 +2498,7 @@ export default function Beranda({
         </div>
       )}
 
-      {/* 5. DRAGGABLE FLOATING AKSES CEPAT (ICON ONLY) */}
+      {/* 5. DRAGGABLE FLOATING AKSES CEPAT (LIQUID GLASS) */}
       {typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -2497,7 +2507,7 @@ export default function Beranda({
               left: `${resolvedWidgetPos.x}px`,
               top: `${resolvedWidgetPos.y}px`,
             }}
-            className={`fixed z-40 select-none ${
+            className={`portal-floating-layer fixed z-40 select-none ${
               isDraggingWidget ? '' : 'transition-[left,top] duration-200 ease-out'
             }`}
           >
@@ -2508,13 +2518,19 @@ export default function Beranda({
                   width: `${popoverWidth}px`,
                   maxHeight: `${popoverMaxHeight}px`,
                 }}
-                className={`surface-sheen absolute bg-white rounded-2xl border border-[#B8CCE0] shadow-2xl overflow-hidden flex flex-col animate-fade-in ${
+                className={`liquid-glass-strong absolute rounded-2xl overflow-hidden flex flex-col animate-fade-in ${
                   openPopoverUpward ? 'bottom-full mb-3' : 'top-full mt-3'
                 }`}
               >
-                <div className="bg-gradient-to-r from-[#060A14] via-[#0A1326] to-[#0F2142] hero-pattern px-3.5 pt-3 pb-2.5 border-b-2 border-[#38BDF8] shrink-0">
-                  <div className="flex items-center justify-between mb-2.5 gap-2">
-                    <span className="text-xs font-extrabold text-[#7DD3FC] tracking-wide uppercase truncate">
+                {/* Garis Aksen Atas Halus */}
+                <div
+                  aria-hidden="true"
+                  className="h-[2.5px] w-full bg-gradient-to-r from-[#38BDF8] via-[#0EA5E9] to-[#0284C7] shrink-0"
+                />
+
+                <div className="px-3.5 pt-3 pb-2.5 border-b border-[var(--border-subtle)] shrink-0 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-[var(--text-primary)] tracking-wide uppercase truncate">
                       Akses Cepat
                     </span>
 
@@ -2524,7 +2540,7 @@ export default function Beranda({
                           type="button"
                           onClick={handleResetWidgetPos}
                           aria-label="Reset posisi tombol"
-                          className="p-1 rounded-lg text-[#B8CCE0] hover:text-[#38BDF8] hover:bg-white/10 transition-colors cursor-pointer"
+                          className="w-7 h-7 rounded-lg text-[var(--text-muted)] hover:text-[#0EA5E9] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors cursor-pointer"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                         </button>
@@ -2533,7 +2549,7 @@ export default function Beranda({
                         type="button"
                         onClick={() => setFloatingOpen(false)}
                         aria-label="Tutup Akses Cepat"
-                        className="p-1 rounded-lg text-[#B8CCE0] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                        className="w-7 h-7 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -2547,7 +2563,7 @@ export default function Beranda({
                         : visibleFloatingTabs.length === 3
                         ? 'grid-cols-3'
                         : 'grid-cols-2'
-                    } gap-1 bg-[#111E38] p-1 rounded-xl`}
+                    } gap-1 bg-[var(--bg-muted)] p-1 rounded-xl`}
                   >
                     {visibleFloatingTabs.map((tab) => {
                       const IconComp = tab.icon;
@@ -2560,8 +2576,8 @@ export default function Beranda({
                           onClick={() => setFloatingTab(tab.id)}
                           className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all duration-200 active:scale-[0.97] cursor-pointer ${
                             isActive
-                              ? 'bg-[#38BDF8] text-[#060A14] shadow-xs'
-                              : 'text-[#B8CCE0] hover:text-white'
+                              ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-xs'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                           }`}
                         >
                           <IconComp className="w-3.5 h-3.5 shrink-0" />
@@ -2572,7 +2588,7 @@ export default function Beranda({
                   </div>
                 </div>
 
-                <div className="p-3.5 overflow-y-auto overscroll-contain bg-[#F3F7FC] flex-1">
+                <div className="p-3.5 overflow-y-auto overscroll-contain flex-1">
                   {floatingTab === 'polling' && (
                     <PollingWidget
                       userId={validUserId}
@@ -2591,18 +2607,20 @@ export default function Beranda({
                   )}
 
                   {floatingTab === 'event' && showKegiatanWidget && (
-                    <div className="bg-white rounded-xl border border-[#D3E1F0] p-4 space-y-3 animate-fade-in">
+                    <div className="liquid-glass-subtle rounded-xl p-4 space-y-3 animate-fade-in">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <div className="w-8 h-8 rounded-lg bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 flex items-center justify-center">
+                          <div className="w-8 h-8 rounded-lg badge-info flex items-center justify-center">
                             <Tent className="w-4 h-4" />
                           </div>
-                          <h3 className="font-extrabold text-[#0B1324] text-sm">Event Kelas</h3>
+                          <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
+                            Event Kelas
+                          </h3>
                         </div>
                         <button
                           type="button"
                           onClick={handleOpenEventDetail}
-                          className="group text-xs font-bold text-[#0369A1] hover:text-[#0B1324] inline-flex items-center gap-1 cursor-pointer"
+                          className="group text-xs font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline inline-flex items-center gap-1 cursor-pointer"
                         >
                           <span>Semua</span>
                           <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -2610,7 +2628,7 @@ export default function Beranda({
                       </div>
 
                       {!hasActiveEvents ? (
-                        <div className="px-3.5 py-3 bg-[#E8F0F8]/70 border border-dashed border-[#B8CCE0] rounded-xl text-xs font-semibold text-[#64748B] text-center">
+                        <div className="px-3.5 py-3 bg-[var(--bg-muted)]/60 border border-dashed border-[var(--border-strong)] rounded-xl text-xs font-semibold text-[var(--text-muted)] text-center">
                           Tidak ada event aktif.
                         </div>
                       ) : (
@@ -2618,21 +2636,25 @@ export default function Beranda({
                           {isMakrabOnProgress && (
                             <div
                               onClick={handleOpenEventDetail}
-                              className="p-3.5 bg-[#E8F0F8]/80 hover:bg-[#E8F0F8] border border-[#D3E1F0] hover:border-[#0EA5E9]/60 rounded-xl cursor-pointer transition-all duration-200"
+                              className="p-3.5 bg-[var(--bg-surface)] hover:border-[#38BDF8]/65 border border-[var(--border-subtle)] rounded-xl cursor-pointer transition-all duration-200"
                             >
-                              <div className="flex justify-between items-center text-xs font-bold text-[#0B1324] mb-1.5">
+                              <div className="flex justify-between items-center text-xs font-bold text-[var(--text-primary)] mb-1.5">
                                 <span>Malam Keakraban</span>
-                                <span className="tabular-nums">{makrabPersen}%</span>
+                                <span className="tabular-nums text-[#0EA5E9] dark:text-[#38BDF8]">
+                                  {makrabPersen}%
+                                </span>
                               </div>
-                              <div className="w-full bg-[#D3E1F0] rounded-full h-2 overflow-hidden mb-1.5">
+                              <div className="w-full bg-[var(--bg-muted)] rounded-full h-2 overflow-hidden mb-1.5">
                                 <div
                                   className="bg-gradient-to-r from-[#0284C7] via-[#0EA5E9] to-[#38BDF8] h-2 rounded-full transition-all duration-700 ease-out"
                                   style={{ width: `${makrabPersen}%` }}
                                 />
                               </div>
-                              <p className="text-[11px] text-[#334155]">
-                                <b className="text-[#0B1324]">{makrabStats.lunas}</b> Lunas •{' '}
-                                <b className="text-[#0B1324]">{makrabStats.dp}</b> DP 50%
+                              <p className="text-[11px] text-[var(--text-secondary)]">
+                                <b className="text-[var(--text-primary)]">{makrabStats.lunas}</b>{' '}
+                                Lunas •{' '}
+                                <b className="text-[var(--text-primary)]">{makrabStats.dp}</b> DP
+                                50%
                               </p>
                             </div>
                           )}
@@ -2642,13 +2664,13 @@ export default function Beranda({
                               key={keg.id}
                               onClick={handleOpenEventDetail}
                               style={{ animationDelay: `${Math.min(idx, 5) * 30}ms` }}
-                              className="animate-card-enter p-3 bg-[#E8F0F8]/70 hover:bg-[#E8F0F8] rounded-xl border border-[#D3E1F0] hover:border-[#0EA5E9]/60 flex items-center justify-between gap-2 text-xs cursor-pointer transition-all duration-200"
+                              className="animate-card-enter p-3 bg-[var(--bg-surface)] rounded-xl border border-[var(--border-subtle)] hover:border-[#38BDF8]/65 flex items-center justify-between gap-2 text-xs cursor-pointer transition-all duration-200"
                             >
-                              <span className="font-bold text-[#0B1324] truncate">
+                              <span className="font-bold text-[var(--text-primary)] truncate">
                                 {keg.ikon || '📌'} {keg.nama}
                               </span>
-                              <span className="bg-[#0A1326] text-[#7DD3FC] font-bold px-2.5 py-0.5 rounded-full shrink-0 text-[10px]">
-                                On Progress
+                              <span className="badge-success font-bold px-2.5 py-0.5 rounded-full shrink-0 text-[10px]">
+                                Aktif
                               </span>
                             </div>
                           ))}
@@ -2659,34 +2681,32 @@ export default function Beranda({
 
                   {floatingTab === 'kelompok' && showRandomizerWidget && (
                     <div
-                      className={`bg-white rounded-xl border p-4 space-y-3 animate-fade-in transition-all ${
-                        freshKelompokId
-                          ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/30'
-                          : 'border-[#D3E1F0]'
+                      className={`liquid-glass-subtle rounded-xl p-4 space-y-3 animate-fade-in transition-all ${
+                        freshKelompokId ? 'ring-2 ring-[#38BDF8]/45' : ''
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
-                          <div className="w-8 h-8 rounded-lg bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 flex items-center justify-center shrink-0">
+                          <div className="w-8 h-8 rounded-lg badge-info flex items-center justify-center shrink-0">
                             <Dices className="w-4 h-4" />
                           </div>
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <h3 className="font-extrabold text-[#0B1324] text-sm truncate">
+                              <h3 className="font-extrabold text-[var(--text-primary)] text-sm truncate">
                                 {activeRandomItem ? activeRandomItem.judul : 'Kelompok'}
                               </h3>
                               {freshKelompokId &&
                                 activeRandomItem &&
                                 (freshKelompokId === activeRandomItem.id ||
                                   freshKelompokId === 'fresh') && (
-                                  <span className="inline-flex items-center gap-0.5 text-[9.5px] font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-1.5 py-0.5 rounded-full shrink-0">
-                                    <Sparkles className="w-2.5 h-2.5 text-[#0EA5E9]" />
+                                  <span className="badge-info inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full shrink-0">
+                                    <Sparkles className="w-2.5 h-2.5" />
                                     <span>Baru</span>
                                   </span>
                                 )}
                             </div>
                             {ctxRandomizerStatus === 'live' && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
                                 <Radio className="w-2.5 h-2.5" />
                                 <span>Live</span>
                               </span>
@@ -2701,7 +2721,7 @@ export default function Beranda({
                               disabled={refreshingKelompok}
                               onClick={handleRefreshKelompok}
                               aria-label="Muat ulang data kelompok"
-                              className="w-6 h-6 rounded-md bg-[#E8F0F8] hover:bg-[#0A1326] text-[#0369A1] hover:text-white border border-[#D3E1F0] flex items-center justify-center transition-all cursor-pointer disabled:opacity-50"
+                              className="btn-ghost w-6 h-6 p-0"
                             >
                               <RefreshCw
                                 className={`w-3 h-3 ${refreshingKelompok ? 'animate-spin' : ''}`}
@@ -2711,14 +2731,14 @@ export default function Beranda({
 
                           {hasMultipleKelompok && (
                             <>
-                              <span className="text-[10px] font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-2 py-0.5 rounded-full tabular-nums">
+                              <span className="badge-info text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums">
                                 {safeKelompokIndex + 1}/{randomList.length}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => goToKelompokSlide(safeKelompokIndex - 1)}
                                 aria-label="Kelompok sebelumnya"
-                                className="w-6 h-6 rounded-md bg-[#E8F0F8] hover:bg-[#0A1326] text-[#0B1324] hover:text-white border border-[#D3E1F0] flex items-center justify-center transition-all cursor-pointer"
+                                className="btn-ghost w-6 h-6 p-0"
                               >
                                 <ChevronLeft className="w-3.5 h-3.5" />
                               </button>
@@ -2726,7 +2746,7 @@ export default function Beranda({
                                 type="button"
                                 onClick={() => goToKelompokSlide(safeKelompokIndex + 1)}
                                 aria-label="Kelompok berikutnya"
-                                className="w-6 h-6 rounded-md bg-[#E8F0F8] hover:bg-[#0A1326] text-[#0B1324] hover:text-white border border-[#D3E1F0] flex items-center justify-center transition-all cursor-pointer"
+                                className="btn-ghost w-6 h-6 p-0"
                               >
                                 <ChevronRight className="w-3.5 h-3.5" />
                               </button>
@@ -2736,7 +2756,7 @@ export default function Beranda({
                           <button
                             type="button"
                             onClick={() => handleOpenKelompokDetail(safeKelompokIndex)}
-                            className="group text-xs font-bold text-[#0369A1] hover:text-[#0B1324] inline-flex items-center gap-1 ml-1 cursor-pointer"
+                            className="group text-xs font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline inline-flex items-center gap-1 ml-1 cursor-pointer"
                           >
                             <span>Semua</span>
                             <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -2745,7 +2765,7 @@ export default function Beranda({
                       </div>
 
                       {!activeRandomItem ? (
-                        <div className="px-3.5 py-3 text-xs font-semibold text-[#64748B] bg-[#E8F0F8]/70 rounded-xl border border-dashed border-[#B8CCE0] text-center">
+                        <div className="px-3.5 py-3 text-xs font-semibold text-[var(--text-muted)] bg-[var(--bg-muted)]/60 rounded-xl border border-dashed border-[var(--border-strong)] text-center">
                           Belum ada kelompok.
                         </div>
                       ) : (
@@ -2770,13 +2790,13 @@ export default function Beranda({
                             {activeMyGroup ? (
                               <div
                                 onClick={() => handleOpenKelompokDetail(safeKelompokIndex)}
-                                className="bg-[#F0F9FF]/90 hover:bg-[#F0F9FF] border border-[#BAE6FD] rounded-xl p-3.5 cursor-pointer transition-all"
+                                className="badge-info rounded-xl p-3.5 cursor-pointer transition-all hover:opacity-95"
                               >
                                 <div className="flex items-center justify-between mb-2">
-                                  <span className="font-extrabold text-[#0B1324] text-xs">
+                                  <span className="font-extrabold text-[var(--text-primary)] text-xs">
                                     {activeMyGroup.namaKelompok}
                                   </span>
-                                  <span className="text-[10px] bg-[#0A1326] text-[#7DD3FC] px-2 py-0.5 rounded-full font-bold">
+                                  <span className="bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] text-[10px] px-2 py-0.5 rounded-full font-bold">
                                     Kelompokmu
                                   </span>
                                 </div>
@@ -2792,8 +2812,8 @@ export default function Beranda({
                                         key={idx}
                                         className={`text-[11px] px-2 py-0.5 rounded-md border ${
                                           isMe
-                                            ? 'bg-[#0A1326] text-white border-[#0A1326] font-bold'
-                                            : 'bg-white text-[#334155] border-[#D3E1F0]'
+                                            ? 'bg-[#0A1326] text-white border-[#38BDF8]/50 font-bold'
+                                            : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
                                         }`}
                                       >
                                         {idx + 1}. {anggota.nama}
@@ -2810,12 +2830,12 @@ export default function Beranda({
                                 {(activeRandomItem.groups || []).slice(0, 4).map((g, idx) => (
                                   <div
                                     key={idx}
-                                    className="p-2.5 bg-[#E8F0F8]/70 hover:bg-[#E8F0F8] border border-[#D3E1F0] hover:border-[#0EA5E9]/60 rounded-xl text-center transition-all"
+                                    className="p-2.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[#38BDF8]/65 rounded-xl text-center transition-all"
                                   >
-                                    <span className="font-bold text-[#0B1324] text-xs block truncate">
+                                    <span className="font-bold text-[var(--text-primary)] text-xs block truncate">
                                       {g.namaKelompok}
                                     </span>
-                                    <span className="text-[10px] text-[#64748B]">
+                                    <span className="text-[10px] text-[var(--text-muted)]">
                                       {g.anggota?.length || 0} Anggota
                                     </span>
                                   </div>
@@ -2835,7 +2855,7 @@ export default function Beranda({
                                   className={`h-1.5 rounded-full transition-all duration-200 cursor-pointer ${
                                     idx === safeKelompokIndex
                                       ? 'w-5 bg-[#0EA5E9]'
-                                      : 'w-1.5 bg-[#B8CCE0] hover:bg-[#64748B]'
+                                      : 'w-1.5 bg-[var(--border-strong)] hover:bg-[var(--text-muted)]'
                                   }`}
                                 />
                               ))}
@@ -2847,15 +2867,17 @@ export default function Beranda({
                   )}
 
                   {floatingTab === 'portal' && (
-                    <div className="bg-white rounded-xl border border-[#D3E1F0] p-4 space-y-3 animate-fade-in">
+                    <div className="liquid-glass-subtle rounded-xl p-4 space-y-3 animate-fade-in">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <div className="w-8 h-8 rounded-lg bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 flex items-center justify-center shrink-0">
+                          <div className="w-8 h-8 rounded-lg badge-info flex items-center justify-center shrink-0">
                             <Compass className="w-4 h-4" />
                           </div>
-                          <h3 className="font-extrabold text-[#0B1324] text-sm">Portal UNPAM</h3>
+                          <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
+                            Portal UNPAM
+                          </h3>
                         </div>
-                        <span className="text-[10px] font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-2 py-0.5 rounded-full">
+                        <span className="badge-info text-[10px] font-extrabold px-2 py-0.5 rounded-full">
                           Kampus
                         </span>
                       </div>
@@ -2869,20 +2891,20 @@ export default function Beranda({
                               href={portal.href}
                               target="_blank"
                               rel="noopener noreferrer nofollow"
-                              className="group p-3 rounded-xl border border-[#D3E1F0] bg-[#F3F7FC] hover:bg-[#0A1326] hover:border-[#38BDF8] hover:shadow-md hover:-translate-y-0.5 active:scale-[0.98] transition-all duration-200 flex flex-col justify-between gap-2.5"
+                              className="group p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[#38BDF8] hover:-translate-y-0.5 active:scale-[0.98] transition-all duration-200 flex flex-col justify-between gap-2.5"
                             >
                               <div className="flex items-center justify-between">
-                                <span className="w-8 h-8 rounded-lg bg-white group-hover:bg-[#38BDF8] border border-[#D3E1F0] group-hover:border-[#38BDF8] text-[#0B1324] flex items-center justify-center transition-colors duration-200 shadow-2xs">
+                                <span className="w-8 h-8 rounded-lg badge-info flex items-center justify-center">
                                   <PortalIcon className="w-4 h-4" />
                                 </span>
-                                <ArrowUpRight className="w-4 h-4 text-[#64748B] group-hover:text-[#7DD3FC] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all duration-200" />
+                                <ArrowUpRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[#0EA5E9] dark:group-hover:text-[#38BDF8] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all duration-200" />
                               </div>
 
                               <div>
-                                <span className="block font-extrabold text-xs sm:text-sm text-[#0B1324] group-hover:text-white transition-colors duration-200">
+                                <span className="block font-extrabold text-xs sm:text-sm text-[var(--text-primary)]">
                                   {portal.title}
                                 </span>
-                                <span className="block text-[10px] font-medium text-[#64748B] group-hover:text-[#B8CCE0] transition-colors duration-200 mt-0.5">
+                                <span className="block text-[10px] font-medium text-[var(--text-muted)] mt-0.5">
                                   {portal.subtitle}
                                 </span>
                               </div>
@@ -2909,7 +2931,7 @@ export default function Beranda({
                 height: `${WIDGET_BTN_SIZE}px`,
                 touchAction: 'none',
               }}
-              className={`surface-sheen relative rounded-2xl bg-[#0A1326]/95 hover:bg-[#111E38] backdrop-blur-md text-[#38BDF8] border-2 border-[#38BDF8] shadow-[0_10px_28px_-6px_rgba(14,165,233,0.45)] flex items-center justify-center transition-transform duration-200 ${
+              className={`liquid-glass-strong relative rounded-2xl text-[#0EA5E9] dark:text-[#38BDF8] ring-1 ring-[#38BDF8]/55 flex items-center justify-center transition-transform duration-200 ${
                 isDraggingWidget
                   ? 'scale-110 cursor-grabbing ring-4 ring-[#38BDF8]/30'
                   : floatingOpen
@@ -2919,14 +2941,14 @@ export default function Beranda({
             >
               {floatingOpen ? <X className="w-5 h-5" /> : <LayoutGrid className="w-5 h-5" />}
               {!floatingOpen && (hasActiveEvents || Boolean(freshKelompokId)) && (
-                <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#38BDF8] ring-2 ring-[#0A1326] animate-pulse" />
+                <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#38BDF8] ring-2 ring-[var(--bg-canvas)] animate-pulse" />
               )}
             </button>
           </div>,
           document.body
         )}
 
-      {/* 6. POP-UP MODAL DETAIL */}
+      {/* 6. POP-UP MODAL DETAIL (LIQUID GLASS) */}
       {quickDetailModal &&
         modalMeta &&
         typeof document !== 'undefined' &&
@@ -2946,22 +2968,30 @@ export default function Beranda({
                 setQuickDetailModal(null);
               }
             }}
-            className="fixed inset-0 z-[9999] bg-[#060A14]/75 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-6 overflow-y-auto overscroll-contain animate-fade-in"
+            className="fixed inset-0 z-[9999] bg-[#060A14]/65 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-6 overflow-y-auto overscroll-contain animate-fade-in"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className={`surface-sheen bg-white rounded-2xl border border-[#D3E1F0] w-full ${modalMeta.maxWidthClass} max-h-[86vh] flex flex-col overflow-hidden my-auto animate-card-enter`}
+              className={`liquid-glass-strong rounded-2xl w-full ${modalMeta.maxWidthClass} max-h-[88vh] flex flex-col overflow-hidden my-auto animate-card-enter`}
             >
-              <div className="px-4 sm:px-5 py-3.5 bg-gradient-to-r from-[#060A14] via-[#0A1326] to-[#0F2142] hero-pattern border-b-2 border-[#38BDF8] flex items-center justify-between gap-3 shrink-0">
+              {/* Garis Aksen Atas */}
+              <div
+                aria-hidden="true"
+                className="h-[2.5px] w-full bg-gradient-to-r from-[#38BDF8] via-[#0EA5E9] to-[#0284C7] shrink-0"
+              />
+
+              <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#111E38] border border-[#38BDF8]/40 text-[#38BDF8] flex items-center justify-center shrink-0">
+                  <div className="w-9 h-9 rounded-xl badge-info flex items-center justify-center shrink-0">
                     {modalMeta.icon}
                   </div>
                   <div className="min-w-0">
-                    <h3 className="font-extrabold text-white text-sm sm:text-base truncate">
+                    <h3 className="font-extrabold text-[var(--text-primary)] text-sm sm:text-base truncate">
                       {modalMeta.title}
                     </h3>
-                    <p className="text-[11px] text-[#B8CCE0] truncate">{modalMeta.subtitle}</p>
+                    <p className="text-[11px] text-[var(--text-muted)] truncate">
+                      {modalMeta.subtitle}
+                    </p>
                   </div>
                 </div>
 
@@ -2973,7 +3003,7 @@ export default function Beranda({
                         setQuickDetailModal(null);
                         setActiveTab('jadwal');
                       }}
-                      className="px-2.5 py-1.5 rounded-xl bg-[#111E38] hover:bg-[#38BDF8] text-[#7DD3FC] hover:text-[#060A14] text-xs font-bold inline-flex items-center gap-1 transition-all cursor-pointer"
+                      className="btn-primary px-3 py-1.5 text-xs"
                     >
                       <span>Kelola</span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -2987,7 +3017,7 @@ export default function Beranda({
                         setQuickDetailModal(null);
                         setActiveTab('tugas');
                       }}
-                      className="px-2.5 py-1.5 rounded-xl bg-[#111E38] hover:bg-[#38BDF8] text-[#7DD3FC] hover:text-[#060A14] text-xs font-bold inline-flex items-center gap-1 transition-all cursor-pointer"
+                      className="btn-primary px-3 py-1.5 text-xs"
                     >
                       <span>Kelola</span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -2998,15 +3028,15 @@ export default function Beranda({
                     type="button"
                     onClick={() => setQuickDetailModal(null)}
                     aria-label="Tutup Pop-up"
-                    className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1 transition-all cursor-pointer"
+                    className="btn-ghost px-2.5 py-1.5 text-xs"
                   >
                     <X className="w-4 h-4" />
-                    <span>Tutup</span>
+                    <span className="hidden sm:inline">Tutup</span>
                   </button>
                 </div>
               </div>
 
-              <div className="p-4 sm:p-5 overflow-y-auto overscroll-contain bg-[#F3F7FC] flex-1 space-y-4">
+              <div className="p-4 sm:p-5 overflow-y-auto overscroll-contain flex-1 space-y-4">
                 {quickDetailModal.type === 'jadwal' && (
                   <>
                     <div className="scroll-fade-x flex gap-1.5 overflow-x-auto pb-1 px-1 no-scrollbar">
@@ -3020,8 +3050,8 @@ export default function Beranda({
                             onClick={() => setModalJadwalHari(hari)}
                             className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all duration-200 active:scale-[0.97] cursor-pointer ${
                               active
-                                ? 'bg-[#0A1326] text-[#7DD3FC] shadow-xs'
-                                : 'bg-white text-[#334155] border border-[#D3E1F0] hover:border-[#0EA5E9]/60'
+                                ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-xs'
+                                : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)] hover:border-[#38BDF8]/60'
                             }`}
                           >
                             {hari}
@@ -3031,14 +3061,14 @@ export default function Beranda({
                     </div>
 
                     {modalJadwalFiltered.length === 0 ? (
-                      <div className="p-6 bg-white border border-dashed border-[#B8CCE0] rounded-2xl text-center space-y-2.5">
-                        <p className="text-xs font-bold text-[#334155]">
+                      <div className="p-6 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-2.5">
+                        <p className="text-xs font-bold text-[var(--text-secondary)]">
                           Tidak ada jadwal {modalJadwalHari}.
                         </p>
                         <button
                           type="button"
                           onClick={() => setModalJadwalHari('Semua')}
-                          className="px-3.5 py-1.5 rounded-xl bg-[#E8F0F8] hover:bg-[#0A1326] text-[#0B1324] hover:text-white border border-[#B8CCE0] text-xs font-bold transition-all cursor-pointer"
+                          className="btn-ghost px-3.5 py-1.5 text-xs"
                         >
                           Semua Hari
                         </button>
@@ -3056,20 +3086,20 @@ export default function Beranda({
                             <div
                               key={item.id}
                               style={{ animationDelay: `${Math.min(idx, 7) * 30}ms` }}
-                              className={`animate-card-enter p-4 rounded-xl border bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
+                              className={`animate-card-enter p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
                                 item.status_kelas === 'Diliburkan'
-                                  ? 'border-red-200 bg-red-50/40'
-                                  : 'border-[#D3E1F0] hover:border-[#0EA5E9]/50'
+                                  ? 'badge-danger'
+                                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[#38BDF8]/55'
                               }`}
                             >
                               <div className="space-y-1 min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="text-[10px] font-extrabold bg-[#0A1326] text-[#7DD3FC] px-2 py-0.5 rounded-md">
+                                  <span className="badge-info text-[10px] font-extrabold px-2 py-0.5 rounded-full">
                                     {item.hari}
                                   </span>
                                   {statusBadge && (
                                     <span
-                                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md border inline-flex items-center gap-1 ${statusBadge.cls}`}
+                                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${statusBadge.cls}`}
                                     >
                                       {statusBadge.icon}
                                       <span>{statusBadge.label}</span>
@@ -3080,20 +3110,20 @@ export default function Beranda({
                                 <h4
                                   className={`font-extrabold text-sm sm:text-base ${
                                     item.status_kelas === 'Diliburkan'
-                                      ? 'line-through text-[#64748B]'
-                                      : 'text-[#0B1324]'
+                                      ? 'line-through opacity-75'
+                                      : 'text-[var(--text-primary)]'
                                   }`}
                                 >
                                   {item.matkul}
                                 </h4>
 
-                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#334155]">
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
                                   <span className="flex items-center gap-1">
-                                    <User className="w-3.5 h-3.5 text-[#64748B]" />
+                                    <User className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                                     {item.dosen || '-'}
                                   </span>
-                                  <span className="flex items-center gap-1 font-semibold text-[#0B1324]">
-                                    <MapPin className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                                  <span className="flex items-center gap-1 font-semibold text-[var(--text-primary)]">
+                                    <MapPin className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                                     Ruang {item.ruang || '-'}
                                   </span>
                                 </div>
@@ -3105,13 +3135,13 @@ export default function Beranda({
                                         href={cleanLinkCatatan}
                                         target="_blank"
                                         rel="noopener noreferrer nofollow"
-                                        className="inline-flex items-center gap-1 text-xs font-bold text-[#0B1324] hover:bg-[#0A1326] hover:text-white bg-[#F3F7FC] px-2.5 py-1 rounded-lg border border-[#B8CCE0] transition-all"
+                                        className="btn-ghost text-xs px-2.5 py-1"
                                       >
-                                        <ExternalLink className="w-3 h-3" />
+                                        <ExternalLink className="w-3 h-3 text-[#0EA5E9]" />
                                         <span>Link Kelas</span>
                                       </a>
                                     ) : (
-                                      <p className="text-xs text-[#334155] bg-[#F3F7FC] border border-[#D3E1F0] px-2.5 py-1 rounded-lg inline-block">
+                                      <p className="text-xs text-[var(--text-secondary)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2.5 py-1 rounded-lg inline-block">
                                         {safeTextCatatan}
                                       </p>
                                     )}
@@ -3119,7 +3149,7 @@ export default function Beranda({
                                 )}
                               </div>
 
-                              <div className="bg-[#0A1326] text-white px-3 py-1.5 rounded-lg font-bold text-xs whitespace-nowrap flex items-center gap-1.5 self-start sm:self-center shrink-0">
+                              <div className="bg-[#0A1326] dark:bg-[#13203C] text-white border border-sky-400/25 px-3 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap flex items-center gap-1.5 self-start sm:self-center shrink-0">
                                 <Clock className="w-3.5 h-3.5 text-[#38BDF8]" />
                                 <span>{item.jam}</span>
                               </div>
@@ -3144,8 +3174,8 @@ export default function Beranda({
                             onClick={() => setModalTugasKategori(kat)}
                             className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all duration-200 active:scale-[0.97] cursor-pointer ${
                               active
-                                ? 'bg-[#0A1326] text-[#7DD3FC] shadow-xs'
-                                : 'bg-white text-[#334155] border border-[#D3E1F0] hover:border-[#0EA5E9]/60'
+                                ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-xs'
+                                : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)] hover:border-[#38BDF8]/60'
                             }`}
                           >
                             {kat}
@@ -3155,14 +3185,14 @@ export default function Beranda({
                     </div>
 
                     {modalTugasFiltered.length === 0 ? (
-                      <div className="p-6 bg-white border border-dashed border-[#B8CCE0] rounded-2xl text-center space-y-2.5">
-                        <p className="text-xs font-bold text-[#334155]">
+                      <div className="p-6 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-2.5">
+                        <p className="text-xs font-bold text-[var(--text-secondary)]">
                           Tidak ada tugas {modalTugasKategori}.
                         </p>
                         <button
                           type="button"
                           onClick={() => setModalTugasKategori('Semua')}
-                          className="px-3.5 py-1.5 rounded-xl bg-[#E8F0F8] hover:bg-[#0A1326] text-[#0B1324] hover:text-white border border-[#B8CCE0] text-xs font-bold transition-all cursor-pointer"
+                          className="btn-ghost px-3.5 py-1.5 text-xs"
                         >
                           Semua Tugas
                         </button>
@@ -3200,8 +3230,8 @@ export default function Beranda({
                               style={{ animationDelay: `${Math.min(idx, 7) * 30}ms` }}
                               className={`animate-card-enter p-4 rounded-xl border transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                                 isDone
-                                  ? 'bg-[#E8F0F8]/75 border-[#D3E1F0] opacity-75'
-                                  : 'bg-white border-[#D3E1F0] hover:border-[#0EA5E9]/50'
+                                  ? 'bg-[var(--bg-muted)]/65 border-[var(--border-subtle)] opacity-75'
+                                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[#38BDF8]/55'
                               }`}
                             >
                               <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -3213,30 +3243,28 @@ export default function Beranda({
                                   aria-label={isDone ? 'Tandai belum selesai' : 'Tandai selesai'}
                                 >
                                   {isDone ? (
-                                    <CheckSquare className="w-5 h-5 text-emerald-600" />
+                                    <CheckSquare className="w-5 h-5 text-emerald-500" />
                                   ) : (
-                                    <Square className="w-5 h-5 text-[#64748B] hover:text-[#0EA5E9]" />
+                                    <Square className="w-5 h-5 text-[var(--text-muted)] hover:text-[#0EA5E9]" />
                                   )}
                                 </button>
 
                                 <div className="min-w-0 flex-1">
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="text-[10px] font-extrabold bg-[#E8F0F8] text-[#0B1324] border border-[#D3E1F0] px-2 py-0.5 rounded">
+                                    <span className="text-[10px] font-extrabold bg-[var(--bg-muted)] text-[var(--text-primary)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-md">
                                       {t.matkul}
                                     </span>
-                                    <span className="text-[10px] font-bold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-2 py-0.5 rounded-full">
+                                    <span className="badge-info text-[10px] font-bold px-2 py-0.5 rounded-full">
                                       {t.kategori || 'MENTARI'}
                                     </span>
                                     {showBentukBadge && (
-                                      <span className="text-[10px] font-bold bg-[#F3F7FC] text-[#334155] border border-[#D3E1F0] px-2 py-0.5 rounded-full">
+                                      <span className="text-[10px] font-bold bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full">
                                         {bentukText}
                                       </span>
                                     )}
                                     <span
                                       className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                                        isDone
-                                          ? 'bg-emerald-100 text-emerald-800'
-                                          : badge.cls
+                                        isDone ? 'badge-success' : badge.cls
                                       }`}
                                     >
                                       {isDone ? 'Selesai' : badge.text}
@@ -3245,22 +3273,24 @@ export default function Beranda({
 
                                   <h4
                                     className={`font-bold text-sm mt-1 ${
-                                      isDone ? 'line-through text-[#64748B]' : 'text-[#0B1324]'
+                                      isDone
+                                        ? 'line-through text-[var(--text-muted)]'
+                                        : 'text-[var(--text-primary)]'
                                     }`}
                                   >
                                     {t.judul}
                                   </h4>
 
                                   {t.deskripsi && (
-                                    <p className="text-xs text-[#334155] mt-1 whitespace-pre-line">
+                                    <p className="text-xs text-[var(--text-secondary)] mt-1 whitespace-pre-line">
                                       {t.deskripsi}
                                     </p>
                                   )}
 
-                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#64748B] mt-1.5">
+                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)] mt-1.5">
                                     {hasValidStart && (
                                       <span className="inline-flex items-center gap-1">
-                                        <CalendarRange className="w-3.5 h-3.5 text-[#64748B]" />
+                                        <CalendarRange className="w-3.5 h-3.5" />
                                         <span>
                                           Mulai:{' '}
                                           {startDateObj.toLocaleDateString('id-ID', {
@@ -3273,7 +3303,7 @@ export default function Beranda({
                                       </span>
                                     )}
                                     <span className="inline-flex items-center gap-1">
-                                      <Clock className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                                      <Clock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                                       <span>Tenggat: {deadlineFormatted}</span>
                                     </span>
                                   </div>
@@ -3285,9 +3315,9 @@ export default function Beranda({
                                   href={safeSubmitHref}
                                   target="_blank"
                                   rel="noopener noreferrer nofollow"
-                                  className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:opacity-95 text-white text-xs font-bold px-3 py-2 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-center shrink-0 transition-all border border-[#38BDF8]/30"
+                                  className="btn-primary text-xs px-3 py-2 whitespace-nowrap self-start sm:self-center shrink-0"
                                 >
-                                  <SubmitIcon className="w-3.5 h-3.5 text-[#38BDF8]" />
+                                  <SubmitIcon className="w-3.5 h-3.5" />
                                   <span>{submitBtn.label}</span>
                                 </a>
                               )}
@@ -3304,12 +3334,12 @@ export default function Beranda({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         {ctxRandomizerStatus === 'live' ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
+                          <span className="badge-success inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full">
                             <Radio className="w-3 h-3" />
                             <span>Live Sync</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
+                          <span className="badge-warning inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full">
                             <span>
                               {ctxRandomizerStatus === 'offline' ? 'Offline' : 'Sinkron...'}
                             </span>
@@ -3320,8 +3350,8 @@ export default function Beranda({
                           modalSelectedRandom &&
                           (freshKelompokId === modalSelectedRandom.id ||
                             freshKelompokId === 'fresh') && (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-2 py-0.5 rounded-full">
-                              <Sparkles className="w-3 h-3 text-[#0EA5E9]" />
+                            <span className="badge-info inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full">
+                              <Sparkles className="w-3 h-3" />
                               <span>Baru Diperbarui</span>
                             </span>
                           )}
@@ -3331,7 +3361,7 @@ export default function Beranda({
                         type="button"
                         disabled={refreshingKelompok}
                         onClick={handleRefreshKelompok}
-                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#0A1326] text-[#0369A1] hover:text-[#7DD3FC] border border-[#B8CCE0] text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
+                        className="btn-ghost px-2.5 py-1 text-[11px]"
                       >
                         <RefreshCw
                           className={`w-3 h-3 ${refreshingKelompok ? 'animate-spin' : ''}`}
@@ -3341,8 +3371,8 @@ export default function Beranda({
                     </div>
 
                     {randomList.length === 0 ? (
-                      <div className="p-6 bg-white border border-dashed border-[#B8CCE0] rounded-2xl text-center">
-                        <p className="text-xs font-semibold text-[#64748B]">
+                      <div className="p-6 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center">
+                        <p className="text-xs font-semibold text-[var(--text-muted)]">
                           Belum ada kelompok.
                         </p>
                       </div>
@@ -3359,8 +3389,8 @@ export default function Beranda({
                                   onClick={() => setModalKelompokIndex(idx)}
                                   className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-all duration-200 active:scale-[0.97] cursor-pointer ${
                                     idx === safeModalKelompokIdx
-                                      ? 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8] shadow-2xs'
-                                      : 'bg-white text-[#334155] border-[#D3E1F0] hover:border-[#0EA5E9]/60'
+                                      ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] border-transparent shadow-2xs'
+                                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[#38BDF8]/60'
                                   }`}
                                 >
                                   {item.judul || `Sesi #${idx + 1}`}
@@ -3370,7 +3400,7 @@ export default function Beranda({
                           )}
 
                           <div className="relative">
-                            <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                             <input
                               type="text"
                               maxLength={80}
@@ -3378,7 +3408,7 @@ export default function Beranda({
                               onChange={(e) => setKelompokSearch(e.target.value)}
                               placeholder={isGuest ? 'Cari nama...' : 'Cari nama / NIM...'}
                               aria-label="Cari anggota kelompok"
-                              className="w-full pl-9 pr-3.5 py-2 bg-white border border-[#B8CCE0] rounded-xl text-xs text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#0EA5E9]/35 focus:border-[#0EA5E9] transition-all"
+                              className="w-full pl-9 pr-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
                             />
                           </div>
                         </div>
@@ -3415,21 +3445,21 @@ export default function Beranda({
                                   style={{ animationDelay: `${Math.min(gIdx, 6) * 35}ms` }}
                                   className={`animate-card-enter p-4 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 ${
                                     isMyGroupCard
-                                      ? 'bg-[#F0F9FF] border-[#0EA5E9]'
-                                      : 'bg-white border-[#D3E1F0] hover:border-[#0EA5E9]/50'
+                                      ? 'bg-sky-500/10 border-[#38BDF8]'
+                                      : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[#38BDF8]/55'
                                   }`}
                                 >
-                                  <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#D3E1F0]">
-                                    <span className="font-extrabold text-[#0B1324] text-xs sm:text-sm">
+                                  <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[var(--border-subtle)]">
+                                    <span className="font-extrabold text-[var(--text-primary)] text-xs sm:text-sm">
                                       {g.namaKelompok}
                                     </span>
                                     <div className="flex items-center gap-1.5">
                                       {isMyGroupCard && (
-                                        <span className="text-[10px] bg-[#0A1326] text-[#7DD3FC] px-2 py-0.5 rounded-full font-bold">
+                                        <span className="bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] text-[10px] px-2 py-0.5 rounded-full font-bold">
                                           Kelompokmu
                                         </span>
                                       )}
-                                      <span className="text-[10px] font-bold text-[#64748B] bg-[#E8F0F8] px-2 py-0.5 rounded-full tabular-nums">
+                                      <span className="text-[10px] font-bold text-[var(--text-muted)] bg-[var(--bg-muted)] px-2 py-0.5 rounded-full tabular-nums">
                                         {g.anggota?.length || 0} org
                                       </span>
                                     </div>
@@ -3457,10 +3487,10 @@ export default function Beranda({
                                           key={aIdx}
                                           className={`text-xs px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 ${
                                             isMe
-                                              ? 'bg-[#0A1326] text-white font-bold'
+                                              ? 'bg-[#0A1326] text-white font-bold border border-[#38BDF8]/40'
                                               : isMatched
-                                              ? 'bg-[#F0F9FF] border border-[#0EA5E9] text-[#0B1324] font-bold'
-                                              : 'bg-[#F3F7FC] text-[#334155]'
+                                              ? 'badge-info font-bold'
+                                              : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                                           }`}
                                         >
                                           <span className="truncate">
@@ -3469,7 +3499,7 @@ export default function Beranda({
                                           {visibleNim && (
                                             <span
                                               className={`text-[10px] font-mono shrink-0 ${
-                                                isMe ? 'text-[#7DD3FC]' : 'text-[#64748B]'
+                                                isMe ? 'text-[#7DD3FC]' : 'text-[var(--text-muted)]'
                                               }`}
                                             >
                                               {visibleNim}

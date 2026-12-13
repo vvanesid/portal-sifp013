@@ -28,6 +28,7 @@ import {
   Clock,
   Dices,
   Eraser,
+  Loader2,
   LogIn,
   MessageSquare,
   Sparkles,
@@ -43,6 +44,7 @@ const PENDING_QUICK_MODAL_KEY = 'sifp013_pending_quick_modal';
 const MAX_CACHED_NOTIFS = 45;
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+const STRICT_MODE_JOIN_DELAY_MS = 60;
 const EMPTY_TASKS = [];
 const EMPTY_MAP = {};
 
@@ -332,92 +334,91 @@ function getNotifBadgeMeta(notif) {
     const isUpdate = type === 'update';
     return {
       label: isUpdate ? 'Update Tugas' : 'Tugas',
-      badgeCls: isUpdate
-        ? 'bg-amber-50 text-amber-800 border-amber-200'
-        : 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]',
-      icon: (
-        <ClipboardList
-          className={`w-3 h-3 ${isUpdate ? 'text-amber-600' : 'text-[#0EA5E9]'}`}
-        />
-      ),
-      fallbackIcon: <ClipboardList className="w-4 h-4 text-[#38BDF8]" />,
+      badgeCls: isUpdate ? 'badge-warning' : 'badge-info',
+      iconWrapCls: isUpdate ? 'badge-warning' : 'badge-info',
+      icon: <ClipboardList className="w-3 h-3" />,
+      fallbackIcon: <ClipboardList className="w-4 h-4" />,
     };
   }
   if (cat === 'jadwal') {
     const isUpdate = type === 'update';
     return {
       label: isUpdate ? 'Ubah Jadwal' : 'Jadwal',
-      badgeCls: isUpdate
-        ? 'bg-amber-50 text-amber-800 border-amber-200'
-        : 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]',
-      icon: (
-        <Calendar className={`w-3 h-3 ${isUpdate ? 'text-amber-600' : 'text-[#0EA5E9]'}`} />
-      ),
-      fallbackIcon: <Calendar className="w-4 h-4 text-[#38BDF8]" />,
+      badgeCls: isUpdate ? 'badge-warning' : 'badge-info',
+      iconWrapCls: isUpdate ? 'badge-warning' : 'badge-info',
+      icon: <Calendar className="w-3 h-3" />,
+      fallbackIcon: <Calendar className="w-4 h-4" />,
     };
   }
   if (cat === 'kegiatan') {
     return {
       label: type === 'update' ? 'Update Kegiatan' : 'Kegiatan',
-      badgeCls: 'bg-[#E8F0F8] text-[#0B1324] border-[#B8CCE0]',
-      icon: <Sparkles className="w-3 h-3 text-[#0EA5E9]" />,
-      fallbackIcon: <BookOpen className="w-4 h-4 text-[#38BDF8]" />,
+      badgeCls: 'badge-success',
+      iconWrapCls: 'badge-success',
+      icon: <Sparkles className="w-3 h-3" />,
+      fallbackIcon: <BookOpen className="w-4 h-4" />,
     };
   }
   if (cat === 'pengumuman') {
     return {
       label: 'Pengumuman',
-      badgeCls: 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]',
-      icon: <BellRing className="w-3 h-3 text-[#0EA5E9]" />,
-      fallbackIcon: <BellRing className="w-4 h-4 text-[#38BDF8]" />,
+      badgeCls: 'badge-info',
+      iconWrapCls: 'badge-info',
+      icon: <BellRing className="w-3 h-3" />,
+      fallbackIcon: <BellRing className="w-4 h-4" />,
     };
   }
   if (cat === 'kelompok' || type === 'kelompok') {
     return {
       label: 'Kelompok',
-      badgeCls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/40',
-      icon: <Dices className="w-3 h-3 text-[#38BDF8]" />,
-      fallbackIcon: <Dices className="w-4 h-4 text-[#38BDF8]" />,
+      badgeCls: 'badge-info',
+      iconWrapCls: 'badge-info',
+      icon: <Dices className="w-3 h-3" />,
+      fallbackIcon: <Dices className="w-4 h-4" />,
     };
   }
 
   if (type === 'mention') {
     return {
       label: '@Sebutan',
-      badgeCls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/50',
-      icon: <AtSign className="w-3 h-3 text-[#38BDF8]" />,
+      badgeCls: 'badge-info',
+      iconWrapCls: 'badge-info',
+      icon: <AtSign className="w-3 h-3" />,
       fallbackIcon: null,
     };
   }
   if (type === 'solution') {
     return {
       label: 'Solusi',
-      badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-      icon: <CheckCircle2 className="w-3 h-3 text-emerald-600" />,
+      badgeCls: 'badge-success',
+      iconWrapCls: 'badge-success',
+      icon: <CheckCircle2 className="w-3 h-3" />,
       fallbackIcon: null,
     };
   }
   return {
     label: 'Balasan',
-    badgeCls: 'bg-[#E8F0F8] text-[#334155] border-[#D3E1F0]',
-    icon: <MessageSquare className="w-3 h-3 text-[#0EA5E9]" />,
+    badgeCls:
+      'bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)]',
+    iconWrapCls: 'badge-info',
+    icon: <MessageSquare className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8]" />,
     fallbackIcon: null,
   };
 }
 
 function NotifSkeletonList() {
   return (
-    <div className="divide-y divide-[#D3E1F0] animate-pulse" aria-hidden="true">
+    <div className="divide-y divide-[var(--border-subtle)] animate-pulse" aria-hidden="true">
       {[1, 2, 3].map((item) => (
-        <div key={item} className="px-3.5 py-3 flex items-start gap-3 bg-white">
-          <div className="w-9 h-9 rounded-full bg-[#E8F0F8] shrink-0 mt-0.5" />
+        <div key={item} className="px-3.5 py-3 flex items-start gap-3">
+          <div className="w-9 h-9 rounded-full bg-[var(--bg-muted)] shrink-0 mt-0.5" />
           <div className="flex-1 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <div className="h-4 w-20 rounded-md bg-[#E8F0F8]" />
-              <div className="h-3 w-12 rounded bg-[#E8F0F8]" />
+              <div className="h-4 w-20 rounded-full bg-[var(--bg-muted)]" />
+              <div className="h-3 w-12 rounded bg-[var(--bg-muted)]" />
             </div>
-            <div className="h-3.5 w-5/6 rounded bg-[#E8F0F8]" />
-            <div className="h-3 w-2/3 rounded bg-[#E8F0F8]" />
+            <div className="h-3.5 w-5/6 rounded bg-[var(--bg-muted)]" />
+            <div className="h-3 w-2/3 rounded bg-[var(--bg-muted)] opacity-75" />
           </div>
         </div>
       ))}
@@ -432,25 +433,23 @@ const ActiveTaskRow = memo(function ActiveTaskRow({ task, meta, onSelect }) {
       onClick={() => onSelect(task.rawId)}
       className={`w-full text-left px-3.5 py-2.5 flex items-start justify-between gap-2.5 transition-colors cursor-pointer ${
         meta.isUrgent
-          ? 'bg-rose-50/75 hover:bg-rose-50 border-l-[3px] border-l-rose-500'
-          : 'bg-white hover:bg-[#F3F7FC] border-l-[3px] border-l-[#0EA5E9]'
+          ? 'bg-rose-500/8 dark:bg-rose-500/12 hover:bg-rose-500/14 border-l-[3px] border-l-rose-500'
+          : 'bg-transparent hover:bg-[var(--bg-muted)]/55 border-l-[3px] border-l-[#0EA5E9]'
       }`}
     >
       <div className="min-w-0 flex-1 space-y-0.5">
-        <p className="text-[12.5px] font-extrabold text-[#0B1324] line-clamp-1 leading-snug">
+        <p className="text-[12.5px] font-extrabold text-[var(--text-primary)] line-clamp-1 leading-snug">
           {task.judul}
         </p>
-        <p className="text-[11px] text-[#475569] line-clamp-1">
+        <p className="text-[11px] text-[var(--text-muted)] line-clamp-1">
           {task.matkul} • {task.kategori}
         </p>
       </div>
 
       <div className="flex flex-col items-end gap-0.5 shrink-0">
         <span
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border tabular-nums ${
-            meta.isUrgent
-              ? 'bg-rose-100 text-rose-700 border-rose-200'
-              : 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]'
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${
+            meta.isUrgent ? 'badge-danger' : 'badge-info'
           }`}
         >
           {meta.isUrgent && (
@@ -459,7 +458,9 @@ const ActiveTaskRow = memo(function ActiveTaskRow({ task, meta, onSelect }) {
           <span>{meta.label}</span>
         </span>
         {meta.shortTime && (
-          <span className="text-[10px] text-[#64748B] tabular-nums">{meta.shortTime}</span>
+          <span className="text-[10px] text-[var(--text-muted)] tabular-nums">
+            {meta.shortTime}
+          </span>
         )}
       </div>
     </button>
@@ -510,21 +511,23 @@ const NotifItemRow = memo(function NotifItemRow({
           onSelect(notif);
         }
       }}
-      className={`group relative w-full text-left px-3.5 py-3 flex items-start gap-3 transition-all cursor-pointer focus:outline-none ${
+      className={`group relative w-full text-left px-3.5 py-3 flex items-start gap-3 transition-colors cursor-pointer focus:outline-none ${
         isUnread
-          ? 'bg-[#F0F9FF]/85 hover:bg-[#E0F2FE]/70 border-l-[3px] border-l-[#0EA5E9]'
-          : 'bg-white hover:bg-[#F3F7FC] border-l-[3px] border-l-transparent'
+          ? 'bg-sky-500/8 dark:bg-sky-400/10 hover:bg-sky-500/14 border-l-[3px] border-l-[#0EA5E9]'
+          : 'bg-transparent hover:bg-[var(--bg-muted)]/55 border-l-[3px] border-l-transparent'
       } ${isFocused ? 'ring-2 ring-inset ring-[#38BDF8]' : ''}`}
     >
       {badgeMeta.fallbackIcon && !avatarUrl ? (
-        <span className="w-9 h-9 rounded-xl bg-[#0A1326] border border-[#38BDF8]/40 inline-flex items-center justify-center shrink-0 mt-0.5 shadow-2xs">
+        <span
+          className={`w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0 mt-0.5 ${badgeMeta.iconWrapCls}`}
+        >
           {badgeMeta.fallbackIcon}
         </span>
       ) : (
         <SafeAvatar
           src={avatarUrl}
           alt={displaySender}
-          className="w-9 h-9 rounded-full object-cover border border-[#D3E1F0] shrink-0 bg-white mt-0.5"
+          className="w-9 h-9 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)] mt-0.5"
           fallback={
             <span className="w-9 h-9 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
               {getInitials(displaySender)}
@@ -537,7 +540,7 @@ const NotifItemRow = memo(function NotifItemRow({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <span
-              className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-md border ${badgeMeta.badgeCls}`}
+              className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full ${badgeMeta.badgeCls}`}
             >
               {badgeMeta.icon}
               <span>{badgeMeta.label}</span>
@@ -545,13 +548,13 @@ const NotifItemRow = memo(function NotifItemRow({
             {isUnread && (
               <span
                 title="Belum dibaca"
-                className="w-2 h-2 rounded-full bg-[#0EA5E9] shadow-[0_0_6px_#38BDF8] shrink-0"
+                className="w-1.5 h-1.5 rounded-full bg-[#0EA5E9] dark:bg-[#38BDF8] shrink-0"
               />
             )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="text-[10px] font-medium text-[#64748B] tabular-nums">
+            <span className="text-[10px] font-medium text-[var(--text-muted)] tabular-nums">
               {formatNotifTime(notif.created_at, nowMs)}
             </span>
             <button
@@ -562,7 +565,7 @@ const NotifItemRow = memo(function NotifItemRow({
               }}
               title="Sembunyikan"
               aria-label="Sembunyikan notifikasi"
-              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 rounded text-[#64748B] hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-lg text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/12 transition cursor-pointer"
             >
               <X className="w-3 h-3" />
             </button>
@@ -571,7 +574,9 @@ const NotifItemRow = memo(function NotifItemRow({
 
         <p
           className={`text-[13px] leading-snug break-words ${
-            isUnread ? 'font-extrabold text-[#0B1324]' : 'font-bold text-[#1E293B]'
+            isUnread
+              ? 'font-extrabold text-[var(--text-primary)]'
+              : 'font-semibold text-[var(--text-secondary)]'
           }`}
         >
           {notif.title}
@@ -579,22 +584,22 @@ const NotifItemRow = memo(function NotifItemRow({
 
         <div className="space-y-1.5">
           {snippet && (
-            <p className="text-[11.5px] text-[#334155] leading-relaxed line-clamp-2 bg-[#F3F7FC] px-2.5 py-1.5 rounded-lg border-l-2 border-l-[#38BDF8] border border-[#D3E1F0]">
+            <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed line-clamp-2 bg-[var(--bg-subtle)] px-2.5 py-1.5 rounded-lg border-l-2 border-l-[#38BDF8] border border-[var(--border-subtle)]">
               {snippet}
             </p>
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
             {deadlineChip ? (
-              <span className="inline-flex items-center gap-1 font-bold text-[#0369A1] bg-[#E0F2FE]/80 border border-[#BAE6FD] px-2 py-0.5 rounded-md">
-                <Clock className="w-3 h-3 text-[#0EA5E9] shrink-0" />
+              <span className="badge-warning inline-flex items-center gap-1 font-bold px-2 py-0.5 rounded-full">
+                <Clock className="w-3 h-3 shrink-0" />
                 <span>{deadlineChip}</span>
               </span>
             ) : (
               <span />
             )}
 
-            <span className="text-[10.5px] text-[#64748B] truncate max-w-[180px]">
+            <span className="text-[10.5px] text-[var(--text-muted)] truncate max-w-[180px]">
               {displaySender}
             </span>
           </div>
@@ -638,6 +643,7 @@ export default function NotificationBell({
   const [onlyUnread, setOnlyUnread] = useState(false);
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [markingAll, setMarkingAll] = useState(false);
   const [loadingInitial, setLoadingInitial] = useState(
     () =>
       !isGuest &&
@@ -892,52 +898,58 @@ export default function NotificationBell({
       debouncedFetch
     );
 
+    let cancelled = false;
     let channel = null;
-    if (isSupabaseConfigured) {
-      channel = supabase
-        .channel(`portal-notif-${cleanEmail}`)
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'portal_notifications' },
-          (payload) => {
-            const row = payload.new || payload.old || {};
-            const targetEmail = normalizeEmail(row.recipient_email);
-            if (targetEmail && targetEmail !== cleanEmail && targetEmail !== 'all') {
-              return;
-            }
+    const joinTimer = isSupabaseConfigured
+      ? window.setTimeout(() => {
+          if (cancelled || !isMountedRef.current) return;
+          const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          channel = supabase
+            .channel(`portal-notif-${cleanEmail}-${uid}`)
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'portal_notifications' },
+              (payload) => {
+                if (cancelled || !isMountedRef.current) return;
+                const row = payload.new || payload.old || {};
+                const targetEmail = normalizeEmail(row.recipient_email);
+                if (targetEmail && targetEmail !== cleanEmail && targetEmail !== 'all') {
+                  return;
+                }
 
-            if (payload.eventType === 'INSERT' && payload.new) {
-              const incoming = sanitizeNotificationRecord(payload.new);
-              if (!incoming) return;
-              triggerBrowserDesktopNotif(incoming);
+                if (payload.eventType === 'INSERT' && payload.new) {
+                  const incoming = sanitizeNotificationRecord(payload.new);
+                  if (!incoming) return;
+                  triggerBrowserDesktopNotif(incoming);
 
-              setNotifications((prev) => {
-                if (prev.some((n) => n.id === incoming.id)) return prev;
-                const next = [incoming, ...prev].slice(0, MAX_CACHED_NOTIFS);
-                persistNotifCache(next);
-                return next;
-              });
-            } else if (payload.eventType === 'UPDATE' && payload.new) {
-              const updatedRow = sanitizeNotificationRecord(payload.new);
-              if (!updatedRow) return;
-              setNotifications((prev) => {
-                const next = prev.map((n) =>
-                  n.id === updatedRow.id ? { ...n, ...updatedRow } : n
-                );
-                persistNotifCache(next);
-                return next;
-              });
-            } else if (payload.eventType === 'DELETE' && payload.old) {
-              setNotifications((prev) => {
-                const next = prev.filter((n) => n.id !== payload.old.id);
-                persistNotifCache(next);
-                return next;
-              });
-            }
-          }
-        )
-        .subscribe();
-    }
+                  setNotifications((prev) => {
+                    if (prev.some((n) => n.id === incoming.id)) return prev;
+                    const next = [incoming, ...prev].slice(0, MAX_CACHED_NOTIFS);
+                    persistNotifCache(next);
+                    return next;
+                  });
+                } else if (payload.eventType === 'UPDATE' && payload.new) {
+                  const updatedRow = sanitizeNotificationRecord(payload.new);
+                  if (!updatedRow) return;
+                  setNotifications((prev) => {
+                    const next = prev.map((n) =>
+                      n.id === updatedRow.id ? { ...n, ...updatedRow } : n
+                    );
+                    persistNotifCache(next);
+                    return next;
+                  });
+                } else if (payload.eventType === 'DELETE' && payload.old) {
+                  setNotifications((prev) => {
+                    const next = prev.filter((n) => n.id !== payload.old.id);
+                    persistNotifCache(next);
+                    return next;
+                  });
+                }
+              }
+            )
+            .subscribe();
+        }, STRICT_MODE_JOIN_DELAY_MS)
+      : null;
 
     const handleVisibilityResume = () => {
       if (document.visibilityState === 'visible' && Date.now() - lastFetchRef.current > 30000) {
@@ -964,6 +976,8 @@ export default function NotificationBell({
     window.addEventListener('sifp013-notifications-updated', debouncedFetch);
 
     return () => {
+      cancelled = true;
+      if (joinTimer) window.clearTimeout(joinTimer);
       debouncedFetch.cancel();
       unsubNotifEvent();
       document.removeEventListener('visibilitychange', handleVisibilityResume);
@@ -1260,6 +1274,7 @@ export default function NotificationBell({
     }
 
     markingAllRef.current = true;
+    setMarkingAll(true);
     markLocalBatchAsRead(activeCategory);
 
     try {
@@ -1277,6 +1292,7 @@ export default function NotificationBell({
       // Pertahankan status baca lokal
     } finally {
       markingAllRef.current = false;
+      if (isMountedRef.current) setMarkingAll(false);
     }
   };
 
@@ -1345,16 +1361,16 @@ export default function NotificationBell({
             ? `Notifikasi (${liveUrgentCount} tugas mendesak)`
             : 'Notifikasi & Tugas Aktif'
         }
-        className={`relative p-2.5 rounded-xl border transition-all duration-200 active:scale-[0.96] cursor-pointer ${
+        className={`relative w-9 h-9 rounded-xl border flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer ${
           open
-            ? 'bg-[#111E38] border-[#38BDF8] text-[#7DD3FC] shadow-[0_0_12px_rgba(56,189,248,0.25)]'
-            : 'bg-white/5 hover:bg-white/10 border-white/10 hover:border-[#38BDF8]/45 text-slate-200 hover:text-sky-300'
+            ? 'bg-sky-500/15 border-[#38BDF8]/60 text-[#0284C7] dark:text-[#7DD3FC]'
+            : 'bg-[var(--bg-muted)]/75 hover:bg-[var(--bg-muted)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[#0EA5E9] dark:hover:text-[#38BDF8]'
         }`}
       >
         <Bell className="w-4 h-4" />
         {totalBellBadge > 0 && (
           <span
-            className={`absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black flex items-center justify-center ring-2 ring-[#0A1326] shadow-xs tabular-nums ${
+            className={`absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black flex items-center justify-center ring-2 ring-[var(--bg-canvas)] shadow-xs tabular-nums ${
               liveUrgentCount > 0
                 ? 'bg-rose-500 text-white'
                 : 'bg-gradient-to-r from-[#38BDF8] to-[#0EA5E9] text-[#060A14]'
@@ -1366,27 +1382,37 @@ export default function NotificationBell({
       </button>
 
       {open && (
-        <div className="surface-sheen fixed inset-x-3 top-16 sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2.5 sm:w-[420px] z-50 bg-white rounded-2xl border border-[#B8CCE0] shadow-2xl overflow-hidden animate-fade-in">
-          {/* Header Obsidian & Cyber Blue */}
-          <div className="bg-gradient-to-r from-[#060A14] via-[#0A1326] to-[#0E1E3D] px-4 py-3 border-b-2 border-[#38BDF8] flex items-center justify-between gap-2">
+        <div className="portal-floating-layer liquid-glass-strong fixed inset-x-3 top-[68px] sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2.5 sm:w-[410px] z-50 rounded-2xl overflow-hidden animate-fade-in">
+          {/* Garis Aksen Atas Semantik */}
+          <div
+            aria-hidden="true"
+            className={`h-[2.5px] w-full bg-gradient-to-r ${
+              liveUrgentCount > 0
+                ? 'from-rose-500 via-amber-400 to-[#38BDF8]'
+                : 'from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]'
+            }`}
+          />
+
+          {/* Header Adaptif Minimalis */}
+          <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <Bell className="w-4 h-4 text-[#38BDF8] shrink-0" />
-              <h4 className="text-xs font-extrabold text-white uppercase tracking-wide truncate">
+              <Bell className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
+              <h4 className="text-xs font-extrabold text-[var(--text-primary)] uppercase tracking-wide truncate">
                 Notifikasi
               </h4>
               {!isGuest ? (
                 totalUnread > 0 ? (
-                  <span className="text-[10px] font-extrabold bg-[#38BDF8]/20 text-[#7DD3FC] border border-[#38BDF8]/40 px-2 py-0.5 rounded-full shrink-0 tabular-nums">
+                  <span className="badge-info text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 tabular-nums">
                     {totalUnread} Baru
                   </span>
                 ) : (
-                  <span className="text-[10px] font-bold bg-white/10 text-[#B8CCE0] px-2 py-0.5 rounded-full shrink-0">
+                  <span className="badge-success text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0">
                     Terbaca
                   </span>
                 )
               ) : (
-                <span className="text-[10px] font-extrabold bg-white/10 text-[#7DD3FC] border border-[#38BDF8]/30 px-2 py-0.5 rounded-full shrink-0 tabular-nums">
-                  {activeTaskCount} Tugas Aktif
+                <span className="badge-info text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 tabular-nums">
+                  {activeTaskCount} Aktif
                 </span>
               )}
             </div>
@@ -1395,11 +1421,16 @@ export default function NotificationBell({
               {!isGuest && (unreadByCategory[activeCategory] || 0) > 0 && (
                 <button
                   type="button"
+                  disabled={markingAll}
                   onClick={handleMarkAllRead}
                   title="Tandai semua dibaca"
-                  className="px-2 py-1 rounded-lg text-[11px] font-bold text-[#7DD3FC] hover:bg-white/10 inline-flex items-center gap-1 transition cursor-pointer"
+                  className="px-2 py-1 rounded-lg text-[11px] font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:bg-sky-500/12 inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
                 >
-                  <CheckCheck className="w-3.5 h-3.5" />
+                  {markingAll ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CheckCheck className="w-3.5 h-3.5" />
+                  )}
                   <span>Baca Semua</span>
                 </button>
               )}
@@ -1417,12 +1448,12 @@ export default function NotificationBell({
                       : 'Aktifkan notifikasi desktop'
                   }
                   aria-label="Toggle notifikasi desktop"
-                  className={`p-1.5 rounded-lg transition cursor-pointer ${
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
                     isDesktopBlocked
-                      ? 'text-[#64748B] opacity-50 cursor-not-allowed'
+                      ? 'text-[var(--text-muted)] opacity-45 cursor-not-allowed'
                       : desktopPushEnabled
-                      ? 'bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/40'
-                      : 'text-[#B8CCE0] hover:text-white hover:bg-white/10'
+                      ? 'badge-success'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]'
                   }`}
                 >
                   {desktopPushEnabled ? (
@@ -1437,7 +1468,7 @@ export default function NotificationBell({
                 type="button"
                 onClick={closeDropdown}
                 aria-label="Tutup Notifikasi"
-                className="p-1 rounded-lg text-[#B8CCE0] hover:text-white hover:bg-white/10 transition cursor-pointer"
+                className="w-7 h-7 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1445,7 +1476,7 @@ export default function NotificationBell({
           </div>
 
           {/* Bar Filter Kategori & Toggle Belum Dibaca */}
-          <div className="px-3 py-2 bg-[#E8F0F8] border-b border-[#D3E1F0] space-y-1.5">
+          <div className="px-3 py-2 bg-[var(--bg-subtle)]/75 border-b border-[var(--border-subtle)] space-y-1.5">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {CATEGORY_TABS.map((cat) => {
                 const isActive = activeCategory === cat.id;
@@ -1463,10 +1494,10 @@ export default function NotificationBell({
                     type="button"
                     aria-pressed={isActive}
                     onClick={() => handleSelectCategory(cat.id)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 shrink-0 transition cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5 shrink-0 transition cursor-pointer ${
                       isActive
-                        ? 'bg-[#0A1326] text-[#7DD3FC] ring-1 ring-[#38BDF8]/45 shadow-2xs'
-                        : 'bg-white/80 text-[#334155] hover:bg-white hover:text-[#0B1324] border border-[#D3E1F0]'
+                        ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                        : 'bg-[var(--bg-surface)]/80 text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)]'
                     }`}
                   >
                     <span>{cat.label}</span>
@@ -1474,12 +1505,10 @@ export default function NotificationBell({
                       <span
                         className={`text-[9.5px] font-black px-1.5 py-0.2 rounded-full tabular-nums ${
                           isUrgentPill
-                            ? isActive
-                              ? 'bg-rose-500 text-white'
-                              : 'bg-rose-100 text-rose-700'
+                            ? 'bg-rose-500 text-white'
                             : isActive
-                            ? 'bg-[#38BDF8] text-[#060A14]'
-                            : 'bg-[#E0F2FE] text-[#0369A1]'
+                            ? 'bg-black/20 text-white dark:bg-[#060A14]/20 dark:text-[#060A14]'
+                            : 'badge-info border-0'
                         }`}
                       >
                         {pillCount}
@@ -1496,15 +1525,15 @@ export default function NotificationBell({
                   type="button"
                   aria-pressed={onlyUnread}
                   onClick={handleToggleOnlyUnread}
-                  className={`text-[10.5px] font-bold px-2 py-0.5 rounded-md inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  className={`text-[10.5px] font-bold px-2 py-0.5 rounded-lg inline-flex items-center gap-1.5 transition cursor-pointer ${
                     onlyUnread
-                      ? 'bg-[#0EA5E9] text-white shadow-2xs'
-                      : 'text-[#0369A1] hover:bg-white/70'
+                      ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
+                      : 'text-[#0284C7] dark:text-[#7DD3FC] hover:bg-[var(--bg-muted)]'
                   }`}
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
-                      onlyUnread ? 'bg-white' : 'bg-[#0EA5E9]'
+                      onlyUnread ? 'bg-current' : 'bg-[#0EA5E9] dark:bg-[#38BDF8]'
                     }`}
                   />
                   <span>{onlyUnread ? 'Belum dibaca saja' : 'Belum dibaca'}</span>
@@ -1517,28 +1546,28 @@ export default function NotificationBell({
           <div
             role="listbox"
             aria-label="Daftar Notifikasi dan Tugas Aktif"
-            className="max-h-[370px] overflow-y-auto overscroll-contain bg-[#F3F7FC]"
+            className="max-h-[370px] overflow-y-auto overscroll-contain"
           >
             {/* Strip Ringkas Tugas Aktif di Tab Semua (Auth) */}
             {!isGuest && activeCategory === 'all' && activeTaskCount > 0 && (
               <button
                 type="button"
                 onClick={() => handleSelectCategory('tugas')}
-                className="w-full px-3.5 py-2.5 bg-[#F0F9FF] hover:bg-[#E0F2FE] border-b border-[#BAE6FD] flex items-center justify-between gap-2 text-left transition cursor-pointer"
+                className="w-full px-3.5 py-2.5 bg-sky-500/8 dark:bg-sky-400/10 hover:bg-sky-500/14 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-left transition cursor-pointer"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <ClipboardList className="w-4 h-4 text-[#0369A1] shrink-0" />
-                  <span className="text-xs font-extrabold text-[#0B1324] truncate tabular-nums">
+                  <ClipboardList className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
+                  <span className="text-xs font-extrabold text-[var(--text-primary)] truncate tabular-nums">
                     {activeTaskCount} Tugas Aktif
                   </span>
                   {liveUrgentCount > 0 && (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200 shrink-0 tabular-nums">
+                    <span className="badge-danger inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 tabular-nums">
                       <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
                       <span>{liveUrgentCount} Mendesak</span>
                     </span>
                   )}
                 </div>
-                <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#0369A1] shrink-0">
+                <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#0284C7] dark:text-[#7DD3FC] shrink-0">
                   <span>Buka</span>
                   <ChevronRight className="w-3.5 h-3.5" />
                 </span>
@@ -1547,15 +1576,15 @@ export default function NotificationBell({
 
             {/* Seksi Tugas Aktif di Tab Tugas & Mode Tamu */}
             {showActiveTasksPanel && (
-              <div className="border-b border-[#D3E1F0]">
-                <div className="px-3.5 py-1.5 bg-[#E8F0F8]/90 border-b border-[#D3E1F0] flex items-center justify-between gap-2">
+              <div className="border-b border-[var(--border-subtle)]">
+                <div className="px-3.5 py-1.5 bg-[var(--bg-muted)]/60 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-[#0369A1]" />
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#0B1324] tabular-nums">
+                    <Clock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-primary)] tabular-nums">
                       Tugas Aktif ({activeTaskCount})
                     </span>
                     {liveUrgentCount > 0 && (
-                      <span className="text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full bg-rose-100 text-rose-700 border border-rose-200 tabular-nums">
+                      <span className="badge-danger text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full tabular-nums">
                         {liveUrgentCount} &lt;24j
                       </span>
                     )}
@@ -1563,19 +1592,21 @@ export default function NotificationBell({
                   <button
                     type="button"
                     onClick={() => handleOpenTaskItem(null)}
-                    className="text-[10.5px] font-bold text-[#0369A1] hover:text-[#0B1324] cursor-pointer"
+                    className="text-[10.5px] font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
                   >
                     Lihat Semua
                   </button>
                 </div>
 
                 {activeTaskCount === 0 ? (
-                  <div className="px-4 py-5 text-center bg-white space-y-1">
+                  <div className="px-4 py-5 text-center space-y-1">
                     <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto" />
-                    <p className="text-xs font-extrabold text-[#0B1324]">Semua tugas selesai.</p>
+                    <p className="text-xs font-extrabold text-[var(--text-primary)]">
+                      Semua tugas selesai.
+                    </p>
                   </div>
                 ) : (
-                  <div className="divide-y divide-[#D3E1F0]">
+                  <div className="divide-y divide-[var(--border-subtle)]">
                     {liveActiveTasks.slice(0, 6).map(({ task, meta }) => (
                       <ActiveTaskRow
                         key={task.id}
@@ -1592,29 +1623,29 @@ export default function NotificationBell({
             {/* Konten Mode Tamu pada tab non-tugas */}
             {isGuest ? (
               !showActiveTasksPanel ? (
-                <div className="p-7 text-center space-y-2.5 bg-white">
-                  <Bell className="w-7 h-7 text-[#64748B] mx-auto opacity-60" />
-                  <p className="text-xs font-extrabold text-[#0B1324]">
+                <div className="p-7 text-center space-y-2.5">
+                  <Bell className="w-7 h-7 text-[var(--text-muted)] mx-auto opacity-60" />
+                  <p className="text-xs font-extrabold text-[var(--text-primary)]">
                     Masuk untuk notifikasi personal.
                   </p>
                   <button
                     type="button"
                     onClick={handleGuestLoginClick}
-                    className="px-3.5 py-1.5 rounded-xl bg-[#0A1326] hover:bg-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition"
+                    className="btn-primary px-3.5 py-1.5 text-xs"
                   >
                     <LogIn className="w-3.5 h-3.5" />
                     <span>Masuk</span>
                   </button>
                 </div>
               ) : (
-                <div className="px-3.5 py-2.5 bg-[#F3F7FC] flex items-center justify-between gap-2 text-[11px]">
-                  <span className="text-[#475569] font-medium">
+                <div className="px-3.5 py-2.5 bg-[var(--bg-subtle)]/70 flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-[var(--text-secondary)] font-medium">
                     Masuk untuk checklist &amp; notifikasi.
                   </span>
                   <button
                     type="button"
                     onClick={handleGuestLoginClick}
-                    className="px-2.5 py-1 rounded-lg bg-[#0A1326] text-[#7DD3FC] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    className="btn-primary px-2.5 py-1 text-[11px] shrink-0"
                   >
                     <LogIn className="w-3 h-3" />
                     <span>Masuk</span>
@@ -1626,8 +1657,8 @@ export default function NotificationBell({
             ) : totalFilteredCount === 0 ? (
               !(activeCategory === 'tugas' && activeTaskCount > 0 && !onlyUnread) && (
                 <div className="p-7 text-center space-y-1">
-                  <Bell className="w-6 h-6 text-[#64748B] mx-auto opacity-60" />
-                  <p className="text-xs font-extrabold text-[#0B1324]">
+                  <Bell className="w-6 h-6 text-[var(--text-muted)] mx-auto opacity-60" />
+                  <p className="text-xs font-extrabold text-[var(--text-primary)]">
                     {onlyUnread ? 'Semua sudah dibaca.' : 'Belum ada notifikasi.'}
                   </p>
                 </div>
@@ -1636,10 +1667,10 @@ export default function NotificationBell({
               <div>
                 {recentList.length > 0 && (
                   <div>
-                    <div className="px-3.5 py-1.5 bg-[#E8F0F8]/80 border-b border-[#D3E1F0] text-[10px] font-extrabold uppercase tracking-wider text-[#64748B] tabular-nums">
+                    <div className="px-3.5 py-1.5 bg-[var(--bg-muted)]/60 border-b border-[var(--border-subtle)] text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] tabular-nums">
                       Terbaru ({recentList.length})
                     </div>
-                    <div className="divide-y divide-[#D3E1F0]">
+                    <div className="divide-y divide-[var(--border-subtle)]">
                       {recentList.map((notif, idx) => (
                         <NotifItemRow
                           key={notif.id}
@@ -1662,10 +1693,10 @@ export default function NotificationBell({
 
                 {earlierList.length > 0 && (
                   <div>
-                    <div className="px-3.5 py-1.5 bg-[#E8F0F8]/80 border-y border-[#D3E1F0] text-[10px] font-extrabold uppercase tracking-wider text-[#64748B] tabular-nums">
+                    <div className="px-3.5 py-1.5 bg-[var(--bg-muted)]/60 border-y border-[var(--border-subtle)] text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] tabular-nums">
                       Sebelumnya ({earlierList.length})
                     </div>
-                    <div className="divide-y divide-[#D3E1F0]">
+                    <div className="divide-y divide-[var(--border-subtle)]">
                       {earlierList.map((notif, idx) => (
                         <NotifItemRow
                           key={notif.id}
@@ -1691,22 +1722,22 @@ export default function NotificationBell({
 
           {/* Footer Pintasan & Bersihkan Dibaca */}
           {!isGuest && totalFilteredCount > 0 && (
-            <div className="px-3.5 py-2 bg-white border-t border-[#D3E1F0] flex items-center justify-between gap-2 text-[10.5px] text-[#64748B]">
+            <div className="px-3.5 py-2 bg-[var(--bg-subtle)]/65 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
               <span className="hidden sm:inline">
-                <strong className="text-[#334155]">↑↓</strong> pilih •{' '}
-                <strong className="text-[#334155]">Enter</strong> buka
+                <strong className="text-[var(--text-secondary)]">↑↓</strong> pilih •{' '}
+                <strong className="text-[var(--text-secondary)]">Enter</strong> buka
               </span>
               {readCountInView > 0 ? (
                 <button
                   type="button"
                   onClick={handleClearReadInView}
-                  className="ml-auto inline-flex items-center gap-1 font-bold text-[#0369A1] hover:text-rose-600 transition cursor-pointer"
+                  className="ml-auto inline-flex items-center gap-1 font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:text-rose-600 dark:hover:text-rose-400 transition cursor-pointer"
                 >
                   <Eraser className="w-3 h-3" />
                   <span>Bersihkan ({readCountInView})</span>
                 </button>
               ) : (
-                <span className="ml-auto text-[10px] font-semibold text-[#64748B] tabular-nums">
+                <span className="ml-auto text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
                   {totalFilteredCount} item
                 </span>
               )}

@@ -37,42 +37,40 @@ export const UPLOAD_PLATFORMS = [
     url: 'https://pixeldrain.com/',
     desc: 'Gambar / Video / PDF',
     badgeCls:
-      'bg-[#E8F0F8] text-[#0B1324] border-[#B8CCE0] hover:bg-[#0A1326] hover:text-[#7DD3FC] hover:border-[#38BDF8]',
+      'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[#38BDF8] hover:text-[#0284C7] dark:hover:text-[#7DD3FC]',
   },
   {
     name: 'Catbox.moe',
     url: 'https://catbox.moe/',
     desc: 'GIF / Media • Maks 200MB',
     badgeCls:
-      'bg-[#E8F0F8] text-[#0B1324] border-[#B8CCE0] hover:bg-[#111E38] hover:text-[#7DD3FC] hover:border-[#38BDF8]',
+      'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[#38BDF8] hover:text-[#0284C7] dark:hover:text-[#7DD3FC]',
   },
   {
     name: 'Google Drive',
     url: 'https://drive.google.com/',
     desc: 'Dokumen / Slide / Sheet',
     badgeCls:
-      'bg-[#E8F0F8] text-[#0B1324] border-[#B8CCE0] hover:bg-[#0A1326] hover:text-[#7DD3FC] hover:border-[#38BDF8]',
+      'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[#38BDF8] hover:text-[#0284C7] dark:hover:text-[#7DD3FC]',
   },
   {
     name: 'YouTube',
     url: 'https://studio.youtube.com/',
     desc: 'Video Panjang',
     badgeCls:
-      'bg-[#E8F0F8] text-[#0B1324] border-[#B8CCE0] hover:bg-[#111E38] hover:text-[#7DD3FC] hover:border-[#38BDF8]',
+      'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[#38BDF8] hover:text-[#0284C7] dark:hover:text-[#7DD3FC]',
   },
   {
     name: 'Giphy / Tenor',
     url: 'https://giphy.com/',
     desc: 'GIF Reaksi',
-    badgeCls:
-      'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD] hover:bg-[#0A1326] hover:text-[#7DD3FC] hover:border-[#38BDF8]',
+    badgeCls: 'badge-info hover:opacity-90',
   },
   {
     name: 'Sosial Media',
     url: 'https://x.com/',
     desc: 'X / IG / TikTok',
-    badgeCls:
-      'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD] hover:bg-[#111E38] hover:text-[#7DD3FC] hover:border-[#38BDF8]',
+    badgeCls: 'badge-info hover:opacity-90',
   },
 ];
 
@@ -96,13 +94,13 @@ export function getKategoriLabel(kat) {
 export function getKategoriStyle(kat) {
   switch (kat) {
     case 'Kisi-Kisi':
-      return 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/45 shadow-[0_0_10px_rgba(56,189,248,0.12)]';
+      return 'badge-info';
     case 'Catatan Materi':
-      return 'bg-[#111E38] text-white border-[#38BDF8]/30';
+      return 'badge-success';
     case 'Tanya Tugas':
-      return 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]';
+      return 'badge-warning';
     default:
-      return 'bg-[#E8F0F8] text-[#334155] border-[#D3E1F0]';
+      return 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]';
   }
 }
 
@@ -123,34 +121,34 @@ export function getContributorBadge(points, email = '', isMod = false) {
   if (isModerator) {
     return {
       title: 'Mod Kelas',
-      cls: 'bg-rose-50 text-rose-700 border-rose-200',
+      cls: 'badge-danger',
       nextTarget: null,
     };
   }
   if (safePoints >= 80) {
     return {
       title: 'Sepuh Forum',
-      cls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/55 shadow-[0_0_10px_rgba(56,189,248,0.14)]',
+      cls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/55 dark:bg-sky-400/20 dark:text-[#7DD3FC] dark:border-[#38BDF8]/50',
       nextTarget: null,
     };
   }
   if (safePoints >= 40) {
     return {
       title: 'Suhu Materi',
-      cls: 'bg-[#111E38] text-white border-[#38BDF8]/30',
+      cls: 'badge-info',
       nextTarget: 80,
     };
   }
   if (safePoints >= 15) {
     return {
       title: 'Warga Aktif',
-      cls: 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]',
+      cls: 'badge-success',
       nextTarget: 40,
     };
   }
   return {
     title: 'Warga Kelas',
-    cls: 'bg-[#E8F0F8] text-[#334155] border-[#D3E1F0]',
+    cls: 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]',
     nextTarget: 15,
   };
 }
@@ -622,7 +620,7 @@ function renderInlineTokens(rawStr, keyPrefix = 'seg', interactiveLinks = true) 
         return (
           <span
             key={`${keyPrefix}-urltxt-${idx}`}
-            className="text-[#0369A1] font-semibold underline decoration-[#38BDF8]/70 break-all"
+            className="text-[#0284C7] dark:text-[#7DD3FC] font-semibold underline decoration-[#38BDF8]/70 break-all"
           >
             {rawHref}
             {trailingPunct}
@@ -637,10 +635,10 @@ function renderInlineTokens(rawStr, keyPrefix = 'seg', interactiveLinks = true) 
             target="_blank"
             rel="noopener noreferrer nofollow"
             onClick={(e) => e.stopPropagation()}
-            className="inline-flex items-center gap-1 text-[#0B1324] hover:text-[#7DD3FC] bg-[#E8F0F8] hover:bg-[#0A1326] border border-[#B8CCE0] hover:border-[#38BDF8]/60 px-1.5 py-0.2 rounded-md font-semibold break-all transition mx-0.5 not-italic"
+            className="inline-flex items-center gap-1 text-[var(--text-primary)] hover:text-[#0284C7] dark:hover:text-[#7DD3FC] bg-[var(--bg-muted)] hover:bg-sky-500/15 border border-[var(--border-subtle)] hover:border-[#38BDF8]/60 px-1.5 py-0.2 rounded-md font-semibold break-all transition mx-0.5 not-italic"
           >
             <span>{rawHref}</span>
-            <ExternalLink className="w-3 h-3 shrink-0 inline text-[#0EA5E9]" />
+            <ExternalLink className="w-3 h-3 shrink-0 inline text-[#0EA5E9] dark:text-[#38BDF8]" />
           </a>
           {trailingPunct}
         </span>
@@ -672,7 +670,7 @@ function renderInlineTokens(rawStr, keyPrefix = 'seg', interactiveLinks = true) 
               return (
                 <span
                   key={`${keyPrefix}-m-${idx}-${cIdx}-${bIdx}-${sIdx}-${subIdx}`}
-                  className="inline-block bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] font-bold px-1.5 py-0.2 rounded-md mx-0.5 not-italic"
+                  className="badge-info inline-block font-bold px-1.5 py-0.2 rounded-md mx-0.5 not-italic"
                 >
                   {part}
                 </span>
@@ -687,7 +685,7 @@ function renderInlineTokens(rawStr, keyPrefix = 'seg', interactiveLinks = true) 
             return (
               <del
                 key={`${keyPrefix}-s-${idx}-${cIdx}-${bIdx}-${sIdx}`}
-                className="text-[#64748B] decoration-[#64748B]"
+                className="text-[var(--text-muted)] decoration-[var(--text-muted)]"
               >
                 {mentionNodes}
               </del>
@@ -701,7 +699,7 @@ function renderInlineTokens(rawStr, keyPrefix = 'seg', interactiveLinks = true) 
           return (
             <strong
               key={`${keyPrefix}-b-${idx}-${cIdx}-${bIdx}`}
-              className="font-extrabold text-[#0B1324] not-italic"
+              className="font-extrabold text-[var(--text-primary)] not-italic"
             >
               {renderedChildren}
             </strong>
@@ -772,7 +770,7 @@ export const FormattedText = memo(function FormattedText({ text, maxChars = 280 
           return (
             <blockquote
               key={`blk-q-${bIdx}`}
-              className="my-1.5 pl-3 pr-2.5 py-2 rounded-r-xl rounded-l-md bg-[#F0F9FF]/95 border-l-[3px] border-[#0EA5E9] text-[#334155] text-[12px] sm:text-[13px] italic leading-relaxed"
+              className="my-1.5 pl-3 pr-2.5 py-2 rounded-r-xl rounded-l-md bg-sky-500/8 dark:bg-sky-400/10 border-l-[3px] border-[#0EA5E9] text-[var(--text-secondary)] text-[12px] sm:text-[13px] italic leading-relaxed"
             >
               {renderInlineTokens(block.lines.join('\n'), `q-${bIdx}`, true)}
             </blockquote>
@@ -799,7 +797,7 @@ export const FormattedText = memo(function FormattedText({ text, maxChars = 280 
             e.stopPropagation();
             setExpanded((prev) => !prev);
           }}
-          className="ml-1.5 inline-flex items-center font-bold text-[#0369A1] hover:text-[#0B1324] hover:underline cursor-pointer"
+          className="ml-1.5 inline-flex items-center font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
         >
           {expanded ? 'Ringkas' : 'Selengkapnya'}
         </button>
@@ -836,7 +834,7 @@ export const CardMediaThumbnail = memo(function CardMediaThumbnail({ rawLinkLamp
     return (
       <div
         title={summaryTitle}
-        className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden border border-[#D3E1F0] bg-[#E8F0F8] shrink-0"
+        className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-muted)] shrink-0"
       >
         <img
           src={info.thumbUrl}
@@ -849,7 +847,7 @@ export const CardMediaThumbnail = memo(function CardMediaThumbnail({ rawLinkLamp
         />
         {info.type === 'youtube' && (
           <div className="absolute inset-0 bg-[#060A14]/45 flex items-center justify-center">
-            <div className="w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center shadow">
+            <div className="w-6 h-6 rounded-full bg-rose-600 text-white flex items-center justify-center shadow">
               <Play className="w-3 h-3 fill-white ml-0.5" />
             </div>
           </div>
@@ -877,34 +875,40 @@ export const CardMediaThumbnail = memo(function CardMediaThumbnail({ rawLinkLamp
   return (
     <div
       title={summaryTitle}
-      className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-xl border border-[#D3E1F0] bg-[#E8F0F8] flex flex-col items-center justify-center gap-1 shrink-0 text-center p-1.5"
+      className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] flex flex-col items-center justify-center gap-1 shrink-0 text-center p-1.5"
     >
       {isVideo ? (
         <>
-          <Film className="w-5 h-5 text-[#0EA5E9]" />
-          <span className="text-[10px] font-bold text-[#334155] leading-tight">Video</span>
+          <Film className="w-5 h-5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+          <span className="text-[10px] font-bold text-[var(--text-secondary)] leading-tight">
+            Video
+          </span>
         </>
       ) : isGif ? (
         <>
-          <Sparkles className="w-5 h-5 text-[#0EA5E9]" />
-          <span className="text-[10px] font-extrabold text-[#0369A1] leading-tight">GIF</span>
+          <Sparkles className="w-5 h-5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+          <span className="text-[10px] font-extrabold text-[#0284C7] dark:text-[#7DD3FC] leading-tight">
+            GIF
+          </span>
         </>
       ) : isSocial ? (
         <>
-          <Share2 className="w-5 h-5 text-[#0369A1]" />
-          <span className="text-[10px] font-bold text-[#334155] leading-tight truncate max-w-full">
+          <Share2 className="w-5 h-5 text-[#0284C7] dark:text-[#7DD3FC]" />
+          <span className="text-[10px] font-bold text-[var(--text-secondary)] leading-tight truncate max-w-full">
             {info.platformLabel}
           </span>
         </>
       ) : isDoc ? (
         <>
-          <FileText className="w-5 h-5 text-[#0A1326]" />
-          <span className="text-[10px] font-bold text-[#334155] leading-tight">Dokumen</span>
+          <FileText className="w-5 h-5 text-[var(--text-primary)]" />
+          <span className="text-[10px] font-bold text-[var(--text-secondary)] leading-tight">
+            Dokumen
+          </span>
         </>
       ) : (
         <>
-          <Globe className="w-5 h-5 text-[#0EA5E9]" />
-          <span className="text-[10px] font-bold text-[#334155] leading-tight truncate max-w-full">
+          <Globe className="w-5 h-5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+          <span className="text-[10px] font-bold text-[var(--text-secondary)] leading-tight truncate max-w-full">
             {info.platformLabel || 'Tautan'}
           </span>
         </>
@@ -984,7 +988,7 @@ export const MediaEmbed = memo(function MediaEmbed({
 
   if (isHeavyPlayer && !activated) {
     return (
-      <div className="rounded-xl overflow-hidden border border-[#D3E1F0] bg-[#E8F0F8]/85">
+      <div className="liquid-glass-subtle rounded-xl overflow-hidden">
         {info.thumbUrl ? (
           <button
             type="button"
@@ -1010,7 +1014,7 @@ export const MediaEmbed = memo(function MediaEmbed({
         ) : (
           <div className="p-3.5 flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/35 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-xl badge-info flex items-center justify-center shrink-0">
                 {activeType === 'video' ? (
                   <Film className="w-4 h-4" />
                 ) : activeType === 'gdrive' || activeType === 'pdf' || activeType === 'office' ? (
@@ -1020,8 +1024,10 @@ export const MediaEmbed = memo(function MediaEmbed({
                 )}
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-extrabold text-[#0B1324]">{info.platformLabel}</p>
-                <p className="text-[11px] text-[#64748B] truncate max-w-[230px] sm:max-w-xs">
+                <p className="text-xs font-extrabold text-[var(--text-primary)]">
+                  {info.platformLabel}
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)] truncate max-w-[230px] sm:max-w-xs">
                   {info.originalUrl}
                 </p>
               </div>
@@ -1031,9 +1037,9 @@ export const MediaEmbed = memo(function MediaEmbed({
               <button
                 type="button"
                 onClick={() => setActivated(true)}
-                className="px-3 py-1.5 rounded-lg bg-[#0A1326] hover:bg-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40 text-xs font-bold inline-flex items-center gap-1 transition active:scale-[0.98] cursor-pointer"
+                className="btn-primary px-3 py-1.5 text-xs"
               >
-                <Play className="w-3 h-3 fill-[#7DD3FC]" />
+                <Play className="w-3 h-3 fill-current" />
                 <span>Muat Pratinjau</span>
               </button>
               <a
@@ -1041,7 +1047,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                 target="_blank"
                 rel="noopener noreferrer nofollow"
                 aria-label="Buka tautan di tab baru"
-                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#F3F7FC] text-[#0B1324] border border-[#B8CCE0] text-xs font-bold inline-flex items-center gap-1 transition"
+                className="btn-ghost px-2.5 py-1.5 text-xs"
               >
                 <ExternalLink className="w-3 h-3" />
               </a>
@@ -1055,7 +1061,7 @@ export const MediaEmbed = memo(function MediaEmbed({
   return (
     <div className="space-y-2">
       {activeType === 'youtube' && (
-        <div className="relative w-full aspect-video rounded-xl overflow-hidden border border-[#D3E1F0] bg-[#060A14]">
+        <div className="relative w-full aspect-video rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[#060A14]">
           <iframe
             src={info.embedUrl}
             title="Pemutar Video YouTube"
@@ -1069,13 +1075,13 @@ export const MediaEmbed = memo(function MediaEmbed({
       )}
 
       {(activeType === 'image' || activeType === 'gif') && !embedError && (
-        <div className="rounded-xl overflow-hidden border border-[#D3E1F0] bg-[#E8F0F8]">
-          <div className="px-3 py-1.5 bg-[#E8F0F8] border-b border-[#D3E1F0] flex items-center justify-between text-[11px]">
-            <span className="font-bold text-[#0B1324] inline-flex items-center gap-1.5">
+        <div className="liquid-glass-subtle rounded-xl overflow-hidden">
+          <div className="px-3 py-1.5 bg-[var(--bg-muted)]/70 border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px]">
+            <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
               {activeType === 'gif' ? (
-                <Sparkles className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                <Sparkles className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
               ) : (
-                <ImageIcon className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                <ImageIcon className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
               )}
               <span>{info.platformLabel || (activeType === 'gif' ? 'GIF Animasi' : 'Foto')}</span>
             </span>
@@ -1091,7 +1097,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                     })
                   }
                   title="Perbesar"
-                  className="text-[#334155] hover:text-[#0369A1] inline-flex items-center gap-1 font-bold cursor-pointer"
+                  className="text-[var(--text-secondary)] hover:text-[#0284C7] dark:hover:text-[#7DD3FC] inline-flex items-center gap-1 font-bold cursor-pointer transition-colors"
                 >
                   <Maximize2 className="w-3 h-3" />
                   <span>Perbesar</span>
@@ -1103,7 +1109,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                 rel="noopener noreferrer nofollow"
                 title="Tab baru"
                 aria-label="Buka gambar di tab baru"
-                className="text-[#64748B] hover:text-[#0B1324] inline-flex items-center gap-1 font-semibold"
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 font-semibold transition-colors"
               >
                 <ExternalLink className="w-3 h-3" />
               </a>
@@ -1129,7 +1135,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                 loading="lazy"
                 decoding="async"
                 referrerPolicy="no-referrer"
-                className={`w-full object-contain bg-[#0A1326]/5 hover:opacity-95 transition ${
+                className={`w-full object-contain bg-black/5 dark:bg-black/30 hover:opacity-95 transition ${
                   compact ? 'max-h-56' : 'max-h-96'
                 }`}
                 onError={() => {
@@ -1154,7 +1160,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                 loading="lazy"
                 decoding="async"
                 referrerPolicy="no-referrer"
-                className={`w-full object-contain bg-[#0A1326]/5 hover:opacity-95 transition ${
+                className={`w-full object-contain bg-black/5 dark:bg-black/30 hover:opacity-95 transition ${
                   compact ? 'max-h-56' : 'max-h-96'
                 }`}
                 onError={() => {
@@ -1171,17 +1177,17 @@ export const MediaEmbed = memo(function MediaEmbed({
       )}
 
       {activeType === 'iframe-gif' && !embedError && (
-        <div className="rounded-xl overflow-hidden border border-[#D3E1F0] bg-[#E8F0F8]">
-          <div className="px-3 py-1.5 bg-[#E8F0F8] border-b border-[#D3E1F0] flex items-center justify-between text-[11px]">
-            <span className="font-bold text-[#0B1324] inline-flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-[#0EA5E9]" />
+        <div className="liquid-glass-subtle rounded-xl overflow-hidden">
+          <div className="px-3 py-1.5 bg-[var(--bg-muted)]/70 border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px]">
+            <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
               <span>{info.platformLabel || 'Embed GIF'}</span>
             </span>
           </div>
           <iframe
             src={info.embedUrl}
             title={info.platformLabel || 'Embed GIF'}
-            className="w-full h-56 bg-white"
+            className="w-full h-56 bg-[var(--bg-surface)]"
             sandbox={SAFE_IFRAME_SANDBOX}
             referrerPolicy="no-referrer"
             loading="lazy"
@@ -1193,10 +1199,10 @@ export const MediaEmbed = memo(function MediaEmbed({
 
       {(activeType === 'social-x' || activeType === 'social-ig' || activeType === 'social-tiktok') &&
         !embedError && (
-          <div className="rounded-xl overflow-hidden border border-[#D3E1F0] bg-[#E8F0F8]">
-            <div className="px-3.5 py-2 bg-[#E8F0F8] border-b border-[#D3E1F0] flex items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-[#0B1324] inline-flex items-center gap-1.5">
-                <Share2 className="w-3.5 h-3.5 text-[#0EA5E9]" />
+          <div className="liquid-glass-subtle rounded-xl overflow-hidden">
+            <div className="px-3.5 py-2 bg-[var(--bg-muted)]/70 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                <Share2 className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                 <span>Embed {info.platformLabel}</span>
               </span>
               <div className="flex items-center gap-1.5">
@@ -1204,20 +1210,16 @@ export const MediaEmbed = memo(function MediaEmbed({
                   type="button"
                   onClick={handleCopyUrl}
                   title="Salin tautan"
-                  className="px-2 py-1 rounded-lg bg-white hover:bg-[#F3F7FC] text-[#334155] border border-[#B8CCE0] font-bold inline-flex items-center gap-1 shadow-2xs transition cursor-pointer"
+                  className={`${copied ? 'btn-success' : 'btn-ghost'} px-2 py-1 text-xs`}
                 >
-                  {copied ? (
-                    <Check className="w-3 h-3 text-emerald-600" />
-                  ) : (
-                    <Copy className="w-3 h-3" />
-                  )}
+                  {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                   <span className="hidden sm:inline">{copied ? 'Tersalin' : 'Salin'}</span>
                 </button>
                 <a
                   href={info.originalUrl}
                   target="_blank"
                   rel="noopener noreferrer nofollow"
-                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] font-bold inline-flex items-center gap-1 shadow-2xs transition cursor-pointer"
+                  className="btn-ghost px-2.5 py-1 text-xs"
                 >
                   <span>Lihat Asli</span>
                   <ExternalLink className="w-3 h-3" />
@@ -1238,7 +1240,7 @@ export const MediaEmbed = memo(function MediaEmbed({
         )}
 
       {activeType === 'video' && (
-        <div className="rounded-xl overflow-hidden border border-[#D3E1F0] bg-[#060A14]">
+        <div className="rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[#060A14]">
           <video
             src={info.embedUrl}
             controls
@@ -1252,10 +1254,10 @@ export const MediaEmbed = memo(function MediaEmbed({
       )}
 
       {(activeType === 'gdrive' || activeType === 'pdf' || activeType === 'office') && (
-        <div className="rounded-xl overflow-hidden border border-[#D3E1F0] bg-[#E8F0F8]">
-          <div className="px-3.5 py-2 bg-[#E8F0F8] border-b border-[#D3E1F0] flex items-center justify-between gap-2 text-xs">
-            <span className="font-bold text-[#0B1324] inline-flex items-center gap-1.5">
-              <FileText className="w-3.5 h-3.5 text-[#0EA5E9]" />
+        <div className="liquid-glass-subtle rounded-xl overflow-hidden">
+          <div className="px-3.5 py-2 bg-[var(--bg-muted)]/70 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+              <FileText className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
               <span>Pratinjau {info.platformLabel || 'Dokumen'}</span>
             </span>
             <div className="flex items-center gap-1.5">
@@ -1263,20 +1265,16 @@ export const MediaEmbed = memo(function MediaEmbed({
                 type="button"
                 onClick={handleCopyUrl}
                 title="Salin tautan"
-                className="px-2 py-1 rounded-lg bg-white hover:bg-[#F3F7FC] text-[#334155] border border-[#B8CCE0] font-bold inline-flex items-center gap-1 shadow-2xs transition cursor-pointer"
+                className={`${copied ? 'btn-success' : 'btn-ghost'} px-2 py-1 text-xs`}
               >
-                {copied ? (
-                  <Check className="w-3 h-3 text-emerald-600" />
-                ) : (
-                  <Copy className="w-3 h-3" />
-                )}
+                {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                 <span className="hidden sm:inline">{copied ? 'Tersalin' : 'Salin'}</span>
               </button>
               <a
                 href={info.originalUrl}
                 target="_blank"
                 rel="noopener noreferrer nofollow"
-                className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] font-bold inline-flex items-center gap-1 shadow-2xs transition cursor-pointer"
+                className="btn-ghost px-2.5 py-1 text-xs"
               >
                 <span>Tab Baru</span>
                 <ExternalLink className="w-3 h-3" />
@@ -1300,9 +1298,9 @@ export const MediaEmbed = memo(function MediaEmbed({
             href={info.originalUrl}
             target="_blank"
             rel="noopener noreferrer nofollow"
-            className="inline-flex items-center gap-1.5 text-xs font-bold bg-[#E8F0F8] hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] px-3 py-1.5 rounded-xl border border-[#B8CCE0] hover:border-[#38BDF8]/50 transition cursor-pointer break-all"
+            className="btn-ghost text-xs px-3 py-1.5 break-all"
           >
-            <Globe className="w-3.5 h-3.5 shrink-0 text-[#0EA5E9]" />
+            <Globe className="w-3.5 h-3.5 shrink-0 text-[#0EA5E9] dark:text-[#38BDF8]" />
             <span className="truncate max-w-xs sm:max-w-md">{info.originalUrl}</span>
             <ExternalLink className="w-3 h-3 shrink-0 opacity-75" />
           </a>
@@ -1310,12 +1308,12 @@ export const MediaEmbed = memo(function MediaEmbed({
             type="button"
             onClick={handleCopyUrl}
             title="Salin tautan"
-            className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#F3F7FC] text-[#334155] border border-[#D3E1F0] text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
+            className={`${copied ? 'btn-success' : 'btn-ghost'} px-2.5 py-1.5 text-xs`}
           >
             {copied ? (
               <>
-                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                <span className="text-emerald-700">Tersalin</span>
+                <Check className="w-3.5 h-3.5" />
+                <span>Tersalin</span>
               </>
             ) : (
               <>

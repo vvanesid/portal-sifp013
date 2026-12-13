@@ -42,6 +42,7 @@ const FULL_FORUM_CACHE_KEY_V2 = 'sifp013_forum_cache_v2';
 const LEGACY_FORUM_CACHE_KEY = 'sifp013_forum_cache_v1';
 const SOLUTIONS_STORAGE_KEY = 'sifp013_forum_solutions_v1';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const STRICT_MODE_JOIN_DELAY_MS = 60;
 const QUICK_CATEGORIES = ['Semua', 'Kisi-Kisi', 'Tanya Tugas', 'Catatan Materi'];
 const THREAD_SELECT_COLUMNS =
   'id, author_email, author_name, kategori, semester, matkul, judul, konten, upvotes, is_pinned, is_locked, solution_comment_id, link_lampiran, created_at';
@@ -270,10 +271,14 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
 
     const debouncedFetch = createDebouncedFn(fetchHotForumData, 400);
 
+    let cancelled = false;
+    let channel = null;
+
     const setupChannel = () => {
-      if (!isSupabaseConfigured) return null;
+      if (!isSupabaseConfigured || cancelled || !isMountedRef.current) return null;
+      const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       return supabase
-        .channel(`beranda-forum-hot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`)
+        .channel(`beranda-forum-hot-${uid}`)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'forum_threads' },
@@ -287,7 +292,9 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
         .subscribe();
     };
 
-    let channel = setupChannel();
+    const joinTimer = window.setTimeout(() => {
+      channel = setupChannel();
+    }, STRICT_MODE_JOIN_DELAY_MS);
 
     const unsubForumEvent = onPortalEvent(PORTAL_EVENTS.FORUM_UPDATED, debouncedFetch);
     const unsubProfileEvent = onPortalEvent(PORTAL_EVENTS.PROFILE_UPDATED, debouncedFetch);
@@ -330,6 +337,8 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
     window.addEventListener('sifp013-roster-updated', debouncedFetch);
 
     return () => {
+      cancelled = true;
+      window.clearTimeout(joinTimer);
       debouncedFetch.cancel();
       unsubForumEvent();
       unsubProfileEvent();
@@ -422,18 +431,18 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
   );
 
   return (
-    <section className="card-elevated rounded-2xl border border-[#D3E1F0] p-5 sm:p-6 space-y-4 animate-fade-in">
+    <section className="liquid-glass rounded-2xl p-5 sm:p-6 space-y-4 animate-fade-in">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40 flex items-center justify-center shrink-0 shadow-2xs">
-            <Flame className="w-5 h-5 text-[#38BDF8]" />
+          <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
+            <Flame className="w-5 h-5" />
           </div>
           <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <h2 className="text-base sm:text-lg font-extrabold text-[#0B1324] truncate">
+            <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] truncate">
               Diskusi Forum
             </h2>
-            <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD]">
-              <Sparkles className="w-3 h-3 text-[#0EA5E9]" />
+            <span className="badge-info inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
+              <Sparkles className="w-3 h-3" />
               <span>Teraktif</span>
             </span>
           </div>
@@ -441,7 +450,7 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
 
         <div className="flex items-center gap-2 ml-auto sm:ml-0">
           {threads.length > 0 && (
-            <div className="hidden md:flex items-center gap-1 bg-[#E8F0F8] border border-[#D3E1F0] p-1 rounded-xl">
+            <div className="hidden md:flex items-center gap-1 bg-[var(--bg-muted)] border border-[var(--border-subtle)] p-1 rounded-xl">
               {QUICK_CATEGORIES.map((kat) => {
                 const active = selectedKategori === kat;
                 return (
@@ -452,8 +461,8 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
                     onClick={() => setSelectedKategori(kat)}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
                       active
-                        ? 'bg-[#0A1326] text-[#7DD3FC] shadow-2xs'
-                        : 'text-[#334155] hover:text-[#0B1324]'
+                        ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {getKategoriLabel(kat)}
@@ -467,10 +476,10 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
             <button
               type="button"
               onClick={onOpenForum}
-              className="group px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:opacity-95 text-[#7DD3FC] border border-[#38BDF8]/40 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition-all duration-200 active:scale-[0.98] shrink-0 cursor-pointer"
+              className="btn-primary group px-3.5 py-2 text-xs shrink-0"
             >
               <span>Lihat Forum</span>
-              <ArrowRight className="w-3.5 h-3.5 text-[#38BDF8] group-hover:translate-x-0.5 transition-transform" />
+              <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
             </button>
           )}
         </div>
@@ -488,8 +497,8 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
                 onClick={() => setSelectedKategori(kat)}
                 className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition shrink-0 cursor-pointer ${
                   active
-                    ? 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/50'
-                    : 'bg-[#E8F0F8] text-[#334155] border-[#D3E1F0]'
+                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] border-transparent shadow-2xs'
+                    : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
                 }`}
               >
                 {getKategoriLabel(kat)}
@@ -504,24 +513,24 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
           {[1, 2, 3].map((idx) => (
             <div
               key={idx}
-              className="bg-white rounded-2xl border border-[#D3E1F0] p-4 space-y-3 animate-pulse"
+              className="liquid-glass-subtle rounded-2xl p-4 space-y-3 animate-pulse"
             >
               <div className="flex items-center justify-between">
-                <div className="h-5 w-20 rounded-full bg-[#E8F0F8]" />
-                <div className="h-4 w-12 rounded bg-[#E8F0F8]" />
+                <div className="h-5 w-20 rounded-full bg-[var(--bg-muted)]" />
+                <div className="h-4 w-12 rounded bg-[var(--bg-muted)]" />
               </div>
-              <div className="h-4 w-4/5 rounded bg-[#E8F0F8]" />
-              <div className="h-3 w-full rounded bg-[#E8F0F8]" />
-              <div className="pt-2.5 border-t border-[#E8F0F8] flex items-center justify-between">
-                <div className="h-5 w-24 rounded-full bg-[#E8F0F8]" />
-                <div className="h-4 w-14 rounded bg-[#E8F0F8]" />
+              <div className="h-4 w-4/5 rounded bg-[var(--bg-muted)]" />
+              <div className="h-3 w-full rounded bg-[var(--bg-muted)] opacity-75" />
+              <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between">
+                <div className="h-5 w-24 rounded-full bg-[var(--bg-muted)]" />
+                <div className="h-4 w-14 rounded bg-[var(--bg-muted)]" />
               </div>
             </div>
           ))}
         </div>
       ) : hotThreads.length === 0 ? (
-        <div className="px-4 py-3.5 rounded-xl border border-dashed border-[#B8CCE0] bg-[#F3F7FC] flex flex-wrap items-center justify-between gap-2.5">
-          <span className="text-xs font-semibold text-[#334155]">
+        <div className="px-4 py-3.5 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)] flex flex-wrap items-center justify-between gap-2.5">
+          <span className="text-xs font-semibold text-[var(--text-secondary)]">
             {selectedKategori === 'Semua'
               ? 'Belum ada diskusi.'
               : `Belum ada topik di ${getKategoriLabel(selectedKategori)}.`}
@@ -530,7 +539,7 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
             <button
               type="button"
               onClick={() => setSelectedKategori('Semua')}
-              className="px-3 py-1.5 rounded-xl bg-white hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-xs font-bold cursor-pointer transition"
+              className="btn-ghost px-3 py-1.5 text-xs"
             >
               Reset Filter
             </button>
@@ -539,9 +548,9 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
               <button
                 type="button"
                 onClick={onOpenForum}
-                className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:opacity-95 text-[#7DD3FC] border border-[#38BDF8]/40 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                className="btn-primary px-3 py-1.5 text-xs"
               >
-                <MessageSquare className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <MessageSquare className="w-3.5 h-3.5" />
                 <span>Buat Topik</span>
               </button>
             )
@@ -573,10 +582,10 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
                   }
                 }}
                 style={{ animationDelay: `${Math.min(idx, 5) * 35}ms` }}
-                className={`animate-card-enter group bg-white rounded-2xl border p-4 flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer hover:shadow-md focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/45 ${
+                className={`animate-card-enter group liquid-glass-subtle rounded-2xl p-4 flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/45 ${
                   thread.is_pinned
-                    ? 'border-[#38BDF8]/75 bg-gradient-to-br from-[#F0F9FF]/65 to-white hover:border-[#0284C7]'
-                    : 'border-[#D3E1F0] hover:border-[#38BDF8]/75'
+                    ? 'ring-1 ring-[#38BDF8]/45 border-[#38BDF8]/65'
+                    : 'hover:border-[#38BDF8]/60'
                 }`}
               >
                 <div>
@@ -589,13 +598,13 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
                       >
                         {getKategoriLabel(thread.kategori)}
                       </span>
-                      <span className="text-[10px] font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-1.5 py-0.5 rounded-md shrink-0">
+                      <span className="badge-info text-[10px] font-extrabold px-1.5 py-0.5 rounded-full shrink-0">
                         SMT {thread.semester || 3}
                       </span>
                       {thread.matkul && thread.matkul !== 'Umum' && (
                         <span
                           title={thread.matkul}
-                          className="text-[10px] font-semibold bg-[#F3F7FC] text-[#334155] border border-[#D3E1F0] px-1.5 py-0.5 rounded-md truncate"
+                          className="text-[10px] font-semibold bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)] px-1.5 py-0.5 rounded-full truncate"
                         >
                           {thread.matkul}
                         </span>
@@ -606,16 +615,16 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
                       {attachmentLinks.length > 0 && (
                         <span
                           title={attachmentSummary}
-                          className="px-1.5 py-0.5 rounded-full bg-[#E8F0F8] text-[#334155] border border-[#D3E1F0] text-[9px] font-extrabold inline-flex items-center gap-0.5"
+                          className="badge-info px-1.5 py-0.5 rounded-full text-[9px] font-extrabold inline-flex items-center gap-0.5"
                         >
-                          <Paperclip className="w-2.5 h-2.5 text-[#0EA5E9]" />
+                          <Paperclip className="w-2.5 h-2.5" />
                           <span className="tabular-nums">{attachmentLinks.length}</span>
                         </span>
                       )}
                       {isSolved && (
                         <span
                           title="Terjawab"
-                          className="p-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          className="badge-success p-1 rounded-full inline-flex items-center justify-center"
                         >
                           <CheckCircle2 className="w-3 h-3" />
                         </span>
@@ -623,7 +632,7 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
                       {thread.is_locked && (
                         <span
                           title="Dikunci"
-                          className="p-1 rounded-full bg-[#E8F0F8] text-[#334155] border border-[#B8CCE0]"
+                          className="badge-warning p-1 rounded-full inline-flex items-center justify-center"
                         >
                           <Lock className="w-3 h-3" />
                         </span>
@@ -631,7 +640,7 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
                       {thread.is_pinned && (
                         <span
                           title="Disematkan"
-                          className="p-1 rounded-full bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/35"
+                          className="badge-info p-1 rounded-full inline-flex items-center justify-center"
                         >
                           <Pin className="w-3 h-3" />
                         </span>
@@ -639,45 +648,45 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
                     </div>
                   </div>
 
-                  <h3 className="text-sm font-extrabold text-[#0B1324] group-hover:text-[#0369A1] transition line-clamp-2 leading-snug">
+                  <h3 className="text-sm font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] transition-colors line-clamp-2 leading-snug">
                     {thread.judul}
                   </h3>
 
-                  <p className="text-xs text-[#334155] mt-1.5 line-clamp-2 leading-relaxed">
+                  <p className="text-xs text-[var(--text-secondary)] mt-1.5 line-clamp-2 leading-relaxed">
                     <InlineFormattedSnippet text={thread.konten} />
                   </p>
                 </div>
 
-                <div className="mt-3 pt-2.5 border-t border-[#E8F0F8] flex items-center justify-between gap-2">
+                <div className="mt-3 pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <SafeAvatar
                       src={author.avatarUrl}
                       alt={author.name}
-                      className="w-5 h-5 rounded-full object-cover border border-[#D3E1F0] shrink-0 bg-white"
+                      className="w-5 h-5 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
                       fallback={
                         <span className="w-5 h-5 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[9px] font-extrabold inline-flex items-center justify-center shrink-0">
                           {getInitials(author.name)}
                         </span>
                       }
                     />
-                    <span className="text-[11px] font-bold text-[#0B1324] truncate">
+                    <span className="text-[11px] font-bold text-[var(--text-primary)] truncate">
                       {author.name}
                     </span>
                     <span
                       title={formatFullTimestamp(thread.created_at)}
-                      className="text-[10px] text-[#64748B] shrink-0"
+                      className="text-[10px] text-[var(--text-muted)] shrink-0"
                     >
                       • {formatTimeShort(thread.created_at)}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 text-[11px] font-bold text-[#334155] shrink-0 tabular-nums">
+                  <div className="flex items-center gap-2 text-[11px] font-bold text-[var(--text-secondary)] shrink-0 tabular-nums">
                     <span className="inline-flex items-center gap-1">
-                      <Flame className="w-3 h-3 text-[#0EA5E9]" />
+                      <Flame className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8]" />
                       <span>{upvoteCount}</span>
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <MessageSquare className="w-3 h-3 text-[#64748B]" />
+                      <MessageSquare className="w-3 h-3 text-[var(--text-muted)]" />
                       <span>{replyCount}</span>
                     </span>
                   </div>

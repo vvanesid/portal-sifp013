@@ -37,12 +37,16 @@ function hasValidManagerRole(userRoles) {
 function inferActionMeta(message = '', explicitVariant, explicitConfirmText) {
   const lower = String(message || '').toLowerCase();
 
-  let variant = explicitVariant;
+  let variant = explicitVariant ? String(explicitVariant).trim().toLowerCase() : '';
+  if (variant === 'sukses') variant = 'success';
+
   if (!variant) {
     if (/(hapus|cabut|delete|unlink|permanen|tolak|blokir|keluarkan)/.test(lower)) {
       variant = 'danger';
     } else if (/(reset|keluar|logout|batal|ubah|ganti|arsip|tarik)/.test(lower)) {
       variant = 'warning';
+    } else if (/(simpan|hadir|selesai|setuju|terima|verifikasi|aktifkan)/.test(lower)) {
+      variant = 'success';
     } else {
       variant = 'default';
     }
@@ -57,6 +61,7 @@ function inferActionMeta(message = '', explicitVariant, explicitConfirmText) {
     else if (lower.includes('reset')) confirmText = 'Reset';
     else if (lower.includes('hapus') || lower.includes('delete')) confirmText = 'Hapus';
     else if (lower.includes('keluar') || lower.includes('logout')) confirmText = 'Keluar';
+    else if (lower.includes('simpan')) confirmText = 'Simpan';
     else confirmText = 'Lanjutkan';
   }
 
@@ -238,41 +243,44 @@ export default function ConfirmModal({
 
     if (variant === 'danger') {
       return {
-        title:
-          customTitle ||
-          (hasManagerRole ? 'Konfirmasi Aksi Kritis' : 'Konfirmasi Hapus'),
-        headerCls:
-          'bg-gradient-to-r from-[#0A1326] to-[#111E38] hero-pattern border-b-2 border-rose-500 text-white',
-        iconWrapCls: 'bg-rose-500/15 border-rose-400/40 text-rose-300',
+        title: customTitle || (hasManagerRole ? 'Hapus Permanen?' : 'Konfirmasi Hapus'),
+        accentLine: 'from-rose-400 via-rose-500 to-red-500',
+        iconWrapCls: 'badge-danger',
         icon: <AlertTriangle className="w-5 h-5" />,
-        confirmBtnCls:
-          'bg-rose-600 hover:bg-rose-700 text-white border border-rose-500 shadow-sm',
-        impactBoxCls: 'bg-rose-50 border-rose-200 text-rose-900',
+        confirmBtnCls: 'btn-danger',
+        impactBoxCls: 'badge-danger',
       };
     }
 
     if (variant === 'warning') {
       return {
-        title: customTitle || 'Konfirmasi Perubahan',
-        headerCls:
-          'bg-gradient-to-r from-[#0A1326] to-[#111E38] hero-pattern border-b-2 border-amber-400 text-white',
-        iconWrapCls: 'bg-amber-500/15 border-amber-400/40 text-amber-300',
+        title: customTitle || 'Konfirmasi Ubah',
+        accentLine: 'from-amber-400 via-amber-500 to-orange-400',
+        iconWrapCls: 'badge-warning',
         icon: <HelpCircle className="w-5 h-5" />,
-        confirmBtnCls:
-          'bg-amber-500 hover:bg-amber-600 text-[#060A14] border border-amber-300/60 shadow-sm',
-        impactBoxCls: 'bg-amber-50 border-amber-200 text-amber-900',
+        confirmBtnCls: 'btn-warning',
+        impactBoxCls: 'badge-warning',
+      };
+    }
+
+    if (variant === 'success') {
+      return {
+        title: customTitle || 'Konfirmasi Simpan',
+        accentLine: 'from-emerald-400 via-emerald-500 to-teal-400',
+        iconWrapCls: 'badge-success',
+        icon: <CheckCircle2 className="w-5 h-5" />,
+        confirmBtnCls: 'btn-success',
+        impactBoxCls: 'badge-success',
       };
     }
 
     return {
       title: customTitle || 'Konfirmasi Aksi',
-      headerCls:
-        'bg-gradient-to-r from-[#0A1326] to-[#111E38] hero-pattern border-b-2 border-[#38BDF8] text-white',
-      iconWrapCls: 'bg-[#38BDF8]/15 border-[#38BDF8]/40 text-[#7DD3FC]',
+      accentLine: 'from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]',
+      iconWrapCls: 'badge-info',
       icon: <CheckCircle2 className="w-5 h-5" />,
-      confirmBtnCls:
-        'bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:opacity-95 text-[#7DD3FC] border border-[#38BDF8]/45 shadow-sm',
-      impactBoxCls: 'bg-[#F0F9FF] border-[#BAE6FD] text-[#0369A1]',
+      confirmBtnCls: 'btn-primary',
+      impactBoxCls: 'badge-info',
     };
   }, [variant, options.title, hasManagerRole]);
 
@@ -314,20 +322,20 @@ export default function ConfirmModal({
 
   const roleBadge = isAdmin
     ? {
-        label: 'ADMIN OVERRIDE',
-        cls: 'bg-rose-600 text-white border-rose-400/50',
+        label: 'Admin',
+        cls: 'badge-danger',
         icon: <ShieldAlert className="w-3 h-3" />,
       }
     : hasManagerRole
     ? {
-        label: 'AKSES PENGURUS',
-        cls: 'bg-[#0EA5E9]/20 text-[#7DD3FC] border-[#38BDF8]/45',
-        icon: <ShieldCheck className="w-3 h-3 text-[#38BDF8]" />,
+        label: 'Pengurus',
+        cls: 'badge-info',
+        icon: <ShieldCheck className="w-3 h-3" />,
       }
     : {
-        label: 'KONFIRMASI AKUN',
-        cls: 'bg-white/10 text-[#E2E8F0] border-white/20',
-        icon: <UserCheck className="w-3 h-3 text-[#7DD3FC]" />,
+        label: 'Akun',
+        cls: 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)]',
+        icon: <UserCheck className="w-3 h-3" />,
       };
 
   const defaultImpactText = hasManagerRole
@@ -348,7 +356,7 @@ export default function ConfirmModal({
       aria-labelledby={titleId}
       aria-describedby={descId}
       data-confirm-modal="true"
-      className="fixed inset-0 z-[10050] flex items-center justify-center p-4 bg-[#060A14]/80 backdrop-blur-xs animate-fade-in"
+      className="fixed inset-0 z-[10050] flex items-center justify-center p-4 bg-[#060A14]/65 backdrop-blur-xs animate-fade-in"
       onMouseDown={handleBackdropMouseDown}
       onClick={handleBackdropClick}
     >
@@ -356,29 +364,43 @@ export default function ConfirmModal({
         ref={dialogRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="surface-sheen w-full max-w-md rounded-2xl bg-white border border-[#D3E1F0] shadow-2xl overflow-hidden animate-card-enter focus:outline-none"
+        className="liquid-glass-strong relative w-full max-w-md rounded-2xl overflow-hidden animate-card-enter focus:outline-none"
       >
-        {/* Header Modal */}
-        <div className={`px-5 py-4 flex items-start justify-between gap-3 ${theme.headerCls}`}>
+        {/* Garis Aksen Semantik */}
+        <div
+          aria-hidden="true"
+          className={`h-[2.5px] w-full bg-gradient-to-r ${theme.accentLine}`}
+        />
+
+        {/* Header Minimalis */}
+        <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
             <div
-              className={`p-2.5 rounded-xl border shrink-0 mt-0.5 ${theme.iconWrapCls}`}
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${theme.iconWrapCls}`}
             >
               {theme.icon}
             </div>
             <div className="min-w-0 space-y-1">
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide border ${roleBadge.cls}`}
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3
+                  id={titleId}
+                  className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] leading-snug"
+                >
+                  {theme.title}
+                </h3>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${roleBadge.cls}`}
+                >
+                  {roleBadge.icon}
+                  <span>{roleBadge.label}</span>
+                </span>
+              </div>
+              <p
+                id={descId}
+                className="text-xs sm:text-[13px] font-medium text-[var(--text-secondary)] leading-relaxed whitespace-pre-line"
               >
-                {roleBadge.icon}
-                <span>{roleBadge.label}</span>
-              </span>
-              <h3
-                id={titleId}
-                className="text-sm sm:text-base font-extrabold text-white leading-snug"
-              >
-                {theme.title}
-              </h3>
+                {safeMessage}
+              </p>
             </div>
           </div>
 
@@ -388,121 +410,111 @@ export default function ConfirmModal({
             onClick={() => onCloseRef.current?.()}
             title="Tutup (Esc)"
             aria-label="Tutup dialog"
-            className="p-1.5 rounded-lg text-[#94A3B8] hover:text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] transition disabled:opacity-40 cursor-pointer shrink-0"
+            className="w-8 h-8 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Body Modal */}
-        <div className="p-5 bg-[#F3F7FC] space-y-4">
-          <p
-            id={descId}
-            className="text-xs sm:text-sm font-semibold text-[#0B1324] leading-relaxed whitespace-pre-line"
-          >
-            {safeMessage}
-          </p>
+        {/* Body (Hanya tampil jika ada detail tambahan) */}
+        {(safeTargetLabel || resolvedImpactNote || actionError || requireKeyword || requireAck) && (
+          <div className="px-5 py-4 space-y-3">
+            {safeTargetLabel && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-xs">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] block">
+                  Target
+                </span>
+                <span className="font-extrabold text-[var(--text-primary)] break-words">
+                  {safeTargetLabel}
+                </span>
+              </div>
+            )}
 
-          {safeTargetLabel && (
-            <div className="px-3.5 py-2.5 rounded-xl bg-white border border-[#D3E1F0] text-xs">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#64748B] block">
-                Target
-              </span>
-              <span className="font-extrabold text-[#0B1324] break-words">
-                {safeTargetLabel}
-              </span>
-            </div>
-          )}
+            {resolvedImpactNote && (
+              <div
+                className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold leading-relaxed ${theme.impactBoxCls}`}
+              >
+                {resolvedImpactNote}
+              </div>
+            )}
 
-          {resolvedImpactNote && (
-            <div
-              className={`px-3.5 py-2.5 rounded-xl border text-[11px] font-semibold leading-relaxed ${theme.impactBoxCls}`}
-            >
-              {resolvedImpactNote}
-            </div>
-          )}
+            {actionError && (
+              <div
+                role="alert"
+                className="px-3.5 py-2 rounded-xl badge-danger text-xs font-bold"
+              >
+                {actionError}
+              </div>
+            )}
 
-          {actionError && (
-            <div
-              role="alert"
-              className="px-3.5 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold"
-            >
-              {actionError}
-            </div>
-          )}
-
-          {requireKeyword && (
-            <div className="p-3.5 rounded-xl bg-white border border-rose-200 space-y-2">
-              <div className="flex items-center justify-between gap-2">
+            {requireKeyword && (
+              <div className="p-3.5 rounded-xl bg-[var(--bg-subtle)] border border-rose-400/40 space-y-2">
                 <label
                   htmlFor={keywordInputId}
-                  className="block text-[11px] font-bold text-[#0B1324]"
+                  className="block text-xs font-bold text-[var(--text-primary)]"
                 >
                   Ketik{' '}
-                  <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-black">
+                  <span className="px-1.5 py-0.5 rounded badge-danger font-black">
                     {requireKeyword}
                   </span>{' '}
                   untuk lanjut:
                 </label>
-                <span className="text-[10px] font-semibold text-[#64748B] hidden sm:inline">
-                  Enter konfirmasi
-                </span>
+                <input
+                  ref={keywordInputRef}
+                  id={keywordInputId}
+                  type="text"
+                  maxLength={40}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={keywordInput}
+                  onChange={(e) => {
+                    setActionError('');
+                    setKeywordInput(sanitizePlainText(e.target.value, { maxLen: 40 }));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && isActionUnlocked && !submitting) {
+                      e.preventDefault();
+                      handleConfirmClick();
+                    }
+                  }}
+                  disabled={submitting}
+                  placeholder={requireKeyword}
+                  className="w-full px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-extrabold uppercase tracking-wider text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-rose-400/50 focus:border-rose-500 transition-colors"
+                />
               </div>
-              <input
-                ref={keywordInputRef}
-                id={keywordInputId}
-                type="text"
-                maxLength={40}
-                autoComplete="off"
-                spellCheck={false}
-                value={keywordInput}
-                onChange={(e) => {
-                  setActionError('');
-                  setKeywordInput(sanitizePlainText(e.target.value, { maxLen: 40 }));
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && isActionUnlocked && !submitting) {
-                    e.preventDefault();
-                    handleConfirmClick();
-                  }
-                }}
-                disabled={submitting}
-                placeholder={requireKeyword}
-                className="w-full px-3 py-2 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-xs font-extrabold uppercase tracking-wider text-[#0B1324] focus:bg-white focus:outline-none focus:ring-2 focus:ring-rose-400/50 focus:border-rose-500"
-              />
-            </div>
-          )}
+            )}
 
-          {requireAck && !requireKeyword && (
-            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-white border border-[#D3E1F0] hover:border-[#38BDF8] transition cursor-pointer select-none">
-              <input
-                ref={ackCheckboxRef}
-                type="checkbox"
-                checked={acknowledged}
-                onChange={(e) => {
-                  setActionError('');
-                  setAcknowledged(e.target.checked);
-                }}
-                disabled={submitting}
-                className="mt-0.5 w-4 h-4 rounded accent-[#0284C7] focus:ring-2 focus:ring-[#38BDF8] cursor-pointer"
-              />
-              <span className="text-[11px] font-bold text-[#334155] leading-snug">
-                Saya paham aksi ini bersifat permanen.
-              </span>
-            </label>
-          )}
-        </div>
+            {requireAck && !requireKeyword && (
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-[#38BDF8] transition-colors cursor-pointer select-none">
+                <input
+                  ref={ackCheckboxRef}
+                  type="checkbox"
+                  checked={acknowledged}
+                  onChange={(e) => {
+                    setActionError('');
+                    setAcknowledged(e.target.checked);
+                  }}
+                  disabled={submitting}
+                  className="mt-0.5 w-4 h-4 rounded accent-[#0EA5E9] focus:ring-2 focus:ring-[#38BDF8] cursor-pointer"
+                />
+                <span className="text-xs font-semibold text-[var(--text-secondary)] leading-snug">
+                  Paham, lanjutkan permanen.
+                </span>
+              </label>
+            )}
+          </div>
+        )}
 
-        {/* Footer Tombol */}
-        <div className="px-5 py-3.5 bg-white border-t border-[#D3E1F0] flex items-center justify-end gap-2.5">
+        {/* Footer Tombol Semantik */}
+        <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex items-center justify-end gap-2.5">
           <button
             type="button"
             disabled={submitting}
             onClick={() => onCloseRef.current?.()}
-            className="px-4 py-2 rounded-xl bg-[#E8F0F8] hover:bg-[#D3E1F0] text-[#0B1324] border border-[#B8CCE0] text-xs font-bold inline-flex items-center gap-1.5 transition active:scale-[0.98] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] cursor-pointer"
+            className="btn-ghost px-4 py-2 text-xs"
           >
             <span>{safeCancelText}</span>
-            <kbd className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-white/80 border border-[#B8CCE0] text-[10px] font-semibold text-[#64748B]">
+            <kbd className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-semibold text-[var(--text-muted)]">
               Esc
             </kbd>
           </button>
@@ -512,7 +524,7 @@ export default function ConfirmModal({
             type="button"
             disabled={submitting || !isActionUnlocked}
             onClick={handleConfirmClick}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] cursor-pointer ${theme.confirmBtnCls}`}
+            className={`px-4 py-2 text-xs font-extrabold ${theme.confirmBtnCls}`}
           >
             {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             <span>{submitting ? 'Memproses...' : confirmText}</span>

@@ -20,6 +20,7 @@ import {
   Copy,
   Eye,
   KeyRound,
+  Loader2,
   Megaphone,
   Presentation,
   RefreshCw,
@@ -60,23 +61,24 @@ const AdminSeminar = lazy(() => import('../components/admin/AdminSeminar'));
 const ADMIN_ROLES_CACHE_KEY = 'sifp013_admin_roles_cache_v2';
 const BROADCAST_HISTORY_CACHE_KEY = 'sifp013_admin_broadcast_history_v2';
 const BROADCAST_COOLDOWN_MS = 10000;
+const STRICT_MODE_JOIN_DELAY_MS = 60;
 const VALID_TARGET_TABS = new Set(['beranda', 'jadwal', 'tugas', 'kegiatan', 'forum']);
 
 const ROLE_OPTIONS = [
   {
     id: 'panitia',
     label: 'Panitia Kegiatan',
-    badgeCls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/45',
+    badgeCls: 'badge-info',
   },
   {
     id: 'sekretaris',
     label: 'Sekretaris / PJ Akademik',
-    badgeCls: 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]',
+    badgeCls: 'badge-warning',
   },
   {
     id: 'bendahara',
     label: 'Bendahara Kas',
-    badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    badgeCls: 'badge-success',
   },
 ];
 
@@ -85,25 +87,25 @@ const NOTIF_CATEGORIES = [
     id: 'jadwal',
     label: 'Info Jadwal',
     defaultTab: 'jadwal',
-    badgeCls: 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]',
+    badgeCls: 'badge-info',
   },
   {
     id: 'tugas',
     label: 'Tugas Kuliah',
     defaultTab: 'tugas',
-    badgeCls: 'bg-amber-50 text-amber-800 border-amber-200',
+    badgeCls: 'badge-warning',
   },
   {
     id: 'kegiatan',
     label: 'Kegiatan Kelas',
     defaultTab: 'kegiatan',
-    badgeCls: 'bg-[#E8F0F8] text-[#0B1324] border-[#B8CCE0]',
+    badgeCls: 'badge-success',
   },
   {
     id: 'forum',
     label: 'Diskusi Forum',
     defaultTab: 'forum',
-    badgeCls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/45',
+    badgeCls: 'badge-info',
   },
 ];
 
@@ -230,14 +232,14 @@ function formatShortDate(dateStr) {
 function AdminSubViewSkeleton() {
   return (
     <div className="space-y-4 animate-pulse" aria-hidden="true">
-      <div className="flex items-center justify-between pb-3 border-b border-[#D3E1F0]">
-        <div className="h-6 w-48 rounded-lg bg-[#D3E1F0]" />
-        <div className="h-8 w-24 rounded-xl bg-[#E8F0F8]" />
+      <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
+        <div className="h-6 w-48 rounded-lg bg-[var(--bg-muted)]" />
+        <div className="h-8 w-24 rounded-xl bg-[var(--bg-muted)]" />
       </div>
-      <div className="h-24 rounded-2xl bg-[#E8F0F8]/80" />
+      <div className="h-24 rounded-2xl bg-[var(--bg-muted)] opacity-75" />
       <div className="space-y-2.5">
         {[1, 2, 3].map((n) => (
-          <div key={n} className="h-14 rounded-xl bg-[#E8F0F8]/60" />
+          <div key={n} className="h-14 rounded-xl bg-[var(--bg-muted)] opacity-60" />
         ))}
       </div>
     </div>
@@ -257,10 +259,12 @@ function BroadcastNotificationManager({
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
+  const [deletingId, setDeletingId] = useState('');
 
   const isMountedRef = useRef(true);
   const fetchSeqRef = useRef(0);
   const sendingRef = useRef(false);
+  const deletingRef = useRef(false);
   const lastBroadcastAtRef = useRef(0);
   const refreshRateLimiterRef = useRef(createActionRateLimiter(1200));
 
@@ -322,15 +326,21 @@ function BroadcastNotificationManager({
 
     const debouncedHistory = createDebouncedFn(() => fetchHistory(), 350);
 
-    const channel = isSupabaseConfigured
-      ? supabase
-          .channel(`admin-broadcast-sync-${Date.now()}`)
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'portal_notifications' },
-            debouncedHistory
-          )
-          .subscribe()
+    let cancelled = false;
+    let channel = null;
+    const joinTimer = isSupabaseConfigured
+      ? window.setTimeout(() => {
+          if (cancelled || !isMountedRef.current) return;
+          const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          channel = supabase
+            .channel(`admin-broadcast-sync-${uid}`)
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'portal_notifications' },
+              debouncedHistory
+            )
+            .subscribe();
+        }, STRICT_MODE_JOIN_DELAY_MS)
       : null;
 
     const handleStorageSync = (e) => {
@@ -341,6 +351,8 @@ function BroadcastNotificationManager({
 
     window.addEventListener('storage', handleStorageSync);
     return () => {
+      cancelled = true;
+      if (joinTimer) window.clearTimeout(joinTimer);
       debouncedHistory.cancel();
       window.removeEventListener('storage', handleStorageSync);
       if (channel) supabase.removeChannel(channel);
@@ -370,7 +382,7 @@ function BroadcastNotificationManager({
     if (item.sender_name) setSenderLabel(sanitizeSingleLine(item.sender_name, 40));
     setTitle(sanitizeSingleLine(item.title, 120));
     setMessage(sanitizeMultiline(item.message, 140));
-    showAlert?.('Konten disalin ke form.', 'sukses');
+    showAlert?.('Disalin ke form.', 'sukses');
   };
 
   const handleSendBroadcast = async (e) => {
@@ -395,7 +407,7 @@ function BroadcastNotificationManager({
     const elapsed = Date.now() - lastBroadcastAtRef.current;
     if (elapsed < BROADCAST_COOLDOWN_MS) {
       const waitSec = Math.ceil((BROADCAST_COOLDOWN_MS - elapsed) / 1000);
-      showAlert?.(`Tunggu ${waitSec} detik sebelum kirim ulang.`, 'info');
+      showAlert?.(`Tunggu ${waitSec} detik.`, 'warning');
       return;
     }
 
@@ -442,9 +454,9 @@ function BroadcastNotificationManager({
         action: 'broadcast',
       });
       window.dispatchEvent(new Event('sifp013-notifications-updated'));
-      showAlert?.('Pengumuman terkirim.', 'sukses');
+      showAlert?.('Broadcast terkirim.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal mengirim pengumuman.'), 'error');
+      showAlert?.(formatSafeDbError(err, 'Gagal mengirim broadcast.'), 'error');
     } finally {
       sendingRef.current = false;
       if (isMountedRef.current) setSending(false);
@@ -452,10 +464,14 @@ function BroadcastNotificationManager({
   };
 
   const handleDeleteBroadcast = (item) => {
-    if (!canBroadcast || !isSupabaseConfigured) return;
+    if (!canBroadcast || !isSupabaseConfigured || deletingRef.current) return;
     showConfirm?.(
       `Hapus "${item.title}" dari riwayat broadcast?`,
       async () => {
+        if (deletingRef.current) return;
+        deletingRef.current = true;
+        setDeletingId(String(item.id));
+
         const prev = historyList;
         const next = prev.filter((n) => n.id !== item.id);
         setHistoryList(next);
@@ -482,13 +498,16 @@ function BroadcastNotificationManager({
             { action: 'delete' }
           );
           window.dispatchEvent(new Event('sifp013-notifications-updated'));
-          showAlert?.('Notifikasi dihapus.', 'sukses');
+          showAlert?.('Broadcast dihapus.', 'sukses');
         } catch (err) {
           if (isMountedRef.current) {
             setHistoryList(prev);
             writeBroadcastCache(prev);
           }
-          showAlert?.(formatSafeDbError(err, 'Gagal menghapus notifikasi.'), 'error');
+          showAlert?.(formatSafeDbError(err, 'Gagal menghapus broadcast.'), 'error');
+        } finally {
+          deletingRef.current = false;
+          if (isMountedRef.current) setDeletingId('');
         }
       },
       {
@@ -506,17 +525,19 @@ function BroadcastNotificationManager({
 
   return (
     <div className="space-y-5 animate-fade-in">
-      <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#D3E1F0]">
-        <div className="flex items-center gap-2 flex-wrap">
-          <h3 className="text-base font-extrabold text-[#0B1324]">Broadcast Notifikasi</h3>
-          <span className="text-xs font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-2.5 py-0.5 rounded-full">
+      <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-subtle)]">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <h3 className="text-base font-extrabold text-[var(--text-primary)]">
+            Broadcast Notifikasi
+          </h3>
+          <span className="badge-info text-[11px] font-bold px-2.5 py-0.5 rounded-full">
             Semua Akun
           </span>
         </div>
         <button
           type="button"
           onClick={onBack}
-          className="px-3.5 py-2 rounded-xl bg-[#E8F0F8] hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-xs font-bold inline-flex items-center gap-1.5 transition-all duration-200 active:scale-[0.98] group cursor-pointer shrink-0"
+          className="btn-ghost px-3.5 py-2 text-xs group shrink-0"
         >
           <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
           <span>Kembali</span>
@@ -524,17 +545,17 @@ function BroadcastNotificationManager({
       </div>
 
       {/* Template Cepat */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#334155] inline-flex items-center gap-1 mr-1">
-          <Sparkles className="w-3.5 h-3.5 text-[#0EA5E9]" />
-          <span>Preset:</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] inline-flex items-center gap-1 mr-0.5">
+          <Sparkles className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+          <span>Preset</span>
         </span>
         {QUICK_PRESETS.map((preset) => (
           <button
             key={preset.label}
             type="button"
             onClick={() => handleApplyPreset(preset)}
-            className="px-3 py-1.5 rounded-xl bg-[#F3F7FC] hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-xs font-bold transition active:scale-[0.98] cursor-pointer"
+            className="btn-ghost px-3 py-1.5 text-xs"
           >
             {preset.label}
           </button>
@@ -545,16 +566,18 @@ function BroadcastNotificationManager({
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
         <form
           onSubmit={handleSendBroadcast}
-          className="lg:col-span-3 p-4 bg-[#E8F0F8]/75 rounded-2xl border border-[#D3E1F0] space-y-3"
+          className="lg:col-span-3 liquid-glass-subtle p-4 sm:p-5 rounded-2xl space-y-3.5"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-[11px] font-bold text-[#0B1324] mb-1">Kategori</label>
+              <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                Kategori
+              </label>
               <select
                 value={category}
                 aria-label="Kategori notifikasi"
                 onChange={(e) => handleSelectCategory(e.target.value)}
-                className="w-full px-3 py-2 bg-white border border-[#B8CCE0] rounded-xl text-xs font-bold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                className="w-full px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
               >
                 {NOTIF_CATEGORIES.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -565,12 +588,14 @@ function BroadcastNotificationManager({
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-[#0B1324] mb-1">Tab Tujuan</label>
+              <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                Tab Tujuan
+              </label>
               <select
                 value={targetTab}
                 aria-label="Tab tujuan notifikasi"
                 onChange={(e) => setTargetTab(e.target.value)}
-                className="w-full px-3 py-2 bg-white border border-[#B8CCE0] rounded-xl text-xs font-semibold text-[#334155] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                className="w-full px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
               >
                 <option value="beranda">Beranda</option>
                 <option value="jadwal">Jadwal</option>
@@ -581,7 +606,9 @@ function BroadcastNotificationManager({
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-[#0B1324] mb-1">Pengirim</label>
+              <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                Pengirim
+              </label>
               <input
                 type="text"
                 maxLength={40}
@@ -589,15 +616,17 @@ function BroadcastNotificationManager({
                 aria-label="Label pengirim"
                 onChange={(e) => setSenderLabel(e.target.value)}
                 placeholder="KM / Sekretaris"
-                className="w-full px-3 py-2 bg-white border border-[#B8CCE0] rounded-xl text-xs font-semibold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                className="w-full px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
               />
             </div>
           </div>
 
           <div>
             <div className="flex justify-between items-center mb-1">
-              <label className="text-[11px] font-bold text-[#0B1324]">Judul *</label>
-              <span className="text-[10px] text-[#64748B] tabular-nums">{title.length}/120</span>
+              <label className="text-[11px] font-bold text-[var(--text-secondary)]">Judul *</label>
+              <span className="text-[10px] text-[var(--text-muted)] tabular-nums">
+                {title.length}/120
+              </span>
             </div>
             <input
               type="text"
@@ -606,14 +635,18 @@ function BroadcastNotificationManager({
               aria-label="Judul broadcast"
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Contoh: Kelas Pengganti PBO di V.402"
-              className="w-full px-3.5 py-2 bg-white border border-[#B8CCE0] rounded-xl text-xs sm:text-sm font-bold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+              className="w-full px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs sm:text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
             />
           </div>
 
           <div>
             <div className="flex justify-between items-center mb-1">
-              <label className="text-[11px] font-bold text-[#0B1324]">Keterangan (Opsional)</label>
-              <span className="text-[10px] text-[#64748B] tabular-nums">{message.length}/140</span>
+              <label className="text-[11px] font-bold text-[var(--text-secondary)]">
+                Keterangan (Opsional)
+              </label>
+              <span className="text-[10px] text-[var(--text-muted)] tabular-nums">
+                {message.length}/140
+              </span>
             </div>
             <textarea
               rows="2"
@@ -622,7 +655,7 @@ function BroadcastNotificationManager({
               aria-label="Keterangan broadcast"
               onChange={(e) => setMessage(e.target.value)}
               placeholder="Detail singkat..."
-              className="w-full p-3 bg-white border border-[#B8CCE0] rounded-xl text-xs text-[#334155] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+              className="w-full p-3 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
             />
           </div>
 
@@ -630,29 +663,33 @@ function BroadcastNotificationManager({
             <button
               type="submit"
               disabled={sending || !title.trim()}
-              className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] disabled:opacity-60 text-[#7DD3FC] border border-[#38BDF8]/45 font-bold px-4 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 transition active:scale-[0.98] cursor-pointer shadow-2xs"
+              className="btn-primary px-4 py-2.5 text-xs"
             >
-              <Send className="w-3.5 h-3.5 text-[#38BDF8]" />
+              {sending ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Send className="w-3.5 h-3.5" />
+              )}
               <span>{sending ? 'Mengirim...' : 'Kirim Broadcast'}</span>
             </button>
           </div>
         </form>
 
         {/* Pratinjau Lonceng */}
-        <div className="lg:col-span-2 p-4 bg-[#F3F7FC] rounded-2xl border border-[#D3E1F0] flex flex-col justify-between space-y-3">
-          <div className="space-y-2">
+        <div className="lg:col-span-2 liquid-glass-subtle p-4 sm:p-5 rounded-2xl flex flex-col justify-between space-y-3">
+          <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#334155] inline-flex items-center gap-1.5">
-                <Bell className="w-3.5 h-3.5 text-[#0EA5E9]" />
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] inline-flex items-center gap-1.5">
+                <Bell className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                 <span>Pratinjau</span>
               </span>
-              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-white border border-[#D3E1F0] text-[#0369A1]">
+              <span className="badge-info text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full">
                 Tab: {targetTab}
               </span>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-[#F0F9FF] border border-[#BAE6FD] border-l-[3px] border-l-[#0EA5E9] shadow-2xs flex items-start gap-3">
-              <span className="w-9 h-9 rounded-xl bg-[#0A1326] border border-[#38BDF8]/40 text-[#38BDF8] inline-flex items-center justify-center shrink-0 mt-0.5">
+            <div className="liquid-glass p-3.5 rounded-xl border-l-[3px] border-l-[#0EA5E9] flex items-start gap-3">
+              <span className="w-9 h-9 rounded-xl badge-info inline-flex items-center justify-center shrink-0 mt-0.5">
                 <Megaphone className="w-4 h-4" />
               </span>
 
@@ -660,29 +697,29 @@ function BroadcastNotificationManager({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <span
-                      className={`inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-md border ${activeCatMeta.badgeCls}`}
+                      className={`inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full ${activeCatMeta.badgeCls}`}
                     >
                       {activeCatMeta.label}
                     </span>
-                    <span className="w-2 h-2 rounded-full bg-[#0EA5E9] shadow-[0_0_6px_#38BDF8]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#38BDF8]" />
                   </div>
-                  <span className="text-[10px] text-[#64748B]">Baru saja</span>
+                  <span className="text-[10px] text-[var(--text-muted)]">Baru saja</span>
                 </div>
 
-                <p className="text-[13px] font-extrabold text-[#0B1324] leading-snug break-words">
+                <p className="text-[13px] font-extrabold text-[var(--text-primary)] leading-snug break-words">
                   {title.trim() || 'Judul Pengumuman'}
                 </p>
 
                 {message.trim() && (
-                  <p className="text-[11.5px] text-[#334155] line-clamp-2 bg-white px-2.5 py-1.5 rounded-lg border-l-2 border-l-[#38BDF8] border border-[#D3E1F0]">
+                  <p className="text-[11.5px] text-[var(--text-secondary)] line-clamp-2 bg-[var(--bg-subtle)] px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)]">
                     {message.trim()}
                   </p>
                 )}
 
                 <div className="flex justify-end">
-                  <span className="text-[10.5px] text-[#64748B]">
+                  <span className="text-[10.5px] text-[var(--text-muted)]">
                     oleh{' '}
-                    <strong className="font-semibold text-[#334155]">
+                    <strong className="font-semibold text-[var(--text-secondary)]">
                       {senderLabel.trim() || 'Pengurus Kelas'}
                     </strong>
                   </span>
@@ -694,16 +731,16 @@ function BroadcastNotificationManager({
       </div>
 
       {/* Riwayat Pengumuman */}
-      <div className="space-y-2.5 pt-2">
+      <div className="space-y-3 pt-1">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-extrabold text-[#0B1324] tabular-nums">
+          <span className="text-xs font-extrabold text-[var(--text-primary)] tabular-nums">
             Riwayat Broadcast ({historyList.length})
           </span>
           <button
             type="button"
             disabled={refreshingHistory}
             onClick={handleRefreshHistory}
-            className="text-[11px] font-bold text-[#334155] hover:text-[#0B1324] bg-[#F3F7FC] hover:bg-[#E8F0F8] border border-[#D3E1F0] px-2.5 py-1 rounded-lg inline-flex items-center gap-1 transition-colors disabled:opacity-50 cursor-pointer"
+            className="btn-ghost text-[11px] px-2.5 py-1.5"
           >
             <RefreshCw className={`w-3 h-3 ${refreshingHistory ? 'animate-spin' : ''}`} />
             <span>Segarkan</span>
@@ -713,54 +750,57 @@ function BroadcastNotificationManager({
         {loadingHistory ? (
           <div className="space-y-2 animate-pulse" aria-hidden="true">
             {[1, 2].map((n) => (
-              <div key={n} className="h-14 rounded-xl bg-[#E8F0F8]/70" />
+              <div key={n} className="h-14 rounded-xl bg-[var(--bg-muted)] opacity-70" />
             ))}
           </div>
         ) : historyList.length === 0 ? (
-          <div className="p-6 text-center border-2 border-dashed border-[#B8CCE0] bg-[#F3F7FC] rounded-2xl text-xs text-[#64748B]">
+          <div className="p-6 text-center border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)] rounded-2xl text-xs text-[var(--text-muted)]">
             Belum ada riwayat broadcast.
           </div>
         ) : (
-          <div className="divide-y divide-[#D3E1F0] border border-[#D3E1F0] rounded-2xl bg-white overflow-hidden">
+          <div className="liquid-glass divide-y divide-[var(--border-subtle)] rounded-2xl overflow-hidden">
             {historyList.map((item) => {
               const catMeta =
                 NOTIF_CATEGORIES.find((c) => c.id === item.category) || NOTIF_CATEGORIES[0];
               const readCount = Array.isArray(item.read_by) ? item.read_by.length : 0;
+              const isDeleting = deletingId === String(item.id);
 
               return (
                 <div
                   key={item.id}
-                  className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#F3F7FC]/80 transition-colors"
+                  className="p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[var(--bg-muted)]/45 transition-colors"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${catMeta.badgeCls}`}
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${catMeta.badgeCls}`}
                       >
                         {catMeta.label}
                       </span>
-                      <span className="text-[11px] font-bold text-[#334155]">
+                      <span className="text-[11px] font-bold text-[var(--text-secondary)]">
                         {item.sender_name || 'Sistem'}
                       </span>
-                      <span className="text-[11px] text-[#64748B] inline-flex items-center gap-1">
+                      <span className="text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
                         • <Clock className="w-3 h-3" /> {formatShortDate(item.created_at)}
                       </span>
                     </div>
 
-                    <p className="text-xs sm:text-sm font-extrabold text-[#0B1324] truncate">
+                    <p className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
                       {item.title}
                     </p>
                     {item.message && (
-                      <p className="text-xs text-[#334155] line-clamp-1">{item.message}</p>
+                      <p className="text-xs text-[var(--text-secondary)] line-clamp-1">
+                        {item.message}
+                      </p>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                  <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
                     <span
                       title="Jumlah pembaca"
-                      className="inline-flex items-center gap-1 text-[11px] font-bold bg-[#E8F0F8] text-[#0B1324] border border-[#D3E1F0] px-2.5 py-1 rounded-lg tabular-nums"
+                      className="inline-flex items-center gap-1 text-[11px] font-bold bg-[var(--bg-muted)] text-[var(--text-primary)] border border-[var(--border-subtle)] px-2.5 py-1 rounded-lg tabular-nums"
                     >
-                      <Eye className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                      <Eye className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                       <span>{readCount}</span>
                     </span>
 
@@ -769,19 +809,24 @@ function BroadcastNotificationManager({
                       onClick={() => handleReuseBroadcast(item)}
                       title="Salin ke form"
                       aria-label="Salin konten broadcast ke form"
-                      className="p-1.5 rounded-lg text-[#0369A1] hover:bg-[#F0F9FF] border border-transparent hover:border-[#BAE6FD] transition cursor-pointer"
+                      className="w-8 h-8 rounded-lg text-[#0284C7] dark:text-[#7DD3FC] hover:bg-sky-500/12 flex items-center justify-center transition-colors cursor-pointer"
                     >
                       <Copy className="w-4 h-4" />
                     </button>
 
                     <button
                       type="button"
+                      disabled={isDeleting}
                       onClick={() => handleDeleteBroadcast(item)}
                       title="Hapus"
                       aria-label="Hapus broadcast"
-                      className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition cursor-pointer"
+                      className="w-8 h-8 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/12 flex items-center justify-center transition-colors disabled:opacity-50 cursor-pointer"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      {isDeleting ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-4 h-4" />
+                      )}
                     </button>
                   </div>
                 </div>
@@ -809,6 +854,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
   const deferredSearchRole = useDeferredValue(searchRole);
   const [loading, setLoading] = useState(() => !initialCache && isSupabaseConfigured);
   const [saving, setSaving] = useState(false);
+  const [revokingId, setRevokingId] = useState('');
 
   const isMountedRef = useRef(true);
   const fetchSeqRef = useRef(0);
@@ -873,20 +919,26 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
 
     const debouncedFetch = createDebouncedFn(fetchData, 350);
 
-    const channel = isSupabaseConfigured
-      ? supabase
-          .channel(`admin-roles-sync-${Date.now()}`)
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'user_roles' },
-            debouncedFetch
-          )
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'kegiatan' },
-            debouncedFetch
-          )
-          .subscribe()
+    let cancelled = false;
+    let channel = null;
+    const joinTimer = isSupabaseConfigured
+      ? window.setTimeout(() => {
+          if (cancelled || !isMountedRef.current) return;
+          const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          channel = supabase
+            .channel(`admin-roles-sync-${uid}`)
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'user_roles' },
+              debouncedFetch
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'kegiatan' },
+              debouncedFetch
+            )
+            .subscribe();
+        }, STRICT_MODE_JOIN_DELAY_MS)
       : null;
 
     const unsubAnggota = onPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED, debouncedFetch);
@@ -904,6 +956,8 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
     window.addEventListener('sifp013-roster-updated', debouncedFetch);
     window.addEventListener('storage', handleStorageSync);
     return () => {
+      cancelled = true;
+      if (joinTimer) window.clearTimeout(joinTimer);
       debouncedFetch.cancel();
       unsubAnggota();
       unsubKegiatan();
@@ -971,7 +1025,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
         String(r.kegiatan_id || '') === String(targetKegiatanId || '')
     );
     if (alreadyAssigned) {
-      showAlert?.('Peran sudah terdaftar.', 'error');
+      showAlert?.('Peran sudah terdaftar.', 'warning');
       return;
     }
 
@@ -999,7 +1053,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
 
       if (error || !insertedRows || insertedRows.length === 0) {
         if (error?.code === '23505') {
-          showAlert?.('Peran sudah terdaftar.', 'error');
+          showAlert?.('Peran sudah terdaftar.', 'warning');
           return;
         }
         showAlert?.(formatSafeDbError(error, 'Gagal menambahkan peran.'), 'error');
@@ -1038,6 +1092,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
       async () => {
         if (revokingRef.current) return;
         revokingRef.current = true;
+        setRevokingId(String(item.id));
         try {
           const authCheck = await verifyAuthorizedAdmin(supabase);
           if (!authCheck.authorized) {
@@ -1065,6 +1120,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
           showAlert?.(formatSafeDbError(err, 'Gagal mencabut peran.'), 'error');
         } finally {
           revokingRef.current = false;
+          if (isMountedRef.current) setRevokingId('');
         }
       },
       {
@@ -1086,17 +1142,19 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
 
   return (
     <div className="space-y-5 animate-fade-in">
-      <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#D3E1F0]">
-        <div className="flex items-center gap-2">
-          <h3 className="text-base font-extrabold text-[#0B1324]">Delegasi Hak Akses</h3>
-          <span className="text-xs font-extrabold bg-[#E8F0F8] text-[#0B1324] border border-[#D3E1F0] px-2.5 py-0.5 rounded-full tabular-nums">
+      <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-subtle)]">
+        <div className="flex items-center gap-2.5">
+          <h3 className="text-base font-extrabold text-[var(--text-primary)]">
+            Delegasi Hak Akses
+          </h3>
+          <span className="badge-success text-[11px] font-bold px-2.5 py-0.5 rounded-full tabular-nums">
             {rolesList.length} Aktif
           </span>
         </div>
         <button
           type="button"
           onClick={onBack}
-          className="px-3.5 py-2 rounded-xl bg-[#E8F0F8] hover:bg-[#0A1326] text-[#0B1324] hover:text-[#7DD3FC] border border-[#B8CCE0] text-xs font-bold inline-flex items-center gap-1.5 transition-all duration-200 active:scale-[0.98] group cursor-pointer"
+          className="btn-ghost px-3.5 py-2 text-xs group"
         >
           <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
           <span>Kembali</span>
@@ -1105,11 +1163,13 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
 
       <form
         onSubmit={handleAssignRole}
-        className="p-4 bg-[#E8F0F8]/75 rounded-2xl border border-[#D3E1F0] grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
+        className="liquid-glass-subtle p-4 sm:p-5 rounded-2xl grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
       >
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <label className="block text-xs font-bold text-[#0B1324]">Mahasiswa</label>
+            <label className="block text-xs font-bold text-[var(--text-secondary)]">
+              Mahasiswa
+            </label>
             <input
               type="text"
               maxLength={40}
@@ -1117,14 +1177,14 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
               aria-label="Filter daftar mahasiswa"
               onChange={(e) => setMhsPickerQuery(e.target.value)}
               placeholder="Filter..."
-              className="w-24 px-2 py-0.5 bg-white border border-[#B8CCE0] rounded-md text-[10.5px] text-[#0B1324] focus:outline-none focus:border-[#38BDF8]"
+              className="w-24 px-2 py-0.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-[10.5px] text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8]"
             />
           </div>
           <select
             value={selectedNim}
             aria-label="Pilih mahasiswa"
             onChange={(e) => setSelectedNim(e.target.value)}
-            className="w-full px-3 py-2 bg-white border border-[#B8CCE0] rounded-xl text-xs font-semibold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+            className="w-full px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
           >
             <option value="">-- Pilih ({internalMahasiswaList.length}) --</option>
             {internalMahasiswaList.map((m) => (
@@ -1136,12 +1196,14 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
         </div>
 
         <div>
-          <label className="block text-xs font-bold text-[#0B1324] mb-1">Peran</label>
+          <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+            Peran
+          </label>
           <select
             value={selectedRole}
             aria-label="Pilih peran"
             onChange={(e) => setSelectedRole(e.target.value)}
-            className="w-full px-3 py-2 bg-white border border-[#B8CCE0] rounded-xl text-xs font-bold text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+            className="w-full px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
           >
             {ROLE_OPTIONS.map((r) => (
               <option key={r.id} value={r.id}>
@@ -1153,12 +1215,14 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
 
         {selectedRole === 'panitia' ? (
           <div>
-            <label className="block text-xs font-bold text-[#0B1324] mb-1">Kegiatan</label>
+            <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+              Kegiatan
+            </label>
             <select
               value={selectedKegiatanId}
               aria-label="Pilih kegiatan panitia"
               onChange={(e) => setSelectedKegiatanId(e.target.value)}
-              className="w-full px-3 py-2 bg-white border border-[#B8CCE0] rounded-xl text-xs font-bold text-[#334155] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+              className="w-full px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
             >
               <option value="">Semua Kegiatan</option>
               {kegiatanList.map((k) => (
@@ -1169,22 +1233,28 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
             </select>
           </div>
         ) : (
-          <div className="text-[11px] font-semibold text-[#334155] pb-2">{roleScopeHint}</div>
+          <div className="text-[11px] font-semibold text-[var(--text-muted)] pb-2.5">
+            Cakupan: <span className="text-[var(--text-primary)]">{roleScopeHint}</span>
+          </div>
         )}
 
         <button
           type="submit"
           disabled={saving || !selectedNim}
-          className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 font-bold px-4 py-2 rounded-xl text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer h-[34px] transition-all active:scale-[0.98] disabled:opacity-60"
+          className="btn-success px-4 py-2 text-xs h-[36px]"
         >
-          <Plus className="w-4 h-4 text-[#38BDF8]" />
+          {saving ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Plus className="w-4 h-4" />
+          )}
           <span>{saving ? 'Menyimpan...' : 'Tambah'}</span>
         </button>
       </form>
 
       {rolesList.length > 3 && (
-        <div className="relative">
-          <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="relative max-w-sm">
+          <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             maxLength={80}
@@ -1192,14 +1262,14 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
             aria-label="Cari delegasi peran"
             onChange={(e) => setSearchRole(e.target.value)}
             placeholder="Cari nama, NIM, kegiatan..."
-            className="w-full pl-9 pr-8 py-2 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-xs text-[#0B1324] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+            className="w-full pl-9 pr-8 py-2 bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:bg-[var(--bg-surface)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
           />
           {searchRole && (
             <button
               type="button"
               onClick={() => setSearchRole('')}
               aria-label="Hapus pencarian"
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0B1324] cursor-pointer"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -1210,51 +1280,55 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
       {loading ? (
         <div className="space-y-2.5 animate-pulse" aria-hidden="true">
           {[1, 2, 3].map((n) => (
-            <div key={n} className="h-12 rounded-xl bg-[#E8F0F8]/70" />
+            <div key={n} className="h-12 rounded-xl bg-[var(--bg-muted)] opacity-70" />
           ))}
         </div>
       ) : filteredRolesList.length === 0 ? (
-        <div className="p-8 text-center border-2 border-dashed border-[#B8CCE0] bg-[#F3F7FC] rounded-2xl text-xs text-[#64748B]">
+        <div className="p-8 text-center border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)] rounded-2xl text-xs text-[var(--text-muted)]">
           {rolesList.length === 0 ? 'Belum ada delegasi peran.' : 'Data tidak ditemukan.'}
         </div>
       ) : (
-        <div className="overflow-x-auto border border-[#D3E1F0] rounded-2xl bg-white">
+        <div className="liquid-glass overflow-x-auto rounded-2xl">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#E8F0F8]/85 text-[#334155] uppercase border-b border-[#D3E1F0]">
+            <thead className="bg-[var(--bg-muted)]/70 text-[var(--text-secondary)] uppercase border-b border-[var(--border-subtle)]">
               <tr>
-                <th className="px-4 py-3">Mahasiswa</th>
-                <th className="px-4 py-3">Email</th>
-                <th className="px-4 py-3">Peran</th>
-                <th className="px-4 py-3 text-right">Aksi</th>
+                <th className="px-4 py-3 font-extrabold">Mahasiswa</th>
+                <th className="px-4 py-3 font-extrabold">Email</th>
+                <th className="px-4 py-3 font-extrabold">Peran</th>
+                <th className="px-4 py-3 text-right font-extrabold">Aksi</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#D3E1F0]">
+            <tbody className="divide-y divide-[var(--border-subtle)]">
               {filteredRolesList.map((item, idx) => {
                 const roleMeta = ROLE_OPTIONS.find((r) => r.id === item.role);
+                const isRevoking = revokingId === String(item.id);
                 return (
                   <tr
                     key={item.id}
                     style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className="animate-card-enter hover:bg-[#F3F7FC] transition-colors"
+                    className="animate-card-enter hover:bg-[var(--bg-muted)]/45 transition-colors"
                   >
-                    <td className="px-4 py-3 font-bold text-[#0B1324]">
+                    <td className="px-4 py-3 font-bold text-[var(--text-primary)]">
                       {item.nama || '-'}{' '}
                       {item.nim && (
-                        <span className="text-[#64748B] font-mono font-normal">({item.nim})</span>
+                        <span className="text-[var(--text-muted)] font-mono font-normal">
+                          ({item.nim})
+                        </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-[#334155]">{item.user_email}</td>
+                    <td className="px-4 py-3 text-[var(--text-secondary)]">{item.user_email}</td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
-                          className={`px-2.5 py-0.5 rounded-full font-bold border ${
-                            roleMeta?.badgeCls || 'bg-[#E8F0F8] text-[#334155] border-[#B8CCE0]'
+                          className={`px-2.5 py-0.5 rounded-full font-bold ${
+                            roleMeta?.badgeCls ||
+                            'bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
                           }`}
                         >
                           {roleMeta?.label || item.role}
                         </span>
                         {item.role === 'panitia' && (
-                          <span className="px-2.5 py-0.5 rounded-full font-bold bg-[#E8F0F8] text-[#0B1324] border border-[#D3E1F0]">
+                          <span className="px-2.5 py-0.5 rounded-full font-semibold bg-[var(--bg-muted)] text-[var(--text-primary)] border border-[var(--border-subtle)]">
                             {item.kegiatan?.nama || 'Semua Kegiatan'}
                           </span>
                         )}
@@ -1263,11 +1337,16 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
                     <td className="px-4 py-3 text-right">
                       <button
                         type="button"
+                        disabled={isRevoking}
                         onClick={() => handleRevokeRole(item)}
-                        className="text-rose-600 hover:bg-rose-50 px-2.5 py-1 rounded-lg font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                        className="badge-danger hover:opacity-90 active:scale-95 px-2.5 py-1 rounded-lg font-bold inline-flex items-center gap-1 cursor-pointer transition-all disabled:opacity-50"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Cabut</span>
+                        {isRevoking ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isRevoking ? 'Mencabut...' : 'Cabut'}</span>
                       </button>
                     </td>
                   </tr>
@@ -1309,7 +1388,7 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
         id: 'notifikasi',
         title: 'Kirim Pengumuman',
         desc: 'Broadcast notifikasi kelas',
-        icon: <Megaphone className="w-6 h-6" />,
+        icon: <Megaphone className="w-5 h-5" />,
         roles: ['sekretaris', 'panitia'],
       },
       {
@@ -1319,77 +1398,77 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
           !isAdmin && panitiaScopes.length > 0
             ? panitiaScopes.join(', ')
             : 'Event & makrab',
-        icon: <CalendarDays className="w-6 h-6" />,
+        icon: <CalendarDays className="w-5 h-5" />,
         roles: ['panitia'],
       },
       {
         id: 'seminar',
         title: 'Seminar & Workshop',
         desc: 'Agenda beranda',
-        icon: <Presentation className="w-6 h-6" />,
+        icon: <Presentation className="w-5 h-5" />,
         roles: ['sekretaris', 'panitia'],
       },
       {
         id: 'tugas',
         title: 'Tugas & Deadline',
         desc: 'Tugas & link kumpul',
-        icon: <CheckSquare className="w-6 h-6" />,
+        icon: <CheckSquare className="w-5 h-5" />,
         roles: ['sekretaris'],
       },
       {
         id: 'matkul',
         title: 'Mata Kuliah',
         desc: 'Matkul & modul',
-        icon: <BookOpen className="w-6 h-6" />,
+        icon: <BookOpen className="w-5 h-5" />,
         roles: ['sekretaris'],
       },
       {
         id: 'jadwal',
         title: 'Jadwal Kuliah',
         desc: 'Roster & status kelas',
-        icon: <CalendarRange className="w-6 h-6" />,
+        icon: <CalendarRange className="w-5 h-5" />,
         roles: ['sekretaris'],
       },
       {
         id: 'pengurus',
         title: 'Pengurus Kelas',
         desc: 'Struktur KM & pengurus',
-        icon: <Award className="w-6 h-6" />,
+        icon: <Award className="w-5 h-5" />,
         roles: [],
       },
       {
         id: 'fitur',
         title: 'Fitur & Pengumuman',
         desc: 'Sakelar modul & banner',
-        icon: <Sliders className="w-6 h-6" />,
+        icon: <Sliders className="w-5 h-5" />,
         roles: [],
       },
       {
         id: 'roles',
         title: 'Hak Akses & Panitia',
         desc: 'Delegasi peran',
-        icon: <Shield className="w-6 h-6" />,
+        icon: <Shield className="w-5 h-5" />,
         roles: [],
       },
       {
         id: 'mhs',
         title: 'Data Mahasiswa',
         desc: 'Master anggota',
-        icon: <Users className="w-6 h-6" />,
+        icon: <Users className="w-5 h-5" />,
         roles: [],
       },
       {
         id: 'akun',
         title: 'Akun Login',
         desc: 'Reset sandi & unlink',
-        icon: <KeyRound className="w-6 h-6" />,
+        icon: <KeyRound className="w-5 h-5" />,
         roles: [],
       },
       {
         id: 'settings',
         title: 'Pengaturan Kelas',
         desc: 'Semester aktif',
-        icon: <Settings className="w-6 h-6" />,
+        icon: <Settings className="w-5 h-5" />,
         roles: [],
       },
     ];
@@ -1415,7 +1494,7 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
   const headerBadgeText = useMemo(
     () =>
       isAdmin
-        ? 'ADMIN MODE'
+        ? 'ADMIN'
         : (Array.isArray(userRoles) ? userRoles : [])
             .map((r) => (r.role === 'panitia' ? `PANITIA: ${r.kegiatan_nama || 'UMUM'}` : r.role))
             .join(' • '),
@@ -1427,17 +1506,31 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
   }
 
   return (
-    <div className="card-elevated rounded-2xl overflow-hidden mb-6 animate-fade-in">
-      <div className="bg-gradient-to-r from-[#060A14] via-[#0A1326] to-[#0E1E3D] hero-pattern px-5 sm:px-6 py-4 text-white flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-[#38BDF8]">
-        <h2 className="text-xl font-extrabold text-white">
-          {isAdmin ? 'Dashboard Admin' : 'Panel Pengurus'}
-        </h2>
+    <div className="liquid-glass-strong rounded-2xl overflow-hidden mb-6 animate-fade-in">
+      {/* Garis Aksen Semantik Tipis */}
+      <div
+        aria-hidden="true"
+        className={`h-[2.5px] w-full bg-gradient-to-r ${
+          isAdmin
+            ? 'from-rose-500 via-[#38BDF8] to-[#0EA5E9]'
+            : 'from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]'
+        }`}
+      />
+
+      {/* Header Minimalis Adaptif */}
+      <div className="px-5 sm:px-6 py-4 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <div>
+          <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-primary)] tracking-tight">
+            {isAdmin ? 'Dashboard Admin' : 'Panel Pengurus'}
+          </h2>
+          <p className="text-xs text-[var(--text-muted)] mt-0.5">
+            Kelola modul, peran, dan siaran kelas
+          </p>
+        </div>
         <span
           className={`${
-            isAdmin
-              ? 'bg-rose-600/90 border-rose-400/50 text-white'
-              : 'bg-[#38BDF8]/20 border-[#38BDF8]/50 text-[#7DD3FC] uppercase'
-          } px-3.5 py-1 rounded-full text-[11px] font-extrabold tracking-wide border shadow-2xs`}
+            isAdmin ? 'badge-danger' : 'badge-info uppercase'
+          } px-3 py-1 rounded-full text-[11px] font-extrabold tracking-wide`}
         >
           {headerBadgeText}
         </span>
@@ -1448,7 +1541,7 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
           <div className="space-y-4">
             {allowedCards.length > 6 && (
               <div className="relative max-w-sm">
-                <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   maxLength={60}
@@ -1456,14 +1549,14 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
                   aria-label="Cari modul admin"
                   onChange={(e) => setMenuSearch(e.target.value)}
                   placeholder="Cari modul..."
-                  className="w-full pl-9 pr-8 py-2 bg-[#F3F7FC] focus:bg-white border border-[#D3E1F0] focus:border-[#38BDF8] rounded-xl text-xs font-medium text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30 transition"
+                  className="w-full pl-9 pr-8 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[#38BDF8] rounded-xl text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30 transition-colors"
                 />
                 {menuSearch && (
                   <button
                     type="button"
                     onClick={() => setMenuSearch('')}
                     aria-label="Hapus pencarian"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0B1324] cursor-pointer"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1472,7 +1565,7 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
             )}
 
             {filteredMenuCards.length === 0 ? (
-              <div className="p-8 text-center border-2 border-dashed border-[#B8CCE0] bg-[#F3F7FC] rounded-2xl text-xs text-[#64748B]">
+              <div className="p-8 text-center border border-dashed border-[var(--border-strong)] bg-[var(--bg-subtle)] rounded-2xl text-xs text-[var(--text-muted)]">
                 Modul tidak ditemukan.
               </div>
             ) : (
@@ -1482,17 +1575,17 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
                     key={card.id}
                     type="button"
                     onClick={() => setActiveView(card.id)}
-                    style={{ animationDelay: `${Math.min(idx, 9) * 30}ms` }}
-                    className="animate-card-enter flex items-center gap-4 p-4 bg-white border border-[#D3E1F0] rounded-2xl hover:shadow-md hover:border-[#38BDF8] hover:-translate-y-0.5 active:scale-[0.99] transition-all duration-200 text-left group cursor-pointer"
+                    style={{ animationDelay: `${Math.min(idx, 9) * 28}ms` }}
+                    className="liquid-glass animate-card-enter flex items-center gap-3.5 p-4 rounded-2xl hover:border-[#38BDF8]/65 hover:-translate-y-0.5 active:scale-[0.98] transition-all duration-200 text-left group cursor-pointer"
                   >
-                    <div className="p-3 rounded-xl border border-[#D3E1F0] bg-[#E8F0F8] text-[#0EA5E9] group-hover:bg-[#0A1326] group-hover:text-[#7DD3FC] group-hover:border-[#38BDF8]/50 shrink-0 group-hover:scale-105 transition-all duration-200">
+                    <div className="w-11 h-11 rounded-xl badge-info flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform duration-200">
                       {card.icon}
                     </div>
                     <div className="min-w-0">
-                      <span className="font-extrabold text-[#0B1324] group-hover:text-[#0369A1] transition-colors text-sm block truncate">
+                      <span className="font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] transition-colors text-sm block truncate">
                         {card.title}
                       </span>
-                      <span className="text-xs text-[#64748B] block truncate mt-0.5">
+                      <span className="text-xs text-[var(--text-muted)] block truncate mt-0.5">
                         {card.desc}
                       </span>
                     </div>

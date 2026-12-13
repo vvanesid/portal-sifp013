@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import './App.css';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { PortalProvider, usePortalData } from './context/PortalContext';
 import {
@@ -55,6 +56,8 @@ import {
   LogOut,
   X,
   CornerDownLeft,
+  Sun,
+  Moon,
 } from 'lucide-react';
 
 const Jadwal = lazy(() => import('./pages/Jadwal'));
@@ -70,6 +73,7 @@ const AdminPanel = lazy(() => import('./pages/AdminPanel'));
 const ADMIN_EMAIL = normalizeEmail(
   import.meta.env.VITE_ADMIN_EMAIL || 'admin@sifp013.com'
 );
+const THEME_STORAGE_KEY = 'portal_theme_v1';
 const PROFILE_CACHE_KEY = 'sifp013_profil_mhs_v1';
 const AUTH_META_CACHE_KEY = 'sifp013_auth_meta_v1';
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 menit
@@ -102,15 +106,15 @@ const ADMIN_ONLY_TABS = [
 
 const TAB_TITLES = {
   beranda: 'Beranda',
-  login: 'Masuk Akun',
-  register: 'Daftar Mahasiswa',
+  login: 'Masuk',
+  register: 'Daftar',
   'register-eksternal': 'Daftar Eksternal',
   jadwal: 'Jadwal Kuliah',
   tugas: 'Daftar Tugas',
   matkul: 'Mata Kuliah',
   anggota: 'Data Mahasiswa',
   randomizer: 'Acak Kelompok',
-  kegiatan: 'Kegiatan & Event',
+  kegiatan: 'Kegiatan',
   forum: 'Forum Diskusi',
   profil: 'Profil Saya',
   'admin-panel': 'Panel Pengelola',
@@ -127,6 +131,36 @@ const EMPTY_ADMIN_ACCESS = {
   rolesList: [],
   label: '',
 };
+
+function resolveInitialTheme() {
+  if (typeof window === 'undefined') return 'light';
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // Abaikan bila localStorage dibatasi
+  }
+  if (document.documentElement.classList.contains('dark')) return 'dark';
+  if (window.matchMedia?.('(prefers-color-scheme: dark)').matches) return 'dark';
+  return 'light';
+}
+
+function applyThemeToDocument(theme) {
+  if (typeof document === 'undefined') return;
+  const isDark = theme === 'dark';
+  const root = document.documentElement;
+  root.classList.toggle('dark', isDark);
+  root.setAttribute('data-theme', theme);
+  root.style.colorScheme = theme;
+
+  const metaColor = isDark ? '#060A14' : '#F3F7FC';
+  const metas = document.querySelectorAll('meta[name="theme-color"]');
+  metas.forEach((meta) => {
+    if (!meta.hasAttribute('media')) {
+      meta.setAttribute('content', metaColor);
+    }
+  });
+}
 
 function getTabFromHash() {
   if (typeof window === 'undefined') return 'beranda';
@@ -168,17 +202,17 @@ function sanitizeCachedAuthMeta(raw) {
 function TabFallback() {
   return (
     <>
-      <div className="fixed top-0 inset-x-0 h-[3px] z-[9999] overflow-hidden bg-[#0A1326]/30 pointer-events-none">
+      <div className="fixed top-0 inset-x-0 h-[3px] z-[9999] overflow-hidden bg-[#0A1326]/20 pointer-events-none">
         <div className="h-full w-2/3 bg-gradient-to-r from-[#0EA5E9] via-[#38BDF8] to-[#7DD3FC] animate-route-progress rounded-r-full shadow-[0_0_10px_#38BDF8]" />
       </div>
       <div className="space-y-4 animate-fade-in">
-        <div className="card-elevated rounded-2xl p-5 sm:p-6 space-y-3 animate-pulse">
-          <div className="h-5 w-44 rounded-lg bg-[#D3E1F0]" />
-          <div className="h-3.5 w-72 max-w-full rounded bg-[#E8F0F8]" />
+        <div className="liquid-glass rounded-2xl p-5 sm:p-6 space-y-3 animate-pulse">
+          <div className="h-5 w-44 rounded-lg bg-[var(--bg-muted)]" />
+          <div className="h-3.5 w-72 max-w-full rounded bg-[var(--bg-muted)] opacity-70" />
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="card-elevated rounded-2xl p-5 h-32 animate-pulse bg-white" />
-          <div className="card-elevated rounded-2xl p-5 h-32 animate-pulse bg-white" />
+          <div className="liquid-glass rounded-2xl p-5 h-32 animate-pulse" />
+          <div className="liquid-glass rounded-2xl p-5 h-32 animate-pulse" />
         </div>
       </div>
     </>
@@ -204,23 +238,23 @@ class PortalErrorBoundary extends Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="card-elevated rounded-2xl p-6 sm:p-8 text-center max-w-lg mx-auto my-8 space-y-4 animate-fade-in">
-          <div className="w-12 h-12 rounded-2xl bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 flex items-center justify-center mx-auto shadow-sm">
+        <div className="liquid-glass-strong rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
+          <div className="w-12 h-12 rounded-2xl badge-danger flex items-center justify-center mx-auto">
             <AlertTriangle className="w-6 h-6" />
           </div>
           <div className="space-y-1.5">
-            <h2 className="text-base sm:text-lg font-extrabold text-[#0B1324]">
+            <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
               Halaman Gagal Dimuat
             </h2>
-            <p className="text-xs sm:text-sm text-[#334155] leading-relaxed">
-              Terjadi kendala saat memuat halaman. Muat ulang atau kembali ke Beranda.
+            <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+              Muat ulang halaman atau kembali ke Beranda.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2 rounded-xl text-xs font-extrabold bg-gradient-to-r from-[#38BDF8] to-[#0EA5E9] hover:from-[#7DD3FC] hover:to-[#38BDF8] text-[#060A14] inline-flex items-center gap-1.5 shadow-xs cursor-pointer transition-all active:scale-[0.98]"
+              className="btn-primary px-4 py-2 text-xs"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Muat Ulang</span>
@@ -231,10 +265,10 @@ class PortalErrorBoundary extends Component {
                 this.setState({ hasError: false });
                 this.props.onGoHome?.();
               }}
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-[#0A1326] hover:bg-[#111E38] text-white inline-flex items-center gap-1.5 cursor-pointer transition-all active:scale-[0.98]"
+              className="btn-ghost px-4 py-2 text-xs"
             >
-              <Home className="w-3.5 h-3.5 text-[#38BDF8]" />
-              <span>Ke Beranda</span>
+              <Home className="w-3.5 h-3.5 text-[#0EA5E9]" />
+              <span>Beranda</span>
             </button>
           </div>
         </div>
@@ -253,6 +287,8 @@ function CommandPalette({
   adminLabel,
   isGuest,
   forumEnabled = true,
+  theme = 'light',
+  onToggleTheme,
   onSelectTab,
   onLogout,
   prefetchTab,
@@ -268,7 +304,7 @@ function CommandPalette({
       {
         id: 'nav-beranda',
         group: 'Navigasi',
-        title: 'Beranda Kelas',
+        title: 'Beranda',
         subtitle: 'Jadwal, tugas, pengumuman & forum',
         keywords: 'home dashboard jadwal tugas pengumuman online',
         icon: Home,
@@ -404,6 +440,15 @@ function CommandPalette({
 
     list.push(
       {
+        id: 'act-theme',
+        group: 'Tampilan',
+        title: theme === 'dark' ? 'Mode Terang' : 'Mode Gelap',
+        subtitle: 'Ubah tema antarmuka portal',
+        keywords: 'dark light tema gelap terang theme mode',
+        icon: theme === 'dark' ? Sun : Moon,
+        action: () => onToggleTheme?.(),
+      },
+      {
         id: 'ext-mentari',
         group: 'Kampus',
         title: 'Mentari UNPAM',
@@ -416,7 +461,7 @@ function CommandPalette({
       {
         id: 'ext-myunpam',
         group: 'Kampus',
-        title: 'MyUNPAM (SIAKAD)',
+        title: 'MyUNPAM',
         subtitle: 'KRS, KHS & nilai akademik',
         keywords: 'siakad krs khs nilai akademik myunpam',
         icon: GraduationCap,
@@ -426,8 +471,8 @@ function CommandPalette({
       {
         id: 'act-top',
         group: 'Aksi',
-        title: 'Ke Atas Halaman',
-        subtitle: 'Kembali ke bagian atas',
+        title: 'Ke Atas',
+        subtitle: 'Gulir ke bagian atas halaman',
         keywords: 'scroll top atas',
         icon: ArrowUp,
         action: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
@@ -438,7 +483,7 @@ function CommandPalette({
       list.push({
         id: 'act-logout',
         group: 'Akun',
-        title: 'Keluar Akun',
+        title: 'Keluar',
         subtitle: 'Akhiri sesi login',
         keywords: 'logout keluar sign out',
         icon: LogOut,
@@ -448,7 +493,17 @@ function CommandPalette({
     }
 
     return list;
-  }, [isSuperAdmin, hasAdminAccess, adminLabel, isGuest, forumEnabled, onSelectTab, onLogout]);
+  }, [
+    isSuperAdmin,
+    hasAdminAccess,
+    adminLabel,
+    isGuest,
+    forumEnabled,
+    theme,
+    onToggleTheme,
+    onSelectTab,
+    onLogout,
+  ]);
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -534,31 +589,31 @@ function CommandPalette({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Navigasi Cepat Portal"
+      aria-label="Navigasi Cepat"
       onClick={onClose}
-      className="fixed inset-0 z-[9999] bg-[#060A14]/75 backdrop-blur-xs flex items-start justify-center pt-[10vh] sm:pt-[13vh] p-3 sm:p-5 animate-fade-in"
+      className="fixed inset-0 z-[9999] bg-[#060A14]/65 backdrop-blur-xs flex items-start justify-center pt-[10vh] sm:pt-[13vh] p-3 sm:p-5 animate-fade-in"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="surface-sheen w-full max-w-xl bg-white rounded-2xl border border-[#B8CCE0] shadow-2xl overflow-hidden flex flex-col animate-card-enter"
+        className="liquid-glass-strong w-full max-w-xl rounded-2xl overflow-hidden flex flex-col animate-card-enter"
       >
-        <div className="bg-gradient-to-r from-[#060A14] via-[#0A1326] to-[#0E1E3D] px-4 py-3.5 border-b-2 border-[#38BDF8] flex items-center gap-3">
-          <Search className="w-4 h-4 text-[#38BDF8] shrink-0" />
+        <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center gap-3">
+          <Search className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
           <input
             ref={inputRef}
             type="text"
             maxLength={80}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari halaman atau aksi..."
+            placeholder="Cari cepat..."
             aria-label="Cari halaman atau aksi"
-            className="w-full bg-transparent text-white placeholder-[#B8CCE0]/70 text-xs sm:text-sm font-medium focus:outline-none"
+            className="w-full bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-xs sm:text-sm font-medium focus:outline-none"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery('')}
-              className="text-[11px] font-bold text-[#B8CCE0] hover:text-white px-2 py-0.5 rounded bg-white/10 cursor-pointer"
+              className="text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] px-2 py-0.5 rounded-lg bg-[var(--bg-muted)] cursor-pointer transition-colors"
             >
               Reset
             </button>
@@ -566,8 +621,8 @@ function CommandPalette({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup pencarian cepat"
-            className="p-1 rounded-lg text-[#B8CCE0] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            aria-label="Tutup pencarian"
+            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -576,15 +631,15 @@ function CommandPalette({
         <div
           ref={listRef}
           role="listbox"
-          aria-label="Hasil navigasi cepat"
-          className="max-h-[56vh] overflow-y-auto overscroll-contain p-2 bg-[#F3F7FC] space-y-1"
+          aria-label="Hasil pencarian"
+          className="max-h-[54vh] overflow-y-auto overscroll-contain p-2 space-y-1"
         >
           {filteredItems.length === 0 ? (
             <div className="py-10 px-4 text-center space-y-1">
-              <p className="text-xs sm:text-sm font-extrabold text-[#0B1324]">
-                Tidak ada hasil untuk &ldquo;{query}&rdquo;
+              <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)]">
+                Tidak ditemukan untuk &ldquo;{query}&rdquo;
               </p>
-              <p className="text-xs text-[#64748B]">Coba kata kunci lain.</p>
+              <p className="text-xs text-[var(--text-muted)]">Gunakan kata kunci lain.</p>
             </div>
           ) : (
             filteredItems.map((item, idx) => {
@@ -607,62 +662,44 @@ function CommandPalette({
                   }}
                   className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 transition-all cursor-pointer ${
                     isSelected
-                      ? 'bg-[#0A1326] text-white shadow-xs ring-1 ring-[#38BDF8]/50'
-                      : 'bg-white hover:bg-[#E8F0F8] text-[#0B1324] border border-[#D3E1F0]/80'
+                      ? item.isDanger
+                        ? 'bg-rose-500/15 text-rose-700 dark:text-rose-200 ring-1 ring-rose-500/40'
+                        : 'bg-sky-500/15 text-[#0369A1] dark:text-[#7DD3FC] ring-1 ring-[#38BDF8]/45'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-muted)]/70'
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                         item.isDanger
-                          ? isSelected
-                            ? 'bg-red-600/20 border-red-400/40 text-red-300'
-                            : 'bg-red-50 border-red-200 text-red-600'
+                          ? 'badge-danger'
                           : isSelected
-                          ? 'bg-[#111E38] border-[#38BDF8]/50 text-[#38BDF8]'
-                          : 'bg-[#F0F9FF] border-[#BAE6FD] text-[#0EA5E9]'
+                          ? 'badge-info'
+                          : 'bg-[var(--bg-muted)] text-[var(--text-secondary)]'
                       }`}
                     >
                       <IconComp className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="font-extrabold text-xs sm:text-sm truncate">
+                        <span className="font-bold text-xs sm:text-sm truncate">
                           {item.title}
                         </span>
-                        <span
-                          className={`text-[10px] font-bold px-1.5 py-0.2 rounded ${
-                            isSelected
-                              ? 'bg-white/10 text-[#7DD3FC]'
-                              : 'bg-[#E8F0F8] text-[#64748B]'
-                          }`}
-                        >
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-[var(--bg-muted)] text-[var(--text-muted)]">
                           {item.group}
                         </span>
                       </div>
-                      <p
-                        className={`text-[11px] truncate mt-0.5 ${
-                          isSelected ? 'text-[#B8CCE0]' : 'text-[#64748B]'
-                        }`}
-                      >
+                      <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
                         {item.subtitle}
                       </p>
                     </div>
                   </div>
 
-                  <div className="shrink-0">
+                  <div className="shrink-0 text-[var(--text-muted)]">
                     {item.isExternal ? (
-                      <ArrowUpRight
-                        className={`w-4 h-4 ${
-                          isSelected ? 'text-[#38BDF8]' : 'text-[#64748B]'
-                        }`}
-                      />
+                      <ArrowUpRight className="w-4 h-4" />
                     ) : (
-                      <CornerDownLeft
-                        className={`w-3.5 h-3.5 ${
-                          isSelected ? 'text-[#38BDF8]' : 'text-[#B8CCE0]'
-                        }`}
-                      />
+                      <CornerDownLeft className="w-3.5 h-3.5" />
                     )}
                   </div>
                 </button>
@@ -671,28 +708,28 @@ function CommandPalette({
           )}
         </div>
 
-        <div className="px-4 py-2 bg-white border-t border-[#D3E1F0] flex items-center justify-between text-[11px] text-[#64748B]">
+        <div className="px-4 py-2 border-t border-[var(--border-subtle)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
           <div className="flex items-center gap-3">
             <span>
-              <kbd className="px-1.5 py-0.5 bg-[#E8F0F8] border border-[#D3E1F0] rounded font-mono text-[10px] text-[#0B1324]">
+              <kbd className="px-1.5 py-0.5 bg-[var(--bg-muted)] rounded font-mono text-[10px] text-[var(--text-primary)]">
                 ↑↓
               </kbd>{' '}
               Pilih
             </span>
             <span>
-              <kbd className="px-1.5 py-0.5 bg-[#E8F0F8] border border-[#D3E1F0] rounded font-mono text-[10px] text-[#0B1324]">
+              <kbd className="px-1.5 py-0.5 bg-[var(--bg-muted)] rounded font-mono text-[10px] text-[var(--text-primary)]">
                 Enter
               </kbd>{' '}
               Buka
             </span>
             <span>
-              <kbd className="px-1.5 py-0.5 bg-[#E8F0F8] border border-[#D3E1F0] rounded font-mono text-[10px] text-[#0B1324]">
+              <kbd className="px-1.5 py-0.5 bg-[var(--bg-muted)] rounded font-mono text-[10px] text-[var(--text-primary)]">
                 Esc
               </kbd>{' '}
               Tutup
             </span>
           </div>
-          <span className="font-bold text-[#0369A1]">SIFP013 Quick Jump</span>
+          <span className="font-semibold text-[#0EA5E9] dark:text-[#7DD3FC]">SIFP013</span>
         </div>
       </div>
     </div>,
@@ -704,6 +741,8 @@ function AppShell({
   authReady,
   activeTab,
   setActiveTab,
+  theme,
+  onToggleTheme,
   profilMhs,
   authMeta,
   adminAccess,
@@ -760,7 +799,7 @@ function AppShell({
       if (logoutTimer) clearTimeout(logoutTimer);
 
       warningTimer = setTimeout(() => {
-        showAlert('Sesi berakhir 2 menit lagi karena tidak aktif.', 'warning');
+        showAlert('Sesi berakhir 2 menit lagi.', 'warning');
       }, IDLE_WARNING_MS);
 
       logoutTimer = setTimeout(() => {
@@ -856,7 +895,7 @@ function AppShell({
     if (!authReady) {
       return (
         <div className="flex items-center justify-center py-20 animate-fade-in">
-          <div className="surface-sheen bg-white px-6 py-4 rounded-2xl border border-[#D3E1F0] text-sm font-bold text-[#0B1324] flex items-center gap-3">
+          <div className="liquid-glass px-6 py-4 rounded-2xl text-sm font-bold text-[var(--text-primary)] flex items-center gap-3">
             <span className="w-2.5 h-2.5 rounded-full bg-[#38BDF8] shadow-[0_0_8px_#38BDF8] animate-pulse" />
             <span>Memuat sesi...</span>
           </div>
@@ -939,25 +978,25 @@ function AppShell({
       case 'forum':
         if (!forumEnabled && !isSuperAdmin) {
           return (
-            <div className="card-elevated rounded-2xl p-6 sm:p-8 text-center max-w-lg mx-auto my-8 space-y-4 animate-fade-in">
-              <div className="w-12 h-12 rounded-2xl bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 flex items-center justify-center mx-auto shadow-sm">
+            <div className="liquid-glass-strong rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
+              <div className="w-12 h-12 rounded-2xl badge-warning flex items-center justify-center mx-auto">
                 <Lock className="w-6 h-6" />
               </div>
               <div className="space-y-1.5">
-                <h2 className="text-base sm:text-lg font-extrabold text-[#0B1324]">
-                  Forum Diskusi Nonaktif
+                <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
+                  Forum Nonaktif
                 </h2>
-                <p className="text-xs sm:text-sm text-[#334155] leading-relaxed">
-                  Forum sedang ditutup sementara oleh Admin.
+                <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                  Forum ditutup sementara oleh Admin.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveTab('beranda')}
-                className="px-4 py-2 rounded-xl text-xs font-extrabold bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/40 inline-flex items-center gap-1.5 cursor-pointer transition-all active:scale-[0.98]"
+                className="btn-primary px-4 py-2 text-xs"
               >
-                <Home className="w-3.5 h-3.5 text-[#38BDF8]" />
-                <span>Ke Beranda</span>
+                <Home className="w-3.5 h-3.5" />
+                <span>Beranda</span>
               </button>
             </div>
           );
@@ -1049,21 +1088,21 @@ function AppShell({
       : 'grid-cols-2';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F3F7FC] text-[#0B1324] pb-16 md:pb-0">
+    <div className="portal-shell pb-16 md:pb-0">
       {!isOnline && (
         <div
           role="status"
-          className="surface-sheen bg-[#0A1326] text-[#7DD3FC] border-b border-[#38BDF8]/40 text-xs font-bold px-4 py-2 text-center flex items-center justify-center gap-2 sticky top-0 z-50 animate-fade-in"
+          className="badge-warning border-x-0 border-t-0 text-xs font-bold px-4 py-2 text-center flex items-center justify-center gap-2 sticky top-0 z-50 animate-fade-in"
         >
-          <WifiOff className="w-4 h-4 text-[#38BDF8] shrink-0" />
-          <span>Offline — data tersimpan ditampilkan.</span>
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>Offline — menampilkan data tersimpan.</span>
         </div>
       )}
 
       {isOnline && showBackOnlineBanner && (
         <div
           role="status"
-          className="surface-sheen bg-[#0A1326] text-emerald-300 border-b border-emerald-500/35 text-xs font-bold px-4 py-2 text-center flex items-center justify-center gap-2 sticky top-0 z-50 animate-fade-in"
+          className="badge-success border-x-0 border-t-0 text-xs font-bold px-4 py-2 text-center flex items-center justify-center gap-2 sticky top-0 z-50 animate-fade-in"
         >
           <Wifi className="w-4 h-4 shrink-0" />
           <span>Kembali online.</span>
@@ -1073,6 +1112,8 @@ function AppShell({
       <Navbar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
+        theme={theme}
+        onToggleTheme={onToggleTheme}
         userEmail={userEmail}
         userId={userId}
         isAdmin={isSuperAdmin}
@@ -1085,7 +1126,7 @@ function AppShell({
         onOpenCommandPalette={() => setCommandOpen(true)}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-7">
         <PortalErrorBoundary resetKey={activeTab} onGoHome={() => setActiveTab('beranda')}>
           <div key={activeTab} className="animate-fade-in">
             {renderContent()}
@@ -1098,43 +1139,47 @@ function AppShell({
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          aria-label="Kembali ke atas halaman"
+          aria-label="Kembali ke atas"
           title="Ke atas"
-          className="fixed left-4 sm:left-6 bottom-20 md:bottom-7 z-30 w-10 h-10 rounded-xl bg-[#0A1326]/90 hover:bg-[#111E38] text-[#38BDF8] border border-[#38BDF8]/50 shadow-lg backdrop-blur-md flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer animate-fade-in"
+          className="portal-floating-layer liquid-glass-strong fixed left-4 sm:left-6 bottom-20 md:bottom-7 z-30 w-10 h-10 rounded-xl text-[#0EA5E9] dark:text-[#38BDF8] hover:-translate-y-0.5 active:scale-95 flex items-center justify-center transition-all duration-200 cursor-pointer animate-fade-in"
         >
           <ArrowUp className="w-4 h-4" />
         </button>
       )}
 
-      <footer className="bg-[#060A14] hero-pattern text-[#B8CCE0] border-t-4 border-[#38BDF8] py-6 mt-10">
+      <footer className="portal-footer-surface py-6 mt-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
           <div className="text-center sm:text-left">
-            <p className="font-extrabold text-white text-sm tracking-wide">
-              PORTAL KELAS {String(aktifSmt).padStart(2, '0')}SIFP013
+            <p className="font-extrabold text-[var(--text-primary)] dark:text-white text-sm tracking-wide">
+              PORTAL {String(aktifSmt).padStart(2, '0')}SIFP013
             </p>
-            <p className="text-[#B8CCE0] mt-0.5">
+            <p className="text-[var(--text-muted)] dark:text-[#94A3B8] mt-0.5">
               Sistem Informasi • Universitas Pamulang
             </p>
           </div>
-          <div className="text-[#B8CCE0] text-center sm:text-right">
-            <p className="text-[#7DD3FC] font-semibold">
+          <div className="text-center sm:text-right">
+            <p className="text-[#0EA5E9] dark:text-[#7DD3FC] font-semibold">
               {isSuperAdmin
-                ? 'Mode Administrator'
+                ? 'Administrator'
                 : hasAdminAccess
-                ? `Mode ${adminAccess.label}`
+                ? adminAccess.label
                 : isGuest
                 ? 'Mode Tamu'
                 : 'Portal Mahasiswa'}
             </p>
-            <p className="text-[11px] text-[#64748B] mt-0.5">
-              <span className="text-[#B8CCE0] font-mono">Ctrl + K</span> navigasi cepat
+            <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+              <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-muted)] dark:bg-white/10 text-[var(--text-primary)] dark:text-slate-200">
+                Ctrl + K
+              </kbd>{' '}
+              cari cepat
             </p>
           </div>
         </div>
       </footer>
 
-      <div className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0A1326]/95 backdrop-blur-md border-t border-[#1E3A8A]/60 shadow-[0_-6px_20px_-6px_rgba(6,10,20,0.45)] pb-safe">
-        <div className={`grid ${bottomGridClass} h-[60px] px-1`}>
+      {/* Bottom Nav Mobile — Liquid Glass */}
+      <div className="md:hidden fixed bottom-0 inset-x-0 z-40 liquid-glass-nav border-t pb-safe">
+        <div className={`grid ${bottomGridClass} h-[60px] px-1.5`}>
           {bottomNavItems.map((item) => {
             const IconComp = item.icon;
             const active =
@@ -1149,14 +1194,14 @@ function AppShell({
                 onTouchStart={() => prefetchTab?.(item.id)}
                 onClick={() => setActiveTab(item.id)}
                 className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-all duration-200 active:scale-[0.95] cursor-pointer ${
-                  active ? 'text-[#7DD3FC]' : 'text-[#B8CCE0] hover:text-white'
+                  active
+                    ? 'text-[#0EA5E9] dark:text-[#7DD3FC]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <span
                   className={`p-1.5 rounded-xl transition-all duration-200 ${
-                    active
-                      ? 'bg-[#111E38] text-[#38BDF8] -translate-y-0.5 shadow-2xs ring-1 ring-[#38BDF8]/45'
-                      : ''
+                    active ? 'bg-sky-500/15 ring-1 ring-[#38BDF8]/40 -translate-y-0.5' : ''
                   }`}
                 >
                   <IconComp className="w-4 h-4" />
@@ -1176,6 +1221,8 @@ function AppShell({
         adminLabel={adminAccess.label}
         isGuest={isGuest}
         forumEnabled={forumEnabled}
+        theme={theme}
+        onToggleTheme={onToggleTheme}
         onSelectTab={setActiveTab}
         onLogout={handleLogout}
         prefetchTab={prefetchTab}
@@ -1203,6 +1250,7 @@ function AppShell({
 }
 
 export default function App() {
+  const [theme, setTheme] = useState(() => resolveInitialTheme());
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
   const [activeTab, setActiveTabState] = useState(() => getTabFromHash());
@@ -1237,6 +1285,7 @@ export default function App() {
   const adminFetchSeqRef = useRef(0);
   const loggingOutRef = useRef(false);
   const sessionMetaRef = useRef({});
+
   useEffect(() => {
     sessionMetaRef.current = session?.user?.user_metadata || {};
   }, [session]);
@@ -1246,6 +1295,51 @@ export default function App() {
     return () => {
       isMountedRef.current = false;
     };
+  }, []);
+
+  // Sinkronisasi tema DOM, lintas-tab (window.storage) & preferensi sistem
+  useEffect(() => {
+    applyThemeToDocument(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const handleThemeStorage = (e) => {
+      if (e.key === THEME_STORAGE_KEY && (e.newValue === 'dark' || e.newValue === 'light')) {
+        setTheme(e.newValue);
+      }
+    };
+
+    const mediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const handleSystemTheme = (e) => {
+      try {
+        const manual = window.localStorage.getItem(THEME_STORAGE_KEY);
+        if (manual === 'dark' || manual === 'light') return;
+      } catch {
+        // Lanjut ikuti preferensi sistem
+      }
+      setTheme(e.matches ? 'dark' : 'light');
+    };
+
+    window.addEventListener('storage', handleThemeStorage);
+    mediaQuery?.addEventListener?.('change', handleSystemTheme);
+    return () => {
+      window.removeEventListener('storage', handleThemeStorage);
+      mediaQuery?.removeEventListener?.('change', handleSystemTheme);
+    };
+  }, []);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      } catch {
+        // Abaikan bila storage dibatasi
+      }
+      return next;
+    });
   }, []);
 
   const userEmail = session?.user?.email || null;
@@ -1808,9 +1902,7 @@ export default function App() {
         clearPortalSensitiveStorage();
         setActiveTab('beranda');
         showAlert(
-          reason === 'idle'
-            ? 'Sesi berakhir otomatis karena tidak aktif.'
-            : 'Berhasil keluar.',
+          reason === 'idle' ? 'Sesi berakhir otomatis.' : 'Berhasil keluar.',
           'info'
         );
       } finally {
@@ -1821,8 +1913,8 @@ export default function App() {
   );
 
   const handleProfileUpdated = useCallback(() => {
-    fetchProfilMhs(userEmail, userId, session?.user?.user_metadata || {});
-  }, [fetchProfilMhs, userEmail, userId, session]);
+    fetchProfilMhs(userEmail, userId, sessionMetaRef.current);
+  }, [fetchProfilMhs, userEmail, userId]);
 
   const uiHandlers = useMemo(
     () => ({
@@ -1848,6 +1940,8 @@ export default function App() {
         authReady={authReady}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
         profilMhs={profilMhs}
         authMeta={authMeta}
         adminAccess={adminAccess}

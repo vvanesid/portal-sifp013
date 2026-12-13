@@ -37,12 +37,12 @@ function getDefaultToastPos(viewport) {
   if (width < 768) {
     return {
       x: Math.max(14, Math.round((width - boxW) / 2)),
-      y: 70,
+      y: 72,
     };
   }
   return {
     x: Math.max(16, width - boxW - 20),
-    y: 74,
+    y: 76,
   };
 }
 
@@ -89,39 +89,39 @@ function getToastTheme(type) {
   if (normalized === 'sukses' || normalized === 'success') {
     return {
       title: 'Berhasil',
-      accentBar: 'bg-emerald-400',
-      borderCls: 'border-emerald-500/45',
-      iconWrap: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35',
-      titleColor: 'text-emerald-300',
+      accentBar: 'bg-gradient-to-r from-emerald-500 to-teal-400',
+      ringCls: 'ring-1 ring-emerald-500/25 dark:ring-emerald-400/30',
+      iconWrap: 'badge-success',
+      titleColor: 'text-emerald-700 dark:text-emerald-300',
       Icon: CheckCircle2,
     };
   }
   if (normalized === 'error' || normalized === 'danger') {
     return {
       title: 'Gagal',
-      accentBar: 'bg-rose-400',
-      borderCls: 'border-rose-500/50',
-      iconWrap: 'bg-rose-500/15 text-rose-300 border-rose-400/35',
-      titleColor: 'text-rose-300',
+      accentBar: 'bg-gradient-to-r from-rose-500 to-red-400',
+      ringCls: 'ring-1 ring-rose-500/25 dark:ring-rose-400/35',
+      iconWrap: 'badge-danger',
+      titleColor: 'text-rose-700 dark:text-rose-300',
       Icon: AlertCircle,
     };
   }
   if (normalized === 'warning' || normalized === 'peringatan') {
     return {
       title: 'Perhatian',
-      accentBar: 'bg-amber-400',
-      borderCls: 'border-amber-500/50',
-      iconWrap: 'bg-amber-500/15 text-amber-300 border-amber-400/35',
-      titleColor: 'text-amber-300',
+      accentBar: 'bg-gradient-to-r from-amber-500 to-yellow-400',
+      ringCls: 'ring-1 ring-amber-500/30 dark:ring-amber-400/35',
+      iconWrap: 'badge-warning',
+      titleColor: 'text-amber-700 dark:text-amber-300',
       Icon: AlertTriangle,
     };
   }
   return {
-    title: 'Informasi',
-    accentBar: 'bg-[#38BDF8]',
-    borderCls: 'border-[#38BDF8]/50',
-    iconWrap: 'bg-[#38BDF8]/15 text-[#7DD3FC] border-[#38BDF8]/40',
-    titleColor: 'text-[#7DD3FC]',
+    title: 'Info',
+    accentBar: 'bg-gradient-to-r from-[#0EA5E9] to-[#38BDF8]',
+    ringCls: 'ring-1 ring-sky-500/25 dark:ring-sky-400/30',
+    iconWrap: 'badge-info',
+    titleColor: 'text-[#0284C7] dark:text-[#7DD3FC]',
     Icon: Info,
   };
 }
@@ -299,11 +299,11 @@ const SingleToastCard = memo(function SingleToastCard({
         onStartDockDrag(e, (swipeDir) => triggerDismiss(swipeDir || 'right'))
       }
       style={{ touchAction: 'none' }}
-      className={`surface-sheen relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0A1326]/95 to-[#111E38]/95 backdrop-blur-md text-[#F8FAFC] border ${theme.borderCls} shadow-[0_14px_34px_-8px_rgba(6,10,20,0.75)] transition-[opacity,transform] duration-200 ease-out cursor-grab active:cursor-grabbing ${exitTransformClass}`}
+      className={`liquid-glass-strong relative overflow-hidden rounded-2xl text-[var(--text-primary)] ${theme.ringCls} transition-[opacity,transform] duration-200 ease-out cursor-grab active:cursor-grabbing ${exitTransformClass}`}
     >
       <div className="px-3.5 py-3 flex items-start gap-2.5">
         <div
-          className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${theme.iconWrap}`}
+          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${theme.iconWrap}`}
         >
           <IconComp className="w-4 h-4" />
         </div>
@@ -315,9 +315,9 @@ const SingleToastCard = memo(function SingleToastCard({
             >
               {safeTitle}
             </span>
-            <GripHorizontal className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
+            <GripHorizontal className="w-3.5 h-3.5 text-[var(--text-muted)] opacity-70 shrink-0" />
           </div>
-          <p className="text-xs sm:text-[13px] font-semibold text-white/95 leading-snug mt-0.5 break-words">
+          <p className="text-xs sm:text-[13px] font-semibold text-[var(--text-primary)] leading-snug mt-0.5 break-words">
             {safeMessage}
           </p>
         </div>
@@ -333,7 +333,7 @@ const SingleToastCard = memo(function SingleToastCard({
               }}
               title="Reset posisi"
               aria-label="Reset posisi notifikasi"
-              className="w-7 h-7 rounded-xl text-[#94A3B8] hover:text-[#7DD3FC] hover:bg-[#38BDF8]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] flex items-center justify-center transition-colors cursor-pointer"
+              className="w-7 h-7 rounded-xl text-[var(--text-muted)] hover:text-[#0EA5E9] dark:hover:text-[#7DD3FC] hover:bg-[var(--bg-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] flex items-center justify-center transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -355,8 +355,8 @@ const SingleToastCard = memo(function SingleToastCard({
             aria-label="Tutup notifikasi"
             className={`relative w-8 h-8 rounded-xl flex items-center justify-center transition-all duration-150 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
               holdingClose
-                ? 'bg-[#0EA5E9] text-[#060A14] scale-95 ring-2 ring-[#7DD3FC]/70'
-                : 'bg-white/8 hover:bg-white/18 active:scale-90 text-[#CBD5E1] hover:text-white'
+                ? 'bg-[#0EA5E9] text-white dark:text-[#060A14] scale-95 ring-2 ring-[#38BDF8]/60'
+                : 'bg-[var(--bg-muted)]/75 hover:bg-[var(--bg-muted)] active:scale-90 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             <X className="w-4 h-4 stroke-[2.5]" />
@@ -365,7 +365,7 @@ const SingleToastCard = memo(function SingleToastCard({
       </div>
 
       {/* Progress Bar Countdown */}
-      <div className="h-[3px] w-full bg-white/10 overflow-hidden">
+      <div className="h-[3px] w-full bg-[var(--border-subtle)] overflow-hidden">
         <div
           ref={progressBarRef}
           style={{ transformOrigin: 'left center', transform: 'scaleX(1)' }}
@@ -534,7 +534,7 @@ export default function AlertToast({ toasts = [], onDismiss, onDismissAll }) {
         top: `${resolvedPos.y}px`,
         width: `${boxWidth}px`,
       }}
-      className={`fixed z-[9998] flex flex-col gap-2.5 select-none will-change-transform ${
+      className={`portal-floating-layer fixed z-[9998] flex flex-col gap-2.5 select-none will-change-transform ${
         isDragging ? '' : 'transition-[left,top] duration-200 ease-out'
       }`}
     >

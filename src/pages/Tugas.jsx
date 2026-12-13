@@ -38,6 +38,7 @@ const TUGAS_EVENT_NAME = PORTAL_EVENTS.TUGAS_UPDATED;
 const AKADEMIK_EVENT_NAME = PORTAL_EVENTS.AKADEMIK_UPDATED || 'sifp013-akademik-updated';
 const TUGAS_SELECT_COLUMNS =
   'id, semester, matkul, judul, deskripsi, deadline, link_kumpul, created_at, kategori, label, tanggal_mulai, jenis_kumpul';
+const STRICT_MODE_JOIN_DELAY_MS = 60;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -472,7 +473,6 @@ export default function Tugas({
 
         if (cloudRow) {
           if (cloudTime > localLatestTs) {
-            // Cloud lebih baru: terapkan centang maupun pembatalan centang dari perangkat lain
             cloudSet.forEach((tid) => {
               mergedMap[tid] = { done: true, updatedAt: cloudIso };
             });
@@ -483,7 +483,6 @@ export default function Tugas({
               }
             });
           } else {
-            // Lokal lebih baru atau setara: tambahkan item cloud yang belum dikenal secara lokal
             cloudSet.forEach((tid) => {
               if (!mergedMap[tid]) {
                 mergedMap[tid] = { done: true, updatedAt: cloudIso };
@@ -590,43 +589,57 @@ export default function Tugas({
       }
     };
 
-    const setupChannel = () => {
-      if (!isSupabaseConfigured) return null;
-      let ch = supabase
-        .channel(`public-tugas-${Date.now()}`)
+    let cancelled = false;
+    let publicChannel = null;
+    let personalChannel = null;
+
+    const setupChannels = () => {
+      if (!isSupabaseConfigured || cancelled || !isMountedRef.current) return;
+      const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+      publicChannel = supabase
+        .channel(`public-tugas-${uid}`)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'tugas_kuliah' },
           debouncedFetch
-        );
+        )
+        .subscribe();
 
+      // Isolasi tugas_mahasiswa di channel terpisah agar tidak memengaruhi channel publik
       if (activeUserId) {
-        ch = ch.on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'tugas_mahasiswa',
-            filter: `user_id=eq.${activeUserId}`,
-          },
-          () => syncDoneWithCloud(activeUserId)
-        );
+        personalChannel = supabase
+          .channel(`personal-tugas-${activeUserId}-${uid}`)
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'tugas_mahasiswa',
+              filter: `user_id=eq.${activeUserId}`,
+            },
+            () => syncDoneWithCloud(activeUserId)
+          )
+          .subscribe();
       }
-
-      return ch.subscribe();
     };
 
-    let channel = setupChannel();
+    const joinTimer = window.setTimeout(setupChannels, STRICT_MODE_JOIN_DELAY_MS);
     const unsubPortalTugas = onPortalEvent(TUGAS_EVENT_NAME, handleTugasBusEvent);
     const unsubAkademik = onPortalEvent(AKADEMIK_EVENT_NAME, debouncedFetch);
 
     const handleResume = () => {
       if (document.visibilityState === 'visible' && Date.now() - lastFetchRef.current > 15000) {
         fetchTugas(false);
-        if (channel) {
-          supabase.removeChannel(channel);
-          channel = setupChannel();
+        if (publicChannel) {
+          supabase.removeChannel(publicChannel);
+          publicChannel = null;
         }
+        if (personalChannel) {
+          supabase.removeChannel(personalChannel);
+          personalChannel = null;
+        }
+        setupChannels();
       }
     };
 
@@ -644,6 +657,8 @@ export default function Tugas({
     window.addEventListener('storage', handleStorageSync);
 
     return () => {
+      cancelled = true;
+      window.clearTimeout(joinTimer);
       debouncedFetch.cancel();
       debouncedLocalSync.cancel();
       unsubPortalTugas();
@@ -652,9 +667,8 @@ export default function Tugas({
       window.removeEventListener('pageshow', handleResume);
       window.removeEventListener('tugas-status-changed', debouncedLocalSync);
       window.removeEventListener('storage', handleStorageSync);
-      if (channel) {
-        supabase.removeChannel(channel);
-      }
+      if (publicChannel) supabase.removeChannel(publicChannel);
+      if (personalChannel) supabase.removeChannel(personalChannel);
     };
   }, [fetchTugas, activeUserId, syncDoneWithCloud, cacheKey, doneMapKey, legacyDoneIdsKey]);
 
@@ -823,7 +837,7 @@ export default function Tugas({
       (t) => !doneMap[t.id]?.done && Boolean(parseValidDate(t.deadline))
     );
     if (exportable.length === 0) {
-      showAlert?.('Belum ada tugas aktif bertenggat.', 'info');
+      showAlert?.('Belum ada tugas aktif bertenggat.', 'warning');
       return;
     }
 
@@ -876,304 +890,319 @@ export default function Tugas({
     showAlert?.('File kalender .ics diunduh.', 'sukses');
   }, [filteredTasks, doneMap, showAlert]);
 
+  const topAccentLine =
+    stats.urgent > 0
+      ? 'from-rose-500 via-amber-400 to-[#38BDF8]'
+      : 'from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]';
+
   return (
-    <div className="card-elevated rounded-2xl p-6 animate-fade-in space-y-5">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-[#EFECE6] text-[#181C24] border border-[#E2DFD7] shrink-0">
-            <ClipboardList className="w-5 h-5" />
+    <div className="liquid-glass-strong rounded-2xl overflow-hidden animate-fade-in">
+      {/* Garis Aksen Atas Semantik */}
+      <div aria-hidden="true" className={`h-[2.5px] w-full bg-gradient-to-r ${topAccentLine}`} />
+
+      <div className="p-5 sm:p-6 space-y-5">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl badge-warning flex items-center justify-center shrink-0">
+              <ClipboardList className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-primary)] tracking-tight">
+                Daftar Tugas
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                Checklist, tenggat &amp; ekspor .ics
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="text-xl font-extrabold text-[#181C24]">Daftar Tugas</h2>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {filteredTasks.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportIcs}
+                  className="btn-ghost px-3 py-1.5 text-xs"
+                >
+                  <CalendarPlus className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                  <span>.ics</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCopyWhatsApp}
+                  className={`${copied ? 'btn-success' : 'btn-primary'} px-3.5 py-1.5 text-xs`}
+                >
+                  {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copied ? 'Tersalin' : 'Salin WA'}</span>
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => fetchTugas(true)}
+              disabled={refreshing}
+              aria-label="Muat ulang daftar tugas"
+              className="btn-ghost w-9 h-9 p-0"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`}
+              />
+            </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {filteredTasks.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={handleExportIcs}
-                className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#EFECE6] hover:bg-[#181C24] text-[#181C24] hover:text-white border border-[#E2DFD7] transition inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <CalendarPlus className="w-3.5 h-3.5" />
-                <span>Simpan .ics</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleCopyWhatsApp}
-                className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#2B313E] hover:bg-[#181C24] text-white transition inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
-              >
-                {copied ? (
-                  <Check className="w-3.5 h-3.5 text-[#E8C584]" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5 text-[#E8C584]" />
-                )}
-                <span>{copied ? 'Tersalin!' : 'Salin WA'}</span>
-              </button>
-            </>
-          )}
+        {/* Ringkasan Statistik Semantik */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <button
+            type="button"
+            aria-pressed={statusFilter === 'ALL'}
+            onClick={() => setStatusFilter('ALL')}
+            className={`p-3.5 rounded-xl text-left transition-all active:scale-[0.98] cursor-pointer ${
+              statusFilter === 'ALL'
+                ? 'btn-primary justify-between flex-col items-start'
+                : 'liquid-glass-subtle hover:border-[#38BDF8]/60 text-[var(--text-primary)]'
+            }`}
+          >
+            <span className="text-[11px] font-bold opacity-80 block">Total</span>
+            <span className="text-lg font-extrabold tabular-nums">{stats.total}</span>
+          </button>
 
           <button
             type="button"
-            onClick={() => fetchTugas(true)}
-            disabled={refreshing}
-            aria-label="Muat ulang daftar tugas"
-            className="p-2 rounded-full bg-[#EFECE6] hover:bg-[#E2DFD7] text-[#181C24] border border-[#E2DFD7] transition cursor-pointer disabled:opacity-50"
+            aria-pressed={statusFilter === 'PENDING'}
+            onClick={() => setStatusFilter('PENDING')}
+            className={`p-3.5 rounded-xl text-left transition-all active:scale-[0.98] cursor-pointer ${
+              statusFilter === 'PENDING'
+                ? 'btn-warning justify-between flex-col items-start'
+                : 'badge-warning hover:opacity-90'
+            }`}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span className="text-[11px] font-bold opacity-85 block">Belum Selesai</span>
+            <span className="text-lg font-extrabold tabular-nums">{stats.pending}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={statusFilter === 'URGENT'}
+            onClick={() => setStatusFilter('URGENT')}
+            className={`p-3.5 rounded-xl text-left transition-all active:scale-[0.98] cursor-pointer ${
+              statusFilter === 'URGENT'
+                ? 'btn-danger justify-between flex-col items-start'
+                : 'badge-danger hover:opacity-90'
+            }`}
+          >
+            <span className="text-[11px] font-bold opacity-85 block">Mendesak</span>
+            <span className="text-lg font-extrabold tabular-nums">{stats.urgent}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={statusFilter === 'DONE'}
+            onClick={() => setStatusFilter('DONE')}
+            className={`p-3.5 rounded-xl text-left transition-all active:scale-[0.98] cursor-pointer ${
+              statusFilter === 'DONE'
+                ? 'btn-success justify-between flex-col items-start'
+                : 'badge-success hover:opacity-90'
+            }`}
+          >
+            <span className="text-[11px] font-bold opacity-85 block">Selesai</span>
+            <span className="text-lg font-extrabold tabular-nums">{stats.done}</span>
           </button>
         </div>
-      </div>
 
-      {/* Ringkasan Statistik */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <button
-          type="button"
-          aria-pressed={statusFilter === 'ALL'}
-          onClick={() => setStatusFilter('ALL')}
-          className={`p-3 rounded-xl border text-left transition cursor-pointer ${
-            statusFilter === 'ALL'
-              ? 'bg-[#181C24] text-white border-[#181C24]'
-              : 'bg-[#EFECE6]/70 text-[#181C24] border-[#E2DFD7] hover:bg-[#EFECE6]'
-          }`}
-        >
-          <span className="text-[11px] font-semibold opacity-75 block">Total</span>
-          <span className="text-lg font-extrabold tabular-nums">{stats.total}</span>
-        </button>
-
-        <button
-          type="button"
-          aria-pressed={statusFilter === 'PENDING'}
-          onClick={() => setStatusFilter('PENDING')}
-          className={`p-3 rounded-xl border text-left transition cursor-pointer ${
-            statusFilter === 'PENDING'
-              ? 'bg-[#181C24] text-white border-[#181C24]'
-              : 'bg-[#FDF8EE] text-[#8A5E1B] border-[#E8D4AE] hover:bg-[#FDF8EE]/80'
-          }`}
-        >
-          <span className="text-[11px] font-semibold opacity-80 block">Belum Selesai</span>
-          <span className="text-lg font-extrabold tabular-nums">{stats.pending}</span>
-        </button>
-
-        <button
-          type="button"
-          aria-pressed={statusFilter === 'URGENT'}
-          onClick={() => setStatusFilter('URGENT')}
-          className={`p-3 rounded-xl border text-left transition cursor-pointer ${
-            statusFilter === 'URGENT'
-              ? 'bg-red-700 text-white border-red-700'
-              : 'bg-red-50/70 text-red-800 border-red-200 hover:bg-red-50'
-          }`}
-        >
-          <span className="text-[11px] font-semibold opacity-80 block">Mendesak</span>
-          <span className="text-lg font-extrabold tabular-nums">{stats.urgent}</span>
-        </button>
-
-        <button
-          type="button"
-          aria-pressed={statusFilter === 'DONE'}
-          onClick={() => setStatusFilter('DONE')}
-          className={`p-3 rounded-xl border text-left transition cursor-pointer ${
-            statusFilter === 'DONE'
-              ? 'bg-emerald-800 text-white border-emerald-800'
-              : 'bg-emerald-50/70 text-emerald-800 border-emerald-200 hover:bg-emerald-50'
-          }`}
-        >
-          <span className="text-[11px] font-semibold opacity-80 block">Selesai</span>
-          <span className="text-lg font-extrabold tabular-nums">{stats.done}</span>
-        </button>
-      </div>
-
-      {/* Pencarian & Filter Mata Kuliah */}
-      <div className="flex flex-col sm:flex-row gap-2.5">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[#767C89] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            maxLength={100}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari tugas, matkul, P1–P21..."
-            aria-label="Cari tugas kuliah"
-            className="w-full pl-10 pr-8 py-2.5 bg-[#EFECE6]/60 focus:bg-white border border-[#E2DFD7] rounded-xl text-xs sm:text-sm text-[#181C24] focus:outline-none focus:ring-2 focus:ring-[#C28B34]/35 focus:border-[#C28B34] transition"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Hapus pencarian"
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#767C89] hover:text-[#181C24] cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-
-        {matkulOptions.length > 0 && (
-          <select
-            aria-label="Filter mata kuliah"
-            value={matkulFilter}
-            onChange={(e) => setMatkulFilter(e.target.value)}
-            className="px-3.5 py-2.5 bg-[#EFECE6]/60 border border-[#E2DFD7] rounded-xl text-xs font-bold text-[#181C24] focus:outline-none focus:border-[#C28B34] sm:max-w-[230px] cursor-pointer"
-          >
-            <option value="ALL">Semua Matkul</option>
-            {matkulOptions.map((mk) => (
-              <option key={mk} value={mk}>
-                {mk}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-
-      {/* Daftar Kartu Tugas */}
-      {loading ? (
-        <div className="space-y-3 animate-pulse" aria-hidden="true">
-          {[1, 2, 3].map((n) => (
-            <div key={n} className="h-24 rounded-2xl bg-[#EFECE6]/70 border border-[#E2DFD7]" />
-          ))}
-        </div>
-      ) : filteredTasks.length === 0 ? (
-        <div className="p-8 bg-[#EFECE6]/70 border-2 border-dashed border-[#CFCBC0] rounded-xl text-center">
-          <ClipboardList className="w-9 h-9 text-[#767C89] mx-auto mb-2" />
-          <h4 className="font-extrabold text-[#181C24] text-sm">Belum ada tugas.</h4>
-          {(searchQuery || statusFilter !== 'ALL' || matkulFilter !== 'ALL') && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery('');
-                setStatusFilter('ALL');
-                setMatkulFilter('ALL');
-              }}
-              className="mt-2.5 px-3.5 py-1.5 rounded-full bg-[#181C24] text-white text-xs font-bold cursor-pointer"
-            >
-              Reset Filter
-            </button>
-          )}
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {filteredTasks.map((item) => {
-            const isDone = Boolean(doneMap[item.id]?.done);
-            const deadlineInfo = getDeadlineInfo(item.deadline, nowTimestamp, isDone);
-
-            const badgeStyle =
-              deadlineInfo.urgency === 'done'
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                : deadlineInfo.urgency === 'overdue'
-                ? 'bg-red-50 text-red-700 border-red-200'
-                : deadlineInfo.urgency === 'urgent'
-                ? 'bg-amber-50 text-amber-800 border-amber-300'
-                : deadlineInfo.urgency === 'soon'
-                ? 'bg-[#FDF8EE] text-[#8A5E1B] border-[#E8D4AE]'
-                : 'bg-[#EFECE6] text-[#4A505C] border-[#E2DFD7]';
-
-            return (
-              <article
-                key={item.id}
-                className={`p-4 rounded-2xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 ${
-                  isDone
-                    ? 'bg-[#EFECE6]/45 border-[#E2DFD7] opacity-80'
-                    : deadlineInfo.urgency === 'overdue'
-                    ? 'bg-red-50/35 border-red-200'
-                    : 'bg-white border-[#E2DFD7] hover:border-[#C28B34]/70'
-                }`}
+        {/* Pencarian & Filter Mata Kuliah */}
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              maxLength={100}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari tugas, matkul, P1–P21..."
+              aria-label="Cari tugas kuliah"
+              className="w-full pl-10 pr-8 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Hapus pencarian"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
-                <div className="flex items-start gap-3 min-w-0 flex-1">
-                  <button
-                    type="button"
-                    onClick={() => handleToggleDone(item.id)}
-                    aria-pressed={isDone}
-                    aria-label={isDone ? 'Tandai belum selesai' : 'Tandai selesai'}
-                    className="mt-0.5 text-[#181C24] hover:text-[#C28B34] transition shrink-0 cursor-pointer"
-                  >
-                    {isDone ? (
-                      <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                    ) : (
-                      <Circle className="w-5 h-5 text-[#767C89]" />
-                    )}
-                  </button>
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
 
-                  <div className="space-y-1.5 min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#4A505C] bg-[#EFECE6] px-2.5 py-0.5 rounded-md">
-                        <BookOpen className="w-3 h-3 text-[#C28B34]" />
-                        <span>{item.matkul}</span>
-                      </span>
+          {matkulOptions.length > 0 && (
+            <select
+              aria-label="Filter mata kuliah"
+              value={matkulFilter}
+              onChange={(e) => setMatkulFilter(e.target.value)}
+              className="px-3.5 py-2.5 bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] sm:max-w-[230px] cursor-pointer"
+            >
+              <option value="ALL">Semua Matkul</option>
+              {matkulOptions.map((mk) => (
+                <option key={mk} value={mk}>
+                  {mk}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
 
-                      {item.pertemuan && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#181C24] bg-[#FDF8EE] border border-[#E8D4AE] px-2 py-0.5 rounded-md">
-                          <Layers className="w-3 h-3 text-[#C28B34]" />
-                          <span>P{item.pertemuan}</span>
+        {/* Daftar Kartu Tugas */}
+        {loading ? (
+          <div className="space-y-3 animate-pulse" aria-hidden="true">
+            {[1, 2, 3].map((n) => (
+              <div key={n} className="h-24 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
+            ))}
+          </div>
+        ) : filteredTasks.length === 0 ? (
+          <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-2.5">
+            <ClipboardList className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-70" />
+            <h4 className="font-extrabold text-[var(--text-primary)] text-sm">Belum ada tugas.</h4>
+            {(searchQuery || statusFilter !== 'ALL' || matkulFilter !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setStatusFilter('ALL');
+                  setMatkulFilter('ALL');
+                }}
+                className="btn-primary px-3.5 py-1.5 text-xs"
+              >
+                Reset Filter
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {filteredTasks.map((item) => {
+              const isDone = Boolean(doneMap[item.id]?.done);
+              const deadlineInfo = getDeadlineInfo(item.deadline, nowTimestamp, isDone);
+
+              const badgeStyle =
+                deadlineInfo.urgency === 'done'
+                  ? 'badge-success'
+                  : deadlineInfo.urgency === 'overdue'
+                  ? 'badge-danger'
+                  : deadlineInfo.urgency === 'urgent' || deadlineInfo.urgency === 'soon'
+                  ? 'badge-warning'
+                  : 'badge-info';
+
+              return (
+                <article
+                  key={item.id}
+                  className={`liquid-glass p-4 rounded-2xl transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 ${
+                    isDone
+                      ? 'opacity-70'
+                      : deadlineInfo.urgency === 'overdue'
+                      ? 'border-rose-400/50 bg-rose-500/5 dark:bg-rose-500/10'
+                      : 'hover:border-[#38BDF8]/65 hover:-translate-y-0.5'
+                  }`}
+                >
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleDone(item.id)}
+                      aria-pressed={isDone}
+                      aria-label={isDone ? 'Tandai belum selesai' : 'Tandai selesai'}
+                      className="mt-0.5 hover:scale-110 active:scale-95 transition-transform shrink-0 cursor-pointer"
+                    >
+                      {isDone ? (
+                        <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+                      ) : (
+                        <Circle className="w-5 h-5 text-[var(--text-muted)] hover:text-[#0EA5E9]" />
+                      )}
+                    </button>
+
+                    <div className="space-y-1.5 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="badge-info inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
+                          <BookOpen className="w-3 h-3" />
+                          <span>{item.matkul}</span>
                         </span>
+
+                        {item.pertemuan && (
+                          <span className="badge-warning inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full">
+                            <Layers className="w-3 h-3" />
+                            <span>P{item.pertemuan}</span>
+                          </span>
+                        )}
+
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--text-secondary)] bg-[var(--bg-muted)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full">
+                          {item.kategori === 'Kelompok' ? (
+                            <Users className="w-3 h-3 text-[var(--text-muted)]" />
+                          ) : (
+                            <User className="w-3 h-3 text-[var(--text-muted)]" />
+                          )}
+                          <span>{item.kategori}</span>
+                        </span>
+
+                        {item.label && item.label.toLowerCase() !== item.kategori.toLowerCase() && (
+                          <span className="text-[10.5px] font-semibold text-[var(--text-muted)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full">
+                            {item.label}
+                          </span>
+                        )}
+                      </div>
+
+                      <h3
+                        className={`font-extrabold text-sm sm:text-base leading-snug ${
+                          isDone
+                            ? 'line-through text-[var(--text-muted)]'
+                            : 'text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {item.judul}
+                      </h3>
+
+                      {item.deskripsi && (
+                        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                          {item.deskripsi}
+                        </p>
                       )}
 
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4A505C] bg-white border border-[#E2DFD7] px-2 py-0.5 rounded-md">
-                        {item.kategori === 'Kelompok' ? (
-                          <Users className="w-3 h-3 text-[#767C89]" />
-                        ) : (
-                          <User className="w-3 h-3 text-[#767C89]" />
-                        )}
-                        <span>{item.kategori}</span>
-                      </span>
-
-                      {item.label && item.label.toLowerCase() !== item.kategori.toLowerCase() && (
-                        <span className="text-[10.5px] font-semibold text-[#4A505C] bg-[#EFECE6]/70 border border-[#E2DFD7] px-2 py-0.5 rounded-md">
-                          {item.label}
-                        </span>
+                      {item.deadline && (
+                        <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+                          <Clock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                          <span>Tenggat: {deadlineInfo.formatted} WIB</span>
+                        </div>
                       )}
                     </div>
+                  </div>
 
-                    <h3
-                      className={`font-extrabold text-sm sm:text-base leading-snug ${
-                        isDone ? 'line-through text-[#767C89]' : 'text-[#181C24]'
-                      }`}
+                  <div className="flex items-center justify-end gap-2 shrink-0 pl-8 sm:pl-0">
+                    <span
+                      className={`text-xs font-extrabold px-2.5 py-1.5 rounded-xl inline-flex items-center gap-1 whitespace-nowrap ${badgeStyle}`}
                     >
-                      {item.judul}
-                    </h3>
+                      {(deadlineInfo.urgency === 'overdue' || deadlineInfo.urgency === 'urgent') &&
+                        !isDone && <AlertTriangle className="w-3 h-3" />}
+                      <span>{deadlineInfo.label}</span>
+                    </span>
 
-                    {item.deskripsi && (
-                      <p className="text-xs text-[#4A505C] leading-relaxed">{item.deskripsi}</p>
-                    )}
-
-                    {item.deadline && (
-                      <div className="flex items-center gap-1.5 text-xs text-[#767C89]">
-                        <Clock className="w-3.5 h-3.5 text-[#C28B34]" />
-                        <span>Tenggat: {deadlineInfo.formatted} WIB</span>
-                      </div>
+                    {item.link_pengumpulan && (
+                      <a
+                        href={item.link_pengumpulan}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        className="btn-primary px-3 py-1.5 text-xs whitespace-nowrap"
+                      >
+                        <span>Kumpul</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
                     )}
                   </div>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 shrink-0 pl-8 sm:pl-0">
-                  <span
-                    className={`text-xs font-extrabold px-2.5 py-1.5 rounded-lg border inline-flex items-center gap-1 whitespace-nowrap ${badgeStyle}`}
-                  >
-                    {(deadlineInfo.urgency === 'overdue' || deadlineInfo.urgency === 'urgent') &&
-                      !isDone && <AlertTriangle className="w-3 h-3" />}
-                    <span>{deadlineInfo.label}</span>
-                  </span>
-
-                  {item.link_pengumpulan && (
-                    <a
-                      href={item.link_pengumpulan}
-                      target="_blank"
-                      rel="noopener noreferrer nofollow"
-                      className="px-3 py-1.5 rounded-lg bg-[#181C24] hover:bg-[#2B313E] text-white text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap"
-                    >
-                      <span>Kumpul</span>
-                      <ExternalLink className="w-3 h-3 text-[#E8C584]" />
-                    </a>
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

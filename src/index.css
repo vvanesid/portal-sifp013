@@ -1,14 +1,27 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
+/* ==================== 1. DESIGN TOKENS — LIGHT MODE (DEFAULT) ==================== */
 :root {
+  color-scheme: light;
+
+  /* Permukaan & Kanvas */
   --bg-canvas: #F3F7FC;
   --bg-surface: #FFFFFF;
+  --bg-surface-elevated: rgba(255, 255, 255, 0.88);
   --bg-muted: #E8F0F8;
+  --bg-subtle: #F8FBFF;
+
+  /* Garis & Border */
   --border-subtle: #D3E1F0;
   --border-strong: #B8CCE0;
+
+  /* Tipografi */
   --text-primary: #0B1324;
   --text-secondary: #334155;
   --text-muted: #64748B;
+
+  /* Identitas Obsidian & Cyber Blue */
   --obsidian: #0A1326;
   --obsidian-deep: #060A14;
   --obsidian-hover: #111E38;
@@ -17,27 +30,183 @@
   --accent-cyan-soft: #F0F9FF;
   --accent-cyan-border: #BAE6FD;
 
-  /* Alias kompatibilitas variabel lama */
+  /* Alias Kompatibilitas Variabel Lama */
   --accent-gold: #38BDF8;
   --accent-gold-soft: #F0F9FF;
   --accent-gold-border: #BAE6FD;
+
+  /* Liquid Glassmorphism — Light */
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-bg-nav: rgba(255, 255, 255, 0.82);
+  --glass-bg-strong: rgba(255, 255, 255, 0.90);
+  --glass-bg-subtle: rgba(243, 247, 252, 0.68);
+  --glass-border: rgba(255, 255, 255, 0.72);
+  --glass-border-outer: rgba(184, 204, 224, 0.55);
+  --glass-specular-top: rgba(255, 255, 255, 0.94);
+  --glass-specular-left: rgba(255, 255, 255, 0.58);
+  --glass-shadow: 0 12px 30px -14px rgba(10, 19, 38, 0.14), 0 2px 6px rgba(10, 19, 38, 0.04);
+  --glass-shadow-strong: 0 22px 46px -18px rgba(10, 19, 38, 0.24), 0 4px 12px rgba(10, 19, 38, 0.06);
+  --glass-blur: 14px;
+  --glass-blur-strong: 18px;
+
+  /* Tombol Semantik */
+  --btn-primary-bg: linear-gradient(135deg, #0EA5E9 0%, #0284C7 100%);
+  --btn-primary-hover: linear-gradient(135deg, #38BDF8 0%, #0EA5E9 100%);
+  --btn-primary-text: #FFFFFF;
+  --btn-primary-glow: rgba(14, 165, 233, 0.32);
+
+  --btn-success-bg: linear-gradient(135deg, #10B981 0%, #059669 100%);
+  --btn-success-hover: linear-gradient(135deg, #34D399 0%, #10B981 100%);
+  --btn-success-text: #FFFFFF;
+  --btn-success-glow: rgba(16, 185, 129, 0.30);
+
+  --btn-warning-bg: linear-gradient(135deg, #F59E0B 0%, #D97706 100%);
+  --btn-warning-hover: linear-gradient(135deg, #FBBF24 0%, #F59E0B 100%);
+  --btn-warning-text: #060A14;
+  --btn-warning-glow: rgba(245, 158, 11, 0.32);
+
+  --btn-danger-bg: linear-gradient(135deg, #E11D48 0%, #BE123C 100%);
+  --btn-danger-hover: linear-gradient(135deg, #F43F5E 0%, #E11D48 100%);
+  --btn-danger-text: #FFFFFF;
+  --btn-danger-glow: rgba(225, 29, 72, 0.30);
+
+  /* Status Semantik */
+  --status-success-bg: #ECFDF5;
+  --status-success-text: #047857;
+  --status-success-border: #A7F3D0;
+
+  --status-warning-bg: #FFFBEB;
+  --status-warning-text: #B45309;
+  --status-warning-border: #FDE68A;
+
+  --status-danger-bg: #FFF1F2;
+  --status-danger-text: #BE123C;
+  --status-danger-border: #FECDD3;
+
+  --status-info-bg: #F0F9FF;
+  --status-info-text: #0369A1;
+  --status-info-border: #BAE6FD;
+
+  /* Scrollbar */
+  --scrollbar-track: #E8F0F8;
+  --scrollbar-thumb: #B8CCE0;
 }
 
+/* ==================== 2. DESIGN TOKENS — DARK MODE (OBSIDIAN & CYBER BLUE) ==================== */
+html.dark {
+  color-scheme: dark;
+
+  --bg-canvas: #060A14;
+  --bg-surface: #0D162B;
+  --bg-surface-elevated: rgba(15, 26, 51, 0.88);
+  --bg-muted: #13203C;
+  --bg-subtle: #0A1224;
+
+  --border-subtle: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(148, 163, 184, 0.28);
+
+  --text-primary: #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
+
+  --obsidian: #0A1326;
+  --obsidian-deep: #04070F;
+  --obsidian-hover: #152544;
+  --accent-cyan: #38BDF8;
+  --accent-azure: #0EA5E9;
+  --accent-cyan-soft: rgba(56, 189, 248, 0.12);
+  --accent-cyan-border: rgba(56, 189, 248, 0.32);
+
+  /* Liquid Glassmorphism — Dark */
+  --glass-bg: rgba(13, 22, 43, 0.72);
+  --glass-bg-nav: rgba(10, 19, 38, 0.78);
+  --glass-bg-strong: rgba(11, 20, 40, 0.88);
+  --glass-bg-subtle: rgba(15, 25, 48, 0.60);
+  --glass-border: rgba(125, 211, 252, 0.18);
+  --glass-border-outer: rgba(148, 163, 184, 0.16);
+  --glass-specular-top: rgba(125, 211, 252, 0.24);
+  --glass-specular-left: rgba(125, 211, 252, 0.10);
+  --glass-shadow: 0 16px 36px -16px rgba(2, 6, 23, 0.75), 0 2px 8px rgba(2, 6, 23, 0.45);
+  --glass-shadow-strong: 0 26px 56px -18px rgba(2, 6, 23, 0.88), 0 6px 16px rgba(2, 6, 23, 0.55);
+
+  /* Tombol Semantik — Dark */
+  --btn-primary-bg: linear-gradient(135deg, #38BDF8 0%, #0EA5E9 100%);
+  --btn-primary-hover: linear-gradient(135deg, #7DD3FC 0%, #38BDF8 100%);
+  --btn-primary-text: #060A14;
+  --btn-primary-glow: rgba(56, 189, 248, 0.36);
+
+  --btn-success-bg: linear-gradient(135deg, #10B981 0%, #059669 100%);
+  --btn-success-hover: linear-gradient(135deg, #34D399 0%, #10B981 100%);
+  --btn-success-text: #FFFFFF;
+  --btn-success-glow: rgba(52, 211, 153, 0.32);
+
+  --btn-warning-bg: linear-gradient(135deg, #FBBF24 0%, #F59E0B 100%);
+  --btn-warning-hover: linear-gradient(135deg, #FDE68A 0%, #FBBF24 100%);
+  --btn-warning-text: #060A14;
+  --btn-warning-glow: rgba(251, 191, 36, 0.34);
+
+  --btn-danger-bg: linear-gradient(135deg, #F43F5E 0%, #E11D48 100%);
+  --btn-danger-hover: linear-gradient(135deg, #FB7185 0%, #F43F5E 100%);
+  --btn-danger-text: #FFFFFF;
+  --btn-danger-glow: rgba(244, 63, 94, 0.34);
+
+  /* Status Semantik — Dark */
+  --status-success-bg: rgba(16, 185, 129, 0.16);
+  --status-success-text: #6EE7B7;
+  --status-success-border: rgba(52, 211, 153, 0.35);
+
+  --status-warning-bg: rgba(245, 158, 11, 0.16);
+  --status-warning-text: #FCD34D;
+  --status-warning-border: rgba(251, 191, 36, 0.35);
+
+  --status-danger-bg: rgba(244, 63, 94, 0.16);
+  --status-danger-text: #FDA4AF;
+  --status-danger-border: rgba(251, 113, 133, 0.35);
+
+  --status-info-bg: rgba(56, 189, 248, 0.14);
+  --status-info-text: #7DD3FC;
+  --status-info-border: rgba(56, 189, 248, 0.35);
+
+  --scrollbar-track: #0A1224;
+  --scrollbar-thumb: #1E3256;
+}
+
+/* Optimasi Blur untuk Mobile (60fps saat scroll) */
+@media (max-width: 767px) {
+  :root,
+  html.dark {
+    --glass-blur: 10px;
+    --glass-blur-strong: 12px;
+  }
+}
+
+/* ==================== 3. BASE LAYER ==================== */
 @layer base {
   html {
     scroll-behavior: smooth;
     scrollbar-width: thin;
-    scrollbar-color: #B8CCE0 #E8F0F8;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   }
 
   body {
     background-color: var(--bg-canvas);
+    background-image:
+      radial-gradient(circle at 12% 0%, rgba(56, 189, 248, 0.08), transparent 42%),
+      radial-gradient(circle at 88% 8%, rgba(14, 165, 233, 0.06), transparent 38%);
+    background-attachment: scroll;
     color: var(--text-primary);
     overflow-x: clip;
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    transition: background-color 0.22s ease, color 0.22s ease;
+  }
+
+  html.dark body {
+    background-image:
+      radial-gradient(circle at 14% 0%, rgba(56, 189, 248, 0.10), transparent 40%),
+      radial-gradient(circle at 86% 6%, rgba(30, 58, 138, 0.16), transparent 42%);
   }
 
   :focus-visible {
@@ -51,55 +220,241 @@
   }
 
   ::-webkit-scrollbar-track {
-    background: #E8F0F8;
+    background: var(--scrollbar-track);
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #B8CCE0;
+    background: var(--scrollbar-thumb);
     border-radius: 9999px;
-    border: 2px solid #E8F0F8;
+    border: 2px solid var(--scrollbar-track);
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: #0EA5E9;
+    background: var(--accent-azure);
   }
 }
 
-/* Header, Banner, & Tombol Utama */
+/* ==================== 4. LIQUID GLASSMORPHISM SURFACES ==================== */
+.liquid-glass {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+  border: 1px solid var(--glass-border-outer);
+  box-shadow:
+    inset 0 1px 0 0 var(--glass-specular-top),
+    inset 1px 0 0 0 var(--glass-specular-left),
+    var(--glass-shadow);
+  transition:
+    background-color 0.22s ease,
+    border-color 0.22s ease,
+    box-shadow 0.22s ease,
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.liquid-glass-nav {
+  background: var(--glass-bg-nav);
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(170%);
+  backdrop-filter: blur(var(--glass-blur-strong)) saturate(170%);
+  border-color: var(--glass-border-outer);
+  box-shadow:
+    inset 0 1px 0 0 var(--glass-specular-top),
+    0 8px 24px -14px rgba(6, 10, 20, 0.18);
+  transition: background-color 0.22s ease, border-color 0.22s ease;
+}
+
+.liquid-glass-strong {
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(175%);
+  backdrop-filter: blur(var(--glass-blur-strong)) saturate(175%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 0 var(--glass-specular-top),
+    inset 1px 0 0 0 var(--glass-specular-left),
+    var(--glass-shadow-strong);
+}
+
+.liquid-glass-subtle {
+  background: var(--glass-bg-subtle);
+  -webkit-backdrop-filter: blur(8px) saturate(140%);
+  backdrop-filter: blur(8px) saturate(140%);
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 0 0 var(--glass-specular-top);
+}
+
+/* ==================== 5. SEMANTIC BUTTONS & STATUS BADGES ==================== */
+.btn-primary,
+.btn-success,
+.btn-warning,
+.btn-danger,
+.btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  font-weight: 700;
+  border-radius: 0.75rem;
+  cursor: pointer;
+  transition:
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s ease,
+    background 0.2s ease,
+    border-color 0.2s ease,
+    opacity 0.2s ease;
+}
+
+.btn-primary:active:not(:disabled),
+.btn-success:active:not(:disabled),
+.btn-warning:active:not(:disabled),
+.btn-danger:active:not(:disabled),
+.btn-ghost:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn-primary:disabled,
+.btn-success:disabled,
+.btn-warning:disabled,
+.btn-danger:disabled,
+.btn-ghost:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 6px 16px -6px var(--btn-primary-glow);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 10px 22px -6px var(--btn-primary-glow);
+}
+
+.btn-success {
+  background: var(--btn-success-bg);
+  color: var(--btn-success-text);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 6px 16px -6px var(--btn-success-glow);
+}
+
+.btn-success:hover:not(:disabled) {
+  background: var(--btn-success-hover);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 10px 22px -6px var(--btn-success-glow);
+}
+
+.btn-warning {
+  background: var(--btn-warning-bg);
+  color: var(--btn-warning-text);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 6px 16px -6px var(--btn-warning-glow);
+}
+
+.btn-warning:hover:not(:disabled) {
+  background: var(--btn-warning-hover);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 10px 22px -6px var(--btn-warning-glow);
+}
+
+.btn-danger {
+  background: var(--btn-danger-bg);
+  color: var(--btn-danger-text);
+  border: 1px solid rgba(251, 113, 133, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 6px 16px -6px var(--btn-danger-glow);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--btn-danger-hover);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 10px 22px -6px var(--btn-danger-glow);
+}
+
+.btn-ghost {
+  background: var(--bg-muted);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+}
+
+.badge-success {
+  background-color: var(--status-success-bg);
+  color: var(--status-success-text);
+  border: 1px solid var(--status-success-border);
+}
+
+.badge-warning {
+  background-color: var(--status-warning-bg);
+  color: var(--status-warning-text);
+  border: 1px solid var(--status-warning-border);
+}
+
+.badge-danger {
+  background-color: var(--status-danger-bg);
+  color: var(--status-danger-text);
+  border: 1px solid var(--status-danger-border);
+}
+
+.badge-info {
+  background-color: var(--status-info-bg);
+  color: var(--status-info-text);
+  border: 1px solid var(--status-info-border);
+}
+
+/* ==================== 6. CORE PORTAL UTILITIES (PRESERVED & UPGRADED) ==================== */
 .unpam-blue {
   background: linear-gradient(135deg, #060A14 0%, #0A1326 52%, #0E1E3D 100%) !important;
   color: #FFFFFF !important;
   box-shadow:
-    inset 0 1px 0 0 rgba(125, 211, 252, 0.14),
+    inset 0 1px 0 0 rgba(125, 211, 252, 0.16),
     0 10px 24px -12px rgba(6, 10, 20, 0.42);
 }
 
-/* Kartu Utama di Seluruh Halaman */
 .card-elevated {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(155%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(155%);
+  border: 1px solid var(--glass-border-outer);
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.9),
-    0 8px 22px -12px rgba(10, 19, 38, 0.1),
-    0 1px 3px rgba(10, 19, 38, 0.04);
+    inset 0 1px 0 0 var(--glass-specular-top),
+    inset 1px 0 0 0 var(--glass-specular-left),
+    var(--glass-shadow);
   transition:
     transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.22s ease;
+    border-color 0.22s ease,
+    background-color 0.22s ease;
 }
 
 .surface-sheen {
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.78),
-    0 12px 28px -14px rgba(6, 10, 20, 0.22);
+    inset 0 1px 0 0 var(--glass-specular-top),
+    inset 1px 0 0 0 var(--glass-specular-left),
+    var(--glass-shadow-strong);
 }
 
-/* Pola Titik Cyan + Gradien Gelap Obsidian-Navy */
 .hero-pattern {
   background-color: #0A1326 !important;
   background-image:
-    radial-gradient(rgba(125, 211, 252, 0.16) 1px, transparent 1px),
-    radial-gradient(circle at 88% 18%, rgba(56, 189, 248, 0.24), transparent 48%),
+    radial-gradient(rgba(125, 211, 252, 0.15) 1px, transparent 1px),
+    radial-gradient(circle at 88% 18%, rgba(56, 189, 248, 0.22), transparent 48%),
     linear-gradient(135deg, #060A14 0%, #0A1326 52%, #0E1E3D 100%) !important;
   background-size: 18px 18px, 100% 100%, 100% 100%;
 }
@@ -121,7 +476,6 @@
   );
 }
 
-/* Utilitas Gulir & Area Aman Mobile PWA */
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -135,73 +489,157 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Penyelarasan Otomatis Class Warna Lama ke SIF013 Cyber Blue & Obsidian */
-.bg-\[\#172A46\],
-.bg-\[\#181C24\],
-.bg-blue-900,
-.bg-blue-950,
-.hover\:bg-\[\#181C24\]:hover,
-.hover\:bg-blue-900:hover,
-.hover\:bg-blue-950:hover {
+/* ==================== 7. ADAPTIVE DARK MODE INHERITANCE (HALAMAN LAIN) ==================== */
+html.dark .bg-white {
+  background-color: var(--bg-surface);
+}
+
+html.dark .bg-white\/95,
+html.dark .bg-white\/90 {
+  background-color: rgba(13, 22, 43, 0.90);
+}
+
+html.dark .bg-\[\#F3F7FC\],
+html.dark .bg-\[\#F8FBFF\] {
+  background-color: var(--bg-subtle);
+}
+
+html.dark .bg-\[\#E8F0F8\],
+html.dark .bg-\[\#E8F0F8\]\/75,
+html.dark .bg-\[\#E8F0F8\]\/70,
+html.dark .bg-\[\#E8F0F8\]\/60 {
+  background-color: var(--bg-muted);
+}
+
+html.dark .bg-\[\#F0F9FF\],
+html.dark .bg-\[\#F0F9FF\]\/90,
+html.dark .bg-\[\#F0F9FF\]\/50 {
+  background-color: var(--accent-cyan-soft);
+}
+
+html.dark .text-\[\#0B1324\] {
+  color: var(--text-primary);
+}
+
+html.dark .text-\[\#334155\] {
+  color: var(--text-secondary);
+}
+
+html.dark .text-\[\#64748B\],
+html.dark .text-\[\#475569\] {
+  color: var(--text-muted);
+}
+
+html.dark .text-\[\#0369A1\] {
+  color: #7DD3FC;
+}
+
+html.dark .border-\[\#D3E1F0\],
+html.dark .border-\[\#D3E1F0\]\/80,
+html.dark .border-\[\#E8F0F8\],
+html.dark .divide-\[\#E8F0F8\] > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-\[\#F1F5F9\] > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--border-subtle);
+}
+
+html.dark .border-\[\#B8CCE0\] {
+  border-color: var(--border-strong);
+}
+
+html.dark .border-\[\#BAE6FD\] {
+  border-color: var(--accent-cyan-border);
+}
+
+html.dark .hover\:bg-\[\#E8F0F8\]:hover,
+html.dark .hover\:bg-\[\#F3F7FC\]:hover,
+html.dark .hover\:bg-\[\#F3F7FC\]\/70:hover,
+html.dark .hover\:bg-\[\#F3F7FC\]\/60:hover {
+  background-color: rgba(30, 48, 86, 0.65);
+}
+
+html.dark .hover\:bg-white:hover,
+html.dark .focus\:bg-white:focus {
+  background-color: #13203C;
+}
+
+html.dark input:not([type="checkbox"]):not([type="radio"]),
+html.dark textarea,
+html.dark select {
+  color: var(--text-primary);
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748B;
+}
+
+/* ==================== 8. LEGACY COLOR ALIGNMENT (LIGHT MODE COMPATIBILITY) ==================== */
+html:not(.dark) .bg-\[\#172A46\],
+html:not(.dark) .bg-\[\#181C24\],
+html:not(.dark) .bg-blue-900,
+html:not(.dark) .bg-blue-950,
+html:not(.dark) .hover\:bg-\[\#181C24\]:hover,
+html:not(.dark) .hover\:bg-blue-900:hover,
+html:not(.dark) .hover\:bg-blue-950:hover {
   background-color: #0A1326 !important;
 }
 
-.bg-\[\#181C24\]\/95,
-.bg-\[\#181C24\]\/98 {
+html:not(.dark) .bg-\[\#181C24\]\/95,
+html:not(.dark) .bg-\[\#181C24\]\/98 {
   background-color: rgba(10, 19, 38, 0.96) !important;
 }
 
-.bg-\[\#344F73\],
-.bg-\[\#2B313E\],
-.bg-blue-800,
-.hover\:bg-\[\#2B313E\]:hover,
-.hover\:bg-blue-800:hover {
+html:not(.dark) .bg-\[\#344F73\],
+html:not(.dark) .bg-\[\#2B313E\],
+html:not(.dark) .bg-blue-800,
+html:not(.dark) .hover\:bg-\[\#2B313E\]:hover,
+html:not(.dark) .hover\:bg-blue-800:hover {
   background-color: #111E38 !important;
 }
 
-.bg-\[\#FAF9F6\],
-.bg-\[\#F7F6F2\] {
+html:not(.dark) .bg-\[\#FAF9F6\],
+html:not(.dark) .bg-\[\#F7F6F2\] {
   background-color: #F3F7FC !important;
 }
 
-.bg-\[\#F1F4F8\],
-.bg-\[\#EFECE6\],
-.bg-slate-50,
-.bg-slate-100,
-.hover\:bg-\[\#EFECE6\]:hover {
+html:not(.dark) .bg-\[\#F1F4F8\],
+html:not(.dark) .bg-\[\#EFECE6\],
+html:not(.dark) .bg-slate-50,
+html:not(.dark) .bg-slate-100,
+html:not(.dark) .hover\:bg-\[\#EFECE6\]:hover {
   background-color: #E8F0F8 !important;
 }
 
-.bg-\[\#FDF8EE\],
-.hover\:bg-\[\#FDF8EE\]:hover {
+html:not(.dark) .bg-\[\#FDF8EE\],
+html:not(.dark) .hover\:bg-\[\#FDF8EE\]:hover {
   background-color: #F0F9FF !important;
 }
 
-.bg-\[\#C28B34\],
-.hover\:bg-\[\#C28B34\]:hover {
+html:not(.dark) .bg-\[\#C28B34\],
+html:not(.dark) .hover\:bg-\[\#C28B34\]:hover {
   background-color: #38BDF8 !important;
 }
 
-.text-\[\#172A46\],
-.text-\[\#181C24\],
-.text-blue-900,
-.text-blue-950,
-.text-slate-900,
-.hover\:text-\[\#181C24\]:hover {
+html:not(.dark) .text-\[\#172A46\],
+html:not(.dark) .text-\[\#181C24\],
+html:not(.dark) .text-blue-900,
+html:not(.dark) .text-blue-950,
+html:not(.dark) .text-slate-900,
+html:not(.dark) .hover\:text-\[\#181C24\]:hover {
   color: #0B1324 !important;
 }
 
-.text-\[\#344F73\],
-.text-\[\#4A505C\],
-.text-blue-800,
-.text-slate-700 {
+html:not(.dark) .text-\[\#344F73\],
+html:not(.dark) .text-\[\#4A505C\],
+html:not(.dark) .text-blue-800,
+html:not(.dark) .text-slate-700 {
   color: #334155 !important;
 }
 
-.text-\[\#6686A8\],
-.text-\[\#767C89\],
-.text-slate-500,
-.text-slate-400 {
+html:not(.dark) .text-\[\#6686A8\],
+html:not(.dark) .text-\[\#767C89\],
+html:not(.dark) .text-slate-500,
+html:not(.dark) .text-slate-400 {
   color: #64748B !important;
 }
 
@@ -233,19 +671,19 @@
   border-color: #1E3A8A !important;
 }
 
-.border-\[\#A9BED2\]\/70,
-.border-\[\#A9BED2\]\/60,
-.border-\[\#E2DFD7\],
-.border-slate-200,
-.border-slate-300 {
+html:not(.dark) .border-\[\#A9BED2\]\/70,
+html:not(.dark) .border-\[\#A9BED2\]\/60,
+html:not(.dark) .border-\[\#E2DFD7\],
+html:not(.dark) .border-slate-200,
+html:not(.dark) .border-slate-300 {
   border-color: #D3E1F0 !important;
 }
 
-.border-\[\#CFCBC0\] {
+html:not(.dark) .border-\[\#CFCBC0\] {
   border-color: #B8CCE0 !important;
 }
 
-.border-\[\#E8D4AE\] {
+html:not(.dark) .border-\[\#E8D4AE\] {
   border-color: #BAE6FD !important;
 }
 
@@ -264,7 +702,7 @@
   border-bottom-color: #38BDF8 !important;
 }
 
-/* Animasi Halus, Staggered Entrance, Floating Widget & Route Progress */
+/* ==================== 9. ANIMATIONS & REDUCED MOTION ==================== */
 @keyframes fadeSlideUp {
   from {
     opacity: 0;
@@ -299,11 +737,11 @@
 }
 
 .animate-fade-in {
-  animation: fadeSlideUp 0.25s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fadeSlideUp 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-card-enter {
-  animation: fadeSlideUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fadeSlideUp 0.30s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-route-progress {

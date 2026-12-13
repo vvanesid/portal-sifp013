@@ -45,6 +45,7 @@ import {
 const AKADEMIK_CACHE_KEY = 'sifp013_admin_akademik_cache_v3';
 const LEGACY_AKADEMIK_CACHE_KEY = 'sifp013_admin_akademik_cache_v2';
 const AKADEMIK_EVENT_NAME = PORTAL_EVENTS.AKADEMIK_UPDATED || 'sifp013-akademik-updated';
+const STRICT_MODE_JOIN_DELAY_MS = 60;
 
 const MATKUL_COLUMNS = 'id, nama, dosen, semester, modul';
 const JADWAL_COLUMNS =
@@ -156,7 +157,7 @@ function getDeadlineMeta(item, nowMs = Date.now()) {
     return {
       key: 'active',
       label: 'Aktif',
-      badgeCls: 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]',
+      badgeCls: 'badge-info',
     };
   }
   const diffMs = deadlineMs - nowMs;
@@ -164,20 +165,20 @@ function getDeadlineMeta(item, nowMs = Date.now()) {
     return {
       key: 'overdue',
       label: 'Lewat',
-      badgeCls: 'bg-rose-50 text-rose-700 border-rose-200',
+      badgeCls: 'badge-danger',
     };
   }
   if (diffMs <= 24 * 60 * 60 * 1000) {
     return {
       key: 'urgent',
       label: '< 24 Jam',
-      badgeCls: 'bg-amber-50 text-amber-800 border-amber-200',
+      badgeCls: 'badge-warning',
     };
   }
   return {
     key: 'active',
     label: 'Aktif',
-    badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    badgeCls: 'badge-success',
   };
 }
 
@@ -406,21 +407,28 @@ export default function AdminAkademik({
 
     const debouncedFetch = createDebouncedFn(fetchAllAkademik, 300);
 
-    const channel = isSupabaseConfigured
-      ? supabase
-          .channel(`admin-akademik-sync-${Date.now()}`)
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'matkul' }, debouncedFetch)
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'jadwal_kuliah' },
-            debouncedFetch
-          )
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'tugas_kuliah' },
-            debouncedFetch
-          )
-          .subscribe()
+    let cancelled = false;
+    let channel = null;
+
+    const joinTimer = isSupabaseConfigured
+      ? window.setTimeout(() => {
+          if (cancelled || !isMountedRef.current) return;
+          const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          channel = supabase
+            .channel(`admin-akademik-sync-${uid}`)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'matkul' }, debouncedFetch)
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'jadwal_kuliah' },
+              debouncedFetch
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'tugas_kuliah' },
+              debouncedFetch
+            )
+            .subscribe();
+        }, STRICT_MODE_JOIN_DELAY_MS)
       : null;
 
     const handleStorage = (e) => {
@@ -438,6 +446,8 @@ export default function AdminAkademik({
     window.addEventListener('sifp013-akademik-updated', debouncedFetch);
 
     return () => {
+      cancelled = true;
+      if (joinTimer) window.clearTimeout(joinTimer);
       debouncedFetch.cancel();
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener('sifp013-akademik-updated', debouncedFetch);
@@ -1150,23 +1160,25 @@ export default function AdminAkademik({
   };
 
   const inputCls =
-    'w-full px-3.5 py-2 bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-all';
+    'w-full px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
+  const editInputCls =
+    'w-full px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
 
   return (
     <div className="animate-fade-in space-y-5">
       {/* Top Bar: Kembali + Switch Sub-Modul + Pilih Semester */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#D3E1F0]">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-subtle)]">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onBack}
-            className="text-xs text-[#0B1324] font-bold flex items-center gap-1.5 bg-[#E8F0F8] hover:bg-[#0A1326] hover:text-[#7DD3FC] border border-[#B8CCE0] px-3.5 py-2 rounded-xl transition-all duration-200 active:scale-[0.98] group cursor-pointer"
+            className="btn-ghost px-3.5 py-2 text-xs group"
           >
             <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
             <span>Menu Admin</span>
           </button>
 
-          <div className="inline-flex p-1 rounded-xl bg-[#E8F0F8] border border-[#D3E1F0]">
+          <div className="inline-flex p-1 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)]">
             {[
               { id: 'matkul', label: 'Mata Kuliah', icon: BookOpen },
               { id: 'jadwal', label: 'Jadwal Kuliah', icon: CalendarRange },
@@ -1185,8 +1197,8 @@ export default function AdminAkademik({
                   }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer ${
                     active
-                      ? 'bg-[#0A1326] text-[#7DD3FC] shadow-2xs'
-                      : 'text-[#334155] hover:text-[#0B1324]'
+                      ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <IconComp className="w-3.5 h-3.5" />
@@ -1198,7 +1210,7 @@ export default function AdminAkademik({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 bg-[#F3F7FC] border border-[#D3E1F0] p-1 rounded-xl">
+          <div className="inline-flex items-center gap-1 bg-[var(--bg-muted)] border border-[var(--border-subtle)] p-1 rounded-xl">
             {daftarSemester.map((smt) => (
               <button
                 key={smt}
@@ -1207,8 +1219,8 @@ export default function AdminAkademik({
                 onClick={() => setPickedSmt(smt)}
                 className={`px-2.5 py-1 rounded-lg text-xs font-extrabold transition cursor-pointer ${
                   Number(selectedSmt) === Number(smt)
-                    ? 'bg-[#0A1326] text-[#7DD3FC]'
-                    : 'text-[#334155] hover:text-[#0B1324]'
+                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 SMT {smt}
@@ -1217,7 +1229,7 @@ export default function AdminAkademik({
           </div>
 
           <div className="relative w-full sm:w-48">
-            <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               maxLength={80}
@@ -1225,14 +1237,14 @@ export default function AdminAkademik({
               aria-label="Cari data akademik"
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari..."
-              className="w-full pl-8 pr-7 py-2 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-xs text-[#0B1324] focus:bg-white focus:outline-none focus:border-[#38BDF8]"
+              className="w-full pl-8 pr-7 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8] transition-colors"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Hapus pencarian"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0B1324] cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -1246,14 +1258,14 @@ export default function AdminAkademik({
         <div className="space-y-5">
           <form
             onSubmit={handleTambahMatkul}
-            className="bg-[#E8F0F8]/75 p-5 rounded-2xl border border-[#D3E1F0] space-y-3.5"
+            className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
           >
-            <h3 className="font-extrabold text-[#0B1324] text-sm">
+            <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
               Tambah Mata Kuliah (SMT {selectedSmt})
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Nama Mata Kuliah *
                 </label>
                 <input
@@ -1266,7 +1278,7 @@ export default function AdminAkademik({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Dosen Pengampu
                 </label>
                 <input
@@ -1279,7 +1291,7 @@ export default function AdminAkademik({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Label Modul (Opsional)
                 </label>
                 <input
@@ -1292,7 +1304,7 @@ export default function AdminAkademik({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Link Modul / Drive (Opsional)
                 </label>
                 <input
@@ -1308,12 +1320,12 @@ export default function AdminAkademik({
             <button
               type="submit"
               disabled={saving}
-              className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 font-bold px-5 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer shadow-2xs"
+              className="btn-success px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
-                <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <Plus className="w-4 h-4 text-[#38BDF8]" />
+                <Plus className="w-4 h-4" />
               )}
               <span>{saving ? 'Menyimpan...' : 'Tambah Matkul'}</span>
             </button>
@@ -1322,11 +1334,11 @@ export default function AdminAkademik({
           {loading ? (
             <div className="space-y-2.5 animate-pulse" aria-hidden="true">
               {[1, 2, 3].map((n) => (
-                <div key={n} className="h-20 rounded-2xl bg-[#E8F0F8]/70" />
+                <div key={n} className="h-20 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
               ))}
             </div>
           ) : filteredMatkul.length === 0 ? (
-            <div className="p-8 bg-[#F3F7FC] border-2 border-dashed border-[#B8CCE0] rounded-2xl text-center text-xs text-[#64748B]">
+            <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
               Belum ada mata kuliah pada Semester {selectedSmt}.
             </div>
           ) : (
@@ -1339,27 +1351,27 @@ export default function AdminAkademik({
                   <div
                     key={item.id}
                     style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className="animate-card-enter card-elevated p-4 rounded-2xl border border-[#D3E1F0] hover:border-[#38BDF8]/60 transition-colors"
+                    className="animate-card-enter liquid-glass p-4 rounded-2xl hover:border-[#38BDF8]/60 transition-colors"
                   >
                     {!isEditing ? (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[10.5px] font-extrabold bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 px-2 py-0.5 rounded-full">
+                            <span className="badge-info text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full">
                               SMT {item.semester || selectedSmt}
                             </span>
                             {moduls.length > 0 && (
-                              <span className="text-[10.5px] font-bold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-2 py-0.5 rounded-full inline-flex items-center gap-1 tabular-nums">
+                              <span className="badge-info text-[10.5px] font-bold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 tabular-nums">
                                 <FolderKanban className="w-3 h-3" />
                                 <span>{moduls.length} Modul</span>
                               </span>
                             )}
                           </div>
-                          <h4 className="font-extrabold text-[#0B1324] text-sm sm:text-base">
+                          <h4 className="font-extrabold text-[var(--text-primary)] text-sm sm:text-base">
                             {item.nama}
                           </h4>
-                          <p className="text-xs text-[#334155] inline-flex items-center gap-1.5">
-                            <User className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                          <p className="text-xs text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+                            <User className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                             <span>{item.dosen || 'Belum ditentukan'}</span>
                           </p>
                           {moduls[0]?.link && (
@@ -1368,7 +1380,7 @@ export default function AdminAkademik({
                                 href={moduls[0].link}
                                 target="_blank"
                                 rel="noopener noreferrer nofollow"
-                                className="text-xs font-bold text-[#0369A1] hover:underline inline-flex items-center gap-1"
+                                className="text-xs font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline inline-flex items-center gap-1"
                               >
                                 <ExternalLink className="w-3 h-3" />
                                 <span>{moduls[0].judul}</span>
@@ -1391,7 +1403,7 @@ export default function AdminAkademik({
                                 extraModuls: moduls.slice(1),
                               });
                             }}
-                            className="text-xs bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] font-bold px-3 py-1.5 rounded-xl hover:bg-[#0EA5E9] hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Edit</span>
@@ -1400,7 +1412,7 @@ export default function AdminAkademik({
                           <button
                             type="button"
                             onClick={() => handleHapusMatkul(item)}
-                            className="text-xs bg-rose-50 text-rose-700 border border-rose-200 font-bold px-3 py-1.5 rounded-xl hover:bg-rose-600 hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Hapus</span>
@@ -1408,10 +1420,10 @@ export default function AdminAkademik({
                         </div>
                       </div>
                     ) : (
-                      <div className="space-y-3 bg-[#E8F0F8]/75 p-3.5 rounded-xl border border-[#D3E1F0]">
+                      <div className="liquid-glass-subtle space-y-3 p-3.5 rounded-xl">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Mata Kuliah
                             </label>
                             <input
@@ -1421,11 +1433,11 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditMkDraft((p) => ({ ...p, nama: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0B1324]"
+                              className={`${editInputCls} font-bold`}
                             />
                           </div>
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Dosen
                             </label>
                             <input
@@ -1435,11 +1447,11 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditMkDraft((p) => ({ ...p, dosen: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Label Modul
                             </label>
                             <input
@@ -1449,11 +1461,11 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditMkDraft((p) => ({ ...p, modulJudul: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Link Modul
                             </label>
                             <input
@@ -1462,7 +1474,7 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditMkDraft((p) => ({ ...p, modulLink: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
                         </div>
@@ -1472,12 +1484,12 @@ export default function AdminAkademik({
                             type="button"
                             disabled={savingEdit}
                             onClick={() => handleSimpanEditMatkul(item.id)}
-                            className="bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                            className="btn-success text-xs px-3.5 py-1.5"
                           >
                             {savingEdit ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#38BDF8]" />
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              <Check className="w-3.5 h-3.5 text-[#38BDF8]" />
+                              <Check className="w-3.5 h-3.5" />
                             )}
                             <span>{savingEdit ? 'Menyimpan...' : 'Simpan'}</span>
                           </button>
@@ -1487,7 +1499,7 @@ export default function AdminAkademik({
                               setEditingMkId(null);
                               setEditMkDraft(null);
                             }}
-                            className="bg-white border border-[#B8CCE0] text-[#334155] text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 hover:bg-[#F3F7FC] cursor-pointer"
+                            className="btn-ghost text-xs px-3.5 py-1.5"
                           >
                             <X className="w-3.5 h-3.5" />
                             <span>Batal</span>
@@ -1508,18 +1520,20 @@ export default function AdminAkademik({
         <div className="space-y-5">
           <form
             onSubmit={handleTambahJadwal}
-            className="bg-[#E8F0F8]/75 p-5 rounded-2xl border border-[#D3E1F0] space-y-3.5"
+            className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
           >
-            <h3 className="font-extrabold text-[#0B1324] text-sm">
+            <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
               Tambah Jadwal Kuliah (SMT {selectedSmt})
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">Hari *</label>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Hari *
+                </label>
                 <select
                   value={jdHari}
                   onChange={(e) => setJdHari(e.target.value)}
-                  className={`${inputCls} font-bold text-[#0B1324]`}
+                  className={`${inputCls} font-bold`}
                 >
                   {HARI_OPTIONS.map((h) => (
                     <option key={h} value={h}>
@@ -1530,7 +1544,9 @@ export default function AdminAkademik({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">Jam *</label>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Jam *
+                </label>
                 <input
                   type="text"
                   maxLength={MAX_JAM_LEN}
@@ -1542,7 +1558,7 @@ export default function AdminAkademik({
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Mata Kuliah *
                 </label>
                 <input
@@ -1566,7 +1582,9 @@ export default function AdminAkademik({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">Dosen</label>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Dosen
+                </label>
                 <input
                   type="text"
                   maxLength={MAX_DOSEN_LEN}
@@ -1578,7 +1596,9 @@ export default function AdminAkademik({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">Ruang</label>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Ruang
+                </label>
                 <input
                   type="text"
                   maxLength={MAX_RUANG_LEN}
@@ -1590,13 +1610,13 @@ export default function AdminAkademik({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Status Kelas
                 </label>
                 <select
                   value={jdStatus}
                   onChange={(e) => setJdStatus(e.target.value)}
-                  className={`${inputCls} font-bold text-[#0369A1]`}
+                  className={`${inputCls} font-bold`}
                 >
                   {STATUS_KELAS_OPTIONS.map((st) => (
                     <option key={st} value={st}>
@@ -1607,7 +1627,7 @@ export default function AdminAkademik({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Catatan / Link Zoom
                 </label>
                 <input
@@ -1624,12 +1644,12 @@ export default function AdminAkademik({
             <button
               type="submit"
               disabled={saving}
-              className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 font-bold px-5 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer shadow-2xs"
+              className="btn-success px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
-                <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <Plus className="w-4 h-4 text-[#38BDF8]" />
+                <Plus className="w-4 h-4" />
               )}
               <span>{saving ? 'Menyimpan...' : 'Tambah Jadwal'}</span>
             </button>
@@ -1638,11 +1658,11 @@ export default function AdminAkademik({
           {loading ? (
             <div className="space-y-2.5 animate-pulse" aria-hidden="true">
               {[1, 2, 3].map((n) => (
-                <div key={n} className="h-20 rounded-2xl bg-[#E8F0F8]/70" />
+                <div key={n} className="h-20 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
               ))}
             </div>
           ) : filteredJadwal.length === 0 ? (
-            <div className="p-8 bg-[#F3F7FC] border-2 border-dashed border-[#B8CCE0] rounded-2xl text-center text-xs text-[#64748B]">
+            <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
               Belum ada jadwal pada Semester {selectedSmt}.
             </div>
           ) : (
@@ -1655,28 +1675,34 @@ export default function AdminAkademik({
                   <div
                     key={item.id}
                     style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className={`animate-card-enter card-elevated p-4 rounded-2xl border transition-colors ${
+                    className={`animate-card-enter liquid-glass p-4 rounded-2xl transition-colors ${
                       item.status_kelas === 'Diliburkan'
-                        ? 'border-rose-200 bg-rose-50/35'
-                        : 'border-[#D3E1F0] hover:border-[#38BDF8]/60'
+                        ? 'border-rose-400/50 bg-rose-500/8 dark:bg-rose-500/12'
+                        : 'hover:border-[#38BDF8]/60'
                     }`}
                   >
                     {!isEditing ? (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[11px] font-extrabold bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 px-2.5 py-0.5 rounded-full">
+                            <span className="badge-info text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
                               {item.hari}
                             </span>
-                            <span className="text-[11px] font-bold bg-[#F3F7FC] text-[#0B1324] border border-[#D3E1F0] px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 tabular-nums">
-                              <Clock className="w-3 h-3 text-[#0EA5E9]" />
+                            <span className="text-[11px] font-bold bg-[var(--bg-muted)] text-[var(--text-primary)] border border-[var(--border-subtle)] px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 tabular-nums">
+                              <Clock className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8]" />
                               <span>{item.jam}</span>
                             </span>
                             <select
                               aria-label={`Ubah status kelas ${item.matkul}`}
                               value={item.status_kelas || 'Offline'}
                               onChange={(e) => handleQuickStatusJadwal(item, e.target.value)}
-                              className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full border border-[#BAE6FD] bg-[#F0F9FF] text-[#0369A1] cursor-pointer focus:outline-none"
+                              className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full cursor-pointer focus:outline-none ${
+                                item.status_kelas === 'Diliburkan'
+                                  ? 'badge-danger'
+                                  : item.status_kelas === 'Online'
+                                  ? 'badge-info'
+                                  : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
+                              }`}
                             >
                               {STATUS_KELAS_OPTIONS.map((st) => (
                                 <option key={st} value={st}>
@@ -1689,20 +1715,20 @@ export default function AdminAkademik({
                           <h4
                             className={`font-extrabold text-sm sm:text-base ${
                               item.status_kelas === 'Diliburkan'
-                                ? 'line-through text-[#64748B]'
-                                : 'text-[#0B1324]'
+                                ? 'line-through text-[var(--text-muted)]'
+                                : 'text-[var(--text-primary)]'
                             }`}
                           >
                             {item.matkul}
                           </h4>
 
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#334155]">
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
                             <span className="inline-flex items-center gap-1">
-                              <User className="w-3.5 h-3.5 text-[#64748B]" />
+                              <User className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                               <span>{item.dosen || 'Belum ditentukan'}</span>
                             </span>
-                            <span className="inline-flex items-center gap-1 font-semibold text-[#0B1324]">
-                              <MapPin className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                            <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
+                              <MapPin className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                               <span>Ruang {item.ruang || '-'}</span>
                             </span>
                             {item.catatan_kelas &&
@@ -1711,13 +1737,15 @@ export default function AdminAkademik({
                                   href={safeLink}
                                   target="_blank"
                                   rel="noopener noreferrer nofollow"
-                                  className="text-[#0369A1] hover:underline font-bold inline-flex items-center gap-1"
+                                  className="text-[#0284C7] dark:text-[#7DD3FC] hover:underline font-bold inline-flex items-center gap-1"
                                 >
                                   <ExternalLink className="w-3 h-3" />
                                   <span>Link Kelas</span>
                                 </a>
                               ) : (
-                                <span className="text-[#64748B]">Info: {item.catatan_kelas}</span>
+                                <span className="text-[var(--text-muted)]">
+                                  Info: {item.catatan_kelas}
+                                </span>
                               ))}
                           </div>
                         </div>
@@ -1738,7 +1766,7 @@ export default function AdminAkademik({
                                 catatan_kelas: item.catatan_kelas || '',
                               });
                             }}
-                            className="text-xs bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] font-bold px-3 py-1.5 rounded-xl hover:bg-[#0EA5E9] hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Edit</span>
@@ -1746,7 +1774,7 @@ export default function AdminAkademik({
                           <button
                             type="button"
                             onClick={() => handleHapusJadwal(item)}
-                            className="text-xs bg-rose-50 text-rose-700 border border-rose-200 font-bold px-3 py-1.5 rounded-xl hover:bg-rose-600 hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Hapus</span>
@@ -1754,10 +1782,10 @@ export default function AdminAkademik({
                         </div>
                       </div>
                     ) : (
-                      <div className="space-y-3 bg-[#E8F0F8]/75 p-3.5 rounded-xl border border-[#D3E1F0]">
+                      <div className="liquid-glass-subtle space-y-3 p-3.5 rounded-xl">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Hari
                             </label>
                             <select
@@ -1765,7 +1793,7 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditJdDraft((p) => ({ ...p, hari: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0B1324]"
+                              className={`${editInputCls} font-bold`}
                             >
                               {HARI_OPTIONS.map((h) => (
                                 <option key={h} value={h}>
@@ -1775,7 +1803,7 @@ export default function AdminAkademik({
                             </select>
                           </div>
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Jam
                             </label>
                             <input
@@ -1785,11 +1813,11 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditJdDraft((p) => ({ ...p, jam: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
                           <div className="sm:col-span-2">
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Mata Kuliah
                             </label>
                             <input
@@ -1799,11 +1827,11 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditJdDraft((p) => ({ ...p, matkul: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0B1324]"
+                              className={`${editInputCls} font-bold`}
                             />
                           </div>
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Dosen
                             </label>
                             <input
@@ -1813,11 +1841,11 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditJdDraft((p) => ({ ...p, dosen: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Ruang
                             </label>
                             <input
@@ -1827,11 +1855,11 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditJdDraft((p) => ({ ...p, ruang: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Status
                             </label>
                             <select
@@ -1839,7 +1867,7 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditJdDraft((p) => ({ ...p, status_kelas: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0369A1]"
+                              className={`${editInputCls} font-bold`}
                             >
                               {STATUS_KELAS_OPTIONS.map((st) => (
                                 <option key={st} value={st}>
@@ -1849,7 +1877,7 @@ export default function AdminAkademik({
                             </select>
                           </div>
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Catatan / Link
                             </label>
                             <input
@@ -1859,7 +1887,7 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditJdDraft((p) => ({ ...p, catatan_kelas: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
                         </div>
@@ -1869,12 +1897,12 @@ export default function AdminAkademik({
                             type="button"
                             disabled={savingEdit}
                             onClick={() => handleSimpanEditJadwal(item.id)}
-                            className="bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                            className="btn-success text-xs px-3.5 py-1.5"
                           >
                             {savingEdit ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#38BDF8]" />
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              <Check className="w-3.5 h-3.5 text-[#38BDF8]" />
+                              <Check className="w-3.5 h-3.5" />
                             )}
                             <span>{savingEdit ? 'Menyimpan...' : 'Simpan'}</span>
                           </button>
@@ -1884,7 +1912,7 @@ export default function AdminAkademik({
                               setEditingJdId(null);
                               setEditJdDraft(null);
                             }}
-                            className="bg-white border border-[#B8CCE0] text-[#334155] text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 hover:bg-[#F3F7FC] cursor-pointer"
+                            className="btn-ghost text-xs px-3.5 py-1.5"
                           >
                             <X className="w-3.5 h-3.5" />
                             <span>Batal</span>
@@ -1905,15 +1933,15 @@ export default function AdminAkademik({
         <div className="space-y-5">
           <form
             onSubmit={handleTambahTugas}
-            className="bg-[#E8F0F8]/75 p-5 rounded-2xl border border-[#D3E1F0] space-y-3.5"
+            className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
           >
-            <h3 className="font-extrabold text-[#0B1324] text-sm">
+            <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
               Tambah Tugas Kuliah (SMT {selectedSmt})
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Mata Kuliah *
                 </label>
                 <input
@@ -1928,11 +1956,13 @@ export default function AdminAkademik({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">Kategori</label>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Kategori
+                </label>
                 <select
                   value={tgKategori}
                   onChange={(e) => setTgKategori(e.target.value)}
-                  className={`${inputCls} font-bold text-[#0369A1]`}
+                  className={`${inputCls} font-bold`}
                 >
                   {KATEGORI_TUGAS_OPTIONS.map((kat) => (
                     <option key={kat} value={kat}>
@@ -1943,11 +1973,13 @@ export default function AdminAkademik({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">Bentuk</label>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Bentuk
+                </label>
                 <select
                   value={tgLabel}
                   onChange={(e) => setTgLabel(e.target.value)}
-                  className={`${inputCls} font-bold text-[#0B1324]`}
+                  className={`${inputCls} font-bold`}
                 >
                   {LABEL_TUGAS_OPTIONS.map((lbl) => (
                     <option key={lbl} value={lbl}>
@@ -1958,7 +1990,7 @@ export default function AdminAkademik({
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Judul Tugas / Pertemuan *
                 </label>
                 <input
@@ -1973,7 +2005,9 @@ export default function AdminAkademik({
 
               <div>
                 <div className="flex items-center justify-between gap-1 mb-1">
-                  <label className="block text-[11px] font-bold text-[#334155]">Deadline *</label>
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)]">
+                    Deadline *
+                  </label>
                   <div className="flex items-center gap-1">
                     {[
                       { label: '+1h', days: 1 },
@@ -1984,7 +2018,7 @@ export default function AdminAkademik({
                         key={preset.label}
                         type="button"
                         onClick={() => setTgDeadline(getDeadlineOffset(preset.days))}
-                        className="text-[10px] font-extrabold px-1.5 py-0.2 rounded bg-white hover:bg-[#0A1326] text-[#0369A1] hover:text-[#7DD3FC] border border-[#B8CCE0] cursor-pointer transition"
+                        className="badge-info hover:opacity-90 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md cursor-pointer transition"
                       >
                         {preset.label}
                       </button>
@@ -2000,13 +2034,13 @@ export default function AdminAkademik({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Pengumpulan
                 </label>
                 <select
                   value={tgJenisKumpul}
                   onChange={(e) => setTgJenisKumpul(e.target.value)}
-                  className={`${inputCls} font-bold text-[#0B1324]`}
+                  className={`${inputCls} font-bold`}
                 >
                   {JENIS_KUMPUL_OPTIONS.map((opt) => (
                     <option key={opt.id} value={opt.id}>
@@ -2017,7 +2051,7 @@ export default function AdminAkademik({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Mulai (Opsional)
                 </label>
                 <input
@@ -2029,7 +2063,7 @@ export default function AdminAkademik({
               </div>
 
               <div className="sm:col-span-3">
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Link Kumpul (Opsional)
                 </label>
                 <input
@@ -2042,7 +2076,7 @@ export default function AdminAkademik({
               </div>
 
               <div className="sm:col-span-2 lg:col-span-4">
-                <label className="block text-[11px] font-bold text-[#334155] mb-1">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Catatan (Opsional)
                 </label>
                 <input
@@ -2059,19 +2093,19 @@ export default function AdminAkademik({
             <button
               type="submit"
               disabled={saving}
-              className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 font-bold px-5 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer shadow-2xs"
+              className="btn-success px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
-                <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <Plus className="w-4 h-4 text-[#38BDF8]" />
+                <Plus className="w-4 h-4" />
               )}
               <span>{saving ? 'Menyimpan...' : 'Publikasikan'}</span>
             </button>
           </form>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex rounded-xl bg-[#F3F7FC] p-1 border border-[#D3E1F0]">
+            <div className="inline-flex rounded-xl bg-[var(--bg-muted)] p-1 border border-[var(--border-subtle)]">
               {[
                 { id: 'all', label: 'Semua', count: tugasCounts.all },
                 { id: 'active', label: 'Aktif', count: tugasCounts.active },
@@ -2085,8 +2119,8 @@ export default function AdminAkademik({
                   onClick={() => setTugasFilter(tab.id)}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer tabular-nums ${
                     tugasFilter === tab.id
-                      ? 'bg-[#0A1326] text-[#7DD3FC]'
-                      : 'text-[#334155] hover:text-[#0B1324]'
+                      ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <span>{tab.label}</span>
@@ -2099,14 +2133,12 @@ export default function AdminAkademik({
               <button
                 type="button"
                 onClick={handleCopyRekapTugas}
-                className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
-                  copiedKey === 'bulk-tugas'
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : 'bg-[#F3F7FC] text-[#0B1324] border-[#B8CCE0] hover:bg-[#0A1326] hover:text-[#7DD3FC]'
-                }`}
+                className={`${
+                  copiedKey === 'bulk-tugas' ? 'btn-success' : 'btn-primary'
+                } px-3.5 py-1.5 text-xs`}
               >
                 {copiedKey === 'bulk-tugas' ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <Check className="w-3.5 h-3.5" />
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
@@ -2118,11 +2150,11 @@ export default function AdminAkademik({
           {loading ? (
             <div className="space-y-2.5 animate-pulse" aria-hidden="true">
               {[1, 2, 3].map((n) => (
-                <div key={n} className="h-24 rounded-2xl bg-[#E8F0F8]/70" />
+                <div key={n} className="h-24 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
               ))}
             </div>
           ) : filteredTugas.length === 0 ? (
-            <div className="p-8 bg-[#F3F7FC] border-2 border-dashed border-[#B8CCE0] rounded-2xl text-center text-xs text-[#64748B]">
+            <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
               Belum ada tugas pada Semester {selectedSmt}.
             </div>
           ) : (
@@ -2137,46 +2169,48 @@ export default function AdminAkademik({
                   <div
                     key={item.id}
                     style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className={`animate-card-enter card-elevated p-4 rounded-2xl border transition-colors ${
+                    className={`animate-card-enter liquid-glass p-4 rounded-2xl transition-colors ${
                       meta.key === 'urgent'
-                        ? 'border-amber-300 bg-amber-50/30'
-                        : 'border-[#D3E1F0] hover:border-[#38BDF8]/60'
+                        ? 'border-amber-400/55 bg-amber-500/8 dark:bg-amber-500/12'
+                        : 'hover:border-[#38BDF8]/60'
                     }`}
                   >
                     {!isEditing ? (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0 space-y-1.5 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[11px] font-extrabold bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 px-2.5 py-0.5 rounded-full">
+                            <span className="badge-info text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
                               {item.kategori || 'Mentari'}
                             </span>
-                            <span className="text-[11px] font-bold bg-[#F3F7FC] text-[#334155] border border-[#D3E1F0] px-2.5 py-0.5 rounded-full">
+                            <span className="text-[11px] font-bold bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)] px-2.5 py-0.5 rounded-full">
                               {item.label || 'Digital/Online'}
                             </span>
                             <span
-                              className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full border ${meta.badgeCls}`}
+                              className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full ${meta.badgeCls}`}
                             >
                               {meta.label}
                             </span>
                           </div>
 
                           <div>
-                            <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#0369A1]">
+                            <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#0284C7] dark:text-[#7DD3FC]">
                               {item.matkul}
                             </p>
-                            <h4 className="font-extrabold text-sm sm:text-base text-[#0B1324]">
+                            <h4 className="font-extrabold text-sm sm:text-base text-[var(--text-primary)]">
                               {item.judul}
                             </h4>
                           </div>
 
                           {item.deskripsi && (
-                            <p className="text-xs text-[#334155] line-clamp-2">{item.deskripsi}</p>
+                            <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
+                              {item.deskripsi}
+                            </p>
                           )}
 
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#64748B]">
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-muted)]">
                             {!Number.isNaN(dObj.getTime()) && (
-                              <span className="inline-flex items-center gap-1 font-semibold text-[#0B1324]">
-                                <CalendarClock className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                              <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
+                                <CalendarClock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                                 <span>
                                   {dObj.toLocaleDateString('id-ID', {
                                     weekday: 'short',
@@ -2199,7 +2233,7 @@ export default function AdminAkademik({
                                 href={safeUrl}
                                 target="_blank"
                                 rel="noopener noreferrer nofollow"
-                                className="text-[#0369A1] hover:underline font-bold inline-flex items-center gap-1"
+                                className="text-[#0284C7] dark:text-[#7DD3FC] hover:underline font-bold inline-flex items-center gap-1"
                               >
                                 <ExternalLink className="w-3 h-3" />
                                 <span>Link Kumpul</span>
@@ -2212,14 +2246,12 @@ export default function AdminAkademik({
                           <button
                             type="button"
                             onClick={() => handleCopySingleTugas(item)}
-                            className={`text-xs border font-bold px-2.5 py-1.5 rounded-xl transition-colors inline-flex items-center gap-1 cursor-pointer ${
-                              copiedKey === `tg-${item.id}`
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : 'bg-[#F3F7FC] text-[#334155] border-[#D3E1F0] hover:bg-[#0A1326] hover:text-[#7DD3FC]'
-                            }`}
+                            className={`${
+                              copiedKey === `tg-${item.id}` ? 'btn-success' : 'btn-ghost'
+                            } text-xs px-2.5 py-1.5`}
                           >
                             {copiedKey === `tg-${item.id}` ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              <Check className="w-3.5 h-3.5" />
                             ) : (
                               <Copy className="w-3.5 h-3.5" />
                             )}
@@ -2243,7 +2275,7 @@ export default function AdminAkademik({
                                 deskripsi: item.deskripsi || '',
                               });
                             }}
-                            className="text-xs bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] font-bold px-3 py-1.5 rounded-xl hover:bg-[#0EA5E9] hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Edit</span>
@@ -2252,7 +2284,7 @@ export default function AdminAkademik({
                           <button
                             type="button"
                             onClick={() => handleHapusTugas(item)}
-                            className="text-xs bg-rose-50 text-rose-700 border border-rose-200 font-bold px-3 py-1.5 rounded-xl hover:bg-rose-600 hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Hapus</span>
@@ -2260,10 +2292,10 @@ export default function AdminAkademik({
                         </div>
                       </div>
                     ) : (
-                      <div className="space-y-3 bg-[#E8F0F8]/75 p-3.5 rounded-xl border border-[#D3E1F0]">
+                      <div className="liquid-glass-subtle space-y-3 p-3.5 rounded-xl">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                           <div className="sm:col-span-2">
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Mata Kuliah
                             </label>
                             <input
@@ -2273,11 +2305,11 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditTgDraft((p) => ({ ...p, matkul: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0B1324]"
+                              className={`${editInputCls} font-bold`}
                             />
                           </div>
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Kategori
                             </label>
                             <select
@@ -2285,7 +2317,7 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditTgDraft((p) => ({ ...p, kategori: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0369A1]"
+                              className={`${editInputCls} font-bold`}
                             >
                               {KATEGORI_TUGAS_OPTIONS.map((kat) => (
                                 <option key={kat} value={kat}>
@@ -2295,7 +2327,7 @@ export default function AdminAkademik({
                             </select>
                           </div>
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Bentuk
                             </label>
                             <select
@@ -2303,7 +2335,7 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditTgDraft((p) => ({ ...p, label: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0B1324]"
+                              className={`${editInputCls} font-bold`}
                             >
                               {LABEL_TUGAS_OPTIONS.map((lbl) => (
                                 <option key={lbl} value={lbl}>
@@ -2313,7 +2345,7 @@ export default function AdminAkademik({
                             </select>
                           </div>
                           <div className="sm:col-span-2">
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Judul
                             </label>
                             <input
@@ -2323,11 +2355,11 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditTgDraft((p) => ({ ...p, judul: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0B1324]"
+                              className={`${editInputCls} font-bold`}
                             />
                           </div>
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Deadline
                             </label>
                             <input
@@ -2336,11 +2368,11 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditTgDraft((p) => ({ ...p, deadline: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
                           <div>
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Link Kumpul
                             </label>
                             <input
@@ -2349,11 +2381,11 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditTgDraft((p) => ({ ...p, link_kumpul: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
                           <div className="sm:col-span-2 lg:col-span-4">
-                            <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                               Catatan
                             </label>
                             <input
@@ -2363,7 +2395,7 @@ export default function AdminAkademik({
                               onChange={(e) =>
                                 setEditTgDraft((p) => ({ ...p, deskripsi: e.target.value }))
                               }
-                              className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                              className={editInputCls}
                             />
                           </div>
                         </div>
@@ -2373,12 +2405,12 @@ export default function AdminAkademik({
                             type="button"
                             disabled={savingEdit}
                             onClick={() => handleSimpanEditTugas(item.id)}
-                            className="bg-gradient-to-r from-[#0A1326] to-[#111E38] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                            className="btn-success text-xs px-3.5 py-1.5"
                           >
                             {savingEdit ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#38BDF8]" />
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              <Check className="w-3.5 h-3.5 text-[#38BDF8]" />
+                              <Check className="w-3.5 h-3.5" />
                             )}
                             <span>{savingEdit ? 'Menyimpan...' : 'Simpan'}</span>
                           </button>
@@ -2388,7 +2420,7 @@ export default function AdminAkademik({
                               setEditingTgId(null);
                               setEditTgDraft(null);
                             }}
-                            className="bg-white border border-[#B8CCE0] text-[#334155] text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 hover:bg-[#F3F7FC] cursor-pointer"
+                            className="btn-ghost text-xs px-3.5 py-1.5"
                           >
                             <X className="w-3.5 h-3.5" />
                             <span>Batal</span>

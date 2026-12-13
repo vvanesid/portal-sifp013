@@ -31,6 +31,7 @@ const LEGACY_SEMINAR_CACHE_KEY = 'sifp013_seminar_beranda_v2';
 const SEMINAR_EVENT_NAME = PORTAL_EVENTS.SEMINAR_UPDATED || 'sifp013-seminar-updated';
 const SEMINAR_SELECT_COLUMNS =
   'id, judul, kategori, pembicara, lokasi, waktu_mulai, waktu_selesai, deskripsi, link_daftar, created_at';
+const STRICT_MODE_JOIN_DELAY_MS = 60;
 
 function parseValidDate(raw) {
   if (!raw) return null;
@@ -254,10 +255,14 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
       fetchSeminars(false);
     }, 300);
 
+    let cancelled = false;
+    let channel = null;
+
     const setupChannel = () => {
-      if (!isSupabaseConfigured) return null;
+      if (!isSupabaseConfigured || cancelled || !isMountedRef.current) return null;
+      const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       return supabase
-        .channel(`public-seminar-widget-${Date.now()}`)
+        .channel(`public-seminar-widget-${uid}`)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'seminar_workshop' },
@@ -266,7 +271,10 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
         .subscribe();
     };
 
-    let channel = setupChannel();
+    const joinTimer = window.setTimeout(() => {
+      channel = setupChannel();
+    }, STRICT_MODE_JOIN_DELAY_MS);
+
     const unsubSeminarEvent = onPortalEvent(SEMINAR_EVENT_NAME, debouncedFetch);
     const unsubKegiatanEvent = onPortalEvent(PORTAL_EVENTS.KEGIATAN_UPDATED, debouncedFetch);
 
@@ -291,6 +299,8 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
     window.addEventListener('storage', handleStorageSync);
 
     return () => {
+      cancelled = true;
+      window.clearTimeout(joinTimer);
       debouncedFetch.cancel();
       unsubSeminarEvent();
       unsubKegiatanEvent();
@@ -354,21 +364,23 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
   }
 
   return (
-    <section className="card-elevated rounded-2xl p-5 border border-[#E2DFD7] bg-white space-y-4">
+    <section className="liquid-glass rounded-2xl p-5 sm:p-6 space-y-4 animate-fade-in">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <div className="p-2 rounded-xl bg-[#EFECE6] text-[#181C24] border border-[#E2DFD7]">
-            <Presentation className="w-4 h-4 text-[#C28B34]" />
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
+            <Presentation className="w-5 h-5" />
           </div>
-          <h3 className="text-base font-extrabold text-[#181C24]">Agenda Seminar</h3>
+          <h3 className="text-base font-extrabold text-[var(--text-primary)] truncate">
+            Agenda Seminar
+          </h3>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           {typeof onOpenAll === 'function' && (
             <button
               type="button"
               onClick={onOpenAll}
-              className="px-3 py-1 rounded-full text-xs font-bold bg-[#EFECE6] hover:bg-[#181C24] text-[#181C24] hover:text-white border border-[#E2DFD7] transition cursor-pointer"
+              className="btn-ghost px-3 py-1.5 text-xs"
             >
               Semua
             </button>
@@ -379,9 +391,11 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
             onClick={() => fetchSeminars(true)}
             disabled={refreshing}
             aria-label="Muat ulang agenda seminar"
-            className="p-1.5 rounded-full bg-[#EFECE6] hover:bg-[#E2DFD7] text-[#181C24] border border-[#E2DFD7] transition cursor-pointer disabled:opacity-50"
+            className="btn-ghost w-8 h-8 p-0"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`}
+            />
           </button>
         </div>
       </div>
@@ -389,94 +403,101 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
       {loading ? (
         <div className="space-y-2.5 animate-pulse" aria-hidden="true">
           {[1, 2].map((n) => (
-            <div key={n} className="h-24 rounded-xl bg-[#EFECE6]/70 border border-[#E2DFD7]" />
+            <div key={n} className="h-24 rounded-xl bg-[var(--bg-muted)] opacity-70" />
           ))}
         </div>
       ) : (
         <div className="space-y-3">
-          {upcomingSeminars.map((item) => {
+          {upcomingSeminars.map((item, idx) => {
             const badge = getSeminarBadge(item.waktu_mulai, item.waktu_selesai, nowTimestamp);
             const jamRange = formatTimeRangeWib(item.waktu_mulai, item.waktu_selesai);
             const badgeCls =
               badge.tone === 'live'
-                ? 'bg-emerald-600 text-white border-emerald-600'
+                ? 'btn-success pointer-events-none'
                 : badge.tone === 'today'
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                ? 'badge-success'
                 : badge.tone === 'soon'
-                ? 'bg-[#FDF8EE] text-[#8A5E1B] border-[#E8D4AE]'
+                ? 'badge-warning'
                 : badge.tone === 'past'
-                ? 'bg-[#EFECE6] text-[#767C89] border-[#E2DFD7]'
-                : 'bg-white text-[#4A505C] border-[#E2DFD7]';
+                ? 'bg-[var(--bg-muted)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
+                : 'badge-info';
 
             return (
               <article
                 key={item.id}
-                className="p-4 rounded-xl bg-[#EFECE6]/45 border border-[#E2DFD7] hover:border-[#C28B34]/70 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                style={{ animationDelay: `${Math.min(idx, 5) * 35}ms` }}
+                className="animate-card-enter liquid-glass-subtle p-4 rounded-xl hover:border-[#38BDF8]/60 transition-all duration-200 flex flex-col gap-3"
               >
-                <div className="space-y-1.5 min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#181C24] text-[#E8C584]">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="badge-info text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full">
                       {item.kategori}
+                    </span>
+
+                    <span
+                      className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 tabular-nums ${badgeCls}`}
+                    >
+                      {badge.tone === 'live' && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+                      )}
+                      <span>{badge.label}</span>
                     </span>
                   </div>
 
-                  <h4 className="font-extrabold text-sm text-[#181C24] leading-snug">
+                  <h4 className="font-extrabold text-sm text-[var(--text-primary)] leading-snug">
                     {item.judul}
                   </h4>
 
                   {item.deskripsi && (
-                    <p className="text-[11.5px] text-[#4A505C] line-clamp-2 leading-relaxed">
+                    <p className="text-[11.5px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
                       {item.deskripsi}
                     </p>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#4A505C]">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)] pt-0.5">
                     {item.pembicara_text && (
                       <span className="inline-flex items-center gap-1 min-w-0">
-                        <User className="w-3.5 h-3.5 text-[#767C89] shrink-0" />
+                        <User className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                         <span className="truncate">{item.pembicara_text}</span>
                       </span>
                     )}
 
-                    <span className="inline-flex items-center gap-1 font-semibold text-[#181C24]">
-                      <Calendar className="w-3.5 h-3.5 text-[#C28B34] shrink-0" />
+                    <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
+                      <Calendar className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
                       <span>{badge.formatted}</span>
                     </span>
 
                     {jamRange && (
-                      <span className="inline-flex items-center gap-1 tabular-nums">
-                        <Clock className="w-3.5 h-3.5 text-[#767C89] shrink-0" />
+                      <span className="inline-flex items-center gap-1 tabular-nums text-[var(--text-muted)]">
+                        <Clock className="w-3.5 h-3.5 shrink-0" />
                         <span>{jamRange}</span>
                       </span>
                     )}
 
-                    <span className="inline-flex items-center gap-1">
-                      <MapPin className="w-3.5 h-3.5 text-[#767C89] shrink-0" />
+                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                      <MapPin className="w-3.5 h-3.5 shrink-0" />
                       <span>{item.lokasi}</span>
                     </span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <span
-                    className={`text-xs font-extrabold px-2.5 py-1.5 rounded-lg border whitespace-nowrap inline-flex items-center gap-1.5 tabular-nums ${badgeCls}`}
-                  >
-                    {badge.tone === 'live' && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
-                    )}
-                    <span>{badge.label}</span>
-                  </span>
-
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
                   <button
                     type="button"
                     onClick={() => handleCopyInfo(item)}
                     aria-label="Salin info seminar"
-                    className="p-2 rounded-lg bg-white hover:bg-[#EFECE6] text-[#181C24] border border-[#E2DFD7] transition cursor-pointer"
+                    className={`${copiedId === item.id ? 'btn-success' : 'btn-ghost'} px-2.5 py-1.5 text-xs`}
                   >
                     {copiedId === item.id ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Tersalin</span>
+                      </>
                     ) : (
-                      <Copy className="w-3.5 h-3.5 text-[#4A505C]" />
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                        <span>Salin</span>
+                      </>
                     )}
                   </button>
 
@@ -485,10 +506,10 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
                       href={item.link_daftar}
                       target="_blank"
                       rel="noopener noreferrer nofollow"
-                      className="px-3 py-1.5 rounded-lg bg-[#181C24] hover:bg-[#2B313E] text-white text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+                      className="btn-primary px-3 py-1.5 text-xs whitespace-nowrap"
                     >
                       <span>Daftar</span>
-                      <ExternalLink className="w-3 h-3 text-[#E8C584]" />
+                      <ExternalLink className="w-3 h-3" />
                     </a>
                   )}
                 </div>
