@@ -51,6 +51,7 @@ const BERANDA_SEMINAR_CACHE_KEYS = [
 const SEMINAR_EVENT_NAME = PORTAL_EVENTS.SEMINAR_UPDATED || 'sifp013-seminar-updated';
 const SEMINAR_SELECT_COLUMNS =
   'id, judul, kategori, pembicara, lokasi, waktu_mulai, waktu_selesai, deskripsi, link_daftar, created_at';
+const STRICT_MODE_JOIN_DELAY_MS = 60;
 
 const KATEGORI_SEMINAR = ['Seminar', 'Workshop', 'Webinar', 'Lomba / Kompetisi'];
 const MAX_JUDUL_LEN = 160;
@@ -173,7 +174,9 @@ async function verifySeminarAccess(isAdminProp, userRolesProp) {
 
     const hasLocalRole =
       Array.isArray(userRolesProp) &&
-      userRolesProp.some((r) => ['sekretaris', 'panitia'].includes(String(r?.role || '').toLowerCase()));
+      userRolesProp.some((r) =>
+        ['sekretaris', 'panitia'].includes(String(r?.role || '').toLowerCase())
+      );
     if (!hasLocalRole) return false;
 
     const { data: roleRows, error: roleErr } = await supabase
@@ -306,15 +309,22 @@ export default function AdminSeminar({
 
     const debouncedFetch = createDebouncedFn(() => fetchSeminar(), 300);
 
-    const channel = isSupabaseConfigured
-      ? supabase
-          .channel(`admin-seminar-sync-${Date.now()}`)
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'seminar_workshop' },
-            debouncedFetch
-          )
-          .subscribe()
+    let cancelled = false;
+    let channel = null;
+
+    const joinTimer = isSupabaseConfigured
+      ? window.setTimeout(() => {
+          if (cancelled || !isMountedRef.current) return;
+          const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          channel = supabase
+            .channel(`admin-seminar-sync-${uid}`)
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'seminar_workshop' },
+              debouncedFetch
+            )
+            .subscribe();
+        }, STRICT_MODE_JOIN_DELAY_MS)
       : null;
 
     const handleStorage = (e) => {
@@ -325,6 +335,8 @@ export default function AdminSeminar({
 
     window.addEventListener('storage', handleStorage);
     return () => {
+      cancelled = true;
+      if (joinTimer) window.clearTimeout(joinTimer);
       debouncedFetch.cancel();
       window.removeEventListener('storage', handleStorage);
       if (channel) supabase.removeChannel(channel);
@@ -685,15 +697,18 @@ export default function AdminSeminar({
   }, [seminarList, filterState, deferredSearch, nowMs]);
 
   const inputCls =
-    'w-full px-3.5 py-2 bg-white border border-[#B8CCE0] rounded-xl text-sm text-[#0B1324] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-all';
+    'w-full px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
+  const editInputCls =
+    'w-full px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
 
   return (
-    <div ref={formTopRef} className="animate-fade-in">
-      <div className="flex items-center justify-between gap-2 mb-5">
+    <div ref={formTopRef} className="animate-fade-in space-y-5">
+      {/* Top Bar */}
+      <div className="flex items-center justify-between gap-2 pb-3.5 border-b border-[var(--border-subtle)]">
         <button
           type="button"
           onClick={onBack}
-          className="text-xs text-[#0B1324] font-bold flex items-center gap-1.5 bg-[#E8F0F8] hover:bg-[#0A1326] hover:text-[#7DD3FC] border border-[#B8CCE0] px-3.5 py-2 rounded-xl w-fit transition-all duration-200 active:scale-[0.98] group cursor-pointer"
+          className="btn-ghost px-3.5 py-2 text-xs group"
         >
           <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
           <span>Menu Admin</span>
@@ -704,21 +719,28 @@ export default function AdminSeminar({
           disabled={refreshing}
           onClick={handleManualRefresh}
           aria-label="Muat ulang daftar seminar"
-          className="p-2 rounded-xl bg-[#F3F7FC] hover:bg-[#E8F0F8] text-[#334155] hover:text-[#0B1324] border border-[#D3E1F0] transition cursor-pointer disabled:opacity-50"
+          className="btn-ghost w-9 h-9 p-0"
         >
-          <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`} />
+          <RefreshCw
+            className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`}
+          />
         </button>
       </div>
 
+      {/* Form Tambah Seminar */}
       <form
         onSubmit={handleTambah}
-        className="bg-[#E8F0F8]/75 p-5 rounded-2xl border border-[#D3E1F0] mb-6 space-y-3.5"
+        className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
       >
-        <h3 className="font-extrabold text-[#0B1324] text-sm">Tambah Seminar & Workshop</h3>
+        <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
+          Tambah Seminar &amp; Workshop
+        </h3>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="sm:col-span-2">
-            <label className="block text-[11px] font-bold text-[#334155] mb-1">Judul Acara *</label>
+            <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+              Judul Acara *
+            </label>
             <input
               type="text"
               maxLength={MAX_JUDUL_LEN}
@@ -730,11 +752,13 @@ export default function AdminSeminar({
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#334155] mb-1">Kategori</label>
+            <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+              Kategori
+            </label>
             <select
               value={kategori}
               onChange={(e) => setKategori(e.target.value)}
-              className={`${inputCls} font-bold text-[#0369A1]`}
+              className={`${inputCls} font-bold`}
             >
               {KATEGORI_SEMINAR.map((kat) => (
                 <option key={kat} value={kat}>
@@ -745,7 +769,7 @@ export default function AdminSeminar({
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#334155] mb-1">
+            <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
               Lokasi / Platform
             </label>
             <input
@@ -759,7 +783,7 @@ export default function AdminSeminar({
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#334155] mb-1">
+            <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
               Waktu Mulai *
             </label>
             <input
@@ -772,14 +796,16 @@ export default function AdminSeminar({
 
           <div>
             <div className="flex items-center justify-between gap-1 mb-1">
-              <label className="block text-[11px] font-bold text-[#334155]">Waktu Selesai *</label>
+              <label className="block text-[11px] font-bold text-[var(--text-secondary)]">
+                Waktu Selesai *
+              </label>
               <div className="flex items-center gap-1">
                 {[1.5, 2, 3].map((hrs) => (
                   <button
                     key={hrs}
                     type="button"
                     onClick={() => setWaktuSelesai(addHoursToLocalInput(waktuMulai, hrs))}
-                    className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-white hover:bg-[#0A1326] text-[#0369A1] hover:text-[#7DD3FC] border border-[#B8CCE0] transition cursor-pointer"
+                    className="badge-info hover:opacity-90 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition cursor-pointer"
                   >
                     +{hrs}j
                   </button>
@@ -796,7 +822,9 @@ export default function AdminSeminar({
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#334155] mb-1">Pembicara</label>
+            <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+              Pembicara
+            </label>
             <input
               type="text"
               maxLength={MAX_PEMBICARA_LEN}
@@ -808,7 +836,9 @@ export default function AdminSeminar({
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#334155] mb-1">Link Daftar</label>
+            <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+              Link Daftar
+            </label>
             <input
               type="url"
               value={linkDaftar}
@@ -819,7 +849,7 @@ export default function AdminSeminar({
           </div>
 
           <div className="sm:col-span-2 lg:col-span-4">
-            <label className="block text-[11px] font-bold text-[#334155] mb-1">
+            <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
               Deskripsi / Benefit (Opsional)
             </label>
             <input
@@ -836,27 +866,28 @@ export default function AdminSeminar({
         <button
           type="submit"
           disabled={saving}
-          className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 font-bold px-5 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer shadow-2xs"
+          className="btn-success px-5 py-2.5 text-xs font-extrabold"
         >
           {saving ? (
-            <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+            <Loader2 className="w-4 h-4 animate-spin" />
           ) : (
-            <Plus className="w-4 h-4 text-[#38BDF8]" />
+            <Plus className="w-4 h-4" />
           )}
           <span>{saving ? 'Menyimpan...' : 'Publikasikan'}</span>
         </button>
       </form>
 
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-4">
+      {/* Header Daftar & Filter */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-[#0A1326] text-[#38BDF8] border border-[#38BDF8]/40 shrink-0">
+          <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
             <Presentation className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="text-lg font-extrabold text-[#0B1324] tabular-nums">
+            <h3 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tabular-nums">
               Agenda Seminar ({sortedFilteredList.length})
             </h3>
-            <p className="text-xs text-[#64748B] mt-0.5">
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
               Sinkron ke widget Seminar Beranda.
             </p>
           </div>
@@ -864,7 +895,7 @@ export default function AdminSeminar({
 
         {seminarList.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl bg-[#F3F7FC] p-1 border border-[#D3E1F0]">
+            <div className="inline-flex rounded-xl bg-[var(--bg-muted)] p-1 border border-[var(--border-subtle)]">
               {[
                 { id: 'all', label: 'Semua', count: counts.all },
                 { id: 'upcoming', label: 'Aktif', count: counts.upcoming },
@@ -877,8 +908,8 @@ export default function AdminSeminar({
                   onClick={() => setFilterState(tab.id)}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer tabular-nums ${
                     filterState === tab.id
-                      ? 'bg-[#0A1326] text-[#7DD3FC]'
-                      : 'text-[#334155] hover:text-[#0B1324]'
+                      ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <span>{tab.label}</span>
@@ -888,7 +919,7 @@ export default function AdminSeminar({
             </div>
 
             <div className="relative flex-1 sm:w-52">
-              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 maxLength={80}
@@ -896,14 +927,14 @@ export default function AdminSeminar({
                 aria-label="Cari seminar atau pembicara"
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari acara / pembicara..."
-                className="w-full pl-8 pr-7 py-2 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-xs text-[#0B1324] focus:bg-white focus:outline-none focus:border-[#38BDF8]"
+                className="w-full pl-8 pr-7 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8] transition-colors"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="Hapus pencarian"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0B1324] cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -913,14 +944,15 @@ export default function AdminSeminar({
         )}
       </div>
 
+      {/* Daftar Seminar */}
       {loading ? (
         <div className="space-y-2.5 animate-pulse" aria-hidden="true">
           {[1, 2].map((n) => (
-            <div key={n} className="h-24 rounded-2xl bg-[#E8F0F8]/70" />
+            <div key={n} className="h-24 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
           ))}
         </div>
       ) : sortedFilteredList.length === 0 ? (
-        <div className="p-8 bg-[#F3F7FC] border-2 border-dashed border-[#B8CCE0] rounded-2xl text-center text-xs text-[#64748B]">
+        <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
           {seminarList.length === 0 ? 'Belum ada agenda seminar.' : 'Acara tidak ditemukan.'}
         </div>
       ) : (
@@ -939,48 +971,52 @@ export default function AdminSeminar({
               <div
                 key={item.id}
                 style={{ animationDelay: `${Math.min(idx, 8) * 30}ms` }}
-                className={`animate-card-enter card-elevated p-4 rounded-2xl border transition-colors ${
+                className={`animate-card-enter liquid-glass p-4 rounded-2xl transition-colors ${
                   isLive
-                    ? 'border-emerald-300 bg-emerald-50/35'
+                    ? 'border-emerald-400/55 bg-emerald-500/8 dark:bg-emerald-500/12'
                     : isEnded
-                    ? 'border-[#D3E1F0] opacity-75'
-                    : 'border-[#D3E1F0] hover:border-[#38BDF8]/60'
+                    ? 'opacity-70'
+                    : 'hover:border-[#38BDF8]/60'
                 }`}
               >
                 {!isEditing ? (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="min-w-0 space-y-1.5">
+                    <div className="min-w-0 space-y-1.5 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] font-extrabold bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 px-2.5 py-0.5 rounded-full">
+                        <span className="badge-info text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
                           {item.kategori || 'Seminar'}
                         </span>
 
                         {isLive ? (
-                          <span className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                            <span className="w-2 h-2 rounded-full bg-emerald-600 animate-ping" />
+                          <span className="badge-success inline-flex items-center gap-1.5 text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
                             <span>LIVE</span>
                           </span>
                         ) : isEnded ? (
-                          <span className="text-[10.5px] font-extrabold bg-[#E8F0F8] text-[#64748B] border border-[#D3E1F0] px-2.5 py-0.5 rounded-full">
+                          <span className="text-[10.5px] font-extrabold bg-[var(--bg-muted)] text-[var(--text-muted)] border border-[var(--border-subtle)] px-2.5 py-0.5 rounded-full">
                             Selesai
                           </span>
                         ) : (
-                          <span className="text-[10.5px] font-extrabold bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] px-2.5 py-0.5 rounded-full">
+                          <span className="badge-info text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full">
                             Mendatang
                           </span>
                         )}
                       </div>
 
-                      <h4 className="font-extrabold text-[#0B1324] text-sm">{item.judul}</h4>
+                      <h4 className="font-extrabold text-[var(--text-primary)] text-sm">
+                        {item.judul}
+                      </h4>
 
                       {item.deskripsi && (
-                        <p className="text-xs text-[#334155] line-clamp-2">{item.deskripsi}</p>
+                        <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
+                          {item.deskripsi}
+                        </p>
                       )}
 
-                      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-[#64748B]">
+                      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-[var(--text-muted)]">
                         {!Number.isNaN(startObj.getTime()) && (
-                          <span className="inline-flex items-center gap-1 font-semibold text-[#0B1324] tabular-nums">
-                            <CalendarClock className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                          <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)] tabular-nums">
+                            <CalendarClock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                             <span>
                               {startObj.toLocaleDateString('id-ID', {
                                 weekday: 'short',
@@ -1005,14 +1041,14 @@ export default function AdminSeminar({
 
                         {item.lokasi && (
                           <span className="inline-flex items-center gap-1">
-                            <MapPin className="w-3.5 h-3.5 text-[#0369A1]" />
+                            <MapPin className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                             <span>{item.lokasi}</span>
                           </span>
                         )}
 
                         {speakers.length === 1 && (
-                          <span className="inline-flex items-center gap-1 text-[#0B1324]">
-                            <User className="w-3.5 h-3.5 text-[#64748B]" />
+                          <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
+                            <User className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                             <span>
                               {speakers[0].nama}
                               {speakers[0].peran ? ` (${speakers[0].peran})` : ''}
@@ -1021,8 +1057,8 @@ export default function AdminSeminar({
                         )}
 
                         {speakers.length > 1 && (
-                          <span className="inline-flex items-center gap-1 text-[#0B1324]">
-                            <Users className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                          <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
+                            <Users className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
                             <span>
                               {speakers
                                 .map((s) => (s.peran ? `${s.nama} (${s.peran})` : s.nama))
@@ -1036,7 +1072,7 @@ export default function AdminSeminar({
                             href={safeRegisterUrl}
                             target="_blank"
                             rel="noopener noreferrer nofollow"
-                            className="text-[#0369A1] hover:underline font-bold inline-flex items-center gap-1"
+                            className="text-[#0284C7] dark:text-[#7DD3FC] hover:underline font-bold inline-flex items-center gap-1"
                           >
                             <ExternalLink className="w-3 h-3" />
                             <span>Link Daftar</span>
@@ -1045,19 +1081,17 @@ export default function AdminSeminar({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 self-start sm:self-center shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-center shrink-0">
                       <button
                         type="button"
                         onClick={() => handleCopyInfo(item)}
                         title="Salin info acara"
-                        className={`text-xs border font-bold px-2.5 py-1.5 rounded-xl transition-colors inline-flex items-center gap-1 cursor-pointer ${
-                          copiedId === item.id
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-[#F3F7FC] text-[#334155] border-[#D3E1F0] hover:bg-[#0A1326] hover:text-[#7DD3FC]'
-                        }`}
+                        className={`${
+                          copiedId === item.id ? 'btn-success' : 'btn-ghost'
+                        } text-xs px-2.5 py-1.5`}
                       >
                         {copiedId === item.id ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <Check className="w-3.5 h-3.5" />
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
                         )}
@@ -1070,7 +1104,7 @@ export default function AdminSeminar({
                         type="button"
                         onClick={() => handleDuplicateToForm(item)}
                         title="Duplikat ke form"
-                        className="text-xs bg-[#F3F7FC] text-[#334155] border border-[#D3E1F0] font-bold px-2.5 py-1.5 rounded-xl hover:bg-[#0A1326] hover:text-[#7DD3FC] transition-colors inline-flex items-center gap-1 cursor-pointer"
+                        className="btn-ghost text-xs px-2.5 py-1.5"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span className="hidden lg:inline">Duplikat</span>
@@ -1079,7 +1113,7 @@ export default function AdminSeminar({
                       <button
                         type="button"
                         onClick={() => startEdit(item)}
-                        className="text-xs bg-[#F0F9FF] text-[#0369A1] border border-[#BAE6FD] font-bold px-3 py-1.5 rounded-xl hover:bg-[#0EA5E9] hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                        className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                         <span>Edit</span>
@@ -1088,7 +1122,7 @@ export default function AdminSeminar({
                       <button
                         type="button"
                         onClick={() => handleHapus(item)}
-                        className="text-xs bg-rose-50 text-rose-700 border border-rose-200 font-bold px-3 py-1.5 rounded-xl hover:bg-rose-600 hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
+                        className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>Hapus</span>
@@ -1096,10 +1130,10 @@ export default function AdminSeminar({
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-3 bg-[#E8F0F8]/75 p-3.5 rounded-xl border border-[#D3E1F0]">
+                  <div className="liquid-glass-subtle space-y-3 p-3.5 rounded-xl">
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                       <div className="sm:col-span-2">
-                        <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                        <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                           Judul Acara
                         </label>
                         <input
@@ -1109,12 +1143,12 @@ export default function AdminSeminar({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, judul: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0B1324]"
+                          className={`${editInputCls} font-bold`}
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                        <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                           Kategori
                         </label>
                         <select
@@ -1122,7 +1156,7 @@ export default function AdminSeminar({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, kategori: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs font-bold text-[#0369A1]"
+                          className={`${editInputCls} font-bold`}
                         >
                           {KATEGORI_SEMINAR.map((kat) => (
                             <option key={kat} value={kat}>
@@ -1133,7 +1167,7 @@ export default function AdminSeminar({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                        <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                           Lokasi / Platform
                         </label>
                         <input
@@ -1143,24 +1177,24 @@ export default function AdminSeminar({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, lokasi: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                          className={editInputCls}
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                        <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                           Waktu Mulai
                         </label>
                         <input
                           type="datetime-local"
                           value={editDraft.waktu_mulai}
                           onChange={(e) => handleEditStartSync(e.target.value)}
-                          className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                          className={editInputCls}
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                        <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                           Waktu Selesai
                         </label>
                         <input
@@ -1170,12 +1204,12 @@ export default function AdminSeminar({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, waktu_selesai: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                          className={editInputCls}
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                        <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                           Pembicara
                         </label>
                         <input
@@ -1185,12 +1219,12 @@ export default function AdminSeminar({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, pembicara: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                          className={editInputCls}
                         />
                       </div>
 
                       <div>
-                        <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                        <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                           Link Daftar
                         </label>
                         <input
@@ -1199,12 +1233,12 @@ export default function AdminSeminar({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, link_daftar: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                          className={editInputCls}
                         />
                       </div>
 
                       <div className="sm:col-span-2 lg:col-span-4">
-                        <label className="block text-[10px] font-bold text-[#334155] mb-1">
+                        <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                           Deskripsi
                         </label>
                         <input
@@ -1214,7 +1248,7 @@ export default function AdminSeminar({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, deskripsi: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 bg-white border border-[#B8CCE0] rounded-lg text-xs text-[#0B1324]"
+                          className={editInputCls}
                         />
                       </div>
                     </div>
@@ -1224,12 +1258,12 @@ export default function AdminSeminar({
                         type="button"
                         disabled={savingEdit}
                         onClick={() => handleSimpanEdit(item.id)}
-                        className="bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                        className="btn-success text-xs px-3.5 py-1.5"
                       >
                         {savingEdit ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#38BDF8]" />
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : (
-                          <Check className="w-3.5 h-3.5 text-[#38BDF8]" />
+                          <Check className="w-3.5 h-3.5" />
                         )}
                         <span>{savingEdit ? 'Menyimpan...' : 'Simpan'}</span>
                       </button>
@@ -1239,7 +1273,7 @@ export default function AdminSeminar({
                           setEditingId(null);
                           setEditDraft(null);
                         }}
-                        className="bg-white border border-[#B8CCE0] text-[#334155] text-xs font-bold px-3.5 py-1.5 rounded-lg inline-flex items-center gap-1 hover:bg-[#F3F7FC] cursor-pointer"
+                        className="btn-ghost text-xs px-3.5 py-1.5"
                       >
                         <X className="w-3.5 h-3.5" />
                         <span>Batal</span>
