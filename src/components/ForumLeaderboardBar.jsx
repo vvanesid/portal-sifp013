@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   ChevronDown,
   HelpCircle,
   Trophy,
@@ -169,6 +170,8 @@ function ForumLeaderboardBar({
     <div className="space-y-1.5">
       {topContributors.map((item, idx) => {
         const itemKey = String(item.key || item.email || `top-${idx}`);
+        const cleanEmailFilter = item.email ? normalizeEmail(item.email) : '';
+        const filterValue = cleanEmailFilter || itemKey;
         const safeName =
           sanitizePlainText(item.name || 'Mahasiswa', {
             maxLen: 120,
@@ -176,7 +179,10 @@ function ForumLeaderboardBar({
           }) || 'Mahasiswa';
         const safeAvatar = sanitizeAvatarUrl(item.avatarUrl || '') || null;
         const itemPoints = Math.max(0, Math.floor(Number(item.points) || 0));
-        const isSelected = selectedAuthor === itemKey;
+        const isSelected =
+          Boolean(selectedAuthor) &&
+          (selectedAuthor === itemKey ||
+            (cleanEmailFilter && selectedAuthor === cleanEmailFilter));
         const tierLabel = item.tier?.label || getContributorProgress(itemPoints).tier.label;
 
         const rankCls =
@@ -194,8 +200,8 @@ function ForumLeaderboardBar({
             type="button"
             aria-pressed={isSelected}
             title={`Filter diskusi ${safeName} (${tierLabel} • ${itemPoints}p)`}
-            onClick={() => onSelectAuthor?.(isSelected ? '' : itemKey)}
-            className={`w-full px-2.5 py-2 rounded-xl border text-left transition active:scale-[0.98] cursor-pointer flex items-center gap-2.5 ${
+            onClick={() => onSelectAuthor?.(isSelected ? '' : filterValue)}
+            className={`group w-full px-2.5 py-2 rounded-xl border text-left transition active:scale-95 cursor-pointer flex items-center gap-2 ${
               isSelected
                 ? 'bg-sky-500/12 border-[#38BDF8] ring-1 ring-[#38BDF8]/40'
                 : 'bg-[var(--bg-surface)]/75 border-[var(--border-subtle)] hover:border-[#38BDF8]/60 hover:bg-[var(--bg-subtle)]/80'
@@ -222,21 +228,25 @@ function ForumLeaderboardBar({
               <p className="text-xs font-extrabold text-[var(--text-primary)] truncate leading-tight">
                 {safeName}
               </p>
-              <p className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5">
-                {tierLabel}
+              <p className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5 tabular-nums">
+                {tierLabel} · <b className="text-[#0284C7] dark:text-[#7DD3FC]">{itemPoints}p</b>
               </p>
             </div>
 
-            <span className="text-[11px] font-extrabold text-[#0284C7] dark:text-[#7DD3FC] tabular-nums shrink-0">
-              {itemPoints}p
-            </span>
+            <ArrowRight
+              className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                isSelected
+                  ? 'text-[#0284C7] dark:text-[#38BDF8] translate-x-0.5'
+                  : 'text-[var(--text-muted)] group-hover:text-[#0284C7] dark:group-hover:text-[#38BDF8] group-hover:translate-x-0.5'
+              }`}
+            />
           </button>
         );
       })}
     </div>
   );
 
-  // Mode Mobile Collapsible: ringkas saat tertutup, lengkap saat diperluas
+  // Mode Collapsible (Mobile / Compact)
   if (isCollapsible) {
     return (
       <section className="liquid-glass rounded-2xl overflow-hidden">
@@ -269,7 +279,7 @@ function ForumLeaderboardBar({
               </span>
             )}
             <span className="text-[11px] font-semibold text-[var(--text-muted)]">
-              {expanded ? 'Tutup' : 'Klasemen'}
+              {expanded ? 'Tutup' : 'Poin'}
             </span>
             <ChevronDown
               className={`w-4 h-4 text-[var(--text-muted)] transition-transform duration-200 ${

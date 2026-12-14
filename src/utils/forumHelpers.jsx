@@ -13,17 +13,21 @@ import {
 import ContributorBadge from '../components/ContributorBadge';
 export { ContributorBadge };
 import {
+  BookOpen,
   Check,
   Copy,
   ExternalLink,
   FileText,
   Film,
   Globe,
+  HelpCircle,
   Image as ImageIcon,
   Maximize2,
+  MessageSquare,
   Play,
   Share2,
   Sparkles,
+  Target,
 } from 'lucide-react';
 
 export const ADMIN_EMAIL = MODERATOR_EMAIL;
@@ -132,6 +136,45 @@ export function getKategoriStyle(kat) {
   }
 }
 
+export function getKategoriVisualMeta(kat) {
+  switch (kat) {
+    case 'Kisi-Kisi':
+      return {
+        Icon: Target,
+        boxCls:
+          'bg-gradient-to-br from-sky-500/20 via-[#0EA5E9]/15 to-[#0A1326]/20 border-[#38BDF8]/40 text-[#0284C7] dark:text-[#7DD3FC]',
+        iconBgCls: 'bg-sky-500/15 text-[#0284C7] dark:text-[#7DD3FC] border-[#38BDF8]/35',
+        shortTag: 'Kisi-Kisi',
+      };
+    case 'Catatan Materi':
+      return {
+        Icon: BookOpen,
+        boxCls:
+          'bg-gradient-to-br from-emerald-500/20 via-teal-500/15 to-[#0A1326]/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300',
+        iconBgCls:
+          'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35',
+        shortTag: 'Catatan',
+      };
+    case 'Tanya Tugas':
+      return {
+        Icon: HelpCircle,
+        boxCls:
+          'bg-gradient-to-br from-amber-500/20 via-orange-500/15 to-[#0A1326]/15 border-amber-500/35 text-amber-700 dark:text-amber-300',
+        iconBgCls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35',
+        shortTag: 'Tugas',
+      };
+    default:
+      return {
+        Icon: MessageSquare,
+        boxCls:
+          'bg-gradient-to-br from-indigo-500/18 via-sky-500/12 to-[#0A1326]/20 border-indigo-400/35 text-indigo-700 dark:text-indigo-300',
+        iconBgCls:
+          'bg-indigo-500/14 text-indigo-700 dark:text-indigo-300 border-indigo-400/35',
+        shortTag: 'Diskusi',
+      };
+  }
+}
+
 export function getInitials(name) {
   if (!name) return 'SI';
   const parts = String(name)
@@ -190,6 +233,28 @@ export function formatTimeShort(dateStr) {
 
   const diffDays = Math.floor(diffSec / 86400);
   if (diffDays < 7) return `${diffDays}h`;
+
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return date.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  });
+}
+
+export function formatTimeAgo(dateStr) {
+  if (!dateStr) return '';
+  const date = new Date(dateStr);
+  if (Number.isNaN(date.getTime())) return '';
+
+  const now = new Date();
+  const diffSec = Math.max(0, Math.floor((now.getTime() - date.getTime()) / 1000));
+  if (diffSec < 60) return 'Baru saja';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m lalu`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}j lalu`;
+
+  const diffDays = Math.floor(diffSec / 86400);
+  if (diffDays < 7) return `${diffDays}h lalu`;
 
   const sameYear = date.getFullYear() === now.getFullYear();
   return date.toLocaleDateString('id-ID', {
@@ -856,7 +921,16 @@ export const FormattedText = memo(function FormattedText({ text, maxChars = 320 
   );
 });
 
-export const CardMediaThumbnail = memo(function CardMediaThumbnail({ rawLinkLampiran }) {
+/**
+ * Thumbnail persegi membulat (rounded-xl) untuk kartu thread horizontal.
+ * Menampilkan pratinjau media/embed jika ada, atau visual badge kategori/matkul jika teks biasa.
+ */
+export const ThreadSquareThumbnail = memo(function ThreadSquareThumbnail({
+  rawLinkLampiran,
+  kategori = 'Diskusi',
+  semester = 3,
+  compact = false,
+}) {
   const links = useMemo(() => parseAttachmentLinks(rawLinkLampiran), [rawLinkLampiran]);
   const summaryTitle = useMemo(
     () => getAttachmentSummaryLabel(rawLinkLampiran),
@@ -876,15 +950,17 @@ export const CardMediaThumbnail = memo(function CardMediaThumbnail({ rawLinkLamp
     setImgFailed(false);
   }, [info?.thumbUrl]);
 
-  if (!info || links.length === 0) return null;
+  const sizeCls = compact
+    ? 'w-16 h-16 rounded-xl'
+    : 'w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28 rounded-xl';
+  const extraCount = links.length > 1 ? links.length - 1 : 0;
 
-  const extraCount = links.length - 1;
-
-  if (info.thumbUrl && !imgFailed) {
+  // 1. Pratinjau Gambar / Thumbnail YouTube / Giphy / Pixeldrain
+  if (info?.thumbUrl && !imgFailed) {
     return (
       <div
-        title={summaryTitle}
-        className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-muted)] shrink-0"
+        title={summaryTitle || info.platformLabel}
+        className={`relative ${sizeCls} overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-muted)] shrink-0`}
       >
         <img
           src={info.thumbUrl}
@@ -892,23 +968,23 @@ export const CardMediaThumbnail = memo(function CardMediaThumbnail({ rawLinkLamp
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover"
+          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
           onError={() => setImgFailed(true)}
         />
         {info.type === 'youtube' && (
-          <div className="absolute inset-0 bg-[#060A14]/45 flex items-center justify-center">
-            <div className="w-6 h-6 rounded-full bg-rose-600 text-white flex items-center justify-center shadow">
-              <Play className="w-3 h-3 fill-white ml-0.5" />
+          <div className="absolute inset-0 bg-[#060A14]/40 flex items-center justify-center">
+            <div className="w-7 h-7 rounded-full bg-rose-600/95 text-white flex items-center justify-center shadow-md">
+              <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
             </div>
           </div>
         )}
         {(info.type === 'gif' || info.type === 'giphy') && extraCount === 0 && (
-          <span className="absolute bottom-1 right-1 bg-[#0A1326]/95 text-[#7DD3FC] border border-[#38BDF8]/45 text-[9px] font-black px-1.5 py-0.2 rounded">
+          <span className="absolute bottom-1.5 right-1.5 bg-[#0A1326]/90 text-[#7DD3FC] border border-[#38BDF8]/45 text-[9px] font-black px-1.5 py-0.2 rounded">
             GIF
           </span>
         )}
         {extraCount > 0 && (
-          <span className="absolute bottom-1 right-1 bg-[#0A1326]/95 text-[#7DD3FC] border border-[#38BDF8]/50 text-[10px] font-black px-1.5 py-0.5 rounded-md shadow tabular-nums">
+          <span className="absolute bottom-1.5 right-1.5 bg-[#0A1326]/90 text-[#7DD3FC] border border-[#38BDF8]/50 text-[10px] font-black px-1.5 py-0.5 rounded-md shadow tabular-nums">
             +{extraCount}
           </span>
         )}
@@ -916,60 +992,75 @@ export const CardMediaThumbnail = memo(function CardMediaThumbnail({ rawLinkLamp
     );
   }
 
-  const isVideo = info.type === 'video';
-  const isDoc = info.type === 'gdrive' || info.type === 'pdf' || info.type === 'office';
-  const isSocial = info.type === 'social-ig';
-  const isGif = info.type === 'gif' || info.type === 'giphy';
+  // 2. Lampiran Non-Thumbnail (Instagram, Video, Drive/PDF, Tautan Web)
+  if (info && links.length > 0) {
+    const isVideo = info.type === 'video';
+    const isDoc = info.type === 'gdrive' || info.type === 'pdf' || info.type === 'office';
+    const isSocial = info.type === 'social-ig';
+    const isGif = info.type === 'gif' || info.type === 'giphy';
+
+    return (
+      <div
+        title={summaryTitle || info.platformLabel}
+        className={`relative ${sizeCls} border border-[#38BDF8]/30 bg-gradient-to-br from-[#0A1326]/10 via-sky-500/10 to-[var(--bg-muted)] flex flex-col items-center justify-center gap-1 shrink-0 text-center p-2`}
+      >
+        {isVideo ? (
+          <Film className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[#0EA5E9] dark:text-[#38BDF8]`} />
+        ) : isGif ? (
+          <Sparkles className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[#0EA5E9] dark:text-[#38BDF8]`} />
+        ) : isSocial ? (
+          <Share2 className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[#0284C7] dark:text-[#7DD3FC]`} />
+        ) : isDoc ? (
+          <FileText className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[#0EA5E9] dark:text-[#7DD3FC]`} />
+        ) : (
+          <Globe className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[#0EA5E9] dark:text-[#38BDF8]`} />
+        )}
+        <span className="text-[10px] font-extrabold text-[var(--text-primary)] leading-tight truncate max-w-full">
+          {isVideo
+            ? 'Video'
+            : isGif
+            ? 'GIF'
+            : isSocial
+            ? 'Instagram'
+            : isDoc
+            ? 'Dokumen'
+            : info.platformLabel || 'Tautan'}
+        </span>
+        {extraCount > 0 && (
+          <span className="absolute bottom-1 right-1 bg-[#0A1326]/90 text-[#7DD3FC] border border-[#38BDF8]/50 text-[9.5px] font-black px-1.5 py-0.2 rounded-md tabular-nums">
+            +{extraCount}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  // 3. Thread Teks Biasa -> Visual Badge Ikon Kategori/Semester yang Estetik
+  const visual = getKategoriVisualMeta(kategori);
+  const KatIcon = visual.Icon;
 
   return (
     <div
-      title={summaryTitle}
-      className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] flex flex-col items-center justify-center gap-1 shrink-0 text-center p-1.5"
+      aria-hidden="true"
+      className={`relative ${sizeCls} border ${visual.boxCls} flex flex-col items-center justify-center gap-1 shrink-0 text-center p-2`}
     >
-      {isVideo ? (
-        <>
-          <Film className="w-5 h-5 text-[#0EA5E9] dark:text-[#38BDF8]" />
-          <span className="text-[10px] font-bold text-[var(--text-secondary)] leading-tight">
-            Video
-          </span>
-        </>
-      ) : isGif ? (
-        <>
-          <Sparkles className="w-5 h-5 text-[#0EA5E9] dark:text-[#38BDF8]" />
-          <span className="text-[10px] font-extrabold text-[#0284C7] dark:text-[#7DD3FC] leading-tight">
-            GIF
-          </span>
-        </>
-      ) : isSocial ? (
-        <>
-          <Share2 className="w-5 h-5 text-[#0284C7] dark:text-[#7DD3FC]" />
-          <span className="text-[10px] font-bold text-[var(--text-secondary)] leading-tight truncate max-w-full">
-            Instagram
-          </span>
-        </>
-      ) : isDoc ? (
-        <>
-          <FileText className="w-5 h-5 text-[var(--text-primary)]" />
-          <span className="text-[10px] font-bold text-[var(--text-secondary)] leading-tight">
-            Dokumen
-          </span>
-        </>
-      ) : (
-        <>
-          <Globe className="w-5 h-5 text-[#0EA5E9] dark:text-[#38BDF8]" />
-          <span className="text-[10px] font-bold text-[var(--text-secondary)] leading-tight truncate max-w-full">
-            {info.platformLabel || 'Tautan'}
-          </span>
-        </>
-      )}
-
-      {extraCount > 0 && (
-        <span className="absolute bottom-1 right-1 bg-[#0A1326]/95 text-[#7DD3FC] border border-[#38BDF8]/50 text-[10px] font-black px-1.5 py-0.5 rounded-md shadow tabular-nums">
-          +{extraCount}
+      <KatIcon className={compact ? 'w-5 h-5' : 'w-6 h-6'} />
+      <span className="text-[10px] font-extrabold tracking-tight leading-none truncate max-w-full">
+        {visual.shortTag}
+      </span>
+      {!compact && (
+        <span className="text-[9.5px] font-bold opacity-75 tabular-nums">
+          SMT {semester || 3}
         </span>
       )}
     </div>
   );
+});
+
+export const CardMediaThumbnail = memo(function CardMediaThumbnail({ rawLinkLampiran }) {
+  const links = useMemo(() => parseAttachmentLinks(rawLinkLampiran), [rawLinkLampiran]);
+  if (links.length === 0) return null;
+  return <ThreadSquareThumbnail rawLinkLampiran={rawLinkLampiran} compact />;
 });
 
 export const MediaEmbed = memo(function MediaEmbed({

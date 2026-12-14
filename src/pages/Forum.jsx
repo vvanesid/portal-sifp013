@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { usePortalData } from '../context/PortalContext';
 import SafeAvatar from '../components/SafeAvatar';
 import ContributorBadge from '../components/ContributorBadge';
 import ForumLeaderboardBar from '../components/ForumLeaderboardBar';
@@ -40,13 +41,15 @@ import {
   KATEGORI_FORUM,
   MAX_ATTACHMENTS,
   MediaGallery,
+  ThreadSquareThumbnail,
   UPLOAD_PLATFORMS,
   formatFullTimestamp,
-  formatTimeShort,
+  formatTimeAgo,
   getInitials,
   getKategoriLabel,
   getKategoriShortLabel,
   getKategoriStyle,
+  getKategoriVisualMeta,
   normalizeAgreeEmails,
   parseMediaInfo,
   validateAttachmentLinks,
@@ -55,8 +58,10 @@ import {
 import {
   AlertCircle,
   ArrowBigUp,
+  ArrowRight,
   Bold,
   Bookmark,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -65,6 +70,7 @@ import {
   Edit3,
   ExternalLink,
   Eye,
+  Filter,
   Flame,
   HelpCircle,
   Link2,
@@ -111,15 +117,22 @@ const MAX_KONTEN_LENGTH = 5000;
 const MAX_COMMENT_LENGTH = 3000;
 const POST_COOLDOWN_MS = 5000;
 const COMMENT_COOLDOWN_MS = 2500;
+const EMPTY_ARRAY = [];
 
-const REACTION_EMOJI_MAP = {
-  like: '👍',
-  fire: '🔥',
-  idea: '💡',
-  laugh: '😂',
-  clap: '👏',
-  heart: '❤️',
-};
+const MONTH_ABBR_ID = [
+  'JAN',
+  'FEB',
+  'MAR',
+  'APR',
+  'MEI',
+  'JUN',
+  'JUL',
+  'AGU',
+  'SEP',
+  'OKT',
+  'NOV',
+  'DES',
+];
 
 const QUICK_POST_TEMPLATES = [
   {
@@ -220,53 +233,178 @@ function readLastVisitTimestamp() {
   }
 }
 
-function getThreadReactionSummary(thread, reactionsMap) {
-  const source =
-    thread?.reactions && typeof thread.reactions === 'object' && !Array.isArray(thread.reactions)
-      ? thread.reactions
-      : reactionsMap?.[String(thread?.id)] || {};
+function formatDeadlineBox(deadlineStr) {
+  if (!deadlineStr) {
+    return {
+      month: 'TGS',
+      day: '--',
+      statusLabel: 'Aktif',
+      statusCls: 'badge-info',
+    };
+  }
+  const date = new Date(deadlineStr);
+  if (Number.isNaN(date.getTime())) {
+    return {
+      month: 'TGS',
+      day: '--',
+      statusLabel: 'Aktif',
+      statusCls: 'badge-info',
+    };
+  }
 
-  let total = 0;
-  const emojis = [];
+  const diffMs = date.getTime() - Date.now();
+  const diffHours = diffMs / 3600000;
+  const diffDays = Math.ceil(diffHours / 24);
 
-  Object.entries(source).forEach(([key, list]) => {
-    if (Array.isArray(list) && list.length > 0) {
-      total += list.length;
-      if (REACTION_EMOJI_MAP[key]) {
-        emojis.push(REACTION_EMOJI_MAP[key]);
-      }
-    }
-  });
+  let statusLabel = `${diffDays}h lagi`;
+  let statusCls = 'badge-info';
+  if (diffHours <= 24) {
+    statusLabel = diffHours <= 6 ? 'Mendesak' : 'Hari ini';
+    statusCls = 'badge-danger';
+  } else if (diffDays === 1) {
+    statusLabel = 'Besok';
+    statusCls = 'badge-warning';
+  } else if (diffDays <= 3) {
+    statusLabel = `${diffDays}h lagi`;
+    statusCls = 'badge-warning';
+  }
 
-  return { total, emojis: emojis.slice(0, 3) };
+  return {
+    month: MONTH_ABBR_ID[date.getMonth()] || 'BLN',
+    day: String(date.getDate()).padStart(2, '0'),
+    statusLabel,
+    statusCls,
+  };
 }
+
+const AgendaKelasCard = memo(function AgendaKelasCard({
+  activeTugasList = EMPTY_ARRAY,
+  urgentTugasCount = 0,
+  onOpenTugas,
+}) {
+  const upcomingTasks = useMemo(
+    () => (Array.isArray(activeTugasList) ? activeTugasList.slice(0, 3) : []),
+    [activeTugasList]
+  );
+
+  return (
+    <section className="liquid-glass rounded-2xl overflow-hidden animate-fade-in">
+      <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
+            <Calendar className="w-3.5 h-3.5" />
+          </div>
+          <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
+            Agenda Kelas
+          </h3>
+          {urgentTugasCount > 0 && (
+            <span className="badge-danger text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full tabular-nums shrink-0">
+              {urgentTugasCount}
+            </span>
+          )}
+        </div>
+
+        {onOpenTugas && (
+          <button
+            type="button"
+            onClick={onOpenTugas}
+            className="btn-ghost group px-2 py-1 text-[11px] font-extrabold text-[#0284C7] dark:text-[#7DD3FC] shrink-0"
+          >
+            <span>Lihat semua</span>
+            <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
+          </button>
+        )}
+      </div>
+
+      {upcomingTasks.length === 0 ? (
+        <div className="px-4 py-4 flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-[var(--text-muted)]">
+            Tidak ada tenggat aktif.
+          </span>
+          {onOpenTugas && (
+            <button
+              type="button"
+              onClick={onOpenTugas}
+              className="btn-ghost px-2.5 py-1 text-[11px] font-bold"
+            >
+              Buka Tugas
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="divide-y divide-[var(--border-subtle)]">
+          {upcomingTasks.map((task) => {
+            const box = formatDeadlineBox(task.deadline);
+            return (
+              <button
+                key={task.id}
+                type="button"
+                onClick={onOpenTugas}
+                className="group w-full px-3.5 py-2.5 flex items-center gap-3 text-left hover:bg-[var(--bg-subtle)]/75 transition-colors cursor-pointer"
+              >
+                {/* Kotak Tanggal Kalender */}
+                <div className="w-11 h-11 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-strong)] flex flex-col items-center justify-center shrink-0">
+                  <span className="text-[9px] font-extrabold tracking-wider text-[#0284C7] dark:text-[#7DD3FC] leading-none">
+                    {box.month}
+                  </span>
+                  <span className="text-sm font-black text-[var(--text-primary)] leading-tight tabular-nums">
+                    {box.day}
+                  </span>
+                </div>
+
+                {/* Info Tugas */}
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] truncate leading-snug transition-colors">
+                    {task.judul}
+                  </p>
+                  <div className="mt-1 flex items-center gap-1.5 min-w-0">
+                    <span className="text-[10.5px] font-semibold text-[var(--text-muted)] truncate">
+                      {task.matkul || 'Umum'}
+                    </span>
+                    <span
+                      className={`text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full shrink-0 ${box.statusCls}`}
+                    >
+                      {box.statusLabel}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+});
 
 function ForumStreamSkeleton() {
   return (
-    <div
-      className="liquid-glass rounded-2xl divide-y divide-[var(--border-subtle)] overflow-hidden"
-      aria-hidden="true"
-    >
+    <div className="space-y-3" aria-hidden="true">
       {[1, 2, 3, 4].map((idx) => (
-        <div key={idx} className="p-4 sm:p-5 flex items-start gap-3 animate-pulse">
-          <div className="w-9 h-9 rounded-full bg-[var(--bg-muted)] shrink-0" />
+        <div
+          key={idx}
+          className="liquid-glass rounded-2xl p-3.5 sm:p-4 flex items-start gap-3.5 animate-pulse"
+        >
+          <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-xl bg-[var(--bg-muted)] shrink-0" />
           <div className="flex-1 min-w-0 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="h-4 w-4/5 rounded bg-[var(--bg-muted)]" />
+              <div className="w-6 h-6 rounded-full bg-[var(--bg-muted)] shrink-0" />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <div className="h-4 w-16 rounded-full bg-[var(--bg-muted)]" />
+              <div className="h-4 w-12 rounded-full bg-[var(--bg-muted)]" />
+              <div className="h-4 w-24 rounded-full bg-[var(--bg-muted)]" />
+            </div>
+            <div className="pt-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <div className="h-3.5 w-24 rounded bg-[var(--bg-muted)]" />
-                <div className="h-3 w-12 rounded bg-[var(--bg-muted)]" />
+                <div className="w-6 h-6 rounded-full bg-[var(--bg-muted)]" />
+                <div className="h-3 w-24 rounded bg-[var(--bg-muted)]" />
               </div>
-              <div className="h-5 w-20 rounded-full bg-[var(--bg-muted)]" />
-            </div>
-            <div className="h-4 w-4/5 rounded bg-[var(--bg-muted)]" />
-            <div className="space-y-1.5">
-              <div className="h-3.5 w-full rounded bg-[var(--bg-muted)] opacity-80" />
-              <div className="h-3.5 w-3/4 rounded bg-[var(--bg-muted)] opacity-75" />
-            </div>
-            <div className="pt-1.5 flex items-center gap-3">
-              <div className="h-7 w-14 rounded-full bg-[var(--bg-muted)]" />
-              <div className="h-7 w-12 rounded-full bg-[var(--bg-muted)]" />
-              <div className="h-7 w-8 rounded-full bg-[var(--bg-muted)]" />
+              <div className="flex items-center gap-2">
+                <div className="h-6 w-16 rounded-full bg-[var(--bg-muted)]" />
+                <div className="h-6 w-14 rounded-full bg-[var(--bg-muted)]" />
+              </div>
             </div>
           </div>
         </div>
@@ -275,7 +413,7 @@ function ForumStreamSkeleton() {
   );
 }
 
-const ThreadStreamCard = memo(function ThreadStreamCard({
+const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
   thread,
   authorInfo,
   isUpvoted,
@@ -284,24 +422,13 @@ const ThreadStreamCard = memo(function ThreadStreamCard({
   isBookmarked,
   hasSolution,
   isNewSinceVisit,
-  reactionSummary,
   isAdmin,
   onOpen,
   onToggleUpvote,
   onToggleBookmark,
   onShare,
   onDelete,
-  onOpenLightbox,
 }) {
-  const [textExpanded, setTextExpanded] = useState(false);
-
-  const kontenStr = String(thread.konten || '');
-  const isLongCardText = kontenStr.length > 260 || kontenStr.split('\n').length > 4;
-  const displayedKonten =
-    isLongCardText && !textExpanded
-      ? kontenStr.split('\n').slice(0, 4).join('\n').slice(0, 260).trimEnd()
-      : kontenStr;
-
   return (
     <article
       role="button"
@@ -314,164 +441,76 @@ const ThreadStreamCard = memo(function ThreadStreamCard({
           onOpen(thread);
         }
       }}
-      className={`group px-4 sm:px-5 py-4 sm:py-5 flex items-start gap-3 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#38BDF8]/50 ${
+      className={`group liquid-glass rounded-2xl p-3.5 sm:p-4 flex items-start gap-3 sm:gap-4 transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/55 ${
         thread.is_pinned
-          ? 'bg-sky-500/[0.045] hover:bg-sky-500/[0.075]'
-          : 'hover:bg-[var(--bg-subtle)]/65'
+          ? 'border-[#38BDF8]/55 bg-sky-500/[0.045] hover:bg-sky-500/[0.075]'
+          : 'hover:border-[#38BDF8]/45 hover:bg-[var(--bg-subtle)]/65'
       }`}
     >
-      {/* Avatar Kiri (X / Threads Style) */}
-      <div className="shrink-0 pt-0.5">
-        <SafeAvatar
-          src={authorInfo.avatarUrl}
-          alt={authorInfo.displayName}
-          className="w-9 h-9 rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-          fallback={
-            <span className="w-9 h-9 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-xs font-extrabold inline-flex items-center justify-center">
-              {getInitials(authorInfo.displayName)}
-            </span>
-          }
+      {/* Sisi Kiri: Thumbnail Persegi Membulat (Responsive Desktop & Mobile) */}
+      <div className="hidden sm:block shrink-0">
+        <ThreadSquareThumbnail
+          rawLinkLampiran={thread.link_lampiran}
+          kategori={thread.kategori}
+          semester={thread.semester}
+          compact={false}
+        />
+      </div>
+      <div className="sm:hidden shrink-0">
+        <ThreadSquareThumbnail
+          rawLinkLampiran={thread.link_lampiran}
+          kategori={thread.kategori}
+          semester={thread.semester}
+          compact
         />
       </div>
 
-      {/* Kolom Utama Kartu */}
-      <div className="flex-1 min-w-0 space-y-2">
-        {/* Baris Header Post: Penulis + Badge + Waktu + Pill Konteks */}
+      {/* Sisi Kanan: Judul + Bookmark/Terjawab, Pill Tag, Penulis + Statistik */}
+      <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
+        {/* Baris Atas: Judul (maks. 2 baris) + Aksi Pojok Kanan */}
         <div className="flex items-start justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
-            <span className="text-[13.5px] font-extrabold text-[var(--text-primary)] truncate max-w-[160px] sm:max-w-[230px]">
-              {authorInfo.displayName}
-            </span>
-            <ContributorBadge
-              points={authorInfo.points}
-              email={thread.author_email}
-              compact
-            />
-            <span
-              title={formatFullTimestamp(thread.created_at)}
-              className="text-xs text-[var(--text-muted)] shrink-0"
-            >
-              · {formatTimeShort(thread.created_at)}
-            </span>
-            {isNewSinceVisit && (
-              <span className="badge-info text-[9.5px] font-extrabold uppercase tracking-wider px-1.5 py-0.2 rounded-full">
-                Baru
-              </span>
-            )}
+          <div className="min-w-0 space-y-1">
+            <h3 className="text-[14px] sm:text-[15.5px] font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] transition-colors line-clamp-2 leading-snug">
+              {thread.is_pinned && (
+                <Pin
+                  title="Disematkan"
+                  className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5 text-[#0EA5E9] dark:text-[#38BDF8]"
+                />
+              )}
+              {thread.is_locked && (
+                <Lock
+                  title="Dikunci"
+                  className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5 text-amber-500"
+                />
+              )}
+              {thread.judul}
+            </h3>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {thread.is_pinned && (
-              <span title="Disematkan" className="text-[#0EA5E9] dark:text-[#38BDF8]">
-                <Pin className="w-3.5 h-3.5" />
-              </span>
-            )}
-            {thread.is_locked && (
-              <span title="Dikunci" className="text-amber-500">
-                <Lock className="w-3.5 h-3.5" />
-              </span>
-            )}
-            <span
-              className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${getKategoriStyle(
-                thread.kategori
-              )}`}
-            >
-              {getKategoriShortLabel(thread.kategori)}
-            </span>
-          </div>
-        </div>
-
-        {/* Pill Konteks Akademik & Status Terjawab */}
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-muted)]/85 border border-[var(--border-subtle)] text-[var(--text-secondary)] font-semibold max-w-full">
-            <span className="font-extrabold text-[#0284C7] dark:text-[#7DD3FC] shrink-0">
-              SMT {thread.semester || 3}
-            </span>
-            <span>·</span>
-            <span className="truncate max-w-[190px] sm:max-w-xs">
-              {thread.matkul || 'Umum'}
-            </span>
-          </span>
-
-          {hasSolution && (
-            <span className="badge-success inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-extrabold">
-              <CheckCircle2 className="w-3 h-3" />
-              <span>Terjawab</span>
-            </span>
-          )}
-
-          {thread.is_locked && (
-            <span className="badge-warning inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-extrabold">
-              <Lock className="w-2.5 h-2.5" />
-              <span>Dikunci</span>
-            </span>
-          )}
-        </div>
-
-        {/* Konten (Gaya Quora/Reddit) */}
-        <div className="space-y-1">
-          <h3 className="text-[15px] sm:text-base font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] transition-colors leading-snug">
-            {thread.judul}
-          </h3>
-
-          <div className="text-[13.5px] sm:text-sm text-[var(--text-secondary)] leading-relaxed whitespace-pre-line break-words">
-            <InlineFormattedSnippet text={displayedKonten} />
-            {isLongCardText && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setTextExpanded((prev) => !prev);
-                }}
-                className="ml-1.5 font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
+          <div className="flex items-center gap-1 shrink-0">
+            {hasSolution && (
+              <span
+                title="Terjawab"
+                className="badge-success inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-extrabold"
               >
-                {textExpanded ? 'Ringkas' : 'Selengkapnya'}
-              </button>
+                <CheckCircle2 className="w-3 h-3" />
+                <span className="hidden sm:inline">Terjawab</span>
+              </span>
             )}
-          </div>
-        </div>
 
-        {/* Pratinjau Media / Embed (rounded-2xl) */}
-        {thread.link_lampiran && (
-          <div onClick={(e) => e.stopPropagation()}>
-            <MediaGallery
-              rawLinkLampiran={thread.link_lampiran}
-              isPreview
-              onOpenLightbox={onOpenLightbox}
-            />
-          </div>
-        )}
-
-        {/* Action Bar (Gaya Reddit + X) */}
-        <div className="pt-1.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <button
-              type="button"
-              aria-pressed={isUpvoted}
-              onClick={(e) => onToggleUpvote(e, thread)}
-              aria-label="Upvote diskusi"
-              className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold border transition active:scale-95 cursor-pointer ${
-                isUpvoted
-                  ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] border-transparent shadow-2xs'
-                  : 'bg-[var(--bg-muted)]/75 hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)]'
-              }`}
-            >
-              <ArrowBigUp className={`w-4 h-4 ${isUpvoted ? 'fill-current' : ''}`} />
-              <span className="tabular-nums">{upvoteCount}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpen(thread);
-              }}
-              aria-label="Lihat komentar"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold text-[var(--text-secondary)] hover:text-[#0284C7] dark:hover:text-[#7DD3FC] hover:bg-sky-500/10 transition active:scale-95 cursor-pointer"
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span className="tabular-nums">{replyCount}</span>
-            </button>
+            {/* Avatar Penulis Ringkas di Pojok Kanan Atas (Mobile Compact) */}
+            <div className="sm:hidden" title={authorInfo.displayName}>
+              <SafeAvatar
+                src={authorInfo.avatarUrl}
+                alt={authorInfo.displayName}
+                className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                fallback={
+                  <span className="w-6 h-6 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[9px] font-extrabold inline-flex items-center justify-center">
+                    {getInitials(authorInfo.displayName)}
+                  </span>
+                }
+              />
+            </div>
 
             <button
               type="button"
@@ -486,37 +525,125 @@ const ThreadStreamCard = memo(function ThreadStreamCard({
             >
               <Bookmark className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
             </button>
+          </div>
+        </div>
+
+        {/* Baris Tengah: Deretan Pill Tag Ringkas (Kategori, SMT, Matkul) */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span
+            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getKategoriStyle(
+              thread.kategori
+            )}`}
+          >
+            {getKategoriShortLabel(thread.kategori)}
+          </span>
+
+          <span className="badge-info text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums">
+            SMT {thread.semester || 3}
+          </span>
+
+          {thread.matkul && thread.matkul !== 'Umum' && (
+            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--bg-muted)]/85 text-[var(--text-secondary)] border border-[var(--border-subtle)] truncate max-w-[160px] sm:max-w-[200px]">
+              {thread.matkul}
+            </span>
+          )}
+
+          {isNewSinceVisit && (
+            <span className="badge-info text-[9.5px] font-extrabold uppercase tracking-wider px-1.5 py-0.2 rounded-full">
+              Baru
+            </span>
+          )}
+        </div>
+
+        {/* Baris Bawah: Profil Penulis (Kiri) + Statistik Ringkas (Kanan) */}
+        <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+          {/* Penulis & Waktu Relatif */}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="hidden sm:block shrink-0">
+              <SafeAvatar
+                src={authorInfo.avatarUrl}
+                alt={authorInfo.displayName}
+                className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                fallback={
+                  <span className="w-6 h-6 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[9px] font-extrabold inline-flex items-center justify-center">
+                    {getInitials(authorInfo.displayName)}
+                  </span>
+                }
+              />
+            </div>
+            <span className="text-[11.5px] font-extrabold text-[var(--text-primary)] truncate max-w-[110px] sm:max-w-[140px]">
+              {authorInfo.displayName}
+            </span>
+            <div className="hidden sm:inline-flex">
+              <ContributorBadge
+                points={authorInfo.points}
+                email={thread.author_email}
+                compact
+              />
+            </div>
+            <span
+              title={formatFullTimestamp(thread.created_at)}
+              className="text-[11px] text-[var(--text-muted)] shrink-0"
+            >
+              · {formatTimeAgo(thread.created_at)}
+            </span>
+          </div>
+
+          {/* Statistik & Aksi Cepat */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              aria-pressed={isUpvoted}
+              onClick={(e) => onToggleUpvote(e, thread)}
+              aria-label="Upvote diskusi"
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition active:scale-95 cursor-pointer tabular-nums ${
+                isUpvoted
+                  ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] border-transparent shadow-2xs'
+                  : 'bg-[var(--bg-muted)]/75 hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)]'
+              }`}
+            >
+              <ArrowBigUp className={`w-3.5 h-3.5 ${isUpvoted ? 'fill-current' : ''}`} />
+              <span>{upvoteCount}</span>
+              <span className="hidden xl:inline font-bold">Upvotes</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpen(thread);
+              }}
+              aria-label="Lihat komentar"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold text-[var(--text-secondary)] hover:text-[#0284C7] dark:hover:text-[#7DD3FC] hover:bg-sky-500/10 transition active:scale-95 cursor-pointer tabular-nums"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>{replyCount}</span>
+              <span className="hidden xl:inline">Komentar</span>
+            </button>
 
             <button
               type="button"
               onClick={(e) => onShare(e, thread)}
               aria-label="Salin link diskusi"
-              className="p-1.5 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition active:scale-95 cursor-pointer"
+              className="hidden sm:inline-flex p-1.5 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition active:scale-95 cursor-pointer"
             >
               <Share2 className="w-3.5 h-3.5" />
             </button>
 
-            {reactionSummary.total > 0 && (
-              <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-muted)]/75 border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--text-secondary)] tabular-nums">
-                <span>{reactionSummary.emojis.join('')}</span>
-                <span>{reactionSummary.total}</span>
-              </span>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete(thread);
+                }}
+                aria-label="Hapus thread"
+                className="p-1.5 rounded-full text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/12 transition active:scale-95 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
             )}
           </div>
-
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDelete(thread);
-              }}
-              aria-label="Hapus thread"
-              className="p-1.5 rounded-full text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/12 transition active:scale-95 cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
         </div>
       </div>
     </article>
@@ -532,6 +659,11 @@ export default function Forum({
   focusedThreadId,
   onClearFocusedThread,
 }) {
+  const portalData = usePortalData();
+  const activeTugasList = portalData?.activeTugasList || EMPTY_ARRAY;
+  const urgentTugasCount = portalData?.urgentTugasCount || 0;
+  const navigateToRoute = portalData?.navigateToRoute;
+
   const isGuest = !userEmail;
   const normalizedUserEmail = normalizeEmail(userEmail);
   const initialCache = useMemo(() => readForumCache(), []);
@@ -556,7 +688,7 @@ export default function Forum({
   const [lightboxMedia, setLightboxMedia] = useState(null);
   const [localAgrees, setLocalAgrees] = useState(() => readJsonMap(LOCAL_AGREES_KEY, {}));
 
-  // Filter, Sort & Expandable Search
+  // Mode Feed, Filter, Sort & Search
   const [filterKategori, setFilterKategori] = useState('Semua');
   const [filterSemester, setFilterSemester] = useState('Semua');
   const [filterMatkul, setFilterMatkul] = useState('Semua');
@@ -853,6 +985,24 @@ export default function Forum({
     [threads, comments, mahasiswaMap]
   );
 
+  const categoryCounts = useMemo(() => {
+    const counts = {
+      'Kisi-Kisi': 0,
+      'Catatan Materi': 0,
+      'Tanya Tugas': 0,
+      Diskusi: 0,
+    };
+    for (let i = 0; i < threads.length; i += 1) {
+      const kat = threads[i]?.kategori || 'Diskusi';
+      if (Object.prototype.hasOwnProperty.call(counts, kat)) {
+        counts[kat] += 1;
+      } else {
+        counts.Diskusi += 1;
+      }
+    }
+    return counts;
+  }, [threads]);
+
   const mentionCandidates = useMemo(() => {
     const list = [];
     const seen = new Set();
@@ -945,6 +1095,52 @@ export default function Forum({
     };
   }, [normalizedUserEmail, mahasiswaMap, currentUserName]);
 
+  // Mode Feed Aktif (untuk navigasi sidebar kiri & segmented tabs mobile)
+  const activeFeedMode = useMemo(() => {
+    if (onlyBookmarked) return 'tersimpan';
+    if (onlyUnanswered) return 'belum_dijawab';
+    if (onlyMyThreads) return 'saya';
+    if (sortBy === 'populer') return 'populer';
+    return 'terbaru';
+  }, [onlyBookmarked, onlyUnanswered, onlyMyThreads, sortBy]);
+
+  const handleSelectFeedMode = useCallback((mode) => {
+    if (mode === 'terbaru') {
+      setSortBy('terbaru');
+      setOnlyUnanswered(false);
+      setOnlyBookmarked(false);
+      setOnlyMyThreads(false);
+    } else if (mode === 'populer') {
+      setSortBy('populer');
+      setOnlyUnanswered(false);
+      setOnlyBookmarked(false);
+      setOnlyMyThreads(false);
+    } else if (mode === 'belum_dijawab') {
+      setOnlyUnanswered(true);
+      setOnlyBookmarked(false);
+      setOnlyMyThreads(false);
+    } else if (mode === 'tersimpan') {
+      setOnlyBookmarked(true);
+      setOnlyUnanswered(false);
+      setOnlyMyThreads(false);
+    } else if (mode === 'saya') {
+      setOnlyMyThreads(true);
+      setOnlyUnanswered(false);
+      setOnlyBookmarked(false);
+    }
+  }, []);
+
+  const handleViewAllHot = useCallback(() => {
+    handleSelectFeedMode('populer');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [handleSelectFeedMode]);
+
+  const handleOpenTugasPage = useCallback(() => {
+    navigateToRoute?.('tugas');
+  }, [navigateToRoute]);
+
   const handleToggleBookmark = useCallback(
     (e, threadId) => {
       e?.stopPropagation();
@@ -969,14 +1165,13 @@ export default function Forum({
     [isGuest, notifyAlert]
   );
 
-  // Sinkronisasi reaksi emoji ke Supabase + rollback otomatis jika gagal
   const handleToggleReaction = useCallback(
     async (threadId, reactionKey) => {
       if (isGuest || !normalizedUserEmail) {
         requireLogin?.('forum', 'Masuk untuk memberi reaksi.');
         return;
       }
-      if (!REACTION_EMOJI_MAP[reactionKey] || !isSupabaseConfigured) return;
+      if (!isSupabaseConfigured) return;
 
       const tid = String(threadId);
       const lockKey = `${tid}:${reactionKey}`;
@@ -1040,7 +1235,6 @@ export default function Forum({
     [isGuest, normalizedUserEmail, requireLogin, threads, reactionsMap, notifyAlert]
   );
 
-  // Sinkronisasi Jawaban Terpilih (pembuat thread atau admin) + sync forum_comments.is_solution
   const handleToggleSolution = useCallback(
     async (threadId, commentId) => {
       if (isGuest || !normalizedUserEmail) {
@@ -1475,7 +1669,6 @@ export default function Forum({
     [isGuest, normalizedUserEmail, isAdmin]
   );
 
-  // Hidrasi ulang komentar per thread saat modal dibuka (menjamin konsistensi terbaru)
   useEffect(() => {
     if (!activeThreadId || !isSupabaseConfigured) return undefined;
     const tidStr = String(activeThreadId);
@@ -1721,6 +1914,7 @@ export default function Forum({
     setSearchQuery('');
     setDebouncedSearch('');
     setSearchExpanded(false);
+    setSortBy('terbaru');
   }, []);
 
   const handleChangeNewSemester = (smtVal) => {
@@ -2548,9 +2742,13 @@ export default function Forum({
       .sort((a, b) => {
         if (Boolean(a.is_pinned) !== Boolean(b.is_pinned)) return a.is_pinned ? -1 : 1;
         if (sortBy === 'populer') {
-          const upA = (a.upvotes || []).length;
-          const upB = (b.upvotes || []).length;
-          if (upB !== upA) return upB - upA;
+          const scoreA =
+            (Array.isArray(a.upvotes) ? a.upvotes.length : 0) * 2 +
+            (commentsByThreadId.get(String(a.id))?.length || 0);
+          const scoreB =
+            (Array.isArray(b.upvotes) ? b.upvotes.length : 0) * 2 +
+            (commentsByThreadId.get(String(b.id))?.length || 0);
+          if (scoreB !== scoreA) return scoreB - scoreA;
         } else if (sortBy === 'ramai') {
           const cA = commentsByThreadId.get(String(a.id))?.length || 0;
           const cB = commentsByThreadId.get(String(b.id))?.length || 0;
@@ -2682,113 +2880,267 @@ export default function Forum({
       document.body
     );
 
-  return (
-    <div className="max-w-6xl mx-auto animate-fade-in">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* KOLOM UTAMA (~68% Desktop / 100% Mobile) */}
-        <div className="lg:col-span-8 min-w-0 space-y-4">
-          {/* Ringkasan Kontributor Mobile (Collapsible) */}
-          <div className="lg:hidden">
-            <ForumLeaderboardBar
-              userEmail={userEmail}
-              isAdmin={isAdmin}
-              scoreMap={scoreMap}
-              ranking={ranking}
-              selectedAuthor={authorFilter}
-              onSelectAuthor={setAuthorFilter}
-              variant="collapsible"
-              maxItems={3}
-            />
-          </div>
+  const feedModeItems = useMemo(
+    () => [
+      {
+        id: 'terbaru',
+        label: 'Terbaru',
+        sub: 'Diskusi terkini',
+        Icon: Clock,
+        iconCls: 'bg-sky-500/15 text-[#0284C7] dark:text-[#7DD3FC] border-[#38BDF8]/35',
+        badge: null,
+      },
+      {
+        id: 'populer',
+        label: 'Populer',
+        sub: 'Upvote tertinggi',
+        Icon: Flame,
+        iconCls: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/35',
+        badge: null,
+      },
+      {
+        id: 'belum_dijawab',
+        label: 'Belum Dijawab',
+        sub: 'Butuh bantuan',
+        Icon: HelpCircle,
+        iconCls: 'bg-rose-500/12 text-rose-600 dark:text-rose-400 border-rose-500/30',
+        badge: unansweredCount > 0 ? unansweredCount : null,
+      },
+      {
+        id: 'tersimpan',
+        label: 'Tersimpan',
+        sub: 'Diskusi pilihanmu',
+        Icon: Bookmark,
+        iconCls: 'bg-indigo-500/14 text-indigo-600 dark:text-indigo-300 border-indigo-500/30',
+        badge: activeSavedCount > 0 ? activeSavedCount : null,
+      },
+      ...(!isGuest
+        ? [
+            {
+              id: 'saya',
+              label: 'Diskusi Saya',
+              sub: 'Postingan milikmu',
+              Icon: UserCheck,
+              iconCls: 'bg-emerald-500/14 text-emerald-600 dark:text-emerald-400 border-emerald-500/35',
+              badge: myThreadsCount > 0 ? myThreadsCount : null,
+            },
+          ]
+        : []),
+    ],
+    [unansweredCount, activeSavedCount, isGuest, myThreadsCount]
+  );
 
-          {/* Header & Navigasi Ringkas (Decluttered) */}
-          <section className="liquid-glass-strong rounded-2xl overflow-hidden">
+  const kategoriNavItems = useMemo(
+    () => KATEGORI_FORUM.filter((k) => k !== 'Semua'),
+    []
+  );
+
+  return (
+    <div className="max-w-[1380px] mx-auto animate-fade-in">
+      {/* GRID 3-KOLOM DESKTOP (3 : 6 : 3) & 1-KOLOM ADAPTIF MOBILE */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* ============================================================
+            KOLOM KIRI (~22% / 3 cols, Sticky Desktop)
+        ============================================================ */}
+        <aside className="hidden lg:block lg:col-span-3 lg:sticky lg:top-20 space-y-4">
+          {/* 1. Kartu Mode Feed */}
+          <nav
+            aria-label="Mode feed forum"
+            className="liquid-glass rounded-2xl p-3 space-y-1"
+          >
+            {feedModeItems.map((item) => {
+              const active = activeFeedMode === item.id;
+              const ItemIcon = item.Icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleSelectFeedMode(item.id)}
+                  className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition active:scale-95 cursor-pointer ${
+                    active
+                      ? 'bg-[#0EA5E9]/14 dark:bg-[#38BDF8]/16 text-[var(--text-primary)] ring-1 ring-[#38BDF8]/45'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/80 hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <span
+                    className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${item.iconCls}`}
+                  >
+                    <ItemIcon className="w-4 h-4" />
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-extrabold truncate leading-tight">
+                      {item.label}
+                    </p>
+                    <p className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5">
+                      {item.sub}
+                    </p>
+                  </div>
+                  {item.badge !== null && (
+                    <span className="badge-info text-[10px] font-extrabold px-1.5 py-0.5 rounded-full tabular-nums shrink-0">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* 2. Kartu Kategori & Topik */}
+          <section className="liquid-glass rounded-2xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
+                Kategori Topik
+              </h3>
+              {filterKategori !== 'Semua' && (
+                <button
+                  type="button"
+                  onClick={() => setFilterKategori('Semua')}
+                  className="text-[10.5px] font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
+                >
+                  Semua
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              {kategoriNavItems.map((kat) => {
+                const active = filterKategori === kat;
+                const visual = getKategoriVisualMeta(kat);
+                const KatIcon = visual.Icon;
+                const count = categoryCounts[kat] || 0;
+
+                return (
+                  <button
+                    key={kat}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setFilterKategori(active ? 'Semua' : kat)}
+                    className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition active:scale-95 cursor-pointer ${
+                      active
+                        ? 'bg-[#0EA5E9]/14 dark:bg-[#38BDF8]/16 ring-1 ring-[#38BDF8]/45'
+                        : 'hover:bg-[var(--bg-subtle)]/80'
+                    }`}
+                  >
+                    <span
+                      className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${visual.iconBgCls}`}
+                    >
+                      <KatIcon className="w-4 h-4" />
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-extrabold text-[var(--text-primary)] truncate leading-tight">
+                        {getKategoriLabel(kat)}
+                      </p>
+                      <p className="text-[10.5px] text-[var(--text-muted)] tabular-nums mt-0.5">
+                        {count} diskusi aktif
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* 3. Kartu Filter Semester & Mata Kuliah */}
+          <section className="liquid-glass rounded-2xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex items-center gap-1.5">
+                <Filter className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
+                  Filter Akademik
+                </h3>
+              </div>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetAllFilters}
+                  className="text-[10.5px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <select
+                value={filterSemester}
+                aria-label="Filter semester"
+                onChange={(e) => {
+                  setFilterSemester(e.target.value);
+                  setFilterMatkul('Semua');
+                }}
+                className="w-full px-3 py-2 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-xl text-xs font-bold text-[var(--text-primary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+              >
+                <option value="Semua">Semua Semester</option>
+                {daftarSemester.map((smt) => (
+                  <option key={smt} value={smt}>
+                    Semester {smt}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={filterMatkul}
+                aria-label="Filter mata kuliah"
+                onChange={(e) => setFilterMatkul(e.target.value)}
+                className="w-full px-3 py-2 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-xl text-xs font-semibold text-[var(--text-secondary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+              >
+                <option value="Semua">Semua Mata Kuliah</option>
+                <option value="Umum">Umum</option>
+                {matkulFilterOptions.map((nama) => (
+                  <option key={nama} value={nama}>
+                    {nama}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </section>
+        </aside>
+
+        {/* ============================================================
+            KOLOM TENGAH (~52% / 6 cols — Area Feed Utama)
+        ============================================================ */}
+        <main className="lg:col-span-6 min-w-0 space-y-4">
+          {/* NAVIGASI MOBILE (< lg): Segmented Tab Bar + Horizontal Kategori + Filter */}
+          <section className="lg:hidden liquid-glass-strong rounded-2xl overflow-hidden">
             <div
               aria-hidden="true"
               className="h-[2.5px] w-full bg-gradient-to-r from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]"
             />
-
-            <div className="p-4 sm:p-5 space-y-3">
-              {/* Baris Atas: Judul 'Forum' + Expandable Search + Refresh */}
-              <div className="flex items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <div className="w-8 h-8 rounded-xl badge-info flex items-center justify-center shrink-0">
-                    <MessageSquare className="w-4 h-4" />
-                  </div>
-                  <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tracking-tight">
-                    Forum
-                  </h2>
-                </div>
-
-                <div className="flex items-center gap-1.5 flex-1 justify-end min-w-0">
-                  {searchExpanded || searchQuery ? (
-                    <div className="relative flex-1 max-w-xs sm:max-w-sm animate-fade-in">
-                      <Search className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        ref={searchInputRef}
-                        type="text"
-                        maxLength={100}
-                        value={searchQuery}
-                        aria-label="Cari diskusi forum"
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') {
-                            e.preventDefault();
-                            setSearchQuery('');
-                            setDebouncedSearch('');
-                            setSearchExpanded(false);
-                          }
-                        }}
-                        onBlur={() => {
-                          if (!searchQuery.trim()) {
-                            setSearchExpanded(false);
-                          }
-                        }}
-                        placeholder="Cari judul, isi, matkul..."
-                        className="w-full pl-8 pr-8 py-1.5 bg-[var(--bg-subtle)] border border-[#38BDF8]/65 rounded-full text-xs text-[var(--text-primary)] focus:bg-[var(--bg-surface)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 transition-all"
-                      />
-                      <button
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
-                          setSearchQuery('');
-                          setDebouncedSearch('');
-                          setSearchExpanded(false);
-                        }}
-                        aria-label="Tutup pencarian"
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ) : (
+            <div className="p-3.5 space-y-2.5">
+              {/* Segmented Tab Bar Mobile */}
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)]">
+                {[
+                  { id: 'terbaru', label: 'Terbaru', Icon: Clock },
+                  { id: 'populer', label: 'Populer', Icon: Flame },
+                  {
+                    id: 'tersimpan',
+                    label: activeSavedCount > 0 ? `Simpan (${activeSavedCount})` : 'Tersimpan',
+                    Icon: Bookmark,
+                  },
+                ].map((tab) => {
+                  const active = activeFeedMode === tab.id;
+                  const TabIcon = tab.Icon;
+                  return (
                     <button
+                      key={tab.id}
                       type="button"
-                      onClick={openExpandableSearch}
-                      aria-label="Buka pencarian forum"
-                      title="Cari (/)"
-                      className="btn-ghost w-8 h-8 p-0 rounded-full shrink-0"
+                      aria-pressed={active}
+                      onClick={() => handleSelectFeedMode(tab.id)}
+                      className={`px-2 py-1.5 rounded-lg text-[11.5px] font-extrabold inline-flex items-center justify-center gap-1 transition cursor-pointer ${
+                        active
+                          ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
                     >
-                      <Search className="w-3.5 h-3.5" />
+                      <TabIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{tab.label}</span>
                     </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => fetchForumData(true)}
-                    disabled={refreshing}
-                    aria-label="Segarkan forum"
-                    title="Segarkan"
-                    className="btn-ghost w-8 h-8 p-0 rounded-full shrink-0"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`}
-                    />
-                  </button>
-                </div>
+                  );
+                })}
               </div>
 
-              {/* Deretan Tab Kategori Horizontal dengan Edge-Fade Halus */}
+              {/* Strip Kategori Horizontal Halus (.scroll-fade-x) */}
               <div className="scroll-fade-x flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
                 {KATEGORI_FORUM.map((kat) => (
                   <button
@@ -2796,10 +3148,10 @@ export default function Forum({
                     type="button"
                     aria-pressed={filterKategori === kat}
                     onClick={() => setFilterKategori(kat)}
-                    className={`px-3 py-1.5 rounded-full text-xs font-bold transition active:scale-95 cursor-pointer shrink-0 ${
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition active:scale-95 cursor-pointer shrink-0 ${
                       filterKategori === kat
-                        ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
-                        : 'bg-[var(--bg-muted)]/85 text-[var(--text-secondary)] border border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                        ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
+                        : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
                     }`}
                   >
                     {getKategoriShortLabel(kat)}
@@ -2809,165 +3161,225 @@ export default function Forum({
                 <button
                   type="button"
                   aria-pressed={onlyUnanswered}
-                  onClick={() => setOnlyUnanswered((prev) => !prev)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1 border transition active:scale-95 cursor-pointer shrink-0 tabular-nums ${
+                  onClick={() =>
+                    handleSelectFeedMode(onlyUnanswered ? 'terbaru' : 'belum_dijawab')
+                  }
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer shrink-0 tabular-nums ${
                     onlyUnanswered
                       ? 'badge-warning'
-                      : 'bg-[var(--bg-muted)]/85 text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
                   }`}
                 >
-                  <HelpCircle className="w-3.5 h-3.5" />
-                  <span>
-                    Belum Dijawab{unansweredCount > 0 ? ` (${unansweredCount})` : ''}
-                  </span>
+                  Belum Dijawab{unansweredCount > 0 ? ` (${unansweredCount})` : ''}
+                </button>
+              </div>
+
+              {/* Filter Semester & Matkul Mobile */}
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={filterSemester}
+                  aria-label="Filter semester mobile"
+                  onChange={(e) => {
+                    setFilterSemester(e.target.value);
+                    setFilterMatkul('Semua');
+                  }}
+                  className="px-2.5 py-1.5 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-xl text-[11px] font-bold text-[var(--text-primary)]"
+                >
+                  <option value="Semua">Semua SMT</option>
+                  {daftarSemester.map((smt) => (
+                    <option key={smt} value={smt}>
+                      SMT {smt}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={filterMatkul}
+                  aria-label="Filter matkul mobile"
+                  onChange={(e) => setFilterMatkul(e.target.value)}
+                  className="flex-1 min-w-0 px-2.5 py-1.5 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-xl text-[11px] font-semibold text-[var(--text-secondary)]"
+                >
+                  <option value="Semua">Semua Matkul</option>
+                  <option value="Umum">Umum</option>
+                  {matkulFilterOptions.map((nama) => (
+                    <option key={nama} value={nama}>
+                      {nama}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={openExpandableSearch}
+                  aria-label="Cari diskusi"
+                  className="btn-ghost w-8 h-8 p-0 rounded-xl shrink-0"
+                >
+                  <Search className="w-3.5 h-3.5" />
                 </button>
 
                 <button
                   type="button"
-                  aria-pressed={onlyBookmarked}
-                  onClick={() => setOnlyBookmarked((prev) => !prev)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1 border transition active:scale-95 cursor-pointer shrink-0 tabular-nums ${
-                    onlyBookmarked
-                      ? 'badge-info'
-                      : 'bg-[var(--bg-muted)]/85 text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-                  }`}
+                  onClick={() => fetchForumData(true)}
+                  disabled={refreshing}
+                  aria-label="Segarkan"
+                  className="btn-ghost w-8 h-8 p-0 rounded-xl shrink-0"
                 >
-                  <Bookmark className={`w-3.5 h-3.5 ${onlyBookmarked ? 'fill-current' : ''}`} />
-                  <span>
-                    Tersimpan{activeSavedCount > 0 ? ` (${activeSavedCount})` : ''}
-                  </span>
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`}
+                  />
                 </button>
-
-                {!isGuest && (
-                  <button
-                    type="button"
-                    aria-pressed={onlyMyThreads}
-                    onClick={() => setOnlyMyThreads((prev) => !prev)}
-                    className={`px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1 border transition active:scale-95 cursor-pointer shrink-0 tabular-nums ${
-                      onlyMyThreads
-                        ? 'badge-success'
-                        : 'bg-[var(--bg-muted)]/85 text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <UserCheck className="w-3.5 h-3.5" />
-                    <span>Saya{myThreadsCount > 0 ? ` (${myThreadsCount})` : ''}</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Baris Filter (Semester & Matkul) & Urutkan */}
-              <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <select
-                    value={filterSemester}
-                    aria-label="Filter semester"
-                    onChange={(e) => {
-                      setFilterSemester(e.target.value);
-                      setFilterMatkul('Semua');
-                    }}
-                    className="px-2.5 py-1 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-xl text-[11.5px] font-bold text-[var(--text-primary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
-                  >
-                    <option value="Semua">Semua SMT</option>
-                    {daftarSemester.map((smt) => (
-                      <option key={smt} value={smt}>
-                        SMT {smt}
-                      </option>
-                    ))}
-                  </select>
-
-                  <select
-                    value={filterMatkul}
-                    aria-label="Filter mata kuliah"
-                    onChange={(e) => setFilterMatkul(e.target.value)}
-                    className="px-2.5 py-1 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-xl text-[11.5px] font-bold text-[var(--text-secondary)] max-w-[160px] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
-                  >
-                    <option value="Semua">Semua Matkul</option>
-                    <option value="Umum">Umum</option>
-                    {matkulFilterOptions.map((nama) => (
-                      <option key={nama} value={nama}>
-                        {nama}
-                      </option>
-                    ))}
-                  </select>
-
-                  {authorFilter && (
-                    <span className="badge-info inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold">
-                      <span className="truncate max-w-[110px]">{selectedAuthorLabel}</span>
-                      <button
-                        type="button"
-                        onClick={() => setAuthorFilter('')}
-                        aria-label="Hapus filter kontributor"
-                        className="cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  )}
-
-                  {hasActiveFilters && (
-                    <button
-                      type="button"
-                      onClick={handleResetAllFilters}
-                      className="badge-danger hover:opacity-90 px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Reset Filter</span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex bg-[var(--bg-muted)] border border-[var(--border-subtle)] p-0.5 rounded-xl">
-                  <button
-                    type="button"
-                    aria-pressed={sortBy === 'terbaru'}
-                    onClick={() => setSortBy('terbaru')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
-                      sortBy === 'terbaru'
-                        ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
-                        : 'text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    <Clock className="w-3 h-3" />
-                    <span>Terbaru</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={sortBy === 'populer'}
-                    onClick={() => setSortBy('populer')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
-                      sortBy === 'populer'
-                        ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
-                        : 'text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    <Flame className="w-3 h-3" />
-                    <span>Populer</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={sortBy === 'ramai'}
-                    onClick={() => setSortBy('ramai')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
-                      sortBy === 'ramai'
-                        ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
-                        : 'text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    <MessageSquare className="w-3 h-3" />
-                    <span>Ramai</span>
-                  </button>
-                </div>
               </div>
             </div>
           </section>
 
-          {/* INLINE QUICK COMPOSER */}
-          <section className="liquid-glass rounded-2xl overflow-hidden transition-all">
-            {!composerExpanded ? (
+          {/* BAR PENCARIAN & HEADER RINGKAS FEED */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tracking-tight">
+                Forum Diskusi
+              </h2>
+              {authorFilter && (
+                <span className="badge-info inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold">
+                  <span className="truncate max-w-[120px]">{selectedAuthorLabel}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAuthorFilter('')}
+                    aria-label="Hapus filter kontributor"
+                    className="cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetAllFilters}
+                  className="badge-danger hover:opacity-90 px-2.5 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset Filter</span>
+                </button>
+              )}
+            </div>
+
+            <div className="hidden lg:flex items-center gap-1.5">
+              {searchExpanded || searchQuery ? (
+                <div className="relative w-56 animate-fade-in">
+                  <Search className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    maxLength={100}
+                    value={searchQuery}
+                    aria-label="Cari diskusi forum"
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setSearchQuery('');
+                        setDebouncedSearch('');
+                        setSearchExpanded(false);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (!searchQuery.trim()) setSearchExpanded(false);
+                    }}
+                    placeholder="Cari topik, matkul..."
+                    className="w-full pl-8 pr-7 py-1.5 bg-[var(--bg-surface)] border border-[#38BDF8]/65 rounded-full text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+                  />
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setSearchQuery('');
+                      setDebouncedSearch('');
+                      setSearchExpanded(false);
+                    }}
+                    aria-label="Tutup pencarian"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={openExpandableSearch}
+                  aria-label="Cari diskusi"
+                  title="Cari (/)"
+                  className="btn-ghost w-8 h-8 p-0 rounded-full"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                </button>
+              )}
+
               <button
                 type="button"
+                onClick={() => fetchForumData(true)}
+                disabled={refreshing}
+                aria-label="Segarkan forum"
+                title="Segarkan"
+                className="btn-ghost w-8 h-8 p-0 rounded-full"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {/* Input Pencarian Mobile Saat Diperluas */}
+          {(searchExpanded || searchQuery) && (
+            <div className="lg:hidden relative animate-fade-in">
+              <Search className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                maxLength={100}
+                value={searchQuery}
+                aria-label="Cari diskusi forum mobile"
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setSearchQuery('');
+                    setDebouncedSearch('');
+                    setSearchExpanded(false);
+                  }
+                }}
+                placeholder="Cari judul, isi, atau matkul..."
+                className="w-full pl-9 pr-9 py-2 bg-[var(--bg-surface)] border border-[#38BDF8]/65 rounded-2xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setDebouncedSearch('');
+                  setSearchExpanded(false);
+                }}
+                aria-label="Tutup pencarian"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* INLINE COMPOSER BAR */}
+          <section className="liquid-glass rounded-2xl overflow-hidden transition-all">
+            {!composerExpanded ? (
+              <div
+                role="button"
+                tabIndex={0}
                 onClick={handleExpandComposer}
-                className="w-full px-4 sm:px-5 py-3.5 flex items-center gap-3 text-left hover:bg-[var(--bg-subtle)]/60 transition-colors cursor-pointer"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleExpandComposer();
+                  }
+                }}
+                className="w-full px-3.5 sm:px-4 py-3 flex items-center gap-3 text-left hover:bg-[var(--bg-subtle)]/65 transition-colors cursor-pointer"
               >
                 <SafeAvatar
                   src={myProfile.avatarUrl}
@@ -2979,15 +3391,15 @@ export default function Forum({
                     </span>
                   }
                 />
-                <span className="flex-1 text-sm text-[var(--text-muted)] font-medium truncate">
+                <div className="flex-1 min-w-0 px-3.5 py-2 rounded-full bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-xs sm:text-[13px] text-[var(--text-muted)] font-medium truncate">
                   {hasDraft && !isGuest
                     ? `Lanjutkan draft: ${newJudul.trim() || 'Diskusi baru...'}`
-                    : 'Mulai diskusi atau ajukan pertanyaan...'}
+                    : 'Mulai diskusi atau bagikan materi...'}
+                </div>
+                <span className="btn-primary px-3.5 py-2 text-xs rounded-full shrink-0 active:scale-95">
+                  {hasDraft && !isGuest ? 'Lanjut' : 'Buat Post'}
                 </span>
-                <span className="btn-primary px-3.5 py-1.5 text-xs rounded-full shrink-0">
-                  {hasDraft && !isGuest ? 'Lanjut' : 'Tulis'}
-                </span>
-              </button>
+              </div>
             ) : (
               <form
                 onSubmit={handleCreateThread}
@@ -3049,7 +3461,7 @@ export default function Forum({
                     aria-label="Kategori diskusi"
                     className="px-2.5 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
                   >
-                    {KATEGORI_FORUM.filter((k) => k !== 'Semua').map((k) => (
+                    {kategoriNavItems.map((k) => (
                       <option key={k} value={k}>
                         {getKategoriLabel(k)}
                       </option>
@@ -3106,7 +3518,7 @@ export default function Forum({
                     value={newJudul}
                     aria-label="Judul diskusi"
                     onChange={(e) => setNewJudul(e.target.value)}
-                    placeholder="Judul pertanyaan atau topik diskusi..."
+                    placeholder="Judul diskusi atau materi..."
                     className="w-full px-3.5 py-2.5 pr-16 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
                   />
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
@@ -3255,7 +3667,7 @@ export default function Forum({
                             handleCreateThread(e);
                           }
                         }}
-                        placeholder="Jelaskan detail pertanyaan atau diskusimu... (@mention)"
+                        placeholder="Tulis detail diskusi atau bagikan materi... (@mention)"
                         className="w-full p-3.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
                       />
 
@@ -3489,21 +3901,21 @@ export default function Forum({
                   <button
                     type="submit"
                     disabled={submitting || !newJudul.trim() || !newKonten.trim()}
-                    className="btn-primary px-5 py-2 text-xs rounded-full"
+                    className="btn-primary px-5 py-2 text-xs rounded-full active:scale-95"
                   >
                     {submitting ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
                       <Send className="w-3.5 h-3.5" />
                     )}
-                    <span>{submitting ? 'Mengirim...' : 'Posting'}</span>
+                    <span>{submitting ? 'Mengirim...' : 'Buat Post'}</span>
                   </button>
                 </div>
               </form>
             )}
           </section>
 
-          {/* STREAM DISKUSI UTAMA */}
+          {/* DAFTAR KARTU THREAD HORIZONTAL */}
           {loading ? (
             <ForumStreamSkeleton />
           ) : filteredThreads.length === 0 ? (
@@ -3523,54 +3935,49 @@ export default function Forum({
               )}
             </div>
           ) : (
-            <div className="space-y-4">
-              <div className="liquid-glass rounded-2xl divide-y divide-[var(--border-subtle)] overflow-hidden">
-                {displayedThreads.map((thread) => {
-                  const upvoteList = Array.isArray(thread.upvotes) ? thread.upvotes : [];
-                  const isUpvoted =
-                    !isGuest && upvoteList.some((em) => normalizeEmail(em) === normalizedUserEmail);
-                  const isBookmarked = bookmarkedIds.includes(String(thread.id));
-                  const threadComments = commentsByThreadId.get(String(thread.id)) || [];
-                  const hasSolution = Boolean(
-                    thread.solution_comment_id ||
-                      solutionsMap[String(thread.id)] ||
-                      topCommentIdByThread[String(thread.id)]
-                  );
-                  const createdMs = new Date(thread.created_at).getTime();
-                  const isNewSinceVisit =
-                    previousVisitRef.current > 0 &&
-                    Number.isFinite(createdMs) &&
-                    createdMs > previousVisitRef.current &&
-                    normalizeEmail(thread.author_email) !== normalizedUserEmail;
-                  const authorInfo = resolveAuthorProfile(thread.author_email, thread.author_name);
-                  const reactionSummary = getThreadReactionSummary(thread, reactionsMap);
+            <div className="space-y-3">
+              {displayedThreads.map((thread) => {
+                const upvoteList = Array.isArray(thread.upvotes) ? thread.upvotes : [];
+                const isUpvoted =
+                  !isGuest && upvoteList.some((em) => normalizeEmail(em) === normalizedUserEmail);
+                const isBookmarked = bookmarkedIds.includes(String(thread.id));
+                const threadComments = commentsByThreadId.get(String(thread.id)) || [];
+                const hasSolution = Boolean(
+                  thread.solution_comment_id ||
+                    solutionsMap[String(thread.id)] ||
+                    topCommentIdByThread[String(thread.id)]
+                );
+                const createdMs = new Date(thread.created_at).getTime();
+                const isNewSinceVisit =
+                  previousVisitRef.current > 0 &&
+                  Number.isFinite(createdMs) &&
+                  createdMs > previousVisitRef.current &&
+                  normalizeEmail(thread.author_email) !== normalizedUserEmail;
+                const authorInfo = resolveAuthorProfile(thread.author_email, thread.author_name);
 
-                  return (
-                    <ThreadStreamCard
-                      key={thread.id}
-                      thread={thread}
-                      authorInfo={authorInfo}
-                      isUpvoted={isUpvoted}
-                      upvoteCount={upvoteList.length}
-                      replyCount={threadComments.length}
-                      isBookmarked={isBookmarked}
-                      hasSolution={hasSolution}
-                      isNewSinceVisit={isNewSinceVisit}
-                      reactionSummary={reactionSummary}
-                      isAdmin={isAdmin}
-                      onOpen={handleOpenThreadModal}
-                      onToggleUpvote={handleToggleUpvote}
-                      onToggleBookmark={handleToggleBookmark}
-                      onShare={handleShareThreadInfo}
-                      onDelete={handleRequestDeleteThread}
-                      onOpenLightbox={setLightboxMedia}
-                    />
-                  );
-                })}
-              </div>
+                return (
+                  <ThreadHorizontalCard
+                    key={thread.id}
+                    thread={thread}
+                    authorInfo={authorInfo}
+                    isUpvoted={isUpvoted}
+                    upvoteCount={upvoteList.length}
+                    replyCount={threadComments.length}
+                    isBookmarked={isBookmarked}
+                    hasSolution={hasSolution}
+                    isNewSinceVisit={isNewSinceVisit}
+                    isAdmin={isAdmin}
+                    onOpen={handleOpenThreadModal}
+                    onToggleUpvote={handleToggleUpvote}
+                    onToggleBookmark={handleToggleBookmark}
+                    onShare={handleShareThreadInfo}
+                    onDelete={handleRequestDeleteThread}
+                  />
+                );
+              })}
 
               {hasMoreThreads && (
-                <div className="flex flex-col items-center gap-2 pt-1">
+                <div className="flex flex-col items-center gap-2 pt-2">
                   <span className="text-[11px] font-semibold text-[var(--text-muted)] tabular-nums">
                     {displayedThreads.length} / {filteredThreads.length} diskusi
                   </span>
@@ -3593,19 +4000,47 @@ export default function Forum({
               )}
             </div>
           )}
-        </div>
 
-        {/* SIDEBAR PENDUKUNG (~32% Desktop, Sticky) */}
-        <aside className="hidden lg:block lg:col-span-4 lg:sticky lg:top-20 space-y-4">
-          <ForumLeaderboardBar
-            userEmail={userEmail}
-            isAdmin={isAdmin}
-            scoreMap={scoreMap}
-            ranking={ranking}
-            selectedAuthor={authorFilter}
-            onSelectAuthor={setAuthorFilter}
-            variant="sidebar"
-            maxItems={5}
+          {/* WIDGET TUMPUKAN BAWAH MOBILE (< lg): Agenda Kelas + Diskusi Hangat + Klasemen */}
+          <div className="lg:hidden space-y-4 pt-2">
+            <AgendaKelasCard
+              activeTugasList={activeTugasList}
+              urgentTugasCount={urgentTugasCount}
+              onOpenTugas={handleOpenTugasPage}
+            />
+
+            <ForumHotWidget
+              variant="sidebar"
+              limit={4}
+              externalThreads={threads}
+              externalComments={comments}
+              externalMahasiswaMap={mahasiswaMap}
+              onOpenThread={handleOpenThreadById}
+              onViewAll={handleViewAllHot}
+              viewAllLabel="Lihat semua"
+            />
+
+            <ForumLeaderboardBar
+              userEmail={userEmail}
+              isAdmin={isAdmin}
+              scoreMap={scoreMap}
+              ranking={ranking}
+              selectedAuthor={authorFilter}
+              onSelectAuthor={setAuthorFilter}
+              variant="sidebar"
+              maxItems={5}
+            />
+          </div>
+        </main>
+
+        {/* ============================================================
+            KOLOM KANAN (~26% / 3 cols, Sticky Desktop)
+        ============================================================ */}
+        <aside className="hidden lg:block lg:col-span-3 lg:sticky lg:top-20 space-y-4">
+          <AgendaKelasCard
+            activeTugasList={activeTugasList}
+            urgentTugasCount={urgentTugasCount}
+            onOpenTugas={handleOpenTugasPage}
           />
 
           <ForumHotWidget
@@ -3615,6 +4050,19 @@ export default function Forum({
             externalComments={comments}
             externalMahasiswaMap={mahasiswaMap}
             onOpenThread={handleOpenThreadById}
+            onViewAll={handleViewAllHot}
+            viewAllLabel="Lihat semua"
+          />
+
+          <ForumLeaderboardBar
+            userEmail={userEmail}
+            isAdmin={isAdmin}
+            scoreMap={scoreMap}
+            ranking={ranking}
+            selectedAuthor={authorFilter}
+            onSelectAuthor={setAuthorFilter}
+            variant="sidebar"
+            maxItems={5}
           />
         </aside>
       </div>

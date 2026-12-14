@@ -12,7 +12,7 @@ import {
   MediaGallery,
   UPLOAD_PLATFORMS,
   formatFullTimestamp,
-  formatTimeShort,
+  formatTimeAgo,
   getInitials,
   getKategoriShortLabel,
   getKategoriStyle,
@@ -333,7 +333,7 @@ const CommentNode = memo(function CommentNode({
                 title={formatFullTimestamp(node.created_at)}
                 className="text-[11px] text-[var(--text-muted)] shrink-0"
               >
-                {isTemp ? 'Mengirim...' : formatTimeShort(node.created_at)}
+                {isTemp ? 'Mengirim...' : formatTimeAgo(node.created_at)}
               </span>
             </div>
 
@@ -1536,7 +1536,7 @@ export default function ThreadDetailModal({
                       title={formatFullTimestamp(thread.created_at)}
                       className="text-[11px] text-[var(--text-muted)]"
                     >
-                      {formatFullTimestamp(thread.created_at)} · {formatTimeShort(thread.created_at)}
+                      {formatFullTimestamp(thread.created_at)} · {formatTimeAgo(thread.created_at)}
                     </p>
                   </div>
 
@@ -2078,7 +2078,7 @@ export default function ThreadDetailModal({
                           compact
                         />
                         <span className="text-[11px] text-[var(--text-muted)]">
-                          · {formatTimeShort(officialSolutionComment.created_at)}
+                          · {formatTimeAgo(officialSolutionComment.created_at)}
                         </span>
                       </div>
                       <div

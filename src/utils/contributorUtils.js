@@ -449,6 +449,7 @@ export function buildContributorMap(threads = [], comments = [], mahasiswaMap = 
         qualifyingRepliesCount: 0,
         likesCount: 0,
         solvedCount: 0,
+        rank: 0,
         tier: CONTRIBUTOR_TIERS[CONTRIBUTOR_TIERS.length - 1],
       };
     }
@@ -515,6 +516,10 @@ export function buildContributorMap(threads = [], comments = [], mahasiswaMap = 
       if (b.likesCount !== a.likesCount) return b.likesCount - a.likesCount;
       if (b.repliesCount !== a.repliesCount) return b.repliesCount - a.repliesCount;
       return a.name.localeCompare(b.name, 'id');
+    })
+    .map((item, idx) => {
+      item.rank = idx + 1;
+      return item;
     });
 
   return { scoreMap, ranking };

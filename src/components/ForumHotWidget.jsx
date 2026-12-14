@@ -165,6 +165,8 @@ function readCachedForumSnapshot() {
 function ForumHotWidget({
   onOpenThread,
   onOpenForum,
+  onViewAll,
+  viewAllLabel = 'Lihat semua',
   limit = 3,
   variant = 'default',
   externalThreads,
@@ -174,6 +176,7 @@ function ForumHotWidget({
   const portalData = usePortalData();
   const hasExternalData = Array.isArray(externalThreads);
   const isSidebar = variant === 'sidebar';
+  const headerAction = onViewAll || onOpenForum;
 
   const mahasiswaMap = useMemo(() => {
     if (
@@ -492,10 +495,10 @@ function ForumHotWidget({
       if (onOpenThread) {
         onOpenThread(threadId);
       } else {
-        onOpenForum?.();
+        headerAction?.();
       }
     },
-    [onOpenThread, onOpenForum]
+    [onOpenThread, headerAction]
   );
 
   return (
@@ -539,13 +542,13 @@ function ForumHotWidget({
             </div>
           )}
 
-          {onOpenForum && (
+          {headerAction && (
             <button
               type="button"
-              onClick={onOpenForum}
-              className="btn-ghost group px-2.5 py-1 text-xs font-extrabold text-[#0284C7] dark:text-[#7DD3FC] shrink-0"
+              onClick={headerAction}
+              className="btn-ghost group px-2.5 py-1 text-[11px] sm:text-xs font-extrabold text-[#0284C7] dark:text-[#7DD3FC] shrink-0"
             >
-              <span>Forum</span>
+              <span>{isSidebar ? viewAllLabel : 'Forum'}</span>
               <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
             </button>
           )}
@@ -553,12 +556,8 @@ function ForumHotWidget({
       </div>
 
       {/* Filter Horizontal dengan Edge-Fade */}
-      {activeThreadsSource.length > 0 && (
-        <div
-          className={`${
-            isSidebar ? 'flex' : 'flex md:hidden'
-          } scroll-fade-x items-center gap-1.5 px-4 py-2 border-b border-[var(--border-subtle)] overflow-x-auto no-scrollbar`}
-        >
+      {activeThreadsSource.length > 0 && !isSidebar && (
+        <div className="flex md:hidden scroll-fade-x items-center gap-1.5 px-4 py-2 border-b border-[var(--border-subtle)] overflow-x-auto no-scrollbar">
           {QUICK_CATEGORIES.map((kat) => {
             const active = selectedKategori === kat;
             return (
@@ -580,7 +579,7 @@ function ForumHotWidget({
         </div>
       )}
 
-      {/* Konten Stream Kompak */}
+      {/* Konten Daftar */}
       {loading ? (
         <div className="divide-y divide-[var(--border-subtle)]" aria-hidden="true">
           {[1, 2, 3].map((idx) => (
@@ -611,10 +610,10 @@ function ForumHotWidget({
               <span>Reset Filter</span>
             </button>
           ) : (
-            onOpenForum && (
+            headerAction && (
               <button
                 type="button"
-                onClick={onOpenForum}
+                onClick={headerAction}
                 className="btn-primary px-3 py-1 text-xs"
               >
                 <MessageSquare className="w-3 h-3" />
@@ -622,6 +621,75 @@ function ForumHotWidget({
               </button>
             )
           )}
+        </div>
+      ) : isSidebar ? (
+        <div className="divide-y divide-[var(--border-subtle)]">
+          {hotThreads.map((thread, idx) => {
+            const author = resolveAuthor(thread);
+            const upvoteCount = Array.isArray(thread.upvotes) ? thread.upvotes.length : 0;
+            const replyCount = commentCountMap[String(thread.id)] || 0;
+            const isSolved = Boolean(
+              thread.solution_comment_id || localSolutions?.[String(thread.id)]
+            );
+
+            return (
+              <article
+                key={thread.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => handleOpenCard(thread.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleOpenCard(thread.id);
+                  }
+                }}
+                style={{ animationDelay: `${Math.min(idx, 5) * 30}ms` }}
+                className="animate-card-enter group px-3.5 py-2.5 flex items-center gap-2.5 hover:bg-[var(--bg-subtle)]/75 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#38BDF8]/50"
+              >
+                <SafeAvatar
+                  src={author.avatarUrl}
+                  alt={author.name}
+                  className="w-7 h-7 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
+                  fallback={
+                    <span className="w-7 h-7 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0">
+                      {getInitials(author.name)}
+                    </span>
+                  }
+                />
+
+                <div className="flex-1 min-w-0">
+                  <h4 className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] transition-colors line-clamp-2 leading-snug">
+                    {thread.judul}
+                  </h4>
+                  <div className="mt-1 flex items-center gap-2 text-[10.5px] text-[var(--text-muted)] tabular-nums">
+                    <span className="inline-flex items-center gap-0.5 font-bold text-[#0284C7] dark:text-[#7DD3FC]">
+                      <Flame className="w-3 h-3" />
+                      <span>{upvoteCount}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-0.5">
+                      <MessageSquare className="w-3 h-3" />
+                      <span>{replyCount}</span>
+                    </span>
+                    {isSolved && (
+                      <CheckCircle2
+                        title="Terjawab"
+                        className="w-3 h-3 text-emerald-500 shrink-0"
+                      />
+                    )}
+                    {thread.is_pinned && (
+                      <Pin
+                        title="Disematkan"
+                        className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-[#0284C7] dark:group-hover:text-[#38BDF8] group-hover:translate-x-0.5 transition-all shrink-0" />
+              </article>
+            );
+          })}
         </div>
       ) : (
         <div className="divide-y divide-[var(--border-subtle)]">
@@ -649,9 +717,7 @@ function ForumHotWidget({
                   }
                 }}
                 style={{ animationDelay: `${Math.min(idx, 5) * 30}ms` }}
-                className={`animate-card-enter group ${
-                  isSidebar ? 'px-4 py-3' : 'px-4 sm:px-5 py-3.5'
-                } flex items-start gap-2.5 hover:bg-[var(--bg-subtle)]/70 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#38BDF8]/50`}
+                className="animate-card-enter group px-4 sm:px-5 py-3.5 flex items-start gap-2.5 hover:bg-[var(--bg-subtle)]/70 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#38BDF8]/50"
               >
                 <SafeAvatar
                   src={author.avatarUrl}
@@ -665,7 +731,6 @@ function ForumHotWidget({
                 />
 
                 <div className="flex-1 min-w-0 space-y-1">
-                  {/* Baris Header Ringkas */}
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="flex items-center gap-1 min-w-0">
                       <span className="text-[11.5px] font-extrabold text-[var(--text-primary)] truncate">
@@ -706,22 +771,14 @@ function ForumHotWidget({
                     </span>
                   </div>
 
-                  {/* Judul & Cuplikan */}
-                  <h4
-                    className={`${
-                      isSidebar ? 'text-xs line-clamp-2' : 'text-[13.5px] line-clamp-1'
-                    } font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] transition-colors leading-snug`}
-                  >
+                  <h4 className="text-[13.5px] line-clamp-1 font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] transition-colors leading-snug">
                     {thread.judul}
                   </h4>
 
-                  {!isSidebar && (
-                    <p className="text-xs text-[var(--text-secondary)] line-clamp-1 leading-relaxed">
-                      <InlineFormattedSnippet text={thread.konten} />
-                    </p>
-                  )}
+                  <p className="text-xs text-[var(--text-secondary)] line-clamp-1 leading-relaxed">
+                    <InlineFormattedSnippet text={thread.konten} />
+                  </p>
 
-                  {/* Baris Meta & Aksi Minimalis */}
                   <div className="pt-0.5 flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
                     <div className="flex items-center gap-1 min-w-0">
                       <span className="font-bold text-[#0284C7] dark:text-[#7DD3FC] shrink-0">
