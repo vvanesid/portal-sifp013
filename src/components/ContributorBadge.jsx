@@ -1,91 +1,109 @@
 import { memo, useMemo } from 'react';
 import {
   Award,
+  BookOpen,
   CheckCircle2,
   ClipboardList,
   Code2,
+  Compass,
   Crown,
+  Flame,
+  GraduationCap,
+  MessageCircle,
   Shield,
   ShieldCheck,
   Sparkles,
+  Sprout,
   Tent,
+  User,
 } from 'lucide-react';
-import { normalizeEmail, sanitizePlainText } from '../utils/portalUtils';
+import { sanitizePlainText } from '../utils/portalUtils';
+import {
+  getContributorProgress,
+  isModeratorEmail,
+} from '../utils/contributorUtils';
 
-const ENV_ADMIN_EMAIL = normalizeEmail(
-  import.meta.env?.VITE_ADMIN_EMAIL || 'admin@sifp013.com'
-);
+const TIER_ICON_MAP = {
+  user: User,
+  compass: Compass,
+  sprout: Sprout,
+  message: MessageCircle,
+  book: BookOpen,
+  flame: Flame,
+  graduation: GraduationCap,
+  crown: Crown,
+};
 
 const BADGE_PRESETS = {
   admin: {
     label: 'Admin',
-    cls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/50',
+    cls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/50 dark:bg-sky-400/20 dark:text-[#7DD3FC] dark:border-[#38BDF8]/50',
     Icon: Crown,
   },
   superadmin: {
     label: 'Admin',
-    cls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/50',
+    cls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/50 dark:bg-sky-400/20 dark:text-[#7DD3FC] dark:border-[#38BDF8]/50',
     Icon: Crown,
   },
   ketua_kelas: {
     label: 'Ketua Kelas',
-    cls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/45',
+    cls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/45 dark:bg-sky-400/18 dark:text-[#7DD3FC] dark:border-[#38BDF8]/45',
     Icon: Crown,
   },
   sekretaris: {
     label: 'Sekretaris',
-    cls: 'bg-[#F0F9FF] text-[#0369A1] border-[#7DD3FC]',
+    cls: 'badge-info',
     Icon: ClipboardList,
   },
   bendahara: {
     label: 'Bendahara',
-    cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    cls: 'badge-success',
     Icon: ShieldCheck,
   },
   panitia: {
     label: 'Panitia',
-    cls: 'bg-[#E8F0F8] text-[#0B1324] border-[#B8CCE0]',
+    cls: 'bg-[var(--bg-muted)] text-[var(--text-primary)] border-[var(--border-strong)]',
     Icon: Tent,
   },
   pengurus: {
     label: 'Pengurus',
-    cls: 'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC]',
+    cls: 'badge-info',
     Icon: Shield,
   },
   moderator: {
-    label: 'Moderator',
-    cls: 'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC]',
+    label: 'Mod Kelas',
+    cls: 'badge-danger',
     Icon: ShieldCheck,
   },
   developer: {
     label: 'Developer',
-    cls: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    cls: 'bg-indigo-500/12 text-indigo-700 border-indigo-500/35 dark:bg-indigo-400/18 dark:text-indigo-300 dark:border-indigo-400/40',
     Icon: Code2,
   },
   solution: {
     label: 'Solusi',
-    cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    cls: 'badge-success',
     Icon: CheckCircle2,
   },
   top_contributor: {
     label: 'Kontributor Aktif',
-    cls: 'bg-amber-50 text-amber-800 border-amber-200',
+    cls: 'badge-warning',
     Icon: Award,
   },
   kontributor: {
     label: 'Kontributor',
-    cls: 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]',
+    cls: 'badge-info',
     Icon: Sparkles,
   },
 };
 
 const SIZE_STYLES = {
   xs: {
-    wrap: 'px-1.5 py-0.2 text-[9.5px] gap-1',
+    wrap: 'px-1.5 py-0.5 text-[10px] gap-1',
     icon: 'w-2.5 h-2.5',
   },
   sm: {
-    wrap: 'px-2 py-0.5 text-[10px] gap-1',
+    wrap: 'px-2 py-0.5 text-[10.5px] gap-1',
     icon: 'w-3 h-3',
   },
   md: {
@@ -93,42 +111,6 @@ const SIZE_STYLES = {
     icon: 'w-3.5 h-3.5',
   },
 };
-
-function resolvePointsTier(points, isModerator) {
-  if (isModerator) {
-    return {
-      label: 'Mod Kelas',
-      cls: 'bg-rose-50 text-rose-700 border-rose-200',
-      Icon: ShieldCheck,
-    };
-  }
-  if (points >= 80) {
-    return {
-      label: 'Sepuh Forum',
-      cls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/55 shadow-[0_0_10px_rgba(56,189,248,0.14)]',
-      Icon: Award,
-    };
-  }
-  if (points >= 40) {
-    return {
-      label: 'Suhu Materi',
-      cls: 'bg-[#111E38] text-white border-[#38BDF8]/30',
-      Icon: Award,
-    };
-  }
-  if (points >= 15) {
-    return {
-      label: 'Warga Aktif',
-      cls: 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]',
-      Icon: Award,
-    };
-  }
-  return {
-    label: 'Warga Kelas',
-    cls: 'bg-[#E8F0F8] text-[#334155] border-[#D3E1F0]',
-    Icon: Award,
-  };
-}
 
 const ContributorBadge = memo(function ContributorBadge({
   role,
@@ -156,19 +138,40 @@ const ContributorBadge = memo(function ContributorBadge({
   }, [points]);
 
   const isModerator = useMemo(
-    () => Boolean(isMod || (email && normalizeEmail(email) === ENV_ADMIN_EMAIL)),
+    () => Boolean(isMod || isModeratorEmail(email)),
     [isMod, email]
+  );
+
+  const progress = useMemo(
+    () => (isPointsMode && !isModerator ? getContributorProgress(safePoints) : null),
+    [isPointsMode, isModerator, safePoints]
   );
 
   const badgeSpec = useMemo(() => {
     if (isPointsMode) {
-      return resolvePointsTier(safePoints, isModerator);
+      if (isModerator) {
+        return {
+          label: 'Mod Kelas',
+          cls: 'badge-danger',
+          Icon: ShieldCheck,
+        };
+      }
+      const tier = progress.tier;
+      return {
+        label: tier.label,
+        cls: tier.badgeClass,
+        Icon: TIER_ICON_MAP[tier.iconKey] || Award,
+      };
     }
-    const raw = sanitizePlainText(type || role || 'kontributor', { maxLen: 32 })
+
+    const raw = sanitizePlainText(type || role || 'kontributor', {
+      maxLen: 32,
+      preserveNewlines: false,
+    })
       .toLowerCase()
       .replace(/[\s-]+/g, '_');
     return BADGE_PRESETS[raw] || BADGE_PRESETS.kontributor;
-  }, [isPointsMode, safePoints, isModerator, type, role]);
+  }, [isPointsMode, isModerator, progress, type, role]);
 
   const IconComp = badgeSpec.Icon;
   const resolvedSizeKey = compact ? 'xs' : size;
@@ -176,20 +179,24 @@ const ContributorBadge = memo(function ContributorBadge({
 
   const displayLabel = useMemo(() => {
     if (label) {
-      return sanitizePlainText(label, { maxLen: 36 }) || badgeSpec.label;
+      return sanitizePlainText(label, { maxLen: 36, preserveNewlines: false }) || badgeSpec.label;
     }
     return badgeSpec.label;
   }, [label, badgeSpec.label]);
 
   const safeTitle = useMemo(() => {
     if (title) {
-      return sanitizePlainText(title, { maxLen: 80 }) || displayLabel;
+      return sanitizePlainText(title, { maxLen: 120, preserveNewlines: false }) || displayLabel;
     }
     if (isPointsMode) {
-      return isModerator ? 'Moderator Portal' : `${displayLabel} • ${safePoints} poin`;
+      if (isModerator) return 'Moderator Portal 03SIFP013';
+      if (progress?.nextTier) {
+        return `${displayLabel} • ${safePoints}p (+${progress.remainingPoints}p ke ${progress.nextTier.label})`;
+      }
+      return `${displayLabel} • ${safePoints}p (Level maksimal)`;
     }
     return displayLabel;
-  }, [title, displayLabel, isPointsMode, isModerator, safePoints]);
+  }, [title, displayLabel, isPointsMode, isModerator, progress, safePoints]);
 
   const safeCount =
     Number.isFinite(Number(count)) && Number(count) > 0
@@ -207,7 +214,7 @@ const ContributorBadge = memo(function ContributorBadge({
       {showIcon && <IconComp className={`${sizeSpec.icon} shrink-0`} />}
       <span>{displayLabel}</span>
       {isPointsMode && showPoints && !isModerator && (
-        <span className="opacity-75 font-extrabold tabular-nums">• {safePoints}p</span>
+        <span className="opacity-75 font-extrabold tabular-nums">· {safePoints}p</span>
       )}
       {!isPointsMode && safeCount !== null && (
         <span className="px-1 py-0.2 rounded bg-black/10 text-[9px] font-black tabular-nums">

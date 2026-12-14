@@ -1,12 +1,24 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { HelpCircle, Sparkles, Trophy, X } from 'lucide-react';
+import {
+  ChevronDown,
+  HelpCircle,
+  Trophy,
+  X,
+} from 'lucide-react';
 import SafeAvatar from './SafeAvatar';
+import ContributorBadge from './ContributorBadge';
 import {
   normalizeEmail,
   sanitizeAvatarUrl,
   sanitizePlainText,
 } from '../utils/portalUtils';
-import { getContributorBadge, getInitials } from '../utils/forumHelpers';
+import {
+  SCORE_MIN_LENGTHS,
+  SCORE_WEIGHTS,
+  getContributorProgress,
+  isModeratorEmail,
+} from '../utils/contributorUtils';
+import { getInitials } from '../utils/forumHelpers';
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -19,19 +31,31 @@ function ForumLeaderboardBar({
   onSelectAuthor,
   selectedAuthor = '',
   embedded = false,
+  variant = 'sidebar',
+  maxItems,
 }) {
   const [showPointInfo, setShowPointInfo] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
-  const isModerator = Boolean(isAdmin || isMod);
+  const isCollapsible = variant === 'collapsible';
+  const isSidebar = variant === 'sidebar';
+  const isModerator = Boolean(isAdmin || isMod || isModeratorEmail(userEmail));
   const myKey = useMemo(() => normalizeEmail(userEmail), [userEmail]);
   const showMyTier = Boolean(myKey && !isModerator);
+
+  const effectiveLimit = useMemo(() => {
+    if (Number.isFinite(Number(maxItems)) && Number(maxItems) > 0) {
+      return Math.min(10, Math.floor(Number(maxItems)));
+    }
+    return isSidebar ? 5 : 3;
+  }, [maxItems, isSidebar]);
 
   const topContributors = useMemo(() => {
     if (!Array.isArray(ranking)) return [];
     return ranking
       .filter((item) => item && typeof item === 'object' && !Array.isArray(item))
-      .slice(0, 3);
-  }, [ranking]);
+      .slice(0, effectiveLimit);
+  }, [ranking, effectiveLimit]);
 
   const showTopContributors = topContributors.length > 0;
 
@@ -49,12 +73,9 @@ function ForumLeaderboardBar({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [showPointInfo]);
 
-  if (!showMyTier && !showTopContributors) {
-    return null;
-  }
-
   const safeScoreMap =
     scoreMap && typeof scoreMap === 'object' && !Array.isArray(scoreMap) ? scoreMap : {};
+
   const myEntry =
     myKey &&
     !FORBIDDEN_KEYS.has(myKey) &&
@@ -62,186 +83,296 @@ function ForumLeaderboardBar({
       ? safeScoreMap[myKey]
       : null;
 
-  const myPoints = Math.max(0, Number(myEntry?.points) || 0);
-  const myBadge = getContributorBadge(myPoints, myKey, isModerator);
+  const myPoints = Math.max(0, Math.floor(Number(myEntry?.points) || 0));
+  const myProgress = useMemo(() => getContributorProgress(myPoints), [myPoints]);
 
-  const progressPct = myBadge.nextTarget
-    ? Math.min(100, Math.round((myPoints / myBadge.nextTarget) * 100))
-    : 100;
+  if (!showMyTier && !showTopContributors) {
+    return null;
+  }
 
-  const content = (
-    <div className="space-y-2">
-      <div className="flex flex-col gap-2">
-        {/* Baris Tier Pribadi (Kompak) */}
-        {showMyTier && (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--bg-subtle)]/80 border border-[var(--border-subtle)]">
-            <div className="flex items-center gap-2 min-w-0">
-              <span
-                className={`text-[10.5px] font-extrabold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 shrink-0 ${myBadge.cls}`}
-              >
-                <Sparkles className="w-2.5 h-2.5" />
-                <span>{myBadge.title}</span>
-              </span>
-              <span className="text-xs font-extrabold text-[var(--text-primary)] tabular-nums shrink-0">
-                {myPoints}p
-              </span>
-              <div
-                aria-hidden="true"
-                className="hidden sm:block w-24 bg-[var(--bg-muted)] rounded-full h-1.5 overflow-hidden"
-              >
-                <div
-                  className="bg-gradient-to-r from-[#0284C7] via-[#0EA5E9] to-[#38BDF8] h-1.5 rounded-full transition-all duration-500"
-                  style={{ width: `${progressPct}%` }}
-                />
+  const pointInfoPanel = showPointInfo && (
+    <div className="p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] space-y-1.5 text-[11px] animate-fade-in">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-extrabold text-[var(--text-primary)]">Bobot Poin Kontributor</span>
+        <button
+          type="button"
+          onClick={() => setShowPointInfo(false)}
+          aria-label="Tutup info poin"
+          className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+      <ul className="space-y-1 text-[var(--text-secondary)]">
+        <li className="flex items-center justify-between gap-2">
+          <span>Thread baru (min. {SCORE_MIN_LENGTHS.THREAD} kar)</span>
+          <b className="text-[#0284C7] dark:text-[#7DD3FC] tabular-nums">+{SCORE_WEIGHTS.THREAD}p</b>
+        </li>
+        <li className="flex items-center justify-between gap-2">
+          <span>Balasan thread lain (min. {SCORE_MIN_LENGTHS.REPLY} kar)</span>
+          <b className="text-[#0284C7] dark:text-[#7DD3FC] tabular-nums">+{SCORE_WEIGHTS.REPLY}p</b>
+        </li>
+        <li className="flex items-center justify-between gap-2">
+          <span>Upvote / Setuju unik user lain</span>
+          <b className="text-[#0284C7] dark:text-[#7DD3FC] tabular-nums">+{SCORE_WEIGHTS.UPVOTE}p</b>
+        </li>
+        <li className="flex items-center justify-between gap-2">
+          <span>Jawaban Terpilih</span>
+          <b className="text-emerald-600 dark:text-emerald-400 tabular-nums">
+            +{SCORE_WEIGHTS.SOLUTION}p
+          </b>
+        </li>
+      </ul>
+    </div>
+  );
+
+  const myProgressCard = showMyTier && (
+    <div className="p-3 rounded-xl bg-[var(--bg-subtle)]/85 border border-[var(--border-subtle)] space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <ContributorBadge points={myPoints} email={myKey} compact />
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs font-extrabold text-[var(--text-primary)] tabular-nums">
+            {myPoints}p
+          </span>
+          <button
+            type="button"
+            aria-expanded={showPointInfo}
+            aria-label="Info bobot poin"
+            onClick={() => setShowPointInfo((prev) => !prev)}
+            title="Info bobot poin"
+            className="text-[var(--text-muted)] hover:text-[#0EA5E9] dark:hover:text-[#38BDF8] transition-colors cursor-pointer"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div className="w-full bg-[var(--bg-muted)] rounded-full h-1.5 overflow-hidden">
+        <div
+          className={`bg-gradient-to-r ${myProgress.tier.barClass} h-1.5 rounded-full transition-all duration-500`}
+          style={{ width: `${myProgress.progressPct}%` }}
+        />
+      </div>
+
+      <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+        <span className="font-semibold">Level {myProgress.tier.level}/8</span>
+        <span className="truncate font-medium tabular-nums">
+          {myProgress.nextTier
+            ? `+${myProgress.remainingPoints}p ke ${myProgress.nextTier.label}`
+            : 'Level maksimal'}
+        </span>
+      </div>
+    </div>
+  );
+
+  const contributorsList = showTopContributors && (
+    <div className="space-y-1.5">
+      {topContributors.map((item, idx) => {
+        const itemKey = String(item.key || item.email || `top-${idx}`);
+        const safeName =
+          sanitizePlainText(item.name || 'Mahasiswa', {
+            maxLen: 120,
+            preserveNewlines: false,
+          }) || 'Mahasiswa';
+        const safeAvatar = sanitizeAvatarUrl(item.avatarUrl || '') || null;
+        const itemPoints = Math.max(0, Math.floor(Number(item.points) || 0));
+        const isSelected = selectedAuthor === itemKey;
+        const tierLabel = item.tier?.label || getContributorProgress(itemPoints).tier.label;
+
+        const rankCls =
+          idx === 0
+            ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
+            : idx === 1
+            ? 'badge-info'
+            : idx === 2
+            ? 'badge-warning'
+            : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)]';
+
+        return (
+          <button
+            key={itemKey}
+            type="button"
+            aria-pressed={isSelected}
+            title={`Filter diskusi ${safeName} (${tierLabel} • ${itemPoints}p)`}
+            onClick={() => onSelectAuthor?.(isSelected ? '' : itemKey)}
+            className={`w-full px-2.5 py-2 rounded-xl border text-left transition active:scale-[0.98] cursor-pointer flex items-center gap-2.5 ${
+              isSelected
+                ? 'bg-sky-500/12 border-[#38BDF8] ring-1 ring-[#38BDF8]/40'
+                : 'bg-[var(--bg-surface)]/75 border-[var(--border-subtle)] hover:border-[#38BDF8]/60 hover:bg-[var(--bg-subtle)]/80'
+            }`}
+          >
+            <span
+              className={`w-5 h-5 rounded-md text-[10px] font-black inline-flex items-center justify-center shrink-0 tabular-nums ${rankCls}`}
+            >
+              {idx + 1}
+            </span>
+
+            <SafeAvatar
+              src={safeAvatar}
+              alt={safeName}
+              className="w-7 h-7 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
+              fallback={
+                <span className="w-7 h-7 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
+                  {getInitials(safeName)}
+                </span>
+              }
+            />
+
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-extrabold text-[var(--text-primary)] truncate leading-tight">
+                {safeName}
+              </p>
+              <p className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5">
+                {tierLabel}
+              </p>
+            </div>
+
+            <span className="text-[11px] font-extrabold text-[#0284C7] dark:text-[#7DD3FC] tabular-nums shrink-0">
+              {itemPoints}p
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  // Mode Mobile Collapsible: ringkas saat tertutup, lengkap saat diperluas
+  if (isCollapsible) {
+    return (
+      <section className="liquid-glass rounded-2xl overflow-hidden">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((prev) => !prev)}
+          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-subtle)]/60 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Trophy className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+            {showMyTier ? (
+              <div className="flex items-center gap-1.5 min-w-0">
+                <ContributorBadge points={myPoints} email={myKey} compact />
+                <span className="text-xs font-extrabold text-[var(--text-primary)] tabular-nums">
+                  {myPoints}p
+                </span>
               </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] text-[var(--text-muted)] font-medium tabular-nums">
-                {myBadge.nextTarget
-                  ? `+${Math.max(0, myBadge.nextTarget - myPoints)}p lagi`
-                  : 'Maksimal'}
+            ) : (
+              <span className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+                Klasemen Kontributor
               </span>
-              <button
-                type="button"
-                aria-expanded={showPointInfo}
-                aria-label="Info poin forum"
-                onClick={() => setShowPointInfo((prev) => !prev)}
-                title="Info poin forum"
-                className="text-[var(--text-muted)] hover:text-[#0EA5E9] dark:hover:text-[#38BDF8] transition-colors cursor-pointer"
-              >
-                <HelpCircle className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            )}
           </div>
-        )}
 
-        {/* Strip Kontributor Teraktif (Horizontal Pill) */}
-        {showTopContributors && (
-          <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
-            <div className="inline-flex items-center gap-1.5 shrink-0 pr-1">
-              <Trophy className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
-              <span className="text-[11px] font-extrabold text-[var(--text-secondary)]">
-                Top
-              </span>
-              {!showMyTier && (
-                <button
-                  type="button"
-                  aria-expanded={showPointInfo}
-                  aria-label="Info poin kontributor"
-                  onClick={() => setShowPointInfo((prev) => !prev)}
-                  title="Info poin kontributor"
-                  className="text-[var(--text-muted)] hover:text-[#0EA5E9] dark:hover:text-[#38BDF8] transition-colors cursor-pointer"
-                >
-                  <HelpCircle className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            {topContributors.map((item, idx) => {
-              const itemKey = String(item.key || item.email || `top-${idx}`);
-              const safeName =
-                sanitizePlainText(item.name || 'Mahasiswa', {
-                  maxLen: 120,
-                  preserveNewlines: false,
-                }) || 'Mahasiswa';
-              const safeAvatar = sanitizeAvatarUrl(item.avatarUrl || '') || null;
-              const itemPoints = Math.max(0, Number(item.points) || 0);
-              const isSelected = selectedAuthor === itemKey;
-              const tier = getContributorBadge(itemPoints, item.email);
-              const rankCls =
-                idx === 0
-                  ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
-                  : idx === 1
-                  ? 'badge-info'
-                  : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)]';
-
-              return (
-                <button
-                  key={itemKey}
-                  type="button"
-                  aria-pressed={isSelected}
-                  title={`Filter: ${safeName} (${tier.title})`}
-                  onClick={() => onSelectAuthor?.(isSelected ? '' : itemKey)}
-                  className={`inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-full border text-left transition active:scale-[0.98] cursor-pointer shrink-0 ${
-                    isSelected
-                      ? 'bg-sky-500/15 border-[#38BDF8] ring-1 ring-[#38BDF8]/50'
-                      : 'bg-[var(--bg-surface)]/80 border-[var(--border-subtle)] hover:border-[#38BDF8]/65'
-                  }`}
-                >
-                  <span
-                    className={`text-[9.5px] font-black px-1.5 py-0.2 rounded-full tabular-nums ${rankCls}`}
-                  >
-                    #{idx + 1}
-                  </span>
-                  <SafeAvatar
-                    src={safeAvatar}
-                    alt={safeName}
-                    className="w-5 h-5 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
-                    fallback={
-                      <span className="w-5 h-5 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[9px] font-extrabold inline-flex items-center justify-center shrink-0">
-                        {getInitials(safeName)}
-                      </span>
-                    }
-                  />
-                  <span className="text-[11.5px] font-bold text-[var(--text-primary)] max-w-[110px] truncate">
-                    {safeName}
-                  </span>
-                  <span className="text-[10.5px] font-extrabold text-[#0284C7] dark:text-[#7DD3FC] tabular-nums">
-                    {itemPoints}p
-                  </span>
-                </button>
-              );
-            })}
-
+          <div className="flex items-center gap-1.5 shrink-0">
             {selectedAuthor && (
-              <button
-                type="button"
-                onClick={() => onSelectAuthor?.('')}
-                className="badge-danger hover:opacity-90 text-[10.5px] font-bold px-2 py-1 rounded-full inline-flex items-center gap-0.5 transition cursor-pointer shrink-0"
-              >
-                <X className="w-3 h-3" />
-                <span>Reset</span>
-              </button>
+              <span className="badge-info text-[10px] font-bold px-2 py-0.5 rounded-full">
+                Difilter
+              </span>
+            )}
+            <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+              {expanded ? 'Tutup' : 'Klasemen'}
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-[var(--text-muted)] transition-transform duration-200 ${
+                expanded ? 'rotate-180' : ''
+              }`}
+            />
+          </div>
+        </button>
+
+        {expanded && (
+          <div className="px-3.5 pb-3.5 pt-2 border-t border-[var(--border-subtle)] space-y-2.5 animate-fade-in">
+            {myProgressCard}
+            {pointInfoPanel}
+
+            {showTopContributors && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
+                    Top Kontributor
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {!showMyTier && (
+                      <button
+                        type="button"
+                        aria-expanded={showPointInfo}
+                        aria-label="Info bobot poin"
+                        onClick={() => setShowPointInfo((prev) => !prev)}
+                        className="text-[var(--text-muted)] hover:text-[#0EA5E9] dark:hover:text-[#38BDF8] cursor-pointer"
+                      >
+                        <HelpCircle className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {selectedAuthor && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectAuthor?.('')}
+                        className="badge-danger text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>Reset</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {contributorsList}
+              </div>
             )}
           </div>
         )}
+      </section>
+    );
+  }
+
+  // Mode Sidebar Desktop (Default) & Embedded
+  const body = (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-7 h-7 rounded-lg bg-amber-500/12 border border-amber-500/30 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+            <Trophy className="w-3.5 h-3.5" />
+          </div>
+          <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
+            Klasemen Kontributor
+          </h3>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {selectedAuthor && (
+            <button
+              type="button"
+              onClick={() => onSelectAuthor?.('')}
+              className="badge-danger hover:opacity-90 text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-0.5 transition cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
+          )}
+          {!showMyTier && (
+            <button
+              type="button"
+              aria-expanded={showPointInfo}
+              aria-label="Info bobot poin"
+              onClick={() => setShowPointInfo((prev) => !prev)}
+              title="Info bobot poin"
+              className="text-[var(--text-muted)] hover:text-[#0EA5E9] dark:hover:text-[#38BDF8] transition-colors cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
-      {showPointInfo && (
-        <div className="badge-info px-3 py-2 rounded-xl flex flex-wrap items-center justify-between gap-2 text-[11px] animate-fade-in">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="font-extrabold">Poin:</span>
-            <span>
-              <b className="text-[var(--text-primary)]">+15p</b> Diskusi
-            </span>
-            <span>
-              <b className="text-[var(--text-primary)]">+10p</b> Solusi
-            </span>
-            <span>
-              <b className="text-[var(--text-primary)]">+5p</b> Balasan
-            </span>
-            <span>
-              <b className="text-[var(--text-primary)]">+2p</b> Upvote
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowPointInfo(false)}
-            className="text-[11px] font-extrabold hover:underline cursor-pointer ml-auto"
-          >
-            Tutup
-          </button>
-        </div>
-      )}
+      {myProgressCard}
+      {pointInfoPanel}
+      {contributorsList}
     </div>
   );
 
   if (embedded) {
-    return <div>{content}</div>;
+    return <div>{body}</div>;
   }
 
-  return <div className="liquid-glass rounded-2xl p-3.5 sm:p-4">{content}</div>;
+  return <section className="liquid-glass rounded-2xl p-4 animate-fade-in">{body}</section>;
 }
 
 export default memo(ForumLeaderboardBar);

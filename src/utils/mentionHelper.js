@@ -307,7 +307,7 @@ export async function sendForumNotifications({
       addRecipient(
         targetEmail,
         'solution',
-        `Solusi Resmi: ${cleanThreadTitle}`,
+        `Jawaban Terpilih: ${cleanThreadTitle}`,
         `${cleanSenderName} menandai jawabanmu sebagai solusi.`
       );
     } else {

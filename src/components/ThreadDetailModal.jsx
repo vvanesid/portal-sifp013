@@ -2,10 +2,10 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import SafeAvatar from './SafeAvatar';
+import ContributorBadge from './ContributorBadge';
 import { normalizeEmail, sanitizePlainText } from '../utils/portalUtils';
 import { getActiveMentionQuery } from '../utils/mentionHelper';
 import {
-  ContributorBadge,
   FormattedText,
   InlineFormattedSnippet,
   MAX_ATTACHMENTS,
@@ -14,7 +14,7 @@ import {
   formatFullTimestamp,
   formatTimeShort,
   getInitials,
-  getKategoriLabel,
+  getKategoriShortLabel,
   getKategoriStyle,
   normalizeAgreeEmails,
   parseAttachmentLinks,
@@ -23,6 +23,7 @@ import {
 } from '../utils/forumHelpers';
 import {
   AlertCircle,
+  ArrowBigUp,
   ArrowDownUp,
   Award,
   Bold,
@@ -38,7 +39,6 @@ import {
   Edit3,
   ExternalLink,
   Eye,
-  Flame,
   Link2,
   Loader2,
   Lock,
@@ -252,7 +252,7 @@ const CommentNode = memo(function CommentNode({
   const showVerticalConnector = hasVisibleChildren || (depth > 0 && !isLastSibling);
   const avatarSizeCls = depth === 0 ? 'w-8 h-8 text-[11px]' : 'w-7 h-7 text-[10px]';
   const connectorColorCls = isOfficialSolution
-    ? 'bg-emerald-500/45'
+    ? 'bg-emerald-500/50'
     : 'bg-[var(--border-strong)]/80';
 
   const nextDepth = Math.min(depth + 1, MAX_VISUAL_NEST_DEPTH);
@@ -260,7 +260,7 @@ const CommentNode = memo(function CommentNode({
   return (
     <div id={`comment-node-${node.id}`} className="relative">
       <div className="flex items-stretch gap-2.5 sm:gap-3">
-        {/* Kolom Kiri: Avatar + Garis Konektor Vertikal (Threads Style) */}
+        {/* Kolom Kiri: Avatar + Garis Vertikal Konektor (Threads / Reddit Style) */}
         <div className="flex flex-col items-center shrink-0">
           <SafeAvatar
             src={authorInfo.avatarUrl}
@@ -282,7 +282,7 @@ const CommentNode = memo(function CommentNode({
           )}
         </div>
 
-        {/* Kolom Kanan: Isi Komentar & Aksi */}
+        {/* Kolom Kanan: Kartu Komentar & Balasan */}
         <div className={`flex-1 min-w-0 ${hasVisibleChildren ? 'pb-2.5' : 'pb-1'}`}>
           <div
             className={`rounded-2xl p-3 sm:p-3.5 border transition-colors ${
@@ -293,7 +293,7 @@ const CommentNode = memo(function CommentNode({
                 : 'bg-[var(--bg-surface)]/80 border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
             }`}
           >
-            {/* Header Ringkas */}
+            {/* Header Komentar Ringkas */}
             <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 <span className="text-xs font-extrabold text-[var(--text-primary)] truncate max-w-[155px] sm:max-w-[220px]">
@@ -311,7 +311,7 @@ const CommentNode = memo(function CommentNode({
                 {isOfficialSolution && (
                   <span className="badge-success inline-flex items-center gap-0.5 text-[10px] font-extrabold px-1.5 py-0.2 rounded-full">
                     <CheckCircle2 className="w-2.5 h-2.5" />
-                    <span>Solusi</span>
+                    <span>Jawaban Terpilih</span>
                   </span>
                 )}
 
@@ -395,7 +395,7 @@ const CommentNode = memo(function CommentNode({
               </div>
             )}
 
-            {/* Bar Aksi Komentar Minimalis */}
+            {/* Bar Aksi Komentar */}
             {!isEditingThis && (
               <div className="mt-2 pt-2 border-t border-[var(--border-subtle)]/75 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1">
@@ -404,7 +404,7 @@ const CommentNode = memo(function CommentNode({
                     aria-pressed={hasAgreed}
                     disabled={isTemp || votingThreadId === thread.id}
                     onClick={(e) => onToggleAgree(e, node, thread)}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-extrabold transition active:scale-[0.97] cursor-pointer disabled:opacity-50 ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold transition active:scale-95 cursor-pointer disabled:opacity-50 ${
                       hasAgreed
                         ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]'
@@ -421,7 +421,7 @@ const CommentNode = memo(function CommentNode({
                     <button
                       type="button"
                       onClick={() => onReplyToComment(node, authorInfo.displayName)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition active:scale-95 cursor-pointer"
                     >
                       <Reply className="w-3 h-3" />
                       <span>Balas</span>
@@ -432,7 +432,7 @@ const CommentNode = memo(function CommentNode({
                     <button
                       type="button"
                       onClick={() => onQuoteComment(node, authorInfo.displayName)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold text-[var(--text-muted)] hover:text-[#0284C7] dark:hover:text-[#7DD3FC] hover:bg-sky-500/10 transition cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold text-[var(--text-muted)] hover:text-[#0284C7] dark:hover:text-[#7DD3FC] hover:bg-sky-500/10 transition active:scale-95 cursor-pointer"
                     >
                       <Quote className="w-3 h-3" />
                       <span>Kutip</span>
@@ -444,14 +444,14 @@ const CommentNode = memo(function CommentNode({
                       type="button"
                       aria-pressed={isOfficialSolution}
                       onClick={() => onToggleSolution(thread.id, node.id)}
-                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-extrabold transition active:scale-[0.97] cursor-pointer ${
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold transition active:scale-95 cursor-pointer ${
                         isOfficialSolution
                           ? 'btn-success'
                           : 'text-[var(--text-muted)] hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-500/10'
                       }`}
                     >
                       <CheckCircle2 className="w-3 h-3" />
-                      <span>{isOfficialSolution ? 'Lepas' : 'Solusi'}</span>
+                      <span>{isOfficialSolution ? 'Lepas' : 'Tandai Terjawab'}</span>
                     </button>
                   )}
                 </div>
@@ -697,7 +697,7 @@ export default function ThreadDetailModal({
         valid: false,
         url: check.url,
         info: null,
-        error: 'Link ini sudah ada.',
+        error: 'Link sudah ada.',
       };
     }
     return {
@@ -1005,6 +1005,14 @@ export default function ThreadDetailModal({
     if (!solutionCommentId) return null;
     return comments.find((c) => String(c.id) === String(solutionCommentId)) || null;
   }, [comments, solutionCommentId]);
+
+  const officialSolutionAuthor = useMemo(() => {
+    if (!officialSolutionComment) return null;
+    return resolveAuthorProfile(
+      officialSolutionComment.author_email,
+      officialSolutionComment.author_name
+    );
+  }, [officialSolutionComment, resolveAuthorProfile]);
 
   const filteredComments = useMemo(() => {
     if (!onlyAgreedComments) return comments;
@@ -1434,7 +1442,7 @@ export default function ThreadDetailModal({
                 thread.kategori
               )}`}
             >
-              {getKategoriLabel(thread.kategori)}
+              {getKategoriShortLabel(thread.kategori)}
             </span>
 
             <span className="badge-info text-[10.5px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
@@ -1477,7 +1485,7 @@ export default function ThreadDetailModal({
           </button>
         </div>
 
-        {/* Scrollable Body (Threads Stream Layout) */}
+        {/* Scrollable Body (Hybrid Quora + Threads Layout) */}
         <div
           ref={scrollContainerRef}
           onScroll={() => {
@@ -1488,9 +1496,8 @@ export default function ThreadDetailModal({
           className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4"
         >
           <div ref={quotableAreaRef} className="space-y-4">
-            {/* Post Utama dengan Garis Konektor ke Diskusi */}
+            {/* Post Utama dengan Garis Konektor Vertikal */}
             <section className="flex items-stretch gap-3 sm:gap-3.5">
-              {/* Kolom Kiri: Avatar Utama + Garis Konektor jika ada komentar */}
               <div className="flex flex-col items-center shrink-0">
                 <SafeAvatar
                   src={authorInfo.avatarUrl}
@@ -1510,7 +1517,6 @@ export default function ThreadDetailModal({
                 )}
               </div>
 
-              {/* Kolom Kanan: Konten Post Utama */}
               <div className="flex-1 min-w-0 space-y-3 pb-2">
                 {/* Baris Author & Moderasi */}
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1903,20 +1909,21 @@ export default function ThreadDetailModal({
                   </div>
                 )}
 
-                {/* Bar Aksi Utama: Upvote, Reaksi Emoji, Bookmark, Salin Link */}
+                {/* Bar Aksi Utama: Pill Upvote Reddit, Reaksi Emoji, Bookmark, Salin Link */}
                 <div className="pt-2.5 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       aria-pressed={isUpvoted}
                       onClick={(e) => onToggleUpvote(e, thread)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold border transition active:scale-[0.97] cursor-pointer ${
+                      aria-label="Upvote diskusi"
+                      className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold border transition active:scale-95 cursor-pointer ${
                         isUpvoted
-                          ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] border-transparent'
+                          ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] border-transparent shadow-2xs'
                           : 'bg-[var(--bg-muted)]/75 hover:bg-[var(--bg-muted)] text-[var(--text-primary)] border-[var(--border-subtle)]'
                       }`}
                     >
-                      <Flame className={`w-3.5 h-3.5 ${isUpvoted ? 'fill-current' : ''}`} />
+                      <ArrowBigUp className={`w-4 h-4 ${isUpvoted ? 'fill-current' : ''}`} />
                       <span className="tabular-nums">{upvoteList.length}</span>
                     </button>
 
@@ -1938,7 +1945,7 @@ export default function ThreadDetailModal({
                             aria-label={item.label}
                             title={item.label}
                             onClick={() => onToggleReaction(thread.id, item.key)}
-                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-bold border transition active:scale-[0.95] cursor-pointer ${
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-bold border transition active:scale-95 cursor-pointer ${
                               active
                                 ? 'badge-info'
                                 : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
@@ -1959,7 +1966,7 @@ export default function ThreadDetailModal({
                       type="button"
                       aria-pressed={Boolean(isBookmarked)}
                       onClick={(e) => onToggleBookmark(e, thread.id)}
-                      className={`px-2.5 py-1 rounded-full text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-full text-xs font-bold inline-flex items-center gap-1 transition active:scale-95 cursor-pointer ${
                         isBookmarked ? 'badge-info' : 'btn-ghost'
                       }`}
                     >
@@ -1972,7 +1979,7 @@ export default function ThreadDetailModal({
                     <button
                       type="button"
                       onClick={(e) => onShareThreadInfo(e, thread)}
-                      className="btn-ghost px-2.5 py-1 rounded-full text-xs"
+                      className="btn-ghost px-2.5 py-1 rounded-full text-xs active:scale-95"
                     >
                       <Share2 className="w-3.5 h-3.5" />
                       <span className="hidden sm:inline">Salin Link</span>
@@ -1982,51 +1989,13 @@ export default function ThreadDetailModal({
               </div>
             </section>
 
-            {/* Sorotan Solusi Resmi */}
-            {officialSolutionComment && (
-              <div className="badge-success rounded-2xl p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                  <div className="w-7 h-7 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 mt-0.5">
-                    <ShieldCheck className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-extrabold">
-                      Solusi ·{' '}
-                      {
-                        resolveAuthorProfile(
-                          officialSolutionComment.author_email,
-                          officialSolutionComment.author_name
-                        ).displayName
-                      }
-                    </p>
-                    <p className="text-xs opacity-90 line-clamp-2 mt-0.5">
-                      <InlineFormattedSnippet text={officialSolutionComment.konten} />
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const el = document.getElementById(
-                      `comment-node-${officialSolutionComment.id}`
-                    );
-                    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                  }}
-                  className="btn-success px-3 py-1 text-xs rounded-full shrink-0"
-                >
-                  Lihat
-                </button>
-              </div>
-            )}
-
-            {/* Bagian Balasan dengan Konektor Thread */}
+            {/* Bagian Balasan + Blok Jawaban Terpilih (Gaya Quora + Threads) */}
             <section className="space-y-3 pt-1">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <MessageSquare className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8]" />
                   <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] tabular-nums">
-                    Balasan ({comments.length})
+                    Balasan{comments.length > 0 ? ` (${comments.length})` : ''}
                   </h3>
                 </div>
 
@@ -2060,6 +2029,70 @@ export default function ThreadDetailModal({
                 </div>
               </div>
 
+              {/* Blok "Jawaban Terpilih" Disematkan di Paling Atas Daftar Komentar (Ala Quora) */}
+              {officialSolutionComment && officialSolutionAuthor && (
+                <div className="rounded-2xl p-3.5 sm:p-4 bg-emerald-500/8 dark:bg-emerald-500/12 border border-emerald-500/45 ring-1 ring-emerald-500/20 space-y-2.5 animate-fade-in">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-emerald-500/20">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-6 h-6 rounded-lg bg-emerald-600 text-white inline-flex items-center justify-center shrink-0">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                      </span>
+                      <span className="text-xs font-extrabold text-emerald-700 dark:text-emerald-300">
+                        Jawaban Terpilih
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const el = document.getElementById(
+                          `comment-node-${officialSolutionComment.id}`
+                        );
+                        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }}
+                      className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer"
+                    >
+                      Lihat di alur
+                    </button>
+                  </div>
+
+                  <div className="flex items-start gap-2.5">
+                    <SafeAvatar
+                      src={officialSolutionAuthor.avatarUrl}
+                      alt={officialSolutionAuthor.displayName}
+                      className="w-7 h-7 rounded-full object-cover border border-emerald-500/35 bg-[var(--bg-surface)] shrink-0 mt-0.5"
+                      fallback={
+                        <span className="w-7 h-7 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
+                          {getInitials(officialSolutionAuthor.displayName)}
+                        </span>
+                      }
+                    />
+                    <div className="flex-1 min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+                          {officialSolutionAuthor.displayName}
+                        </span>
+                        <ContributorBadge
+                          points={officialSolutionAuthor.points}
+                          email={officialSolutionComment.author_email}
+                          compact
+                        />
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          · {formatTimeShort(officialSolutionComment.created_at)}
+                        </span>
+                      </div>
+                      <div
+                        data-quotable-author={officialSolutionAuthor.displayName}
+                        className="text-[13px] sm:text-[13.5px] text-[var(--text-primary)] leading-relaxed whitespace-pre-line break-words select-text"
+                      >
+                        <FormattedText text={officialSolutionComment.konten} maxChars={900} />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Daftar Pohon Komentar Berjenjang */}
               {commentTree.length === 0 ? (
                 <div className="rounded-2xl bg-[var(--bg-subtle)]/70 border border-dashed border-[var(--border-strong)] p-6 text-center">
                   <p className="text-xs font-semibold text-[var(--text-muted)]">
@@ -2360,7 +2393,7 @@ export default function ThreadDetailModal({
                 <button
                   type="submit"
                   disabled={sendingReply || !replyText.trim()}
-                  className="btn-primary px-4 py-3 rounded-2xl text-xs font-extrabold shrink-0"
+                  className="btn-primary px-4 py-3 rounded-2xl text-xs font-extrabold shrink-0 active:scale-95"
                 >
                   {sendingReply ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />

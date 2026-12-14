@@ -20,7 +20,7 @@ import {
   formatTimeShort,
   getAttachmentSummaryLabel,
   getInitials,
-  getKategoriLabel,
+  getKategoriShortLabel,
   getKategoriStyle,
   parseAttachmentLinks,
 } from '../utils/forumHelpers';
@@ -32,6 +32,7 @@ import {
   MessageSquare,
   Paperclip,
   Pin,
+  RotateCcw,
 } from 'lucide-react';
 
 const HOT_FORUM_CACHE_KEY = 'sifp013_forum_hot_cache_v3';
@@ -161,12 +162,36 @@ function readCachedForumSnapshot() {
   return null;
 }
 
-function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
+function ForumHotWidget({
+  onOpenThread,
+  onOpenForum,
+  limit = 3,
+  variant = 'default',
+  externalThreads,
+  externalComments,
+  externalMahasiswaMap,
+}) {
   const portalData = usePortalData();
-  const mahasiswaMap = portalData?.mahasiswaMap || EMPTY_MAP;
-  const safeLimit = Math.max(1, Math.min(12, Number(limit) || 3));
+  const hasExternalData = Array.isArray(externalThreads);
+  const isSidebar = variant === 'sidebar';
 
-  const initialCache = useMemo(() => readCachedForumSnapshot(), []);
+  const mahasiswaMap = useMemo(() => {
+    if (
+      externalMahasiswaMap &&
+      typeof externalMahasiswaMap === 'object' &&
+      !Array.isArray(externalMahasiswaMap)
+    ) {
+      return externalMahasiswaMap;
+    }
+    return portalData?.mahasiswaMap || EMPTY_MAP;
+  }, [externalMahasiswaMap, portalData?.mahasiswaMap]);
+
+  const safeLimit = Math.max(1, Math.min(12, Number(limit) || (isSidebar ? 4 : 3)));
+
+  const initialCache = useMemo(
+    () => (hasExternalData ? null : readCachedForumSnapshot()),
+    [hasExternalData]
+  );
   const [threads, setThreads] = useState(() => initialCache?.threads || []);
   const [comments, setComments] = useState(() => initialCache?.comments || []);
   const [selectedKategori, setSelectedKategori] = useState('Semua');
@@ -174,7 +199,9 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
     const raw = readStorageJson(SOLUTIONS_STORAGE_KEY, {});
     return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   });
-  const [loading, setLoading] = useState(() => !initialCache && isSupabaseConfigured);
+  const [loading, setLoading] = useState(
+    () => !hasExternalData && !initialCache && isSupabaseConfigured
+  );
 
   const lastFetchRef = useRef(0);
   const fetchSeqRef = useRef(0);
@@ -193,6 +220,10 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
   }, []);
 
   const fetchHotForumData = useCallback(async () => {
+    if (hasExternalData) {
+      if (isMountedRef.current) setLoading(false);
+      return;
+    }
     if (!isSupabaseConfigured) {
       if (isMountedRef.current) setLoading(false);
       return;
@@ -276,9 +307,25 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
         setLoading(false);
       }
     }
+  }, [hasExternalData]);
+
+  useEffect(() => {
+    const handleSolutionsStorage = (e) => {
+      if (e.key === SOLUTIONS_STORAGE_KEY) {
+        const raw = readStorageJson(SOLUTIONS_STORAGE_KEY, {});
+        setLocalSolutions(raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {});
+      }
+    };
+    window.addEventListener('storage', handleSolutionsStorage);
+    return () => window.removeEventListener('storage', handleSolutionsStorage);
   }, []);
 
   useEffect(() => {
+    if (hasExternalData) {
+      setLoading(false);
+      return undefined;
+    }
+
     fetchHotForumData();
 
     const debouncedFetch = createDebouncedFn(fetchHotForumData, 400);
@@ -336,9 +383,6 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
           setComments(synced.comments);
           setLoading(false);
         }
-      } else if (e.key === SOLUTIONS_STORAGE_KEY) {
-        const raw = readStorageJson(SOLUTIONS_STORAGE_KEY, {});
-        setLocalSolutions(raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {});
       }
     };
 
@@ -364,23 +408,35 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
         supabase.removeChannel(channel);
       }
     };
-  }, [fetchHotForumData]);
+  }, [hasExternalData, fetchHotForumData]);
+
+  const activeThreadsSource = useMemo(() => {
+    if (!hasExternalData) return threads;
+    return externalThreads.map(sanitizeThreadSnapshot).filter(Boolean);
+  }, [hasExternalData, externalThreads, threads]);
+
+  const activeCommentsSource = useMemo(() => {
+    if (Array.isArray(externalComments)) return externalComments;
+    return comments;
+  }, [externalComments, comments]);
 
   const commentCountMap = useMemo(() => {
     const counts = {};
-    for (let i = 0; i < comments.length; i += 1) {
-      const tid = String(comments[i].thread_id);
-      counts[tid] = (counts[tid] || 0) + 1;
+    for (let i = 0; i < activeCommentsSource.length; i += 1) {
+      const tid = String(activeCommentsSource[i]?.thread_id ?? '');
+      if (tid) {
+        counts[tid] = (counts[tid] || 0) + 1;
+      }
     }
     return counts;
-  }, [comments]);
+  }, [activeCommentsSource]);
 
   const hotThreads = useMemo(() => {
     const now = Date.now();
     const filtered =
       selectedKategori === 'Semua'
-        ? threads
-        : threads.filter((t) => t.kategori === selectedKategori);
+        ? activeThreadsSource
+        : activeThreadsSource.filter((t) => t.kategori === selectedKategori);
 
     return [...filtered]
       .sort((a, b) => {
@@ -408,7 +464,7 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
         return timeB - timeA;
       })
       .slice(0, safeLimit);
-  }, [threads, selectedKategori, commentCountMap, safeLimit]);
+  }, [activeThreadsSource, selectedKategori, commentCountMap, safeLimit]);
 
   const resolveAuthor = useCallback(
     (thread) => {
@@ -445,18 +501,22 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
   return (
     <section className="liquid-glass rounded-2xl overflow-hidden animate-fade-in">
       {/* Header Kompak */}
-      <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-xl badge-info flex items-center justify-center shrink-0">
-            <Flame className="w-4 h-4" />
+      <div
+        className={`${
+          isSidebar ? 'px-4 py-3' : 'px-4 sm:px-5 py-3.5'
+        } border-b border-[var(--border-subtle)] flex items-center justify-between gap-2`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
+            <Flame className="w-3.5 h-3.5" />
           </div>
-          <h2 className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] truncate">
-            Diskusi Teraktif
-          </h2>
+          <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
+            Diskusi Hangat
+          </h3>
         </div>
 
-        <div className="flex items-center gap-2 ml-auto sm:ml-0">
-          {threads.length > 0 && (
+        <div className="flex items-center gap-2 shrink-0">
+          {!isSidebar && activeThreadsSource.length > 0 && (
             <div className="hidden md:flex items-center gap-1">
               {QUICK_CATEGORIES.map((kat) => {
                 const active = selectedKategori === kat;
@@ -472,7 +532,7 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
                         : 'text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    {getKategoriLabel(kat)}
+                    {getKategoriShortLabel(kat)}
                   </button>
                 );
               })}
@@ -483,7 +543,7 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
             <button
               type="button"
               onClick={onOpenForum}
-              className="btn-ghost group px-3 py-1.5 text-xs font-extrabold text-[#0284C7] dark:text-[#7DD3FC] shrink-0"
+              className="btn-ghost group px-2.5 py-1 text-xs font-extrabold text-[#0284C7] dark:text-[#7DD3FC] shrink-0"
             >
               <span>Forum</span>
               <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -492,9 +552,13 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
         </div>
       </div>
 
-      {/* Filter Horizontal Mobile */}
-      {threads.length > 0 && (
-        <div className="flex md:hidden items-center gap-1.5 px-4 py-2 border-b border-[var(--border-subtle)] overflow-x-auto no-scrollbar">
+      {/* Filter Horizontal dengan Edge-Fade */}
+      {activeThreadsSource.length > 0 && (
+        <div
+          className={`${
+            isSidebar ? 'flex' : 'flex md:hidden'
+          } scroll-fade-x items-center gap-1.5 px-4 py-2 border-b border-[var(--border-subtle)] overflow-x-auto no-scrollbar`}
+        >
           {QUICK_CATEGORIES.map((kat) => {
             const active = selectedKategori === kat;
             return (
@@ -503,13 +567,13 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
                 type="button"
                 aria-pressed={active}
                 onClick={() => setSelectedKategori(kat)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition shrink-0 cursor-pointer ${
+                className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition shrink-0 cursor-pointer ${
                   active
                     ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] border-transparent'
-                    : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                    : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                {getKategoriLabel(kat)}
+                {getKategoriShortLabel(kat)}
               </button>
             );
           })}
@@ -520,43 +584,41 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
       {loading ? (
         <div className="divide-y divide-[var(--border-subtle)]" aria-hidden="true">
           {[1, 2, 3].map((idx) => (
-            <div key={idx} className="px-4 sm:px-5 py-3.5 flex items-start gap-3 animate-pulse">
-              <div className="w-8 h-8 rounded-full bg-[var(--bg-muted)] shrink-0" />
+            <div key={idx} className="px-4 py-3 flex items-start gap-2.5 animate-pulse">
+              <div className="w-7 h-7 rounded-full bg-[var(--bg-muted)] shrink-0" />
               <div className="flex-1 min-w-0 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="h-3.5 w-28 rounded bg-[var(--bg-muted)]" />
-                  <div className="h-4 w-16 rounded-full bg-[var(--bg-muted)]" />
-                </div>
-                <div className="h-4 w-4/5 rounded bg-[var(--bg-muted)]" />
-                <div className="h-3 w-3/5 rounded bg-[var(--bg-muted)] opacity-75" />
+                <div className="h-3 w-24 rounded bg-[var(--bg-muted)]" />
+                <div className="h-3.5 w-4/5 rounded bg-[var(--bg-muted)]" />
+                <div className="h-3 w-1/2 rounded bg-[var(--bg-muted)] opacity-75" />
               </div>
             </div>
           ))}
         </div>
       ) : hotThreads.length === 0 ? (
-        <div className="px-4 sm:px-5 py-5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="px-4 py-4 flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[var(--text-muted)]">
             {selectedKategori === 'Semua'
-              ? 'Belum ada diskusi aktif.'
-              : `Belum ada topik di ${getKategoriLabel(selectedKategori)}.`}
+              ? 'Belum ada diskusi.'
+              : `Kosong di ${getKategoriShortLabel(selectedKategori)}.`}
           </span>
           {selectedKategori !== 'Semua' ? (
             <button
               type="button"
               onClick={() => setSelectedKategori('Semua')}
-              className="btn-ghost px-3 py-1.5 text-xs"
+              className="btn-ghost px-2.5 py-1 text-xs inline-flex items-center gap-1"
             >
-              Semua Topik
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset Filter</span>
             </button>
           ) : (
             onOpenForum && (
               <button
                 type="button"
                 onClick={onOpenForum}
-                className="btn-primary px-3 py-1.5 text-xs"
+                className="btn-primary px-3 py-1 text-xs"
               >
-                <MessageSquare className="w-3.5 h-3.5" />
-                <span>Mulai Diskusi</span>
+                <MessageSquare className="w-3 h-3" />
+                <span>Mulai</span>
               </button>
             )
           )}
@@ -587,14 +649,16 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
                   }
                 }}
                 style={{ animationDelay: `${Math.min(idx, 5) * 30}ms` }}
-                className="animate-card-enter group px-4 sm:px-5 py-3.5 flex items-start gap-3 hover:bg-[var(--bg-subtle)]/70 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#38BDF8]/50"
+                className={`animate-card-enter group ${
+                  isSidebar ? 'px-4 py-3' : 'px-4 sm:px-5 py-3.5'
+                } flex items-start gap-2.5 hover:bg-[var(--bg-subtle)]/70 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#38BDF8]/50`}
               >
                 <SafeAvatar
                   src={author.avatarUrl}
                   alt={author.name}
-                  className="w-8 h-8 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)] mt-0.5"
+                  className="w-7 h-7 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)] mt-0.5"
                   fallback={
-                    <span className="w-8 h-8 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
+                    <span className="w-7 h-7 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
                       {getInitials(author.name)}
                     </span>
                   }
@@ -602,14 +666,14 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
 
                 <div className="flex-1 min-w-0 space-y-1">
                   {/* Baris Header Ringkas */}
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="text-[11.5px] font-extrabold text-[var(--text-primary)] truncate">
                         {author.name}
                       </span>
                       <span
                         title={formatFullTimestamp(thread.created_at)}
-                        className="text-[11px] text-[var(--text-muted)] shrink-0"
+                        className="text-[10.5px] text-[var(--text-muted)] shrink-0"
                       >
                         · {formatTimeShort(thread.created_at)}
                       </span>
@@ -634,31 +698,37 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
                     </div>
 
                     <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${getKategoriStyle(
+                      className={`text-[9.5px] font-bold px-1.5 py-0.2 rounded-full border shrink-0 ${getKategoriStyle(
                         thread.kategori
                       )}`}
                     >
-                      {getKategoriLabel(thread.kategori)}
+                      {getKategoriShortLabel(thread.kategori)}
                     </span>
                   </div>
 
                   {/* Judul & Cuplikan */}
-                  <h3 className="text-[13.5px] font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] transition-colors line-clamp-1 leading-snug">
+                  <h4
+                    className={`${
+                      isSidebar ? 'text-xs line-clamp-2' : 'text-[13.5px] line-clamp-1'
+                    } font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] transition-colors leading-snug`}
+                  >
                     {thread.judul}
-                  </h3>
+                  </h4>
 
-                  <p className="text-xs text-[var(--text-secondary)] line-clamp-1 leading-relaxed">
-                    <InlineFormattedSnippet text={thread.konten} />
-                  </p>
+                  {!isSidebar && (
+                    <p className="text-xs text-[var(--text-secondary)] line-clamp-1 leading-relaxed">
+                      <InlineFormattedSnippet text={thread.konten} />
+                    </p>
+                  )}
 
                   {/* Baris Meta & Aksi Minimalis */}
-                  <div className="pt-1 flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
-                    <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="pt-0.5 flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+                    <div className="flex items-center gap-1 min-w-0">
                       <span className="font-bold text-[#0284C7] dark:text-[#7DD3FC] shrink-0">
                         SMT {thread.semester || 3}
                       </span>
                       {thread.matkul && thread.matkul !== 'Umum' && (
-                        <span className="truncate max-w-[160px] sm:max-w-[220px]">
+                        <span className="truncate max-w-[120px] sm:max-w-[180px]">
                           · {thread.matkul}
                         </span>
                       )}
@@ -667,18 +737,18 @@ function ForumHotWidget({ onOpenThread, onOpenForum, limit = 3 }) {
                           title={attachmentSummary}
                           className="inline-flex items-center gap-0.5 font-semibold text-[var(--text-secondary)] shrink-0 tabular-nums"
                         >
-                          · <Paperclip className="w-3 h-3" />
+                          · <Paperclip className="w-2.5 h-2.5" />
                           {attachmentLinks.length}
                         </span>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-3 font-bold text-[var(--text-secondary)] shrink-0 tabular-nums">
-                      <span className="inline-flex items-center gap-1">
+                    <div className="flex items-center gap-2.5 font-bold text-[var(--text-secondary)] shrink-0 tabular-nums">
+                      <span className="inline-flex items-center gap-0.5">
                         <Flame className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8]" />
                         <span>{upvoteCount}</span>
                       </span>
-                      <span className="inline-flex items-center gap-1">
+                      <span className="inline-flex items-center gap-0.5">
                         <MessageSquare className="w-3 h-3 text-[var(--text-muted)]" />
                         <span>{replyCount}</span>
                       </span>

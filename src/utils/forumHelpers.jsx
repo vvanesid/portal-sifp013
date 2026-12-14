@@ -6,7 +6,13 @@ import {
 } from './portalUtils';
 export { sanitizeAvatarUrl } from './portalUtils';
 import {
-  Award,
+  MODERATOR_EMAIL,
+  getContributorProgress,
+  isModeratorEmail,
+} from './contributorUtils';
+import ContributorBadge from '../components/ContributorBadge';
+export { ContributorBadge };
+import {
   Check,
   Copy,
   ExternalLink,
@@ -17,13 +23,10 @@ import {
   Maximize2,
   Play,
   Share2,
-  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 
-export const ADMIN_EMAIL = normalizeEmail(
-  import.meta.env?.VITE_ADMIN_EMAIL || 'admin@sifp013.com'
-);
+export const ADMIN_EMAIL = MODERATOR_EMAIL;
 export const KATEGORI_FORUM = ['Semua', 'Kisi-Kisi', 'Catatan Materi', 'Tanya Tugas', 'Diskusi'];
 export const MAX_ATTACHMENTS = 4;
 
@@ -111,6 +114,11 @@ export function getKategoriLabel(kat) {
   }
 }
 
+export function getKategoriShortLabel(kat) {
+  if (kat === 'Catatan Materi') return 'Catatan';
+  return getKategoriLabel(kat);
+}
+
 export function getKategoriStyle(kat) {
   switch (kat) {
     case 'Kisi-Kisi':
@@ -136,73 +144,38 @@ export function getInitials(name) {
 }
 
 export function getContributorBadge(points, email = '', isMod = false) {
-  const safePoints = Math.max(0, Number(points) || 0);
-  const isModerator = Boolean(isMod || (email && normalizeEmail(email) === ADMIN_EMAIL));
+  const safePoints = Math.max(0, Math.floor(Number(points) || 0));
+  const isModerator = Boolean(isMod || isModeratorEmail(email));
+
   if (isModerator) {
     return {
       title: 'Mod Kelas',
+      label: 'Mod Kelas',
       cls: 'badge-danger',
+      barClass: 'from-rose-500 to-amber-400',
+      level: 9,
+      iconKey: 'shield',
       nextTarget: null,
+      nextTier: null,
+      remainingPoints: 0,
+      progressPct: 100,
     };
   }
-  if (safePoints >= 80) {
-    return {
-      title: 'Sepuh Forum',
-      cls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/55 dark:bg-sky-400/20 dark:text-[#7DD3FC] dark:border-[#38BDF8]/50',
-      nextTarget: null,
-    };
-  }
-  if (safePoints >= 40) {
-    return {
-      title: 'Suhu Materi',
-      cls: 'badge-info',
-      nextTarget: 80,
-    };
-  }
-  if (safePoints >= 15) {
-    return {
-      title: 'Warga Aktif',
-      cls: 'badge-success',
-      nextTarget: 40,
-    };
-  }
+
+  const progress = getContributorProgress(safePoints);
   return {
-    title: 'Warga Kelas',
-    cls: 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]',
-    nextTarget: 15,
+    title: progress.tier.label,
+    label: progress.tier.label,
+    cls: progress.tier.badgeClass,
+    barClass: progress.tier.barClass,
+    level: progress.tier.level,
+    iconKey: progress.tier.iconKey,
+    nextTarget: progress.nextTarget,
+    nextTier: progress.nextTier,
+    remainingPoints: progress.remainingPoints,
+    progressPct: progress.progressPct,
   };
 }
-
-export const ContributorBadge = memo(function ContributorBadge({
-  points = 0,
-  email = '',
-  isMod = false,
-  showPoints = false,
-  compact = false,
-}) {
-  const safePoints = Math.max(0, Number(points) || 0);
-  const isAdminUser = Boolean(isMod || (email && normalizeEmail(email) === ADMIN_EMAIL));
-  const badge = getContributorBadge(safePoints, email, isAdminUser);
-
-  return (
-    <span
-      title={isAdminUser ? 'Moderator Portal' : `${badge.title} • ${safePoints} poin`}
-      className={`inline-flex items-center gap-1 rounded-full border font-bold shrink-0 ${
-        compact ? 'text-[10px] px-1.5 py-0.2' : 'text-[11px] px-2 py-0.5'
-      } ${badge.cls}`}
-    >
-      {isAdminUser ? (
-        <ShieldCheck className="w-3 h-3 shrink-0" />
-      ) : (
-        <Award className="w-3 h-3 shrink-0" />
-      )}
-      <span>{badge.title}</span>
-      {showPoints && !isAdminUser && (
-        <span className="opacity-75 font-extrabold tabular-nums">• {safePoints}p</span>
-      )}
-    </span>
-  );
-});
 
 export function formatTimeShort(dateStr) {
   if (!dateStr) return '';
@@ -438,7 +411,6 @@ function extractGiphyId(parsedUrl) {
   const host = parsedUrl.hostname.toLowerCase();
   const segments = parsedUrl.pathname.split('/').filter(Boolean);
 
-  // i.giphy.com/{id}.gif atau i.giphy.com/media/{id}/giphy.gif
   if (host === 'i.giphy.com') {
     if (segments[0] === 'media' && segments[1]) {
       const candidate = segments[1].startsWith('v1.') ? segments[2] : segments[1];
@@ -449,18 +421,15 @@ function extractGiphyId(parsedUrl) {
     }
   }
 
-  // media.giphy.com / media0..4.giphy.com / media.giphy.com/media/v1.../ID/giphy.gif
   if (/^media\d*\.giphy\.com$/i.test(host) && segments[0] === 'media') {
     const candidate = segments[1]?.startsWith('v1.') ? segments[2] : segments[1];
     return candidate ? candidate.replace(/\.gif$/i, '') : null;
   }
 
-  // giphy.com/embed/{id}
   if ((host === 'giphy.com' || host === 'www.giphy.com') && segments[0] === 'embed' && segments[1]) {
     return segments[1];
   }
 
-  // giphy.com/gifs/{slug}-{id} atau giphy.com/gifs/{id}
   if ((host === 'giphy.com' || host === 'www.giphy.com') && segments[0] === 'gifs' && segments[1]) {
     const slugPart = segments[1];
     const parts = slugPart.split('-').filter(Boolean);
@@ -1011,7 +980,7 @@ export const MediaEmbed = memo(function MediaEmbed({
 }) {
   const info = useMemo(() => parseMediaInfo(url), [url]);
   const [pdStage, setPdStage] = useState('image');
-  const [giphyStage, setGiphyStage] = useState('primary-img'); // primary-img -> fallback-img -> iframe -> link
+  const [giphyStage, setGiphyStage] = useState('primary-img');
   const [igFallback, setIgFallback] = useState(false);
   const [embedError, setEmbedError] = useState(false);
   const [activated, setActivated] = useState(!deferEmbed);
@@ -1227,7 +1196,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                   onClick={() => setIgFallback(true)}
                   className="btn-ghost px-2 py-1 text-[11px]"
                 >
-                  Kartu Ringkas
+                  Ringkas
                 </button>
               )}
               <a
@@ -1251,7 +1220,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                 </span>
                 <p className="text-xs text-slate-300 truncate max-w-md">{info.originalUrl}</p>
                 <p className="text-[11px] text-slate-400">
-                  Embed diblokir peramban atau disembunyikan. Buka langsung di Instagram.
+                  Embed disembunyikan atau diblokir peramban.
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1260,7 +1229,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                   onClick={() => setIgFallback(false)}
                   className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-slate-200 transition cursor-pointer"
                 >
-                  Coba Embed
+                  Muat Embed
                 </button>
                 <a
                   href={info.originalUrl}
@@ -1268,7 +1237,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                   rel="noopener noreferrer nofollow"
                   className="btn-primary px-3.5 py-1.5 text-xs"
                 >
-                  <span>Buka di Instagram</span>
+                  <span>Buka</span>
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               </div>
