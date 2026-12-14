@@ -4,6 +4,8 @@ import {
   sanitizePlainText,
 } from './portalUtils';
 
+export { sanitizeAvatarUrl };
+
 const MODERATOR_EMAIL = normalizeEmail(
   import.meta.env?.VITE_ADMIN_EMAIL || 'admin@sifp013.com'
 );
@@ -20,26 +22,28 @@ export const CONTRIBUTOR_TIERS = [
   {
     id: 'legend',
     minScore: 150,
-    label: 'Top Mentor',
-    badgeClass: 'bg-[#181C24] text-[#E8C584] border border-[#C28B34]/60',
+    label: 'Sepuh Forum',
+    badgeClass:
+      'bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/55 dark:bg-sky-400/20 dark:text-[#7DD3FC] dark:border-[#38BDF8]/50',
   },
   {
     id: 'active',
     minScore: 70,
-    label: 'Kontributor Aktif',
-    badgeClass: 'bg-[#FDF8EE] text-[#8A5E1B] border border-[#E8D4AE]',
+    label: 'Suhu Materi',
+    badgeClass: 'badge-info',
   },
   {
     id: 'helper',
     minScore: 25,
-    label: 'Penggerak',
-    badgeClass: 'bg-emerald-50 text-emerald-800 border border-emerald-200',
+    label: 'Warga Aktif',
+    badgeClass: 'badge-success',
   },
   {
     id: 'member',
     minScore: 0,
-    label: 'Anggota',
-    badgeClass: 'bg-[#EFECE6] text-[#4A505C] border border-[#E2DFD7]',
+    label: 'Warga Kelas',
+    badgeClass:
+      'bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)]',
   },
 ];
 
@@ -74,8 +78,9 @@ export function getContributorTier(score = 0) {
 
 function resolveAuthorKey(record) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return '';
-  const nim = sanitizePlainText(String(record.author_nim || record.nim || ''), { maxLen: 30 })
-    .toUpperCase();
+  const nim = sanitizePlainText(String(record.author_nim || record.nim || ''), {
+    maxLen: 30,
+  }).toUpperCase();
   if (nim) return `nim:${nim}`;
 
   const uid = sanitizePlainText(

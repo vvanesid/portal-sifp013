@@ -28,6 +28,26 @@ export const KATEGORI_FORUM = ['Semua', 'Kisi-Kisi', 'Catatan Materi', 'Tanya Tu
 export const MAX_ATTACHMENTS = 4;
 
 const MAX_INLINE_RENDER_LEN = 12000;
+const SAFE_IFRAME_SANDBOX =
+  'allow-scripts allow-same-origin allow-popups allow-presentation';
+
+const TRACKING_QUERY_PARAMS = new Set([
+  'igsh',
+  'igshid',
+  'fbclid',
+  'gclid',
+  'dclid',
+  'msclkid',
+  'si',
+  'ref',
+  'ref_src',
+  'ref_url',
+  'feature',
+  'pp',
+  's',
+  'share_id',
+]);
+
 const BLOCKED_HOST_REGEX =
   /^(localhost|.*\.localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|\[::1\]|\[::\]|::1|::|::ffff:.*|fc00:.*|fd00:.*|fe80:.*)$/i;
 
@@ -42,34 +62,34 @@ export const UPLOAD_PLATFORMS = [
   {
     name: 'Catbox.moe',
     url: 'https://catbox.moe/',
-    desc: 'GIF / Media • Maks 200MB',
+    desc: 'GIF / Media',
     badgeCls:
       'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[#38BDF8] hover:text-[#0284C7] dark:hover:text-[#7DD3FC]',
   },
   {
     name: 'Google Drive',
     url: 'https://drive.google.com/',
-    desc: 'Dokumen / Slide / Sheet',
+    desc: 'Dokumen / Slide',
     badgeCls:
       'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[#38BDF8] hover:text-[#0284C7] dark:hover:text-[#7DD3FC]',
   },
   {
     name: 'YouTube',
-    url: 'https://studio.youtube.com/',
-    desc: 'Video Panjang',
+    url: 'https://www.youtube.com/',
+    desc: 'Video / Shorts',
     badgeCls:
       'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[#38BDF8] hover:text-[#0284C7] dark:hover:text-[#7DD3FC]',
   },
   {
-    name: 'Giphy / Tenor',
+    name: 'Giphy',
     url: 'https://giphy.com/',
     desc: 'GIF Reaksi',
     badgeCls: 'badge-info hover:opacity-90',
   },
   {
-    name: 'Sosial Media',
-    url: 'https://x.com/',
-    desc: 'X / IG / TikTok',
+    name: 'Instagram',
+    url: 'https://www.instagram.com/',
+    desc: 'Post / Reel',
     badgeCls: 'badge-info hover:opacity-90',
   },
 ];
@@ -190,14 +210,13 @@ export function formatTimeShort(dateStr) {
   if (Number.isNaN(date.getTime())) return '';
 
   const now = new Date();
-  const diffSec = Math.floor((now.getTime() - date.getTime()) / 1000);
-  if (diffSec < 60) return 'Baru saja';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m lalu`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}j lalu`;
+  const diffSec = Math.max(0, Math.floor((now.getTime() - date.getTime()) / 1000));
+  if (diffSec < 60) return 'Baru';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}j`;
 
   const diffDays = Math.floor(diffSec / 86400);
-  if (diffDays === 1) return 'Kemarin';
-  if (diffDays < 7) return `${diffDays} hari lalu`;
+  if (diffDays < 7) return `${diffDays}h`;
 
   const sameYear = date.getFullYear() === now.getFullYear();
   return date.toLocaleDateString('id-ID', {
@@ -275,18 +294,38 @@ function stripInvisibleChars(str) {
   return String(str || '').replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF]/g, '');
 }
 
+/**
+ * Membersihkan parameter pelacakan (?igsh=, ?utm_*, ?fbclid=, dll.) dari URL publik.
+ */
+export function cleanTrackingParams(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    const keysToDelete = [];
+    parsed.searchParams.forEach((_, key) => {
+      const lower = key.toLowerCase();
+      if (lower.startsWith('utm_') || TRACKING_QUERY_PARAMS.has(lower)) {
+        keysToDelete.push(key);
+      }
+    });
+    keysToDelete.forEach((key) => parsed.searchParams.delete(key));
+    return parsed.href;
+  } catch {
+    return rawUrl;
+  }
+}
+
 export function validateThirdPartyMediaUrl(rawUrl) {
   const trimmed = stripInvisibleChars(rawUrl).trim();
   if (!trimmed) return { valid: true, url: null };
 
   if (trimmed.length > 2048) {
-    return { valid: false, error: 'Tautan terlalu panjang (maks 2048 karakter).' };
+    return { valid: false, error: 'Tautan maksimal 2048 karakter.' };
   }
 
   if (/^(data:|blob:|file:|javascript:|vbscript:)/i.test(trimmed)) {
     return {
       valid: false,
-      error: 'Gunakan tautan publik (Pixeldrain, Catbox, Drive, YouTube, Giphy, atau sosmed).',
+      error: 'Skema tautan ditolak. Gunakan tautan HTTPS publik.',
     };
   }
 
@@ -294,11 +333,11 @@ export function validateThirdPartyMediaUrl(rawUrl) {
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { valid: false, error: 'Format tautan tidak valid. Gunakan awalan https://.' };
+    return { valid: false, error: 'Format tautan tidak valid. Awali dengan https://.' };
   }
 
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return { valid: false, error: 'Tautan harus diawali http:// atau https://.' };
+  if (parsed.protocol !== 'https:') {
+    return { valid: false, error: 'Tautan wajib menggunakan protokol https://.' };
   }
 
   if (parsed.username || parsed.password) {
@@ -313,11 +352,11 @@ export function validateThirdPartyMediaUrl(rawUrl) {
   if (host.endsWith('.supabase.co') && parsed.pathname.includes('/storage')) {
     return {
       valid: false,
-      error: 'Gunakan tautan hosting pihak ketiga (Pixeldrain, Catbox, Drive, YouTube, Giphy).',
+      error: 'Gunakan tautan publik (YouTube, Instagram, Giphy, Pixeldrain, Catbox, Drive).',
     };
   }
 
-  return { valid: true, url: parsed.href };
+  return { valid: true, url: cleanTrackingParams(parsed.href) };
 }
 
 export function validateAttachmentLinks(linksArray) {
@@ -382,28 +421,127 @@ function extractReadableHost(rawUrl) {
   }
 }
 
+function extractReadablePath(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    const path = `${parsed.pathname}${parsed.search}`.replace(/^\/+/, '');
+    return path ? `/${path}` : '/';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Mengekstrak ID GIF dari seluruh variasi tautan Giphy populer.
+ */
+function extractGiphyId(parsedUrl) {
+  const host = parsedUrl.hostname.toLowerCase();
+  const segments = parsedUrl.pathname.split('/').filter(Boolean);
+
+  // i.giphy.com/{id}.gif atau i.giphy.com/media/{id}/giphy.gif
+  if (host === 'i.giphy.com') {
+    if (segments[0] === 'media' && segments[1]) {
+      const candidate = segments[1].startsWith('v1.') ? segments[2] : segments[1];
+      return candidate ? candidate.replace(/\.gif$/i, '') : null;
+    }
+    if (segments[0]) {
+      return segments[0].replace(/\.gif$/i, '');
+    }
+  }
+
+  // media.giphy.com / media0..4.giphy.com / media.giphy.com/media/v1.../ID/giphy.gif
+  if (/^media\d*\.giphy\.com$/i.test(host) && segments[0] === 'media') {
+    const candidate = segments[1]?.startsWith('v1.') ? segments[2] : segments[1];
+    return candidate ? candidate.replace(/\.gif$/i, '') : null;
+  }
+
+  // giphy.com/embed/{id}
+  if ((host === 'giphy.com' || host === 'www.giphy.com') && segments[0] === 'embed' && segments[1]) {
+    return segments[1];
+  }
+
+  // giphy.com/gifs/{slug}-{id} atau giphy.com/gifs/{id}
+  if ((host === 'giphy.com' || host === 'www.giphy.com') && segments[0] === 'gifs' && segments[1]) {
+    const slugPart = segments[1];
+    const parts = slugPart.split('-').filter(Boolean);
+    return parts.length > 0 ? parts[parts.length - 1] : slugPart;
+  }
+
+  return null;
+}
+
 export function parseMediaInfo(rawUrl) {
   if (!rawUrl) return null;
   const check = validateThirdPartyMediaUrl(rawUrl);
   if (!check.valid || !check.url) return null;
 
   const url = check.url;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
 
+  // 1. YouTube (watch, youtu.be, shorts, embed, live) -> youtube-nocookie.com
   const ytMatch = url.match(
-    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+    /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i
   );
   if (ytMatch) {
+    const videoId = ytMatch[1];
     const startSec = parseYouTubeStartSeconds(url);
     const startQuery = startSec > 0 ? `?start=${startSec}` : '';
+    const isShort = /youtube\.com\/shorts\//i.test(url);
     return {
       type: 'youtube',
-      platformLabel: 'YouTube',
-      embedUrl: `https://www.youtube.com/embed/${ytMatch[1]}${startQuery}`,
-      thumbUrl: `https://img.youtube.com/vi/${ytMatch[1]}/mqdefault.jpg`,
+      platformLabel: isShort ? 'YouTube Shorts' : 'YouTube',
+      embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}${startQuery}`,
+      thumbUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      originalUrl: url,
+      isVertical: isShort,
+    };
+  }
+
+  // 2. Instagram (/p/{id}, /reel/{id}, /reels/{id}, /tv/{id})
+  const igHost = parsed.hostname.toLowerCase();
+  if (igHost === 'instagram.com' || igHost === 'www.instagram.com' || igHost === 'm.instagram.com') {
+    const igMatch = parsed.pathname.match(
+      /^\/(?:[a-zA-Z0-9_.]+\/)?(p|reel|reels|tv)\/([a-zA-Z0-9_-]+)/i
+    );
+    if (igMatch) {
+      const rawKind = igMatch[1].toLowerCase();
+      const igId = igMatch[2];
+      const isReel = rawKind === 'reel' || rawKind === 'reels';
+      const embedKind = isReel ? 'reel' : 'p';
+      const cleanOriginal = `https://www.instagram.com/${embedKind}/${igId}/`;
+      return {
+        type: 'social-ig',
+        platformLabel: isReel ? 'Instagram Reel' : 'Instagram',
+        embedUrl: `https://www.instagram.com/${embedKind}/${igId}/embed`,
+        originalUrl: cleanOriginal,
+        isReel,
+      };
+    }
+  }
+
+  // 3. Giphy (semua format -> render ringan <img> i.giphy.com + fallback embed)
+  const giphyId = extractGiphyId(parsed);
+  if (giphyId && /^[a-zA-Z0-9_-]{4,64}$/.test(giphyId)) {
+    const primaryGif = `https://i.giphy.com/media/${giphyId}/giphy.gif`;
+    const fallbackGif = `https://media.giphy.com/media/${giphyId}/giphy.gif`;
+    const iframeFallback = `https://giphy.com/embed/${giphyId}`;
+    return {
+      type: 'giphy',
+      platformLabel: 'Giphy GIF',
+      embedUrl: primaryGif,
+      thumbUrl: primaryGif,
+      fallbackGifUrl: fallbackGif,
+      fallbackEmbedUrl: iframeFallback,
       originalUrl: url,
     };
   }
 
+  // 4. Google Docs / Sheets / Slides
   const gdocsMatch = url.match(
     /docs\.google\.com\/(document|spreadsheets|presentation)\/d\/([a-zA-Z0-9_-]+)/i
   );
@@ -423,8 +561,9 @@ export function parseMediaInfo(rawUrl) {
     };
   }
 
+  // 5. Google Drive File
   const driveMatch = url.match(
-    /drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=\w+&)?id=)([a-zA-Z0-9_-]+)/
+    /drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=\w+&)?id=)([a-zA-Z0-9_-]+)/i
   );
   if (driveMatch) {
     return {
@@ -435,70 +574,8 @@ export function parseMediaInfo(rawUrl) {
     };
   }
 
-  const giphyDirectMatch = url.match(/media\d*\.giphy\.com\/media\/([a-zA-Z0-9_-]+)/i);
-  const giphyPageMatch = url.match(/giphy\.com\/gifs\/(?:.*-)?([a-zA-Z0-9_-]+)/i);
-  if (giphyDirectMatch) {
-    const gid = giphyDirectMatch[1];
-    return {
-      type: 'gif',
-      platformLabel: 'GIF Giphy',
-      embedUrl: `https://media.giphy.com/media/${gid}/giphy.gif`,
-      thumbUrl: `https://media.giphy.com/media/${gid}/giphy.gif`,
-      originalUrl: url,
-    };
-  }
-  if (giphyPageMatch) {
-    const gid = giphyPageMatch[1];
-    return {
-      type: 'iframe-gif',
-      platformLabel: 'GIF Giphy',
-      embedUrl: `https://giphy.com/embed/${gid}`,
-      thumbUrl: `https://media.giphy.com/media/${gid}/giphy.gif`,
-      originalUrl: url,
-    };
-  }
-
-  const tenorMatch = url.match(/tenor\.com\/(?:view\/.*-|gif-)(\d+)/i);
-  if (tenorMatch) {
-    return {
-      type: 'iframe-gif',
-      platformLabel: 'GIF Tenor',
-      embedUrl: `https://tenor.com/embed/${tenorMatch[1]}`,
-      originalUrl: url,
-    };
-  }
-
-  const xMatch = url.match(/(?:twitter\.com|x\.com)\/[a-zA-Z0-9_]+\/status\/(\d+)/i);
-  if (xMatch) {
-    return {
-      type: 'social-x',
-      platformLabel: 'Postingan X',
-      embedUrl: `https://twitframe.com/show?url=${encodeURIComponent(url)}`,
-      originalUrl: url,
-    };
-  }
-
-  const igMatch = url.match(/instagram\.com\/(?:p|reel|tv)\/([a-zA-Z0-9_-]+)/i);
-  if (igMatch) {
-    return {
-      type: 'social-ig',
-      platformLabel: 'Instagram',
-      embedUrl: `https://www.instagram.com/p/${igMatch[1]}/embed`,
-      originalUrl: url,
-    };
-  }
-
-  const ttMatch = url.match(/tiktok\.com\/@[a-zA-Z0-9_.]+\/video\/(\d+)/i);
-  if (ttMatch) {
-    return {
-      type: 'social-tiktok',
-      platformLabel: 'TikTok',
-      embedUrl: `https://www.tiktok.com/embed/v2/${ttMatch[1]}`,
-      originalUrl: url,
-    };
-  }
-
-  const pdMatch = url.match(/pixeldrain\.com\/(?:u|api\/file)\/([a-zA-Z0-9_-]+)/);
+  // 6. Pixeldrain & Tautan Media Langsung
+  const pdMatch = url.match(/pixeldrain\.com\/(?:u|api\/file)\/([a-zA-Z0-9_-]+)/i);
   const directUrl = pdMatch ? `https://pixeldrain.com/api/file/${pdMatch[1]}` : url;
 
   if (/\.gif(\?.*)?$/i.test(directUrl)) {
@@ -510,7 +587,7 @@ export function parseMediaInfo(rawUrl) {
       originalUrl: url,
     };
   }
-  if (/\.(jpg|jpeg|png|webp|svg|avif)(\?.*)?$/i.test(directUrl)) {
+  if (/\.(jpg|jpeg|png|webp|avif)(\?.*)?$/i.test(directUrl)) {
     return {
       type: 'image',
       platformLabel: 'Foto',
@@ -554,9 +631,11 @@ export function parseMediaInfo(rawUrl) {
     };
   }
 
+  // 7. Tautan Web Umum -> Link Preview Card bersih
   return {
     type: 'link',
     platformLabel: extractReadableHost(url),
+    readablePath: extractReadablePath(url),
     embedUrl: url,
     originalUrl: url,
   };
@@ -598,7 +677,9 @@ export function normalizeAgreeEmails(comment, localAgreesMap) {
 }
 
 function getSafeExternalHref(candidateUrl) {
-  return sanitizeHttpUrl(candidateUrl);
+  const checked = sanitizeHttpUrl(candidateUrl);
+  if (!checked || !checked.startsWith('https://')) return null;
+  return checked;
 }
 
 function renderInlineTokens(rawStr, keyPrefix = 'seg', interactiveLinks = true) {
@@ -724,19 +805,19 @@ export const InlineFormattedSnippet = memo(function InlineFormattedSnippet({ tex
   return <>{renderInlineTokens(cleaned, 'snip', false)}</>;
 });
 
-export const FormattedText = memo(function FormattedText({ text, maxChars = 280 }) {
+export const FormattedText = memo(function FormattedText({ text, maxChars = 320 }) {
   const [expanded, setExpanded] = useState(false);
 
   const { blocks, isTooLong } = useMemo(() => {
     if (!text) return { blocks: [], isTooLong: false };
     const safeSource = String(text).slice(0, MAX_INLINE_RENDER_LEN);
     const lines = safeSource.split('\n');
-    const tooLong = safeSource.length > maxChars || lines.length > 5;
+    const tooLong = safeSource.length > maxChars || lines.length > 6;
 
     let displayText = safeSource;
     if (tooLong && !expanded) {
-      if (lines.length > 5) {
-        displayText = lines.slice(0, 5).join('\n').slice(0, maxChars).trimEnd();
+      if (lines.length > 6) {
+        displayText = lines.slice(0, 6).join('\n').slice(0, maxChars).trimEnd();
       } else {
         displayText = safeSource.slice(0, maxChars).trimEnd();
       }
@@ -834,7 +915,7 @@ export const CardMediaThumbnail = memo(function CardMediaThumbnail({ rawLinkLamp
     return (
       <div
         title={summaryTitle}
-        className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-muted)] shrink-0"
+        className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-muted)] shrink-0"
       >
         <img
           src={info.thumbUrl}
@@ -852,7 +933,7 @@ export const CardMediaThumbnail = memo(function CardMediaThumbnail({ rawLinkLamp
             </div>
           </div>
         )}
-        {(info.type === 'gif' || info.type === 'iframe-gif') && extraCount === 0 && (
+        {(info.type === 'gif' || info.type === 'giphy') && extraCount === 0 && (
           <span className="absolute bottom-1 right-1 bg-[#0A1326]/95 text-[#7DD3FC] border border-[#38BDF8]/45 text-[9px] font-black px-1.5 py-0.2 rounded">
             GIF
           </span>
@@ -868,14 +949,13 @@ export const CardMediaThumbnail = memo(function CardMediaThumbnail({ rawLinkLamp
 
   const isVideo = info.type === 'video';
   const isDoc = info.type === 'gdrive' || info.type === 'pdf' || info.type === 'office';
-  const isSocial =
-    info.type === 'social-x' || info.type === 'social-ig' || info.type === 'social-tiktok';
-  const isGif = info.type === 'gif' || info.type === 'iframe-gif';
+  const isSocial = info.type === 'social-ig';
+  const isGif = info.type === 'gif' || info.type === 'giphy';
 
   return (
     <div
       title={summaryTitle}
-      className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] flex flex-col items-center justify-center gap-1 shrink-0 text-center p-1.5"
+      className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] flex flex-col items-center justify-center gap-1 shrink-0 text-center p-1.5"
     >
       {isVideo ? (
         <>
@@ -895,7 +975,7 @@ export const CardMediaThumbnail = memo(function CardMediaThumbnail({ rawLinkLamp
         <>
           <Share2 className="w-5 h-5 text-[#0284C7] dark:text-[#7DD3FC]" />
           <span className="text-[10px] font-bold text-[var(--text-secondary)] leading-tight truncate max-w-full">
-            {info.platformLabel}
+            Instagram
           </span>
         </>
       ) : isDoc ? (
@@ -923,9 +1003,6 @@ export const CardMediaThumbnail = memo(function CardMediaThumbnail({ rawLinkLamp
   );
 });
 
-const SAFE_IFRAME_SANDBOX =
-  'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation';
-
 export const MediaEmbed = memo(function MediaEmbed({
   url,
   compact = false,
@@ -934,6 +1011,8 @@ export const MediaEmbed = memo(function MediaEmbed({
 }) {
   const info = useMemo(() => parseMediaInfo(url), [url]);
   const [pdStage, setPdStage] = useState('image');
+  const [giphyStage, setGiphyStage] = useState('primary-img'); // primary-img -> fallback-img -> iframe -> link
+  const [igFallback, setIgFallback] = useState(false);
   const [embedError, setEmbedError] = useState(false);
   const [activated, setActivated] = useState(!deferEmbed);
   const [copied, setCopied] = useState(false);
@@ -950,6 +1029,8 @@ export const MediaEmbed = memo(function MediaEmbed({
 
   useEffect(() => {
     setPdStage('image');
+    setGiphyStage('primary-img');
+    setIgFallback(false);
     setEmbedError(false);
     setActivated(!deferEmbed);
     setCopied(false);
@@ -977,10 +1058,7 @@ export const MediaEmbed = memo(function MediaEmbed({
   const isHeavyPlayer = [
     'youtube',
     'video',
-    'iframe-gif',
-    'social-x',
     'social-ig',
-    'social-tiktok',
     'gdrive',
     'pdf',
     'office',
@@ -988,7 +1066,10 @@ export const MediaEmbed = memo(function MediaEmbed({
 
   if (isHeavyPlayer && !activated) {
     return (
-      <div className="liquid-glass-subtle rounded-xl overflow-hidden">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="liquid-glass-subtle rounded-2xl overflow-hidden border border-[var(--border-subtle)]"
+      >
         {info.thumbUrl ? (
           <button
             type="button"
@@ -999,6 +1080,7 @@ export const MediaEmbed = memo(function MediaEmbed({
               src={info.thumbUrl}
               alt={info.platformLabel}
               loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover opacity-85 group-hover:opacity-95 group-hover:scale-[1.01] transition"
             />
@@ -1017,6 +1099,8 @@ export const MediaEmbed = memo(function MediaEmbed({
               <div className="w-9 h-9 rounded-xl badge-info flex items-center justify-center shrink-0">
                 {activeType === 'video' ? (
                   <Film className="w-4 h-4" />
+                ) : activeType === 'social-ig' ? (
+                  <Share2 className="w-4 h-4" />
                 ) : activeType === 'gdrive' || activeType === 'pdf' || activeType === 'office' ? (
                   <FileText className="w-4 h-4" />
                 ) : (
@@ -1027,7 +1111,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                 <p className="text-xs font-extrabold text-[var(--text-primary)]">
                   {info.platformLabel}
                 </p>
-                <p className="text-[11px] text-[var(--text-muted)] truncate max-w-[230px] sm:max-w-xs">
+                <p className="text-[11px] text-[var(--text-muted)] truncate max-w-[220px] sm:max-w-xs">
                   {info.originalUrl}
                 </p>
               </div>
@@ -1040,7 +1124,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                 className="btn-primary px-3 py-1.5 text-xs"
               >
                 <Play className="w-3 h-3 fill-current" />
-                <span>Muat Pratinjau</span>
+                <span>Muat</span>
               </button>
               <a
                 href={info.originalUrl}
@@ -1059,31 +1143,170 @@ export const MediaEmbed = memo(function MediaEmbed({
   }
 
   return (
-    <div className="space-y-2">
+    <div onClick={(e) => e.stopPropagation()} className="space-y-2">
+      {/* 1. YouTube (youtube-nocookie.com) */}
       {activeType === 'youtube' && (
-        <div className="relative w-full aspect-video rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[#060A14]">
+        <div className="relative w-full aspect-video rounded-2xl overflow-hidden border border-[var(--border-subtle)] bg-[#060A14]">
           <iframe
             src={info.embedUrl}
-            title="Pemutar Video YouTube"
+            title={info.platformLabel || 'Pemutar Video YouTube'}
             className="w-full h-full"
             sandbox={SAFE_IFRAME_SANDBOX}
-            referrerPolicy="no-referrer-when-downgrade"
+            referrerPolicy="no-referrer"
+            loading="lazy"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
             allowFullScreen
           />
         </div>
       )}
 
+      {/* 2. Giphy (Ringan <img> i.giphy.com -> fallback media.giphy.com -> fallback iframe) */}
+      {activeType === 'giphy' && giphyStage !== 'link' && (
+        <div className="liquid-glass-subtle rounded-2xl overflow-hidden border border-[var(--border-subtle)]">
+          <div className="px-3 py-1.5 bg-[var(--bg-muted)]/60 border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px]">
+            <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+              <span>Giphy GIF</span>
+            </span>
+            <a
+              href={info.originalUrl}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="text-[var(--text-muted)] hover:text-[#0284C7] dark:hover:text-[#7DD3FC] inline-flex items-center gap-1 font-semibold transition-colors"
+            >
+              <span>Giphy</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+
+          {giphyStage === 'iframe' ? (
+            <iframe
+              src={info.fallbackEmbedUrl}
+              title="Giphy GIF"
+              className="w-full h-60 bg-[#060A14]"
+              sandbox={SAFE_IFRAME_SANDBOX}
+              referrerPolicy="no-referrer"
+              loading="lazy"
+              allowFullScreen
+              onError={() => setGiphyStage('link')}
+            />
+          ) : (
+            <img
+              src={giphyStage === 'primary-img' ? info.embedUrl : info.fallbackGifUrl}
+              alt="Giphy GIF"
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className={`w-full object-contain bg-black/5 dark:bg-black/30 ${
+                compact ? 'max-h-56' : 'max-h-80'
+              }`}
+              onError={() => {
+                if (giphyStage === 'primary-img') {
+                  setGiphyStage('fallback-img');
+                } else {
+                  setGiphyStage('iframe');
+                }
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      {/* 3. Instagram Embed + Fallback Card Elegan */}
+      {activeType === 'social-ig' && (
+        <div className="liquid-glass-subtle rounded-2xl overflow-hidden border border-[var(--border-subtle)]">
+          <div className="px-3.5 py-2 bg-[var(--bg-muted)]/65 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+              <Share2 className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+              <span>{info.platformLabel}</span>
+            </span>
+            <div className="flex items-center gap-1.5">
+              {!igFallback && (
+                <button
+                  type="button"
+                  onClick={() => setIgFallback(true)}
+                  className="btn-ghost px-2 py-1 text-[11px]"
+                >
+                  Kartu Ringkas
+                </button>
+              )}
+              <a
+                href={info.originalUrl}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="btn-ghost px-2.5 py-1 text-[11px]"
+              >
+                <span>Buka di Instagram</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          </div>
+
+          {igFallback ? (
+            <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gradient-to-br from-[#0A1326]/90 to-[#060A14] text-white">
+              <div className="space-y-1 min-w-0">
+                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-wider text-[#7DD3FC]">
+                  <Share2 className="w-3 h-3" />
+                  <span>{info.platformLabel}</span>
+                </span>
+                <p className="text-xs text-slate-300 truncate max-w-md">{info.originalUrl}</p>
+                <p className="text-[11px] text-slate-400">
+                  Embed diblokir peramban atau disembunyikan. Buka langsung di Instagram.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIgFallback(false)}
+                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-slate-200 transition cursor-pointer"
+                >
+                  Coba Embed
+                </button>
+                <a
+                  href={info.originalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer nofollow"
+                  className="btn-primary px-3.5 py-1.5 text-xs"
+                >
+                  <span>Buka di Instagram</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-white">
+              <iframe
+                src={info.embedUrl}
+                title={info.platformLabel}
+                className={`w-full ${
+                  compact
+                    ? 'h-[360px]'
+                    : info.isReel
+                    ? 'h-[480px] sm:h-[540px]'
+                    : 'h-[430px] sm:h-[480px]'
+                }`}
+                sandbox={SAFE_IFRAME_SANDBOX}
+                referrerPolicy="no-referrer"
+                loading="lazy"
+                allowFullScreen
+                onError={() => setIgFallback(true)}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 4. Gambar Langsung & GIF Langsung */}
       {(activeType === 'image' || activeType === 'gif') && !embedError && (
-        <div className="liquid-glass-subtle rounded-xl overflow-hidden">
-          <div className="px-3 py-1.5 bg-[var(--bg-muted)]/70 border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px]">
+        <div className="liquid-glass-subtle rounded-2xl overflow-hidden border border-[var(--border-subtle)]">
+          <div className="px-3 py-1.5 bg-[var(--bg-muted)]/60 border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px]">
             <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
               {activeType === 'gif' ? (
                 <Sparkles className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
               ) : (
                 <ImageIcon className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
               )}
-              <span>{info.platformLabel || (activeType === 'gif' ? 'GIF Animasi' : 'Foto')}</span>
+              <span>{info.platformLabel || (activeType === 'gif' ? 'GIF' : 'Foto')}</span>
             </span>
             <div className="flex items-center gap-2.5">
               {onOpenLightbox && (
@@ -1107,7 +1330,6 @@ export const MediaEmbed = memo(function MediaEmbed({
                 href={info.originalUrl}
                 target="_blank"
                 rel="noopener noreferrer nofollow"
-                title="Tab baru"
                 aria-label="Buka gambar di tab baru"
                 className="text-[var(--text-muted)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 font-semibold transition-colors"
               >
@@ -1176,71 +1398,9 @@ export const MediaEmbed = memo(function MediaEmbed({
         </div>
       )}
 
-      {activeType === 'iframe-gif' && !embedError && (
-        <div className="liquid-glass-subtle rounded-xl overflow-hidden">
-          <div className="px-3 py-1.5 bg-[var(--bg-muted)]/70 border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px]">
-            <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
-              <span>{info.platformLabel || 'Embed GIF'}</span>
-            </span>
-          </div>
-          <iframe
-            src={info.embedUrl}
-            title={info.platformLabel || 'Embed GIF'}
-            className="w-full h-56 bg-[var(--bg-surface)]"
-            sandbox={SAFE_IFRAME_SANDBOX}
-            referrerPolicy="no-referrer"
-            loading="lazy"
-            allowFullScreen
-            onError={() => setEmbedError(true)}
-          />
-        </div>
-      )}
-
-      {(activeType === 'social-x' || activeType === 'social-ig' || activeType === 'social-tiktok') &&
-        !embedError && (
-          <div className="liquid-glass-subtle rounded-xl overflow-hidden">
-            <div className="px-3.5 py-2 bg-[var(--bg-muted)]/70 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
-                <Share2 className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
-                <span>Embed {info.platformLabel}</span>
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleCopyUrl}
-                  title="Salin tautan"
-                  className={`${copied ? 'btn-success' : 'btn-ghost'} px-2 py-1 text-xs`}
-                >
-                  {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                  <span className="hidden sm:inline">{copied ? 'Tersalin' : 'Salin'}</span>
-                </button>
-                <a
-                  href={info.originalUrl}
-                  target="_blank"
-                  rel="noopener noreferrer nofollow"
-                  className="btn-ghost px-2.5 py-1 text-xs"
-                >
-                  <span>Lihat Asli</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              </div>
-            </div>
-            <iframe
-              src={info.embedUrl}
-              title={`Embed ${info.platformLabel}`}
-              className={`w-full bg-white ${activeType === 'social-tiktok' ? 'h-96' : 'h-80'}`}
-              sandbox={SAFE_IFRAME_SANDBOX}
-              referrerPolicy="no-referrer"
-              loading="lazy"
-              allowFullScreen
-              onError={() => setEmbedError(true)}
-            />
-          </div>
-        )}
-
+      {/* 5. Video Langsung */}
       {activeType === 'video' && (
-        <div className="rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-[#060A14]">
+        <div className="rounded-2xl overflow-hidden border border-[var(--border-subtle)] bg-[#060A14]">
           <video
             src={info.embedUrl}
             controls
@@ -1253,19 +1413,20 @@ export const MediaEmbed = memo(function MediaEmbed({
         </div>
       )}
 
+      {/* 6. Dokumen (Google Drive / Docs / PDF / Office) */}
       {(activeType === 'gdrive' || activeType === 'pdf' || activeType === 'office') && (
-        <div className="liquid-glass-subtle rounded-xl overflow-hidden">
-          <div className="px-3.5 py-2 bg-[var(--bg-muted)]/70 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
+        <div className="liquid-glass-subtle rounded-2xl overflow-hidden border border-[var(--border-subtle)]">
+          <div className="px-3.5 py-2 bg-[var(--bg-muted)]/65 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
             <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
               <FileText className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
-              <span>Pratinjau {info.platformLabel || 'Dokumen'}</span>
+              <span>{info.platformLabel || 'Dokumen'}</span>
             </span>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={handleCopyUrl}
                 title="Salin tautan"
-                className={`${copied ? 'btn-success' : 'btn-ghost'} px-2 py-1 text-xs`}
+                className={`${copied ? 'btn-success' : 'btn-ghost'} px-2 py-1 text-[11px]`}
               >
                 {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                 <span className="hidden sm:inline">{copied ? 'Tersalin' : 'Salin'}</span>
@@ -1274,9 +1435,9 @@ export const MediaEmbed = memo(function MediaEmbed({
                 href={info.originalUrl}
                 target="_blank"
                 rel="noopener noreferrer nofollow"
-                className="btn-ghost px-2.5 py-1 text-xs"
+                className="btn-ghost px-2.5 py-1 text-[11px]"
               >
-                <span>Tab Baru</span>
+                <span>Buka</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
             </div>
@@ -1292,36 +1453,47 @@ export const MediaEmbed = memo(function MediaEmbed({
         </div>
       )}
 
-      {(activeType === 'link' || embedError) && (
-        <div className="inline-flex flex-wrap items-center gap-1.5 max-w-full">
+      {/* 7. Link Preview Card Bersih (Tautan Umum / Fallback) */}
+      {(activeType === 'link' || embedError || (activeType === 'giphy' && giphyStage === 'link')) && (
+        <div className="liquid-glass-subtle rounded-2xl p-3 border border-[var(--border-subtle)] hover:border-[#38BDF8]/55 transition flex items-center justify-between gap-3">
           <a
             href={info.originalUrl}
             target="_blank"
             rel="noopener noreferrer nofollow"
-            className="btn-ghost text-xs px-3 py-1.5 break-all"
+            className="flex items-center gap-3 min-w-0 flex-1 group"
           >
-            <Globe className="w-3.5 h-3.5 shrink-0 text-[#0EA5E9] dark:text-[#38BDF8]" />
-            <span className="truncate max-w-xs sm:max-w-md">{info.originalUrl}</span>
-            <ExternalLink className="w-3 h-3 shrink-0 opacity-75" />
+            <div className="w-9 h-9 rounded-xl badge-info flex items-center justify-center shrink-0">
+              <Globe className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] truncate transition-colors">
+                {info.platformLabel || extractReadableHost(info.originalUrl)}
+              </p>
+              <p className="text-[11px] text-[var(--text-muted)] truncate">
+                {info.readablePath || info.originalUrl}
+              </p>
+            </div>
           </a>
-          <button
-            type="button"
-            onClick={handleCopyUrl}
-            title="Salin tautan"
-            className={`${copied ? 'btn-success' : 'btn-ghost'} px-2.5 py-1.5 text-xs`}
-          >
-            {copied ? (
-              <>
-                <Check className="w-3.5 h-3.5" />
-                <span>Tersalin</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5" />
-                <span>Salin</span>
-              </>
-            )}
-          </button>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleCopyUrl}
+              aria-label="Salin tautan"
+              className={`${copied ? 'btn-success' : 'btn-ghost'} px-2.5 py-1.5 text-[11px]`}
+            >
+              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+            <a
+              href={info.originalUrl}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              aria-label="Buka tautan"
+              className="btn-ghost px-2.5 py-1.5 text-[11px]"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
         </div>
       )}
     </div>
@@ -1342,7 +1514,7 @@ export const MediaGallery = memo(function MediaGallery({
     links.forEach((url, idx) => {
       const info = parseMediaInfo(url);
       if (!info) return;
-      const isVisual = info.type === 'image' || info.type === 'gif';
+      const isVisual = info.type === 'image' || info.type === 'gif' || info.type === 'giphy';
       if (isVisual) {
         visuals.push({ url, idx });
       } else {
@@ -1356,11 +1528,11 @@ export const MediaGallery = memo(function MediaGallery({
   if (links.length === 0) return null;
 
   return (
-    <div className="mt-3 space-y-3">
+    <div className="mt-2.5 space-y-2.5">
       {visualItems.length > 0 && (
         <div
           className={
-            visualItems.length > 1 ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5' : 'max-w-2xl'
+            visualItems.length > 1 ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5' : 'w-full'
           }
         >
           {visualItems.map((item) => (

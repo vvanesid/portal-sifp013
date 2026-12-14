@@ -10,7 +10,7 @@ const MAX_HANDLE_LEN = 36;
 const SAFE_EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 
 export function buildMentionHandle(rawName) {
-  const clean = sanitizePlainText(rawName || '', { maxLen: 100 })
+  const clean = sanitizePlainText(rawName || '', { maxLen: 100, preserveNewlines: false })
     .toLowerCase()
     .replace(/[^a-z0-9\s._-]/g, '')
     .trim()
@@ -29,17 +29,21 @@ export function normalizeMentionCandidates(members = []) {
   for (const row of members) {
     if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
 
-    const nim = sanitizePlainText(String(row.nim ?? ''), { maxLen: 30 });
+    const nim = sanitizePlainText(String(row.nim ?? ''), {
+      maxLen: 30,
+      preserveNewlines: false,
+    });
     if (nim.toUpperCase().startsWith('EXT-')) continue;
 
     const nama = sanitizePlainText(row.nama || row.nama_lengkap || row.name || '', {
       maxLen: 120,
+      preserveNewlines: false,
     });
     if (!nama) continue;
 
     const preferredAlias = sanitizePlainText(
       row.handle || row.nickname || row.username || '',
-      { maxLen: 60 }
+      { maxLen: 60, preserveNewlines: false }
     );
     let handle = buildMentionHandle(preferredAlias || nama);
     if (!handle || handle.length < 2) {
@@ -126,12 +130,18 @@ export function filterMentionCandidates(candidates = [], query = '', limit = 6) 
 
   for (const c of candidates) {
     const h = (c.handle || '').toLowerCase();
-    const n = (c.nama || '').toLowerCase();
+    const n = (c.nama || c.label || '').toLowerCase();
+    const sub = (c.subLabel || '').toLowerCase();
     const nim = (c.nim || '').toLowerCase();
 
     if (h.startsWith(q) || n.startsWith(q)) {
       startsWith.push(c);
-    } else if (h.includes(q) || n.includes(q) || (nim && nim.includes(q))) {
+    } else if (
+      h.includes(q) ||
+      n.includes(q) ||
+      (sub && sub.includes(q)) ||
+      (nim && nim.includes(q))
+    ) {
       contains.push(c);
     }
   }
@@ -142,7 +152,7 @@ export function filterMentionCandidates(candidates = [], query = '', limit = 6) 
 export function insertMentionAtCursor(text, cursorPosition, candidate) {
   const source = typeof text === 'string' ? text : '';
   const active = getActiveMentionQuery(source, cursorPosition);
-  const handle = buildMentionHandle(candidate?.handle || candidate?.nama || '');
+  const handle = buildMentionHandle(candidate?.handle || candidate?.nama || candidate?.label || '');
 
   if (!handle) {
     return {
@@ -168,13 +178,15 @@ export function insertMentionAtCursor(text, cursorPosition, candidate) {
 
 export function extractMentions(text, candidates = []) {
   if (typeof text !== 'string' || !text.includes('@')) return [];
-  const regex = /(?:^|(?<=[\s([{]))@([a-zA-Z0-9._-]{2,36})/g;
+  const regex = /(?:^|[\s([{])@([a-zA-Z0-9._-]{2,36})/g;
   const foundHandles = new Set();
   let match;
 
   while ((match = regex.exec(text)) !== null) {
-    const handle = match[1].toLowerCase();
-    foundHandles.add(handle);
+    const handle = String(match[1] || '').toLowerCase();
+    if (handle) {
+      foundHandles.add(handle);
+    }
     if (foundHandles.size >= MAX_MENTIONS_PER_POST) break;
   }
 
@@ -186,7 +198,7 @@ export function extractMentions(text, candidates = []) {
 
   return candidates.filter((c) => {
     const primaryHandle = (c.handle || '').toLowerCase();
-    const fallbackNameHandle = buildMentionHandle(c.nama || '');
+    const fallbackNameHandle = buildMentionHandle(c.nama || c.label || '');
     return (
       foundHandles.has(primaryHandle) ||
       (fallbackNameHandle && foundHandles.has(fallbackNameHandle))
@@ -274,8 +286,10 @@ export async function sendForumNotifications({
     });
 
     const recipientsMap = new Map();
+    const maxRecipients = MAX_MENTIONS_PER_POST + 1;
 
     const addRecipient = (rawEmail, notifType, titleText, msgText) => {
+      if (recipientsMap.size >= maxRecipients) return;
       const email = normalizeEmail(rawEmail);
       if (!email || email === 'all' || email === sessionEmail || !SAFE_EMAIL_RE.test(email)) {
         return;
@@ -294,7 +308,7 @@ export async function sendForumNotifications({
         targetEmail,
         'solution',
         `Solusi Resmi: ${cleanThreadTitle}`,
-        `${cleanSenderName} menandai jawabanmu sebagai solusi resmi.`
+        `${cleanSenderName} menandai jawabanmu sebagai solusi.`
       );
     } else {
       if (type === 'reply') {
@@ -304,7 +318,7 @@ export async function sendForumNotifications({
           `Balasan baru di "${cleanThreadTitle}"`,
           cleanSnippet
             ? `${cleanSenderName}: ${cleanSnippet}`
-            : `${cleanSenderName} membalas thread kamu.`
+            : `${cleanSenderName} membalas diskusimu.`
         );
       }
 
@@ -318,7 +332,7 @@ export async function sendForumNotifications({
               matchedEmail,
               'mention',
               `${cleanSenderName} menyebutmu di "${cleanThreadTitle}"`,
-              cleanSnippet || `${cleanSenderName} menandai kamu di forum.`
+              cleanSnippet || `${cleanSenderName} menyebutmu di forum.`
             );
           }
         });
