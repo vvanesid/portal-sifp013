@@ -3,6 +3,8 @@ const ENV_ADMIN_EMAIL = String(import.meta.env?.VITE_ADMIN_EMAIL || 'admin@sifp0
   .toLowerCase();
 
 const STORAGE_VAULT_KEY = 'sifp013_vault_seed_v1';
+const PENDING_ROUTE_STORAGE_KEY = 'sifp013_pending_route_v1';
+const PENDING_ROUTE_TTL_MS = 10 * 60 * 1000;
 const SENSITIVE_CACHE_PREFIXES = ['sifp013_', 'tugas_kuliah_cache', 'tugas_done_'];
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -35,6 +37,465 @@ export const PORTAL_EVENTS = {
   RANDOMIZER_UPDATED: 'sifp013-randomizer-updated',
   FORUM_UPDATED: 'sifp013-forum-updated',
 };
+
+/**
+ * Sumber kebenaran tunggal (Single Source of Truth) untuk allowlist rute & aturan RBAC.
+ */
+export const PORTAL_ROUTE_CONFIG = Object.freeze({
+  beranda: Object.freeze({
+    id: 'beranda',
+    title: 'Beranda',
+    access: 'public',
+  }),
+  forum: Object.freeze({
+    id: 'forum',
+    title: 'Forum Diskusi',
+    access: 'public',
+    featureFlag: 'modul_forum',
+    allowFeatureLockedPage: true,
+  }),
+  login: Object.freeze({
+    id: 'login',
+    title: 'Masuk',
+    access: 'guest-only',
+  }),
+  register: Object.freeze({
+    id: 'register',
+    title: 'Daftar',
+    access: 'guest-only',
+  }),
+  'register-eksternal': Object.freeze({
+    id: 'register-eksternal',
+    title: 'Daftar Eksternal',
+    access: 'guest-only',
+    featureFlag: 'verifikasi_nim_eksternal',
+    featureFallbackRoute: 'login',
+  }),
+  profil: Object.freeze({
+    id: 'profil',
+    title: 'Profil Saya',
+    access: 'auth',
+  }),
+  'admin-panel': Object.freeze({
+    id: 'admin-panel',
+    title: 'Panel Pengelola',
+    access: 'admin-access',
+    requireServerVerify: true,
+  }),
+  jadwal: Object.freeze({
+    id: 'jadwal',
+    title: 'Jadwal Kuliah',
+    access: 'super-admin',
+  }),
+  tugas: Object.freeze({
+    id: 'tugas',
+    title: 'Daftar Tugas',
+    access: 'super-admin',
+  }),
+  matkul: Object.freeze({
+    id: 'matkul',
+    title: 'Mata Kuliah',
+    access: 'super-admin',
+  }),
+  anggota: Object.freeze({
+    id: 'anggota',
+    title: 'Data Mahasiswa',
+    access: 'super-admin',
+  }),
+  randomizer: Object.freeze({
+    id: 'randomizer',
+    title: 'Acak Kelompok',
+    access: 'super-admin',
+  }),
+  kegiatan: Object.freeze({
+    id: 'kegiatan',
+    title: 'Kegiatan',
+    access: 'super-admin',
+  }),
+});
+
+const ROUTE_ALIASES = Object.freeze({
+  home: 'beranda',
+  admin: 'admin-panel',
+  panel: 'admin-panel',
+  profile: 'profil',
+});
+
+export const VALID_PORTAL_ROUTES = Object.freeze(Object.keys(PORTAL_ROUTE_CONFIG));
+const VALID_PORTAL_ROUTE_SET = new Set(VALID_PORTAL_ROUTES);
+
+export const ADMIN_ONLY_ROUTES = Object.freeze(
+  VALID_PORTAL_ROUTES.filter((id) => PORTAL_ROUTE_CONFIG[id].access === 'super-admin')
+);
+
+export const PORTAL_ROUTE_TITLES = Object.freeze(
+  VALID_PORTAL_ROUTES.reduce((acc, id) => {
+    acc[id] = PORTAL_ROUTE_CONFIG[id].title;
+    return acc;
+  }, {})
+);
+
+const SUPABASE_AUTH_CALLBACK_RE =
+  /(?:^|[#&])(?:access_token|refresh_token|provider_token|expires_in|token_type|error|error_code|error_description)=|(?:^|[#&])type=(?:recovery|signup|magiclink|invite|email_change)\b/i;
+
+const DANGEROUS_HASH_RE =
+  /(?:[<>"'`\\]|javascript:|vbscript:|data:|%3c|%3e|%22|%27|\.\.|on[a-z]+\s*=|eval\s*\(|alert\s*\()/i;
+
+export function isValidPortalRoute(routeId) {
+  if (typeof routeId !== 'string') return false;
+  const clean = routeId.trim().toLowerCase();
+  if (!clean || FORBIDDEN_JSON_KEYS.has(clean)) return false;
+  return VALID_PORTAL_ROUTE_SET.has(clean);
+}
+
+export function resolvePortalRouteId(rawRoute) {
+  if (typeof rawRoute !== 'string') return null;
+  const clean = stripControlChars(rawRoute, false).trim().toLowerCase();
+  if (!clean || clean.length > 64 || FORBIDDEN_JSON_KEYS.has(clean)) return null;
+  if (VALID_PORTAL_ROUTE_SET.has(clean)) return clean;
+  if (Object.prototype.hasOwnProperty.call(ROUTE_ALIASES, clean)) {
+    return ROUTE_ALIASES[clean];
+  }
+  return null;
+}
+
+export function isSupabaseAuthCallbackHash(rawHash = '') {
+  const str = String(rawHash || '').trim();
+  if (!str) return false;
+  if (str.toLowerCase() === '#reset-password' || str.toLowerCase() === '#/reset-password') {
+    return true;
+  }
+  return SUPABASE_AUTH_CALLBACK_RE.test(str);
+}
+
+export function isDangerousHashPayload(rawHash = '') {
+  const str = String(rawHash || '');
+  if (!str) return false;
+  if (str.length > 256) return true;
+  if (DANGEROUS_HASH_RE.test(str)) return true;
+  try {
+    const decoded = decodeURIComponent(str);
+    if (DANGEROUS_HASH_RE.test(decoded)) return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+export function buildSafeRouteHash(routeId) {
+  const resolved = resolvePortalRouteId(routeId) || 'beranda';
+  return `#${resolved}`;
+}
+
+/**
+ * Mem-parsing & mensanitasi window.location.hash terhadap strict route allowlist.
+ * Memisahkan hash callback autentikasi Supabase dan menolak payload XSS / prototype pollution.
+ */
+export function parseSafeRouteFromHash(rawHash = '') {
+  const raw = String(rawHash || '').trim();
+  if (!raw || raw === '#' || raw === '#/') {
+    return {
+      route: 'beranda',
+      canonicalHash: '#beranda',
+      isAuthCallback: false,
+      isInvalid: false,
+      isDangerous: false,
+      needsCanonicalReplace: raw !== '#beranda',
+    };
+  }
+
+  if (isSupabaseAuthCallbackHash(raw)) {
+    return {
+      route: 'beranda',
+      canonicalHash: '#beranda',
+      isAuthCallback: true,
+      isInvalid: false,
+      isDangerous: false,
+      needsCanonicalReplace: false,
+    };
+  }
+
+  if (isDangerousHashPayload(raw)) {
+    return {
+      route: 'beranda',
+      canonicalHash: '#beranda',
+      isAuthCallback: false,
+      isInvalid: true,
+      isDangerous: true,
+      needsCanonicalReplace: true,
+    };
+  }
+
+  const stripped = raw.replace(/^#\/?/, '').split('?')[0].split('/')[0].trim().toLowerCase();
+  if (!stripped || FORBIDDEN_JSON_KEYS.has(stripped)) {
+    return {
+      route: 'beranda',
+      canonicalHash: '#beranda',
+      isAuthCallback: false,
+      isInvalid: true,
+      isDangerous: FORBIDDEN_JSON_KEYS.has(stripped),
+      needsCanonicalReplace: true,
+    };
+  }
+
+  const resolved = resolvePortalRouteId(stripped);
+  if (!resolved) {
+    return {
+      route: 'beranda',
+      canonicalHash: '#beranda',
+      isAuthCallback: false,
+      isInvalid: true,
+      isDangerous: false,
+      needsCanonicalReplace: true,
+    };
+  }
+
+  const canonicalHash = `#${resolved}`;
+  return {
+    route: resolved,
+    canonicalHash,
+    isAuthCallback: false,
+    isInvalid: false,
+    isDangerous: false,
+    needsCanonicalReplace: raw !== canonicalHash,
+  };
+}
+
+/**
+ * Mengevaluasi hak akses pengguna terhadap suatu rute berdasarkan matriks RBAC terpusat.
+ */
+export function evaluateRouteAccess(
+  rawRoute,
+  {
+    authReady = false,
+    isGuest = true,
+    isSuperAdmin = false,
+    hasAdminAccess = false,
+    adminAccessLoading = false,
+    isFiturAktif = null,
+  } = {}
+) {
+  const route = resolvePortalRouteId(rawRoute);
+  if (!route) {
+    return {
+      allowed: false,
+      status: 'denied',
+      route: 'beranda',
+      redirectTo: 'beranda',
+      reason: 'Halaman tidak ditemukan.',
+      shouldSavePending: false,
+    };
+  }
+
+  const cfg = PORTAL_ROUTE_CONFIG[route];
+
+  if (cfg.access === 'public') {
+    return {
+      allowed: true,
+      status: 'allowed',
+      route,
+      redirectTo: null,
+      reason: '',
+      shouldSavePending: false,
+    };
+  }
+
+  if (!authReady) {
+    return {
+      allowed: false,
+      status: 'loading',
+      route,
+      redirectTo: null,
+      reason: '',
+      shouldSavePending: false,
+    };
+  }
+
+  if (cfg.access === 'guest-only') {
+    if (!isGuest) {
+      return {
+        allowed: false,
+        status: 'redirect',
+        route,
+        redirectTo: 'beranda',
+        reason: '',
+        shouldSavePending: false,
+      };
+    }
+    if (
+      cfg.featureFlag &&
+      typeof isFiturAktif === 'function' &&
+      !isFiturAktif(cfg.featureFlag)
+    ) {
+      return {
+        allowed: false,
+        status: 'denied',
+        route,
+        redirectTo: cfg.featureFallbackRoute || 'login',
+        reason: 'Pendaftaran eksternal nonaktif.',
+        shouldSavePending: false,
+      };
+    }
+    return {
+      allowed: true,
+      status: 'allowed',
+      route,
+      redirectTo: null,
+      reason: '',
+      shouldSavePending: false,
+    };
+  }
+
+  if (cfg.access === 'auth') {
+    if (isGuest) {
+      return {
+        allowed: false,
+        status: 'denied',
+        route,
+        redirectTo: 'login',
+        reason: 'Masuk akun untuk membuka halaman ini.',
+        shouldSavePending: true,
+      };
+    }
+    return {
+      allowed: true,
+      status: 'allowed',
+      route,
+      redirectTo: null,
+      reason: '',
+      shouldSavePending: false,
+    };
+  }
+
+  if (cfg.access === 'admin-access') {
+    if (isGuest) {
+      return {
+        allowed: false,
+        status: 'denied',
+        route,
+        redirectTo: 'beranda',
+        reason: 'Akses ditolak. Khusus Admin & Pengurus.',
+        shouldSavePending: false,
+      };
+    }
+    if (adminAccessLoading) {
+      return {
+        allowed: false,
+        status: 'loading',
+        route,
+        redirectTo: null,
+        reason: '',
+        shouldSavePending: false,
+      };
+    }
+    if (!hasAdminAccess) {
+      return {
+        allowed: false,
+        status: 'denied',
+        route,
+        redirectTo: 'beranda',
+        reason: 'Akses ditolak. Khusus Admin & Pengurus.',
+        shouldSavePending: false,
+      };
+    }
+    return {
+      allowed: true,
+      status: 'allowed',
+      route,
+      redirectTo: null,
+      reason: '',
+      shouldSavePending: false,
+    };
+  }
+
+  if (cfg.access === 'super-admin') {
+    if (!isGuest && adminAccessLoading) {
+      return {
+        allowed: false,
+        status: 'loading',
+        route,
+        redirectTo: null,
+        reason: '',
+        shouldSavePending: false,
+      };
+    }
+    if (!isSuperAdmin) {
+      return {
+        allowed: false,
+        status: 'denied',
+        route,
+        redirectTo: 'beranda',
+        reason: 'Akses ditolak. Khusus Administrator.',
+        shouldSavePending: false,
+      };
+    }
+    return {
+      allowed: true,
+      status: 'allowed',
+      route,
+      redirectTo: null,
+      reason: '',
+      shouldSavePending: false,
+    };
+  }
+
+  return {
+    allowed: false,
+    status: 'denied',
+    route: 'beranda',
+    redirectTo: 'beranda',
+    reason: 'Akses ditolak.',
+    shouldSavePending: false,
+  };
+}
+
+/**
+ * Menyimpan rute internal tujuan pasca-login (strict allowlist only, anti open-redirect).
+ */
+export function savePendingPostLoginRoute(rawRoute) {
+  if (typeof window === 'undefined' || !window.sessionStorage) return;
+  const resolved = resolvePortalRouteId(rawRoute);
+  if (!resolved) return;
+  const cfg = PORTAL_ROUTE_CONFIG[resolved];
+  if (!cfg || cfg.access === 'guest-only' || resolved === 'beranda') return;
+
+  try {
+    window.sessionStorage.setItem(
+      PENDING_ROUTE_STORAGE_KEY,
+      JSON.stringify({ route: resolved, ts: Date.now() })
+    );
+  } catch {
+    // Abaikan jika sessionStorage dibatasi
+  }
+}
+
+export function clearPendingPostLoginRoute() {
+  if (typeof window === 'undefined' || !window.sessionStorage) return;
+  try {
+    window.sessionStorage.removeItem(PENDING_ROUTE_STORAGE_KEY);
+  } catch {
+    // Abaikan jika sessionStorage dibatasi
+  }
+}
+
+export function consumePendingPostLoginRoute() {
+  if (typeof window === 'undefined' || !window.sessionStorage) return null;
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_ROUTE_STORAGE_KEY);
+    window.sessionStorage.removeItem(PENDING_ROUTE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = safeJsonParse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (Date.now() - Number(parsed.ts || 0) > PENDING_ROUTE_TTL_MS) return null;
+    const resolved = resolvePortalRouteId(parsed.route);
+    if (!resolved) return null;
+    const cfg = PORTAL_ROUTE_CONFIG[resolved];
+    if (!cfg || cfg.access === 'guest-only') return null;
+    return resolved;
+  } catch {
+    return null;
+  }
+}
 
 function isDevRuntime() {
   return Boolean(import.meta.env?.DEV);
@@ -340,6 +801,7 @@ export function clearPortalSensitiveStorage() {
       }
     }
     keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+    clearPendingPostLoginRoute();
   } catch {
     // Abaikan error storage
   }

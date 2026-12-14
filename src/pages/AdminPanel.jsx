@@ -36,6 +36,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { usePortalData } from '../context/PortalContext';
 import { sendPortalNotification } from '../utils/notificationHelper';
 import {
   PORTAL_EVENTS,
@@ -282,7 +283,7 @@ function BroadcastNotificationManager({
   }, []);
 
   const fetchHistory = useCallback(async () => {
-    if (!isSupabaseConfigured) return;
+    if (!isSupabaseConfigured || !canBroadcast) return;
 
     const seq = ++fetchSeqRef.current;
 
@@ -307,10 +308,10 @@ function BroadcastNotificationManager({
         setLoadingHistory(false);
       }
     }
-  }, []);
+  }, [canBroadcast]);
 
   const handleRefreshHistory = useCallback(async () => {
-    if (!isSupabaseConfigured) return;
+    if (!isSupabaseConfigured || !canBroadcast) return;
     if (!refreshRateLimiterRef.current.tryAcquire()) return;
 
     setRefreshingHistory(true);
@@ -319,9 +320,11 @@ function BroadcastNotificationManager({
     } finally {
       if (isMountedRef.current) setRefreshingHistory(false);
     }
-  }, [fetchHistory]);
+  }, [canBroadcast, fetchHistory]);
 
   useEffect(() => {
+    if (!canBroadcast) return undefined;
+
     fetchHistory();
 
     const debouncedHistory = createDebouncedFn(() => fetchHistory(), 350);
@@ -357,7 +360,7 @@ function BroadcastNotificationManager({
       window.removeEventListener('storage', handleStorageSync);
       if (channel) supabase.removeChannel(channel);
     };
-  }, [fetchHistory]);
+  }, [canBroadcast, fetchHistory]);
 
   const handleSelectCategory = (catId) => {
     setCategory(catId);
@@ -414,26 +417,20 @@ function BroadcastNotificationManager({
     sendingRef.current = true;
     setSending(true);
     try {
-      const { data: authData } = await supabase.auth.getUser();
-      const senderEmail = normalizeEmail(authData?.user?.email || '');
-      if (!senderEmail) {
-        showAlert?.('Sesi berakhir. Masuk ulang.', 'error');
+      const authCheck = await verifyAuthorizedAdmin(supabase, {
+        allowPengurus: true,
+        allowPanitia: true,
+      });
+      if (!authCheck.authorized || !authCheck.email) {
+        showAlert?.('Akses tidak terverifikasi.', 'error');
         return;
-      }
-
-      if (isAdmin) {
-        const authCheck = await verifyAuthorizedAdmin(supabase);
-        if (!authCheck.authorized) {
-          showAlert?.('Akses admin tidak terverifikasi.', 'error');
-          return;
-        }
       }
 
       const result = await sendPortalNotification({
         category: safeCategory,
         type: safeCategory === 'tugas' ? 'deadline' : safeCategory === 'jadwal' ? 'update' : 'event',
         recipientEmails: 'all',
-        senderEmail,
+        senderEmail: authCheck.email,
         senderName: cleanSender,
         title: cleanTitle,
         message: cleanMessage,
@@ -478,10 +475,11 @@ function BroadcastNotificationManager({
         writeBroadcastCache(next);
 
         try {
-          if (isAdmin) {
-            const authCheck = await verifyAuthorizedAdmin(supabase);
-            if (!authCheck.authorized) throw new Error('42501');
-          }
+          const authCheck = await verifyAuthorizedAdmin(supabase, {
+            allowPengurus: true,
+            allowPanitia: true,
+          });
+          if (!authCheck.authorized) throw new Error('42501');
 
           const { data: deletedRows, error } = await supabase
             .from('portal_notifications')
@@ -869,7 +867,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
   }, []);
 
   const fetchData = useCallback(async () => {
-    if (!isSupabaseConfigured) return;
+    if (!isSupabaseConfigured || !isAdmin) return;
 
     const seq = ++fetchSeqRef.current;
 
@@ -912,9 +910,11 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
         setLoading(false);
       }
     }
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
+    if (!isAdmin) return undefined;
+
     fetchData();
 
     const debouncedFetch = createDebouncedFn(fetchData, 350);
@@ -965,7 +965,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
       window.removeEventListener('storage', handleStorageSync);
       if (channel) supabase.removeChannel(channel);
     };
-  }, [fetchData]);
+  }, [isAdmin, fetchData]);
 
   const internalMahasiswaList = useMemo(() => {
     const q = mhsPickerQuery.trim().toLowerCase();
@@ -1033,7 +1033,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
     setSaving(true);
     try {
       const authCheck = await verifyAuthorizedAdmin(supabase);
-      if (!authCheck.authorized) {
+      if (!authCheck.authorized || !authCheck.isSuperAdmin) {
         showAlert?.('Akses admin tidak terverifikasi.', 'error');
         return;
       }
@@ -1095,7 +1095,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
         setRevokingId(String(item.id));
         try {
           const authCheck = await verifyAuthorizedAdmin(supabase);
-          if (!authCheck.authorized) {
+          if (!authCheck.authorized || !authCheck.isSuperAdmin) {
             showAlert?.('Akses admin tidak terverifikasi.', 'error');
             return;
           }
@@ -1360,7 +1360,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
   );
 }
 
-export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert, showConfirm }) {
+function AdminPanelContent({ isAdmin = false, userRoles = [], showAlert, showConfirm }) {
   const [activeView, setActiveView] = useState('menu');
   const [menuSearch, setMenuSearch] = useState('');
 
@@ -1478,6 +1478,19 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
       : menuCards.filter((card) => card.roles.some((r) => roleNames.includes(r)));
   }, [isAdmin, panitiaScopes, roleNames]);
 
+  const allowedCardIds = useMemo(() => new Set(allowedCards.map((c) => c.id)), [allowedCards]);
+
+  const handleSelectView = useCallback(
+    (viewId) => {
+      if (viewId === 'menu' || allowedCardIds.has(viewId)) {
+        setActiveView(viewId);
+      } else {
+        setActiveView('menu');
+      }
+    },
+    [allowedCardIds]
+  );
+
   const filteredMenuCards = useMemo(() => {
     const q = menuSearch.trim().toLowerCase();
     if (!q) return allowedCards;
@@ -1486,10 +1499,8 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
     );
   }, [allowedCards, menuSearch]);
 
-  const safeActiveView = useMemo(() => {
-    const allowedIds = allowedCards.map((c) => c.id);
-    return activeView === 'menu' || allowedIds.includes(activeView) ? activeView : 'menu';
-  }, [activeView, allowedCards]);
+  const safeActiveView =
+    activeView === 'menu' || allowedCardIds.has(activeView) ? activeView : 'menu';
 
   const headerBadgeText = useMemo(
     () =>
@@ -1574,7 +1585,7 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
                   <button
                     key={card.id}
                     type="button"
-                    onClick={() => setActiveView(card.id)}
+                    onClick={() => handleSelectView(card.id)}
                     style={{ animationDelay: `${Math.min(idx, 9) * 28}ms` }}
                     className="liquid-glass animate-card-enter flex items-center gap-3.5 p-4 rounded-2xl hover:border-[#38BDF8]/65 hover:-translate-y-0.5 active:scale-[0.98] transition-all duration-200 text-left group cursor-pointer"
                   >
@@ -1602,7 +1613,7 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
               <BroadcastNotificationManager
                 isAdmin={isAdmin}
                 canBroadcast={canBroadcast}
-                onBack={() => setActiveView('menu')}
+                onBack={() => handleSelectView('menu')}
                 showAlert={showAlert}
                 showConfirm={showConfirm}
               />
@@ -1612,7 +1623,7 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
               <AdminMakrab
                 isAdmin={isAdmin}
                 userRoles={userRoles}
-                onBack={() => setActiveView('menu')}
+                onBack={() => handleSelectView('menu')}
                 showAlert={showAlert}
                 showConfirm={showConfirm}
               />
@@ -1622,7 +1633,7 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
               <AdminSeminar
                 isAdmin={isAdmin}
                 userRoles={userRoles}
-                onBack={() => setActiveView('menu')}
+                onBack={() => handleSelectView('menu')}
                 showAlert={showAlert}
                 showConfirm={showConfirm}
               />
@@ -1636,7 +1647,7 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
                 initialView={safeActiveView}
                 isAdmin={isAdmin}
                 userRoles={userRoles}
-                onBack={() => setActiveView('menu')}
+                onBack={() => handleSelectView('menu')}
                 showAlert={showAlert}
                 showConfirm={showConfirm}
               />
@@ -1648,7 +1659,7 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
                 initialView={safeActiveView}
                 isAdmin={isAdmin}
                 userRoles={userRoles}
-                onBack={() => setActiveView('menu')}
+                onBack={() => handleSelectView('menu')}
                 showAlert={showAlert}
                 showConfirm={showConfirm}
               />
@@ -1661,7 +1672,7 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
                 key={safeActiveView}
                 initialView={safeActiveView}
                 isAdmin={isAdmin}
-                onBack={() => setActiveView('menu')}
+                onBack={() => handleSelectView('menu')}
                 showAlert={showAlert}
                 showConfirm={showConfirm}
               />
@@ -1670,7 +1681,7 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
             {safeActiveView === 'roles' && isAdmin && (
               <RoleDelegationManager
                 isAdmin={isAdmin}
-                onBack={() => setActiveView('menu')}
+                onBack={() => handleSelectView('menu')}
                 showAlert={showAlert}
                 showConfirm={showConfirm}
               />
@@ -1679,5 +1690,125 @@ export default function AdminPanel({ isAdmin = false, userRoles = [], showAlert,
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * Gerbang Proteksi Berlapis (Zero Data Leak Guard):
+ * Tidak me-mount AdminPanelContent atau sub-modulnya sebelum sesi & role terverifikasi ke server.
+ */
+export default function AdminPanel({
+  adminAccess = null,
+  userEmail = null,
+  userId = null,
+  isAdmin = false,
+  userRoles = [],
+  showAlert,
+  showConfirm,
+}) {
+  const portalCtx = usePortalData();
+  const navigateToRoute = portalCtx?.navigateToRoute;
+
+  const hasLocalRole =
+    Boolean(isAdmin) ||
+    Boolean(adminAccess?.hasAdminAccess) ||
+    (Array.isArray(userRoles) && userRoles.length > 0);
+  const cleanEmail = normalizeEmail(userEmail || '');
+  const isAuthPresent = Boolean(cleanEmail || userId);
+  const isAccessLoading = Boolean(adminAccess?.loading);
+  const verifyIdentityKey = `${userId || ''}:${cleanEmail}:${isAdmin ? '1' : '0'}:${
+    Array.isArray(userRoles) ? userRoles.length : 0
+  }`;
+
+  const [guardState, setGuardState] = useState({
+    key: '',
+    status: 'pending', // 'pending' | 'authorized' | 'denied'
+    isSuperAdmin: false,
+  });
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return undefined;
+    if (!isAuthPresent || isAccessLoading || !hasLocalRole) return undefined;
+
+    let cancelled = false;
+
+    verifyAuthorizedAdmin(supabase, {
+      allowPengurus: true,
+      allowPanitia: true,
+      allowBendahara: true,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.authorized) {
+          setGuardState({
+            key: verifyIdentityKey,
+            status: 'authorized',
+            isSuperAdmin: Boolean(res.isSuperAdmin),
+          });
+        } else {
+          setGuardState({
+            key: verifyIdentityKey,
+            status: 'denied',
+            isSuperAdmin: false,
+          });
+          showAlert?.('Akses ditolak. Khusus Admin & Pengurus.', 'warning');
+          navigateToRoute?.('beranda', { replace: true, silent: true });
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setGuardState({
+          key: verifyIdentityKey,
+          status: 'denied',
+          isSuperAdmin: false,
+        });
+        showAlert?.('Gagal memverifikasi hak akses.', 'error');
+        navigateToRoute?.('beranda', { replace: true, silent: true });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthPresent, isAccessLoading, hasLocalRole, verifyIdentityKey, showAlert, navigateToRoute]);
+
+  // Early-return guard: cegah mounting sub-modul & kueri sebelum autentikasi/role valid
+  if (!isAuthPresent || (!isAccessLoading && !hasLocalRole)) {
+    return null;
+  }
+
+  if (isAccessLoading) {
+    return (
+      <div className="liquid-glass-strong rounded-2xl p-6 mb-6 animate-fade-in">
+        <AdminSubViewSkeleton />
+      </div>
+    );
+  }
+
+  if (isSupabaseConfigured) {
+    if (guardState.key !== verifyIdentityKey || guardState.status === 'pending') {
+      return (
+        <div className="liquid-glass-strong rounded-2xl p-6 mb-6 animate-fade-in">
+          <div className="flex items-center gap-3 text-sm font-bold text-[var(--text-primary)]">
+            <Loader2 className="w-4 h-4 animate-spin text-[#0EA5E9] dark:text-[#38BDF8]" />
+            <span>Memverifikasi hak akses pengelola...</span>
+          </div>
+        </div>
+      );
+    }
+
+    if (guardState.status !== 'authorized') {
+      return null;
+    }
+  }
+
+  const verifiedSuperAdmin = isSupabaseConfigured ? guardState.isSuperAdmin : Boolean(isAdmin);
+
+  return (
+    <AdminPanelContent
+      isAdmin={verifiedSuperAdmin}
+      userRoles={userRoles}
+      showAlert={showAlert}
+      showConfirm={showConfirm}
+    />
   );
 }

@@ -22,7 +22,11 @@ import {
   Moon,
 } from 'lucide-react';
 import { usePortalData } from '../context/PortalContext';
-import { sanitizeAvatarUrl, sanitizePlainText } from '../utils/portalUtils';
+import {
+  resolvePortalRouteId,
+  sanitizeAvatarUrl,
+  sanitizePlainText,
+} from '../utils/portalUtils';
 import NotificationBell from './NotificationBell';
 import SafeAvatar from './SafeAvatar';
 
@@ -40,6 +44,7 @@ const ADMIN_MANAGE_ITEMS = [
 export default function Navbar({
   activeTab = 'beranda',
   setActiveTab,
+  navigateToRoute,
   theme = 'light',
   onToggleTheme,
   userEmail = null,
@@ -59,6 +64,7 @@ export default function Navbar({
     isFiturAktif,
     activeTugasList = [],
     urgentTugasCount = 0,
+    navigateToRoute: ctxNavigateToRoute,
   } = usePortalData() || {};
 
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -70,6 +76,7 @@ export default function Navbar({
 
   const isGuest = !userEmail;
   const isDark = theme === 'dark';
+  const currentTab = resolvePortalRouteId(activeTab) || 'beranda';
   const validUserId =
     userId && UUID_PATTERN.test(String(userId).trim()) ? String(userId).trim() : null;
   const forumEnabled =
@@ -80,9 +87,22 @@ export default function Navbar({
       setMobileOpen(false);
       setUserMenuOpen(false);
       setManageMenuOpen(false);
-      setActiveTab?.(tabId);
+      const safeRoute = resolvePortalRouteId(tabId);
+      if (!safeRoute) return;
+      const navigatorFn = navigateToRoute || setActiveTab || ctxNavigateToRoute;
+      navigatorFn?.(safeRoute);
     },
-    [setActiveTab]
+    [navigateToRoute, setActiveTab, ctxNavigateToRoute]
+  );
+
+  const handlePrefetch = useCallback(
+    (tabId) => {
+      const safeRoute = resolvePortalRouteId(tabId);
+      if (safeRoute) {
+        prefetchTab?.(safeRoute);
+      }
+    },
+    [prefetchTab]
   );
 
   const handleOpenTaskDestination = useCallback(
@@ -179,7 +199,7 @@ export default function Navbar({
   );
 
   const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
-  const isManageActive = ADMIN_MANAGE_ITEMS.some((item) => item.id === activeTab);
+  const isManageActive = ADMIN_MANAGE_ITEMS.some((item) => item.id === currentTab);
 
   const tabButtonClass = (isActive) =>
     `inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200 active:scale-[0.97] cursor-pointer ${
@@ -217,7 +237,7 @@ export default function Navbar({
           <button
             type="button"
             onClick={() => goTab('beranda')}
-            className={tabButtonClass(activeTab === 'beranda')}
+            className={tabButtonClass(currentTab === 'beranda')}
           >
             <Home className="w-3.5 h-3.5" />
             <span>Beranda</span>
@@ -226,9 +246,9 @@ export default function Navbar({
           {(forumEnabled || isAdmin) && (
             <button
               type="button"
-              onMouseEnter={() => prefetchTab?.('forum')}
+              onMouseEnter={() => handlePrefetch('forum')}
               onClick={() => goTab('forum')}
-              className={tabButtonClass(activeTab === 'forum')}
+              className={tabButtonClass(currentTab === 'forum')}
             >
               <MessageSquare className="w-3.5 h-3.5" />
               <span>Forum</span>
@@ -239,9 +259,9 @@ export default function Navbar({
             <>
               <button
                 type="button"
-                onMouseEnter={() => prefetchTab?.('jadwal')}
+                onMouseEnter={() => handlePrefetch('jadwal')}
                 onClick={() => goTab('jadwal')}
-                className={tabButtonClass(activeTab === 'jadwal')}
+                className={tabButtonClass(currentTab === 'jadwal')}
               >
                 <Calendar className="w-3.5 h-3.5" />
                 <span>Jadwal</span>
@@ -249,9 +269,9 @@ export default function Navbar({
 
               <button
                 type="button"
-                onMouseEnter={() => prefetchTab?.('tugas')}
+                onMouseEnter={() => handlePrefetch('tugas')}
                 onClick={() => goTab('tugas')}
-                className={tabButtonClass(activeTab === 'tugas')}
+                className={tabButtonClass(currentTab === 'tugas')}
               >
                 <CheckSquare className="w-3.5 h-3.5" />
                 <span>Tugas</span>
@@ -284,13 +304,13 @@ export default function Navbar({
                   >
                     {ADMIN_MANAGE_ITEMS.map((item) => {
                       const IconComp = item.icon;
-                      const isItemActive = activeTab === item.id;
+                      const isItemActive = currentTab === item.id;
                       return (
                         <button
                           key={item.id}
                           type="button"
                           role="menuitem"
-                          onMouseEnter={() => prefetchTab?.(item.id)}
+                          onMouseEnter={() => handlePrefetch(item.id)}
                           onClick={() => goTab(item.id)}
                           className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-left transition-colors cursor-pointer ${
                             isItemActive
@@ -312,9 +332,9 @@ export default function Navbar({
           {hasAdminAccess && (
             <button
               type="button"
-              onMouseEnter={() => prefetchTab?.('admin-panel')}
+              onMouseEnter={() => handlePrefetch('admin-panel')}
               onClick={() => goTab('admin-panel')}
-              className={tabButtonClass(activeTab === 'admin-panel')}
+              className={tabButtonClass(currentTab === 'admin-panel')}
             >
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>Panel</span>
@@ -427,7 +447,7 @@ export default function Navbar({
                   <button
                     type="button"
                     role="menuitem"
-                    onMouseEnter={() => prefetchTab?.('profil')}
+                    onMouseEnter={() => handlePrefetch('profil')}
                     onClick={() => goTab('profil')}
                     className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-muted)]/80 text-left transition-colors cursor-pointer"
                   >
@@ -491,7 +511,7 @@ export default function Navbar({
             <button
               type="button"
               onClick={() => goTab('beranda')}
-              className={tabButtonClass(activeTab === 'beranda')}
+              className={tabButtonClass(currentTab === 'beranda')}
             >
               <Home className="w-4 h-4" />
               <span>Beranda</span>
@@ -501,7 +521,7 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={() => goTab('forum')}
-                className={tabButtonClass(activeTab === 'forum')}
+                className={tabButtonClass(currentTab === 'forum')}
               >
                 <MessageSquare className="w-4 h-4" />
                 <span>Forum</span>
@@ -513,7 +533,7 @@ export default function Navbar({
                 <button
                   type="button"
                   onClick={() => goTab('jadwal')}
-                  className={tabButtonClass(activeTab === 'jadwal')}
+                  className={tabButtonClass(currentTab === 'jadwal')}
                 >
                   <Calendar className="w-4 h-4" />
                   <span>Jadwal</span>
@@ -521,7 +541,7 @@ export default function Navbar({
                 <button
                   type="button"
                   onClick={() => goTab('tugas')}
-                  className={tabButtonClass(activeTab === 'tugas')}
+                  className={tabButtonClass(currentTab === 'tugas')}
                 >
                   <CheckSquare className="w-4 h-4" />
                   <span>Tugas</span>
@@ -533,7 +553,7 @@ export default function Navbar({
                       key={item.id}
                       type="button"
                       onClick={() => goTab(item.id)}
-                      className={tabButtonClass(activeTab === item.id)}
+                      className={tabButtonClass(currentTab === item.id)}
                     >
                       <IconComp className="w-4 h-4" />
                       <span>{item.label}</span>
@@ -547,7 +567,7 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={() => goTab('admin-panel')}
-                className={tabButtonClass(activeTab === 'admin-panel')}
+                className={tabButtonClass(currentTab === 'admin-panel')}
               >
                 <ShieldCheck className="w-4 h-4" />
                 <span>Panel</span>

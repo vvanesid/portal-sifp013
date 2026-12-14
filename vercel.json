@@ -1,4 +1,5 @@
 {
+  "trailingSlash": false,
   "headers": [
     {
       "source": "/(.*)",
@@ -59,7 +60,7 @@
       ]
     },
     {
-      "source": "/(index.html|sw.js|manifest.webmanifest)",
+      "source": "/(index.html|sw.js|manifest.webmanifest|theme-init.js)",
       "headers": [
         {
           "key": "Cache-Control",
@@ -116,6 +117,28 @@
           "value": "public, max-age=31536000, immutable"
         }
       ]
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/admin",
+      "destination": "/#beranda",
+      "permanent": false
+    },
+    {
+      "source": "/admin/:path*",
+      "destination": "/#beranda",
+      "permanent": false
+    },
+    {
+      "source": "/admin-panel",
+      "destination": "/#beranda",
+      "permanent": false
+    },
+    {
+      "source": "/profil",
+      "destination": "/#profil",
+      "permanent": false
     }
   ],
   "rewrites": [

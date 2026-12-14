@@ -5,6 +5,7 @@ import {
   PORTAL_EVENTS,
   createDebouncedFn,
   emitPortalEvent,
+  evaluateRouteAccess,
   mergeRandomizerHistoryList,
   normalizeEmail,
   normalizeRandomizerRecord,
@@ -13,6 +14,7 @@ import {
   readStorageJson,
   removeRandomizerHistoryItem,
   removeStorageKey,
+  resolvePortalRouteId,
   sanitizeAvatarUrl,
   sanitizePlainText,
   writeSecureStorageJson,
@@ -387,6 +389,8 @@ export function PortalProvider({
   userEmail,
   userId,
   isAdmin: isAdminProp,
+  hasAdminAccess: hasAdminAccessProp,
+  adminAccessLoading = false,
   isAuthenticated,
   uiHandlers = {},
 }) {
@@ -452,6 +456,8 @@ export function PortalProvider({
     typeof isAdminProp === 'boolean'
       ? isAdminProp
       : Boolean(isLoggedIn && effectiveEmail && effectiveEmail === ADMIN_EMAIL);
+  const effectiveHasAdminAccess =
+    typeof hasAdminAccessProp === 'boolean' ? hasAdminAccessProp : effectiveIsAdmin;
 
   const [initial] = useState(() => readGlobalCache(isLoggedIn));
 
@@ -1522,104 +1528,6 @@ export function PortalProvider({
     };
   }, [tugasList, aktifSmt, doneTugasIds, nowMs]);
 
-  // Pre-fetch bundle JS sekaligus data Supabase saat hover / touch sebelum diklik
-  const prefetchTab = useCallback(async (tabId) => {
-    if (!tabId || typeof tabId !== 'string') return;
-
-    if (typeof uiHandlersRef.current?.prefetchChunk === 'function') {
-      uiHandlersRef.current.prefetchChunk(tabId);
-    }
-
-    if (!isSupabaseConfigured) return;
-    if (prefetchInflightRef.current.has(tabId)) return;
-
-    const now = Date.now();
-    if (now - (prefetchTimestampsRef.current[tabId] || 0) < PREFETCH_COOLDOWN_MS) return;
-
-    const snap = latestSnapshotRef.current;
-    prefetchInflightRef.current.add(tabId);
-
-    try {
-      if (tabId === 'tugas') {
-        const { data: tugasRes, error: tugasErr } = await supabase
-          .from('tugas_kuliah')
-          .select(TUGAS_SELECT_COLUMNS)
-          .order('deadline', { ascending: true });
-
-        if (!tugasErr && Array.isArray(tugasRes)) {
-          prefetchTimestampsRef.current[tabId] = Date.now();
-          const existing = readSecureStorageJson(TUGAS_CACHE_KEY, {});
-          writeSecureStorageJson(TUGAS_CACHE_KEY, {
-            ...(existing && typeof existing === 'object' && !Array.isArray(existing)
-              ? existing
-              : {}),
-            daftarSemester: snap.daftarSemester,
-            aktifSmt: snap.aktifSmt,
-            tugasList: tugasRes,
-          });
-        }
-      } else if (tabId === 'randomizer' && snap.fiturKelas?.modul_randomizer !== false) {
-        const { data: randRes, error: randErr } = await supabase
-          .from('riwayat_randomizer')
-          .select(RANDOMIZER_SELECT_COLUMNS)
-          .order('created_at', { ascending: false })
-          .limit(MAX_RANDOMIZER_HISTORY);
-
-        if (!randErr && Array.isArray(randRes)) {
-          prefetchTimestampsRef.current[tabId] = Date.now();
-          const normalized = normalizeRandomizerList(randRes);
-          writeStandaloneRandomizerCache(normalized);
-          if (isMountedRef.current) {
-            const nextSnap = {
-              ...latestSnapshotRef.current,
-              randomizerHistory: normalized,
-            };
-            latestSnapshotRef.current = nextSnap;
-            hasLoadedRandomizerRef.current = true;
-            setRandomizerHistory(normalized);
-          }
-        }
-      } else if (tabId === 'forum' && snap.fiturKelas?.modul_forum !== false) {
-        const [{ data: threadRes, error: threadErr }, { data: commentRes, error: commentErr }] =
-          await Promise.all([
-            supabase
-              .from('forum_threads')
-              .select(
-                'id, author_email, author_name, kategori, semester, matkul, judul, konten, upvotes, reactions, is_pinned, is_locked, solution_comment_id, link_lampiran, created_at'
-              )
-              .order('created_at', { ascending: false })
-              .limit(120),
-            supabase
-              .from('forum_comments')
-              .select(
-                'id, thread_id, parent_id, author_email, author_name, konten, is_solution, agrees, created_at'
-              )
-              .order('created_at', { ascending: true })
-              .limit(350),
-          ]);
-
-        if (!threadErr && !commentErr && Array.isArray(threadRes) && Array.isArray(commentRes)) {
-          prefetchTimestampsRef.current[tabId] = Date.now();
-          writeSecureStorageJson(FORUM_PAGE_CACHE_KEY, {
-            threads: threadRes,
-            comments: commentRes,
-            matkulList: snap.matkulList,
-            mahasiswaMap: snap.mahasiswaMap,
-            daftarSemester: snap.daftarSemester,
-            aktifSmt: snap.aktifSmt,
-            cachedAt: Date.now(),
-          });
-        }
-      } else {
-        prefetchTimestampsRef.current[tabId] = Date.now();
-      }
-    } catch {
-      // Abaikan jika offline atau gagal pre-fetch agar percobaan berikutnya bisa jalan
-    } finally {
-      prefetchInflightRef.current.delete(tabId);
-    }
-  }, []);
-
   const isFiturAktif = useCallback(
     (kode) => {
       if (!kode || FORBIDDEN_KEYS.has(kode)) return true;
@@ -1628,12 +1536,139 @@ export function PortalProvider({
     [fiturKelas]
   );
 
-  const { setActiveTab, showConfirm, showAlert, showModal } = uiHandlers;
+  // Pre-fetch bundle JS sekaligus data Supabase saat hover / touch (divalidasi allowlist & RBAC)
+  const prefetchTab = useCallback(
+    async (tabId) => {
+      const safeRoute = resolvePortalRouteId(tabId);
+      if (!safeRoute) return;
+
+      const access = evaluateRouteAccess(safeRoute, {
+        authReady,
+        isGuest: !isLoggedIn,
+        isSuperAdmin: effectiveIsAdmin,
+        hasAdminAccess: effectiveHasAdminAccess,
+        adminAccessLoading,
+        isFiturAktif,
+      });
+
+      if (!access.allowed) return;
+
+      if (typeof uiHandlersRef.current?.prefetchChunk === 'function') {
+        uiHandlersRef.current.prefetchChunk(safeRoute);
+      }
+
+      if (!isSupabaseConfigured) return;
+      if (prefetchInflightRef.current.has(safeRoute)) return;
+
+      const now = Date.now();
+      if (now - (prefetchTimestampsRef.current[safeRoute] || 0) < PREFETCH_COOLDOWN_MS) return;
+
+      const snap = latestSnapshotRef.current;
+      prefetchInflightRef.current.add(safeRoute);
+
+      try {
+        if (safeRoute === 'tugas') {
+          const { data: tugasRes, error: tugasErr } = await supabase
+            .from('tugas_kuliah')
+            .select(TUGAS_SELECT_COLUMNS)
+            .order('deadline', { ascending: true });
+
+          if (!tugasErr && Array.isArray(tugasRes)) {
+            prefetchTimestampsRef.current[safeRoute] = Date.now();
+            const existing = readSecureStorageJson(TUGAS_CACHE_KEY, {});
+            writeSecureStorageJson(TUGAS_CACHE_KEY, {
+              ...(existing && typeof existing === 'object' && !Array.isArray(existing)
+                ? existing
+                : {}),
+              daftarSemester: snap.daftarSemester,
+              aktifSmt: snap.aktifSmt,
+              tugasList: tugasRes,
+            });
+          }
+        } else if (safeRoute === 'randomizer' && snap.fiturKelas?.modul_randomizer !== false) {
+          const { data: randRes, error: randErr } = await supabase
+            .from('riwayat_randomizer')
+            .select(RANDOMIZER_SELECT_COLUMNS)
+            .order('created_at', { ascending: false })
+            .limit(MAX_RANDOMIZER_HISTORY);
+
+          if (!randErr && Array.isArray(randRes)) {
+            prefetchTimestampsRef.current[safeRoute] = Date.now();
+            const normalized = normalizeRandomizerList(randRes);
+            writeStandaloneRandomizerCache(normalized);
+            if (isMountedRef.current) {
+              const nextSnap = {
+                ...latestSnapshotRef.current,
+                randomizerHistory: normalized,
+              };
+              latestSnapshotRef.current = nextSnap;
+              hasLoadedRandomizerRef.current = true;
+              setRandomizerHistory(normalized);
+            }
+          }
+        } else if (safeRoute === 'forum' && snap.fiturKelas?.modul_forum !== false) {
+          const [{ data: threadRes, error: threadErr }, { data: commentRes, error: commentErr }] =
+            await Promise.all([
+              supabase
+                .from('forum_threads')
+                .select(
+                  'id, author_email, author_name, kategori, semester, matkul, judul, konten, upvotes, reactions, is_pinned, is_locked, solution_comment_id, link_lampiran, created_at'
+                )
+                .order('created_at', { ascending: false })
+                .limit(120),
+              supabase
+                .from('forum_comments')
+                .select(
+                  'id, thread_id, parent_id, author_email, author_name, konten, is_solution, agrees, created_at'
+                )
+                .order('created_at', { ascending: true })
+                .limit(350),
+            ]);
+
+          if (
+            !threadErr &&
+            !commentErr &&
+            Array.isArray(threadRes) &&
+            Array.isArray(commentRes)
+          ) {
+            prefetchTimestampsRef.current[safeRoute] = Date.now();
+            writeSecureStorageJson(FORUM_PAGE_CACHE_KEY, {
+              threads: threadRes,
+              comments: commentRes,
+              matkulList: snap.matkulList,
+              mahasiswaMap: snap.mahasiswaMap,
+              daftarSemester: snap.daftarSemester,
+              aktifSmt: snap.aktifSmt,
+              cachedAt: Date.now(),
+            });
+          }
+        } else {
+          prefetchTimestampsRef.current[safeRoute] = Date.now();
+        }
+      } catch {
+        // Abaikan jika offline atau gagal pre-fetch agar percobaan berikutnya bisa jalan
+      } finally {
+        prefetchInflightRef.current.delete(safeRoute);
+      }
+    },
+    [
+      authReady,
+      isLoggedIn,
+      effectiveIsAdmin,
+      effectiveHasAdminAccess,
+      adminAccessLoading,
+      isFiturAktif,
+    ]
+  );
+
+  const { setActiveTab, navigateToRoute, showConfirm, showAlert, showModal } = uiHandlers;
+  const resolvedNavigate = navigateToRoute || setActiveTab;
 
   const contextValue = useMemo(
     () => ({
       isAuthenticated: isLoggedIn,
       isAdmin: effectiveIsAdmin,
+      hasAdminAccess: effectiveHasAdminAccess,
       userEmail: effectiveEmail || null,
       userId: effectiveUserId,
       daftarSemester,
@@ -1656,6 +1691,7 @@ export function PortalProvider({
       refreshRandomizerData,
       syncLocalRandomizerMutation,
       prefetchTab,
+      navigateToRoute: resolvedNavigate,
       setActiveTab,
       showConfirm,
       showAlert,
@@ -1664,6 +1700,7 @@ export function PortalProvider({
     [
       isLoggedIn,
       effectiveIsAdmin,
+      effectiveHasAdminAccess,
       effectiveEmail,
       effectiveUserId,
       daftarSemester,
@@ -1686,6 +1723,7 @@ export function PortalProvider({
       refreshRandomizerData,
       syncLocalRandomizerMutation,
       prefetchTab,
+      resolvedNavigate,
       setActiveTab,
       showConfirm,
       showAlert,

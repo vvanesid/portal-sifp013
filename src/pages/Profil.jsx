@@ -14,6 +14,7 @@ import {
   removeStorageKey,
   sanitizeAvatarUrl,
   sanitizePlainText,
+  savePendingPostLoginRoute,
   writeSecureStorageJson,
 } from '../utils/portalUtils';
 import {
@@ -105,10 +106,7 @@ function isTrustedUploadedAvatarUrl(rawUrl) {
   try {
     const parsed = new URL(clean);
     const host = parsed.hostname.toLowerCase();
-    if (
-      parsed.protocol === 'https:' &&
-      (host === 'i.ibb.co' || host.endsWith('.ibb.co'))
-    ) {
+    if (parsed.protocol === 'https:' && host === 'i.ibb.co') {
       return parsed.href;
     }
   } catch {
@@ -2148,7 +2146,85 @@ function ProfilContent({
   );
 }
 
+/**
+ * Gerbang Proteksi Sesi (Zero Data Leak Guard):
+ * Mencegah mounting ProfilContent maupun eksekusi kueri Supabase sebelum sesi terverifikasi valid.
+ */
 export default function Profil(props) {
-  const accountKey = `${props.userId || ''}:${normalizeEmail(props.userEmail || '')}`;
+  const { userId, userEmail, showAlert } = props;
+  const portalCtx = usePortalData();
+  const navigateToRoute = portalCtx?.navigateToRoute;
+
+  const cleanUid = typeof userId === 'string' ? userId.trim() : '';
+  const cleanEmail = normalizeEmail(userEmail || '');
+  const hasIdentity = Boolean(cleanUid || cleanEmail);
+  const accountKey = `${cleanUid}:${cleanEmail}`;
+
+  const [sessionGuard, setSessionGuard] = useState({
+    key: '',
+    status: 'pending', // 'pending' | 'authorized' | 'denied'
+  });
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !hasIdentity) return undefined;
+
+    let cancelled = false;
+
+    supabase.auth
+      .getUser()
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        const verifiedUser = data?.user;
+        const verifiedUid = verifiedUser?.id || '';
+        const verifiedEmail = normalizeEmail(verifiedUser?.email || '');
+        const matchesIdentity =
+          Boolean(verifiedUser) &&
+          ((cleanUid && verifiedUid === cleanUid) ||
+            (cleanEmail && verifiedEmail === cleanEmail));
+
+        if (!error && matchesIdentity) {
+          setSessionGuard({ key: accountKey, status: 'authorized' });
+        } else {
+          setSessionGuard({ key: accountKey, status: 'denied' });
+          savePendingPostLoginRoute('profil');
+          showAlert?.('Sesi berakhir. Masuk ulang untuk membuka profil.', 'warning');
+          navigateToRoute?.('login', { replace: true, silent: true });
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSessionGuard({ key: accountKey, status: 'denied' });
+        savePendingPostLoginRoute('profil');
+        showAlert?.('Gagal memverifikasi sesi.', 'error');
+        navigateToRoute?.('login', { replace: true, silent: true });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasIdentity, accountKey, cleanUid, cleanEmail, navigateToRoute, showAlert]);
+
+  // Early-return guard: blokir rendering & kueri sebelum identitas terkonfirmasi
+  if (!hasIdentity) {
+    return null;
+  }
+
+  if (isSupabaseConfigured) {
+    if (sessionGuard.key !== accountKey || sessionGuard.status === 'pending') {
+      return (
+        <div className="max-w-2xl mx-auto">
+          <div className="liquid-glass-strong rounded-2xl p-6 flex items-center justify-center gap-3 text-sm font-bold text-[var(--text-primary)] animate-fade-in">
+            <Loader2 className="w-4 h-4 animate-spin text-[#0EA5E9] dark:text-[#38BDF8]" />
+            <span>Memverifikasi sesi akun...</span>
+          </div>
+        </div>
+      );
+    }
+
+    if (sessionGuard.status !== 'authorized') {
+      return null;
+    }
+  }
+
   return <ProfilContent key={accountKey} {...props} />;
 }

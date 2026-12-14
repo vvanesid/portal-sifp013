@@ -13,16 +13,28 @@ import './App.css';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { PortalProvider, usePortalData } from './context/PortalContext';
 import {
+  ADMIN_ONLY_ROUTES,
   PORTAL_EVENTS,
+  PORTAL_ROUTE_CONFIG,
+  PORTAL_ROUTE_TITLES,
+  buildSafeRouteHash,
+  clearPendingPostLoginRoute,
   clearPortalSensitiveStorage,
+  consumePendingPostLoginRoute,
   createDebouncedFn,
   createThrottledFn,
+  evaluateRouteAccess,
+  isSupabaseAuthCallbackHash,
   normalizeEmail,
   onPortalEvent,
+  parseSafeRouteFromHash,
   readSecureStorageJson,
   removeStorageKey,
+  resolvePortalRouteId,
   sanitizeAvatarUrl,
   sanitizePlainText,
+  savePendingPostLoginRoute,
+  verifyAuthorizedAdmin,
   writeSecureStorageJson,
 } from './utils/portalUtils';
 import Navbar from './components/Navbar';
@@ -76,49 +88,10 @@ const ADMIN_EMAIL = normalizeEmail(
 const THEME_STORAGE_KEY = 'portal_theme_v1';
 const PROFILE_CACHE_KEY = 'sifp013_profil_mhs_v1';
 const AUTH_META_CACHE_KEY = 'sifp013_auth_meta_v1';
+const GLOBAL_CACHE_KEY = 'sifp013_portal_global_v2';
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 menit
 const IDLE_WARNING_MS = 28 * 60 * 1000; // Peringatan di menit ke-28
-
-const VALID_TABS = [
-  'beranda',
-  'login',
-  'register',
-  'register-eksternal',
-  'jadwal',
-  'tugas',
-  'matkul',
-  'anggota',
-  'randomizer',
-  'kegiatan',
-  'forum',
-  'profil',
-  'admin-panel',
-];
-
-const ADMIN_ONLY_TABS = [
-  'jadwal',
-  'tugas',
-  'matkul',
-  'anggota',
-  'randomizer',
-  'kegiatan',
-];
-
-const TAB_TITLES = {
-  beranda: 'Beranda',
-  login: 'Masuk',
-  register: 'Daftar',
-  'register-eksternal': 'Daftar Eksternal',
-  jadwal: 'Jadwal Kuliah',
-  tugas: 'Daftar Tugas',
-  matkul: 'Mata Kuliah',
-  anggota: 'Data Mahasiswa',
-  randomizer: 'Acak Kelompok',
-  kegiatan: 'Kegiatan',
-  forum: 'Forum Diskusi',
-  profil: 'Profil Saya',
-  'admin-panel': 'Panel Pengelola',
-};
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const EMPTY_ADMIN_ACCESS = {
   loading: false,
@@ -162,14 +135,17 @@ function applyThemeToDocument(theme) {
   });
 }
 
-function getTabFromHash() {
-  if (typeof window === 'undefined') return 'beranda';
-  const cleanHash = window.location.hash
-    .replace(/^#\/?/, '')
-    .split('?')[0]
-    .trim()
-    .toLowerCase();
-  return VALID_TABS.includes(cleanHash) ? cleanHash : 'beranda';
+function readCachedFiturFlags() {
+  const globalSnap = readSecureStorageJson(GLOBAL_CACHE_KEY, null);
+  const raw = globalSnap?.fiturKelas;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const clean = {};
+  Object.entries(raw).forEach(([key, val]) => {
+    if (!FORBIDDEN_KEYS.has(key) && typeof val === 'boolean') {
+      clean[key] = val;
+    }
+  });
+  return clean;
 }
 
 function sanitizeCachedProfile(raw) {
@@ -197,6 +173,22 @@ function sanitizeCachedAuthMeta(raw) {
     avatar_url: raw.avatar_url ? sanitizeAvatarUrl(raw.avatar_url) : '',
     account_type: sanitizePlainText(raw.account_type || 'internal', { maxLen: 24 }) || 'internal',
   };
+}
+
+function RouteVerifyingFallback({ label = 'Memverifikasi akses...' }) {
+  return (
+    <>
+      <div className="fixed top-0 inset-x-0 h-[3px] z-[9999] overflow-hidden bg-[#0A1326]/20 pointer-events-none">
+        <div className="h-full w-2/3 bg-gradient-to-r from-[#0EA5E9] via-[#38BDF8] to-[#7DD3FC] animate-route-progress rounded-r-full shadow-[0_0_10px_#38BDF8]" />
+      </div>
+      <div className="flex items-center justify-center py-20 animate-fade-in">
+        <div className="liquid-glass px-6 py-4 rounded-2xl text-sm font-bold text-[var(--text-primary)] flex items-center gap-3">
+          <span className="w-2.5 h-2.5 rounded-full bg-[#38BDF8] shadow-[0_0_8px_#38BDF8] animate-pulse" />
+          <span>{label}</span>
+        </div>
+      </div>
+    </>
+  );
 }
 
 function TabFallback() {
@@ -741,11 +733,13 @@ function AppShell({
   authReady,
   activeTab,
   setActiveTab,
+  navigateToRoute,
   theme,
   onToggleTheme,
   profilMhs,
   authMeta,
   adminAccess,
+  serverAdminVerified,
   isSuperAdmin,
   hasAdminAccess,
   isGuest,
@@ -773,6 +767,8 @@ function AppShell({
   const [commandOpen, setCommandOpen] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
+  const goRoute = navigateToRoute || setActiveTab;
+
   const forumEnabled =
     typeof isFiturAktif === 'function' ? isFiturAktif('modul_forum') : true;
   const externalRegEnabled =
@@ -783,9 +779,9 @@ function AppShell({
     if (!authReady) return;
     if (activeTab === 'register-eksternal' && !externalRegEnabled) {
       showAlert('Pendaftaran eksternal nonaktif.', 'warning');
-      setActiveTab('login', { replace: true });
+      goRoute('login', { replace: true, silent: true });
     }
-  }, [authReady, activeTab, externalRegEnabled, setActiveTab, showAlert]);
+  }, [authReady, activeTab, externalRegEnabled, goRoute, showAlert]);
 
   // Idle Session Timeout (30 menit) untuk keamanan akun terautentikasi
   useEffect(() => {
@@ -823,7 +819,7 @@ function AppShell({
 
   // Sinkronisasi judul tab browser dinamis
   useEffect(() => {
-    const pageLabel = TAB_TITLES[activeTab] || 'Portal Kelas';
+    const pageLabel = PORTAL_ROUTE_TITLES[activeTab] || 'Portal Kelas';
     const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
     document.title = `${pageLabel} • Portal ${kodeKelas}`;
   }, [activeTab, aktifSmt]);
@@ -861,19 +857,23 @@ function AppShell({
         return;
       }
       setSelectedForumThreadId(threadId);
-      setActiveTab('forum');
+      goRoute('forum');
     },
-    [forumEnabled, isSuperAdmin, showAlert, setSelectedForumThreadId, setActiveTab]
+    [forumEnabled, isSuperAdmin, showAlert, setSelectedForumThreadId, goRoute]
   );
 
   const handleRequireLogin = useCallback(
-    (_source, reason) => {
+    (sourceRoute, reason) => {
+      const targetRoute = resolvePortalRouteId(sourceRoute);
+      if (targetRoute && targetRoute !== 'beranda') {
+        savePendingPostLoginRoute(targetRoute);
+      }
       if (reason) {
         showAlert(reason, 'info');
       }
-      setActiveTab('login');
+      goRoute('login', { silent: true });
     },
-    [showAlert, setActiveTab]
+    [showAlert, goRoute]
   );
 
   const renderBeranda = () => (
@@ -883,7 +883,7 @@ function AppShell({
       isAdmin={isSuperAdmin}
       profilMhs={profilMhs}
       authMeta={authMeta}
-      setActiveTab={setActiveTab}
+      setActiveTab={goRoute}
       onOpenThread={handleOpenThreadFromHome}
       showConfirm={showConfirm}
       showAlert={showAlert}
@@ -892,15 +892,19 @@ function AppShell({
   );
 
   const renderContent = () => {
-    if (!authReady) {
-      return (
-        <div className="flex items-center justify-center py-20 animate-fade-in">
-          <div className="liquid-glass px-6 py-4 rounded-2xl text-sm font-bold text-[var(--text-primary)] flex items-center gap-3">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#38BDF8] shadow-[0_0_8px_#38BDF8] animate-pulse" />
-            <span>Memuat sesi...</span>
-          </div>
-        </div>
-      );
+    const routeCfg = PORTAL_ROUTE_CONFIG[activeTab] || PORTAL_ROUTE_CONFIG.beranda;
+
+    if (!authReady && routeCfg.access !== 'public') {
+      return <RouteVerifyingFallback label="Memverifikasi sesi..." />;
+    }
+
+    if (
+      authReady &&
+      !isGuest &&
+      adminAccess.loading &&
+      (routeCfg.access === 'admin-access' || routeCfg.access === 'super-admin')
+    ) {
+      return <RouteVerifyingFallback label="Memverifikasi hak akses..." />;
     }
 
     switch (activeTab) {
@@ -909,14 +913,18 @@ function AppShell({
       case 'login':
       case 'register':
       case 'register-eksternal':
+        if (!isGuest) {
+          return <RouteVerifyingFallback label="Mengalihkan ke Beranda..." />;
+        }
         return (
           <Login
             initialMode={
               activeTab === 'register-eksternal' && !externalRegEnabled ? 'login' : activeTab
             }
-            onModeChange={(nextMode) => setActiveTab(nextMode, { replace: true })}
+            onModeChange={(nextMode) => goRoute(nextMode, { replace: true, silent: true })}
             onLoginSuccess={() => {
-              setActiveTab('beranda');
+              const pendingTarget = consumePendingPostLoginRoute();
+              goRoute(pendingTarget || 'beranda', { replace: true, silent: true });
               showAlert('Berhasil masuk.', 'sukses');
             }}
           />
@@ -992,7 +1000,7 @@ function AppShell({
               </div>
               <button
                 type="button"
-                onClick={() => setActiveTab('beranda')}
+                onClick={() => goRoute('beranda')}
                 className="btn-primary px-4 py-2 text-xs"
               >
                 <Home className="w-3.5 h-3.5" />
@@ -1015,13 +1023,15 @@ function AppShell({
           </Suspense>
         );
       case 'profil':
-        return isGuest ? (
-          <Login initialMode="login" onLoginSuccess={() => setActiveTab('beranda')} />
-        ) : (
+        if (isGuest) {
+          return <RouteVerifyingFallback label="Mengalihkan ke halaman masuk..." />;
+        }
+        return (
           <Suspense fallback={<TabFallback />}>
             <Profil
               userEmail={userEmail}
               userId={userId}
+              isAdmin={isSuperAdmin}
               profilMhs={profilMhs}
               showConfirm={showConfirm}
               showAlert={showAlert}
@@ -1030,19 +1040,24 @@ function AppShell({
           </Suspense>
         );
       case 'admin-panel':
-        return hasAdminAccess ? (
+        if (!hasAdminAccess) {
+          return renderBeranda();
+        }
+        if (!serverAdminVerified) {
+          return <RouteVerifyingFallback label="Memverifikasi izin pengelola..." />;
+        }
+        return (
           <Suspense fallback={<TabFallback />}>
             <AdminPanel
               adminAccess={adminAccess}
               userEmail={userEmail}
+              userId={userId}
               isAdmin={isSuperAdmin}
               userRoles={derivedManagerRoles}
               showConfirm={showConfirm}
               showAlert={showAlert}
             />
           </Suspense>
-        ) : (
-          renderBeranda()
         );
       default:
         return renderBeranda();
@@ -1111,7 +1126,8 @@ function AppShell({
 
       <Navbar
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={goRoute}
+        navigateToRoute={goRoute}
         theme={theme}
         onToggleTheme={onToggleTheme}
         userEmail={userEmail}
@@ -1120,14 +1136,14 @@ function AppShell({
         profilMhs={profilMhs}
         authMeta={authMeta}
         hasAdminAccess={hasAdminAccess}
-        onOpenLogin={() => setActiveTab('login')}
+        onOpenLogin={() => goRoute('login')}
         onLogout={handleLogout}
         onOpenThread={handleOpenThreadFromHome}
         onOpenCommandPalette={() => setCommandOpen(true)}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-7">
-        <PortalErrorBoundary resetKey={activeTab} onGoHome={() => setActiveTab('beranda')}>
+        <PortalErrorBoundary resetKey={activeTab} onGoHome={() => goRoute('beranda')}>
           <div key={activeTab} className="animate-fade-in">
             {renderContent()}
           </div>
@@ -1192,7 +1208,7 @@ function AppShell({
                 type="button"
                 onMouseEnter={() => prefetchTab?.(item.id)}
                 onTouchStart={() => prefetchTab?.(item.id)}
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => goRoute(item.id)}
                 className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-all duration-200 active:scale-[0.95] cursor-pointer ${
                   active
                     ? 'text-[#0EA5E9] dark:text-[#7DD3FC]'
@@ -1223,7 +1239,7 @@ function AppShell({
         forumEnabled={forumEnabled}
         theme={theme}
         onToggleTheme={onToggleTheme}
-        onSelectTab={setActiveTab}
+        onSelectTab={goRoute}
         onLogout={handleLogout}
         prefetchTab={prefetchTab}
       />
@@ -1250,10 +1266,24 @@ function AppShell({
 }
 
 export default function App() {
+  const [initialHashInfo] = useState(() =>
+    typeof window !== 'undefined'
+      ? parseSafeRouteFromHash(window.location.hash)
+      : {
+          route: 'beranda',
+          canonicalHash: '#beranda',
+          isAuthCallback: false,
+          isInvalid: false,
+          isDangerous: false,
+          needsCanonicalReplace: false,
+        }
+  );
+
   const [theme, setTheme] = useState(() => resolveInitialTheme());
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
-  const [activeTab, setActiveTabState] = useState(() => getTabFromHash());
+  const [activeTab, setActiveTabState] = useState(initialHashInfo.route);
+  const [fiturFlags, setFiturFlags] = useState(() => readCachedFiturFlags());
   const [profilMhs, setProfilMhs] = useState(() =>
     sanitizeCachedProfile(readSecureStorageJson(PROFILE_CACHE_KEY, null))
   );
@@ -1263,6 +1293,10 @@ export default function App() {
   const [adminAccess, setAdminAccess] = useState({
     ...EMPTY_ADMIN_ACCESS,
     loading: isSupabaseConfigured,
+  });
+  const [serverVerifyState, setServerVerifyState] = useState({
+    key: '',
+    verified: false,
   });
   const [selectedForumThreadId, setSelectedForumThreadId] = useState(null);
   const [isOnline, setIsOnline] = useState(() =>
@@ -1285,6 +1319,12 @@ export default function App() {
   const adminFetchSeqRef = useRef(0);
   const loggingOutRef = useRef(false);
   const sessionMetaRef = useRef({});
+  const activeTabRef = useRef(initialHashInfo.route);
+  const initialInvalidHandledRef = useRef(false);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
 
   useEffect(() => {
     sessionMetaRef.current = session?.user?.user_metadata || {};
@@ -1296,6 +1336,49 @@ export default function App() {
       isMountedRef.current = false;
     };
   }, []);
+
+  // Sinkronisasi feature flags di lapisan App untuk pre-check navigasi rute
+  useEffect(() => {
+    const syncFlagsFromCache = () => {
+      setFiturFlags(readCachedFiturFlags());
+    };
+
+    const unsubFitur = onPortalEvent(PORTAL_EVENTS.FITUR_UPDATED, (detail) => {
+      if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+        setFiturFlags((prev) => {
+          const next = { ...prev };
+          Object.entries(detail).forEach(([k, v]) => {
+            if (!FORBIDDEN_KEYS.has(k) && typeof v === 'boolean') {
+              next[k] = v;
+            }
+          });
+          return next;
+        });
+      } else {
+        syncFlagsFromCache();
+      }
+    });
+
+    const handleStorage = (e) => {
+      if (e.key === GLOBAL_CACHE_KEY) {
+        syncFlagsFromCache();
+      }
+    };
+
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      unsubFitur();
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
+
+  const isFiturAktifApp = useCallback(
+    (kode) => {
+      if (!kode || FORBIDDEN_KEYS.has(kode)) return true;
+      return fiturFlags[kode] !== false;
+    },
+    [fiturFlags]
+  );
 
   // Sinkronisasi tema DOM, lintas-tab (window.storage) & preferensi sistem
   useEffect(() => {
@@ -1444,29 +1527,127 @@ export default function App() {
     adminAccess.label,
   ]);
 
-  const setActiveTab = useCallback((nextTab, { replace = false } = {}) => {
-    const target = VALID_TABS.includes(nextTab) ? nextTab : 'beranda';
-    setActiveTabState(target);
-    if (typeof window !== 'undefined') {
-      const targetHash = `#${target}`;
-      if (window.location.hash !== targetHash) {
-        if (replace) {
-          window.history.replaceState(null, '', targetHash);
-        } else {
-          window.history.pushState(null, '', targetHash);
-        }
+  const commitTabToHistory = useCallback((routeId, replace = false) => {
+    const safeHash = buildSafeRouteHash(routeId);
+    setActiveTabState(routeId);
+    if (typeof window !== 'undefined' && window.location.hash !== safeHash) {
+      if (replace) {
+        window.history.replaceState(null, '', safeHash);
+      } else {
+        window.history.pushState(null, '', safeHash);
       }
     }
   }, []);
 
+  /**
+   * Fungsi navigasi aman terpusat (navigateToRoute):
+   * Memvalidasi allowlist rute dan izin RBAC sebelum memperbarui state maupun hash URL.
+   */
+  const navigateToRoute = useCallback(
+    (nextTab, { replace = false, silent = false } = {}) => {
+      const resolved = resolvePortalRouteId(nextTab);
+      if (!resolved) {
+        if (!silent) {
+          showAlert('Halaman tidak ditemukan.', 'warning');
+        }
+        commitTabToHistory('beranda', true);
+        return false;
+      }
+
+      const access = evaluateRouteAccess(resolved, {
+        authReady,
+        isGuest,
+        isSuperAdmin,
+        hasAdminAccess,
+        adminAccessLoading: adminAccess.loading,
+        isFiturAktif: isFiturAktifApp,
+      });
+
+      if (access.status === 'loading') {
+        commitTabToHistory(resolved, replace);
+        return true;
+      }
+
+      if (!access.allowed) {
+        if (access.shouldSavePending) {
+          savePendingPostLoginRoute(resolved);
+        }
+        if (!silent && access.reason) {
+          showAlert(access.reason, access.status === 'denied' ? 'warning' : 'info');
+        }
+        const fallbackRoute = resolvePortalRouteId(access.redirectTo) || 'beranda';
+        commitTabToHistory(fallbackRoute, true);
+        return false;
+      }
+
+      commitTabToHistory(resolved, replace);
+      return true;
+    },
+    [
+      authReady,
+      isGuest,
+      isSuperAdmin,
+      hasAdminAccess,
+      adminAccess.loading,
+      isFiturAktifApp,
+      showAlert,
+      commitTabToHistory,
+    ]
+  );
+
+  // Sanitasi hash awal (tidak menimpa callback auth Supabase sebelum sesi selesai diproses)
   useEffect(() => {
-    const initial = getTabFromHash();
-    if (window.location.hash !== `#${initial}`) {
-      window.history.replaceState(null, '', `#${initial}`);
+    if (typeof window === 'undefined') return;
+    if (initialHashInfo.isAuthCallback) return;
+
+    if (initialHashInfo.needsCanonicalReplace) {
+      window.history.replaceState(null, '', initialHashInfo.canonicalHash);
     }
 
+    if (initialHashInfo.isInvalid && !initialInvalidHandledRef.current) {
+      initialInvalidHandledRef.current = true;
+      showAlert(
+        initialHashInfo.isDangerous
+          ? 'Parameter URL tidak valid. Dialihkan ke Beranda.'
+          : 'Halaman tidak ditemukan.',
+        'warning'
+      );
+    }
+  }, [initialHashInfo, showAlert]);
+
+  // Bersihkan fragmen callback auth Supabase setelah sesi selesai diverifikasi
+  useEffect(() => {
+    if (!authReady || typeof window === 'undefined') return;
+    if (isSupabaseAuthCallbackHash(window.location.hash)) {
+      window.history.replaceState(null, '', buildSafeRouteHash(activeTabRef.current));
+    }
+  }, [authReady]);
+
+  // Listener perubahan hash & tombol back/forward browser dengan sanitasi strict allowlist
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
     const syncFromUrl = () => {
-      setActiveTabState(getTabFromHash());
+      const parsed = parseSafeRouteFromHash(window.location.hash);
+      if (parsed.isAuthCallback) return;
+
+      if (parsed.isInvalid) {
+        window.history.replaceState(null, '', '#beranda');
+        setActiveTabState('beranda');
+        showAlert(
+          parsed.isDangerous
+            ? 'Parameter URL tidak valid. Dialihkan ke Beranda.'
+            : 'Halaman tidak ditemukan.',
+          'warning'
+        );
+        return;
+      }
+
+      if (parsed.needsCanonicalReplace) {
+        window.history.replaceState(null, '', parsed.canonicalHash);
+      }
+
+      setActiveTabState(parsed.route);
     };
 
     window.addEventListener('hashchange', syncFromUrl);
@@ -1475,10 +1656,13 @@ export default function App() {
       window.removeEventListener('hashchange', syncFromUrl);
       window.removeEventListener('popstate', syncFromUrl);
     };
-  }, []);
+  }, [showAlert]);
 
   const prefetchChunk = useCallback((tabId) => {
-    switch (tabId) {
+    const safeRoute = resolvePortalRouteId(tabId);
+    if (!safeRoute) return;
+
+    switch (safeRoute) {
       case 'jadwal':
         import('./pages/Jadwal');
         break;
@@ -1856,31 +2040,93 @@ export default function App() {
     };
   }, []);
 
+  // Route Guard reaktif terpusat (menangkap manipulasi hash manual / direct URL / perubahan sesi)
   useEffect(() => {
     if (!authReady) return;
 
-    if (!isSuperAdmin && ADMIN_ONLY_TABS.includes(activeTab)) {
-      setActiveTab('beranda', { replace: true });
-      return;
+    const access = evaluateRouteAccess(activeTab, {
+      authReady,
+      isGuest,
+      isSuperAdmin,
+      hasAdminAccess,
+      adminAccessLoading: adminAccess.loading,
+      isFiturAktif: isFiturAktifApp,
+    });
+
+    if (access.status === 'loading') return;
+
+    if (!access.allowed) {
+      if (access.shouldSavePending) {
+        savePendingPostLoginRoute(activeTab);
+      }
+      if (access.reason) {
+        showAlert(access.reason, access.status === 'denied' ? 'warning' : 'info');
+      }
+      const target = resolvePortalRouteId(access.redirectTo) || 'beranda';
+      commitTabToHistory(target, true);
+    }
+  }, [
+    authReady,
+    isGuest,
+    isSuperAdmin,
+    hasAdminAccess,
+    adminAccess.loading,
+    activeTab,
+    isFiturAktifApp,
+    showAlert,
+    commitTabToHistory,
+  ]);
+
+  // Verifikasi server langsung sebelum merender AdminPanel / rute khusus pengelola
+  const requiredVerifyKey = useMemo(() => {
+    if (!authReady || isGuest || adminAccess.loading || !hasAdminAccess) return '';
+    if (activeTab !== 'admin-panel' && !ADMIN_ONLY_ROUTES.includes(activeTab)) return '';
+    return `${userId || ''}:${normalizeEmail(userEmail)}:${activeTab}`;
+  }, [authReady, isGuest, adminAccess.loading, hasAdminAccess, activeTab, userId, userEmail]);
+
+  const serverAdminVerified =
+    !isSupabaseConfigured ||
+    (Boolean(requiredVerifyKey) && serverVerifyState.key === requiredVerifyKey && serverVerifyState.verified);
+
+  useEffect(() => {
+    if (!requiredVerifyKey || !isSupabaseConfigured) return undefined;
+    if (serverVerifyState.key === requiredVerifyKey && serverVerifyState.verified) {
+      return undefined;
     }
 
-    if (activeTab === 'admin-panel' && !adminAccess.loading && !hasAdminAccess) {
-      setActiveTab('beranda', { replace: true });
-      return;
-    }
+    let cancelled = false;
 
-    if (activeTab === 'profil' && isGuest) {
-      setActiveTab('login', { replace: true });
-      return;
-    }
+    verifyAuthorizedAdmin(supabase, {
+      allowPengurus: true,
+      allowPanitia: true,
+      allowBendahara: true,
+    })
+      .then((res) => {
+        if (cancelled || !isMountedRef.current) return;
+        const requiresSuper = ADMIN_ONLY_ROUTES.includes(activeTab);
+        const isAllowed = Boolean(res?.authorized && (!requiresSuper || res?.isSuperAdmin));
 
-    if (
-      (activeTab === 'login' || activeTab === 'register' || activeTab === 'register-eksternal') &&
-      !isGuest
-    ) {
-      setActiveTab('beranda', { replace: true });
-    }
-  }, [authReady, isSuperAdmin, hasAdminAccess, adminAccess.loading, isGuest, activeTab, setActiveTab]);
+        if (isAllowed) {
+          setServerVerifyState({ key: requiredVerifyKey, verified: true });
+        } else {
+          setServerVerifyState({ key: '', verified: false });
+          setAdminAccess({ ...EMPTY_ADMIN_ACCESS });
+          showAlert('Akses ditolak. Peran pengelola tidak terverifikasi.', 'warning');
+          commitTabToHistory('beranda', true);
+        }
+      })
+      .catch(() => {
+        if (cancelled || !isMountedRef.current) return;
+        setServerVerifyState({ key: '', verified: false });
+        setAdminAccess({ ...EMPTY_ADMIN_ACCESS });
+        showAlert('Gagal memverifikasi hak akses.', 'error');
+        commitTabToHistory('beranda', true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [requiredVerifyKey, activeTab, serverVerifyState, showAlert, commitTabToHistory]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1899,8 +2145,10 @@ export default function App() {
         setProfilMhs(null);
         setAuthMeta({});
         setAdminAccess({ ...EMPTY_ADMIN_ACCESS });
+        setServerVerifyState({ key: '', verified: false });
+        clearPendingPostLoginRoute();
         clearPortalSensitiveStorage();
-        setActiveTab('beranda');
+        commitTabToHistory('beranda', false);
         showAlert(
           reason === 'idle' ? 'Sesi berakhir otomatis.' : 'Berhasil keluar.',
           'info'
@@ -1909,7 +2157,7 @@ export default function App() {
         loggingOutRef.current = false;
       }
     },
-    [setActiveTab, showAlert]
+    [commitTabToHistory, showAlert]
   );
 
   const handleProfileUpdated = useCallback(() => {
@@ -1918,13 +2166,14 @@ export default function App() {
 
   const uiHandlers = useMemo(
     () => ({
-      setActiveTab,
+      setActiveTab: navigateToRoute,
+      navigateToRoute,
       showConfirm,
       showAlert,
       showModal,
       prefetchChunk,
     }),
-    [setActiveTab, showConfirm, showAlert, showModal, prefetchChunk]
+    [navigateToRoute, showConfirm, showAlert, showModal, prefetchChunk]
   );
 
   return (
@@ -1933,18 +2182,22 @@ export default function App() {
       userEmail={userEmail}
       userId={userId}
       isAdmin={isSuperAdmin}
+      hasAdminAccess={hasAdminAccess}
+      adminAccessLoading={adminAccess.loading}
       isAuthenticated={!isGuest}
       uiHandlers={uiHandlers}
     >
       <AppShell
         authReady={authReady}
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={navigateToRoute}
+        navigateToRoute={navigateToRoute}
         theme={theme}
         onToggleTheme={handleToggleTheme}
         profilMhs={profilMhs}
         authMeta={authMeta}
         adminAccess={adminAccess}
+        serverAdminVerified={serverAdminVerified}
         isSuperAdmin={isSuperAdmin}
         hasAdminAccess={hasAdminAccess}
         isGuest={isGuest}
