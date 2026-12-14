@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { isSupabaseConfigured, supabase } from '../../lib/supabase';
+import { isAuthOriginTrusted, isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { usePortalData } from '../../context/PortalContext';
 import {
   PORTAL_EVENTS,
@@ -14,6 +14,7 @@ import {
   createActionRateLimiter,
   createDebouncedFn,
   emitPortalEvent,
+  getSafeAuthRedirectUrl,
   maskEmail,
   normalizeEmail,
   readSecureStorageJson,
@@ -34,8 +35,11 @@ import {
   Loader2,
   Mail,
   Plus,
+  RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
+  Sparkles,
   Trash2,
   Unlink,
   Users,
@@ -108,7 +112,7 @@ function formatSafeDbError(err, fallbackMsg) {
   return fallbackMsg;
 }
 
-// UU PDP: Enkripsi cache lokal karena memuat NIM, email & userId
+// UU PDP: Enkripsi cache lokal karena memuat NIM, email & userId (tanpa kode_aktivasi)
 function readMahasiswaCache() {
   removeStorageKey(LEGACY_MAHASISWA_CACHE_KEY);
   const parsed = readSecureStorageJson(MAHASISWA_CACHE_KEY, null);
@@ -159,6 +163,7 @@ function computeNextOrderNo(list) {
 export default function AdminMahasiswa({
   initialView = 'mhs',
   isAdmin = false,
+  userRoles = [],
   onBack,
   showAlert,
   showConfirm,
@@ -168,12 +173,25 @@ export default function AdminMahasiswa({
     ? initialView
     : 'mhs';
 
+  const isSekretaris = useMemo(
+    () =>
+      Array.isArray(userRoles) &&
+      userRoles.some((r) => {
+        const roleName = String(r?.role || '').trim().toLowerCase();
+        return roleName === 'sekretaris' || roleName === 'pengurus_kelas';
+      }),
+    [userRoles]
+  );
+  const canManageRoster = Boolean(isAdmin || isSekretaris);
+
   const [initialCache] = useState(() => readMahasiswaCache());
 
   const [activeTab, setActiveTab] = useState(resolvedInitialTab);
   const [mahasiswaList, setMahasiswaList] = useState(
     () => initialCache?.mahasiswaList || []
   );
+  // Map in-memory (tidak disimpan ke localStorage) untuk kode_aktivasi & verified_at per mahasiswa_id
+  const [activationMap, setActivationMap] = useState({});
   const [daftarSemester, setDaftarSemester] = useState(
     () =>
       initialCache?.daftarSemester ||
@@ -191,6 +209,7 @@ export default function AdminMahasiswa({
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearch = useDeferredValue(searchQuery);
   const [copiedDirectory, setCopiedDirectory] = useState(false);
+  const [copiedCodeId, setCopiedCodeId] = useState(null);
 
   // Form Tambah Mahasiswa
   const [noUrut, setNoUrut] = useState('');
@@ -204,8 +223,9 @@ export default function AdminMahasiswa({
   const [editDraft, setEditDraft] = useState(null);
   const [savingEdit, setSavingEdit] = useState(false);
 
-  // Aksi Akun Login
+  // Aksi Akun Login & Kode Aktivasi
   const [busyAkunId, setBusyAkunId] = useState(null);
+  const [generatingCodeId, setGeneratingCodeId] = useState(null);
 
   // Form Pengaturan Semester
   const [newSemesterInput, setNewSemesterInput] = useState('');
@@ -216,6 +236,7 @@ export default function AdminMahasiswa({
   const savingRef = useRef(false);
   const savingEditRef = useRef(false);
   const copyTimerRef = useRef(null);
+  const codeCopyTimerRef = useRef(null);
   const resetPwdLimiterRef = useRef(createActionRateLimiter(3000));
   const semesterSnapshotRef = useRef({ daftarSemester, aktifSmt });
 
@@ -224,6 +245,7 @@ export default function AdminMahasiswa({
     return () => {
       isMountedRef.current = false;
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (codeCopyTimerRef.current) window.clearTimeout(codeCopyTimerRef.current);
     };
   }, []);
 
@@ -244,7 +266,7 @@ export default function AdminMahasiswa({
     const seq = ++fetchSeqRef.current;
 
     try {
-      const [mhsRes, smtRes] = await Promise.all([
+      const [mhsRes, smtRes, codeRes] = await Promise.all([
         supabase
           .from('mahasiswa')
           .select(MAHASISWA_COLUMNS)
@@ -255,6 +277,9 @@ export default function AdminMahasiswa({
           .select('data')
           .eq('id', 'semester_jadwal')
           .maybeSingle(),
+        canManageRoster
+          ? supabase.rpc('admin_list_activation_codes')
+          : Promise.resolve({ data: null, error: null }),
       ]);
 
       if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
@@ -271,6 +296,21 @@ export default function AdminMahasiswa({
             return a.nama.localeCompare(b.nama, 'id');
           });
         setMahasiswaList(nextMhs);
+      }
+
+      if (!codeRes?.error && Array.isArray(codeRes?.data)) {
+        const nextMap = {};
+        for (let i = 0; i < codeRes.data.length; i += 1) {
+          const entry = codeRes.data[i];
+          if (entry && entry.mahasiswa_id !== null && entry.mahasiswa_id !== undefined) {
+            nextMap[String(entry.mahasiswa_id)] = {
+              kode_aktivasi: sanitizeSingle(entry.kode_aktivasi || '', 24),
+              kode_aktivasi_created_at: entry.kode_aktivasi_created_at || null,
+              verified_at: entry.verified_at || null,
+            };
+          }
+        }
+        setActivationMap(nextMap);
       }
 
       let nextSmtList = semesterSnapshotRef.current.daftarSemester;
@@ -298,7 +338,7 @@ export default function AdminMahasiswa({
         setLoading(false);
       }
     }
-  }, []);
+  }, [canManageRoster]);
 
   useEffect(() => {
     fetchAll();
@@ -321,7 +361,12 @@ export default function AdminMahasiswa({
             )
             .on(
               'postgres_changes',
-              { event: '*', schema: 'public', table: 'pengaturan', filter: 'id=eq.semester_jadwal' },
+              {
+                event: '*',
+                schema: 'public',
+                table: 'pengaturan',
+                filter: 'id=eq.semester_jadwal',
+              },
               debouncedFetch
             )
             .subscribe();
@@ -349,10 +394,73 @@ export default function AdminMahasiswa({
     };
   }, [fetchAll]);
 
+  // ==================== KODE AKTIVASI UNIK (ADMIN / SEKRETARIS) ====================
+  const handleGenerateActivationCode = async (item) => {
+    if (!canManageRoster || !item?.id || generatingCodeId === item.id || !isSupabaseConfigured) {
+      return;
+    }
+
+    setGeneratingCodeId(item.id);
+    try {
+      const authCheck = await verifyAuthorizedAdmin(supabase, { allowPengurus: true });
+      if (!authCheck.authorized) {
+        showAlert?.('Akses pengurus tidak terverifikasi.', 'error');
+        return;
+      }
+
+      const { data, error } = await supabase.rpc('admin_generate_activation_code', {
+        p_mahasiswa_id: item.id,
+      });
+
+      if (error || !data?.success || !data?.kode_aktivasi) {
+        showAlert?.(
+          data?.message || formatSafeDbError(error, 'Gagal membuat kode aktivasi.'),
+          'error'
+        );
+        return;
+      }
+
+      const newCode = sanitizeSingle(data.kode_aktivasi, 24);
+      if (isMountedRef.current) {
+        setActivationMap((prev) => ({
+          ...prev,
+          [String(item.id)]: {
+            kode_aktivasi: newCode,
+            kode_aktivasi_created_at: data.created_at || new Date().toISOString(),
+            verified_at: null,
+          },
+        }));
+      }
+
+      showAlert?.(`Kode aktivasi ${item.nama} siap dibagikan.`, 'sukses');
+    } catch (err) {
+      showAlert?.(formatSafeDbError(err, 'Gagal membuat kode aktivasi.'), 'error');
+    } finally {
+      if (isMountedRef.current) setGeneratingCodeId(null);
+    }
+  };
+
+  const handleCopyActivationCode = async (item, code) => {
+    if (!code) return;
+    const textToCopy = `Kode Aktivasi Portal SIFP013\nNama: ${item.nama}\nNIM: ${item.nim}\nKode: ${code}`;
+    const ok = await copyToClipboard(textToCopy);
+    if (!ok) {
+      showAlert?.('Gagal menyalin kode.', 'error');
+      return;
+    }
+
+    setCopiedCodeId(item.id);
+    if (codeCopyTimerRef.current) window.clearTimeout(codeCopyTimerRef.current);
+    codeCopyTimerRef.current = window.setTimeout(() => {
+      if (isMountedRef.current) setCopiedCodeId(null);
+    }, 2000);
+    showAlert?.('NIM & Kode Aktivasi disalin.', 'sukses');
+  };
+
   // ==================== CRUD MAHASISWA (Dokumen 2: wajib pasok id int8) ====================
   const handleTambah = async (e) => {
     e.preventDefault();
-    if (!isAdmin || savingRef.current || !isSupabaseConfigured) return;
+    if (!canManageRoster || savingRef.current || !isSupabaseConfigured) return;
 
     const cleanNim = normalizeNim(nim);
     const cleanNama = sanitizeSingle(nama, MAX_NAMA_LEN);
@@ -375,9 +483,9 @@ export default function AdminMahasiswa({
     savingRef.current = true;
     setSaving(true);
     try {
-      const authCheck = await verifyAuthorizedAdmin(supabase);
+      const authCheck = await verifyAuthorizedAdmin(supabase, { allowPengurus: true });
       if (!authCheck.authorized) {
-        showAlert?.('Akses admin tidak terverifikasi.', 'error');
+        showAlert?.('Akses pengurus tidak terverifikasi.', 'error');
         return;
       }
 
@@ -404,6 +512,11 @@ export default function AdminMahasiswa({
         throw error || new Error('42501');
       }
 
+      // Otomatis terbitkan Kode Aktivasi sekali pakai untuk mahasiswa baru
+      await supabase
+        .rpc('admin_generate_activation_code', { p_mahasiswa_id: nextId })
+        .catch(() => {});
+
       if (isMountedRef.current) {
         setNoUrut('');
         setNim('');
@@ -412,7 +525,7 @@ export default function AdminMahasiswa({
       }
       await fetchAll();
       broadcastRosterSync();
-      showAlert?.(`${cleanNama} ditambahkan.`, 'sukses');
+      showAlert?.(`${cleanNama} ditambahkan beserta kode aktivasi.`, 'sukses');
     } catch (err) {
       showAlert?.(formatSafeDbError(err, 'Gagal menambahkan mahasiswa.'), 'error');
     } finally {
@@ -434,7 +547,7 @@ export default function AdminMahasiswa({
   };
 
   const handleSimpanEdit = async (id) => {
-    if (!isAdmin || savingEditRef.current || !editDraft || !isSupabaseConfigured) return;
+    if (!canManageRoster || savingEditRef.current || !editDraft || !isSupabaseConfigured) return;
 
     const cleanNim = normalizeNim(editDraft.nim);
     const cleanNama = sanitizeSingle(editDraft.nama, MAX_NAMA_LEN);
@@ -463,9 +576,9 @@ export default function AdminMahasiswa({
     savingEditRef.current = true;
     setSavingEdit(true);
     try {
-      const authCheck = await verifyAuthorizedAdmin(supabase);
+      const authCheck = await verifyAuthorizedAdmin(supabase, { allowPengurus: true });
       if (!authCheck.authorized) {
-        showAlert?.('Akses admin tidak terverifikasi.', 'error');
+        showAlert?.('Akses pengurus tidak terverifikasi.', 'error');
         return;
       }
 
@@ -542,7 +655,12 @@ export default function AdminMahasiswa({
 
   // ==================== AKUN LOGIN: RESET SANDI & UNLINK ====================
   const handleSendPasswordReset = async (item) => {
-    if (!isAdmin || !item?.email || busyAkunId === item.id || !isSupabaseConfigured) return;
+    if (!canManageRoster || !item?.email || busyAkunId === item.id || !isSupabaseConfigured) return;
+    const safeRedirectUrl = getSafeAuthRedirectUrl('/#reset-password');
+    if (!isAuthOriginTrusted || !safeRedirectUrl) {
+      showAlert?.('Domain tidak resmi. Reset sandi diblokir.', 'error');
+      return;
+    }
     if (!SAFE_EMAIL_RE.test(item.email)) {
       showAlert?.('Email akun tidak valid.', 'error');
       return;
@@ -554,14 +672,14 @@ export default function AdminMahasiswa({
 
     setBusyAkunId(item.id);
     try {
-      const authCheck = await verifyAuthorizedAdmin(supabase);
+      const authCheck = await verifyAuthorizedAdmin(supabase, { allowPengurus: true });
       if (!authCheck.authorized) {
-        showAlert?.('Akses admin tidak terverifikasi.', 'error');
+        showAlert?.('Akses pengurus tidak terverifikasi.', 'error');
         return;
       }
 
       const { error } = await supabase.auth.resetPasswordForEmail(item.email, {
-        redirectTo: `${window.location.origin}/#reset-password`,
+        redirectTo: safeRedirectUrl,
       });
       if (error) throw error;
 
@@ -574,35 +692,35 @@ export default function AdminMahasiswa({
   };
 
   const handleUnlinkAkun = (item) => {
-    if (!isAdmin || !item?.userId || !isSupabaseConfigured) return;
+    if (!canManageRoster || !item?.userId || !isSupabaseConfigured) return;
     showConfirm?.(
-      `Putuskan tautan akun login milik ${item.nama}? Mahasiswa perlu daftar ulang untuk mengaktifkan akun.`,
+      `Putuskan tautan akun login milik ${item.nama}? Sistem otomatis membuat Kode Aktivasi baru agar mahasiswa dapat klaim ulang.`,
       async () => {
         setBusyAkunId(item.id);
         try {
-          const authCheck = await verifyAuthorizedAdmin(supabase);
+          const authCheck = await verifyAuthorizedAdmin(supabase, { allowPengurus: true });
           if (!authCheck.authorized) {
-            showAlert?.('Akses admin tidak terverifikasi.', 'error');
+            showAlert?.('Akses pengurus tidak terverifikasi.', 'error');
             return;
           }
 
-          const { data: updatedRows, error } = await supabase
-            .from('mahasiswa')
-            .update({
-              userId: null,
-              username: null,
-              email: null,
-            })
-            .eq('id', item.id)
-            .select('id');
+          const { data, error } = await supabase.rpc('admin_unlink_mahasiswa_account', {
+            p_mahasiswa_id: item.id,
+            p_generate_new_code: true,
+          });
 
-          if (error || !updatedRows || updatedRows.length === 0) {
-            throw error || new Error('42501');
+          if (error || !data?.success) {
+            throw error || new Error(data?.message || '42501');
           }
 
           await fetchAll();
           broadcastRosterSync();
-          showAlert?.(`Akun ${item.nama} berhasil di-unlink.`, 'sukses');
+          showAlert?.(
+            data?.kode_aktivasi
+              ? `Akun ${item.nama} di-unlink. Kode aktivasi baru diterbitkan.`
+              : `Akun ${item.nama} berhasil di-unlink.`,
+            'sukses'
+          );
         } catch (err) {
           showAlert?.(formatSafeDbError(err, 'Gagal memutuskan tautan akun.'), 'error');
         } finally {
@@ -613,7 +731,7 @@ export default function AdminMahasiswa({
         title: 'Unlink Akun Login?',
         variant: 'danger',
         targetLabel: `${item.nama} (${item.email || item.nim})`,
-        confirmText: 'Putuskan Akun',
+        confirmText: 'Unlink & Buat Kode Baru',
         requireAck: true,
       }
     );
@@ -717,7 +835,6 @@ export default function AdminMahasiswa({
     const q = deferredSearch.trim().toLowerCase();
     const list = mahasiswaList.filter((m) => {
       const hasAccount = Boolean(m.userId);
-      if (activeTab === 'akun' && !hasAccount && accountFilter === 'active') return false;
       if (accountFilter === 'active' && !hasAccount) return false;
       if (accountFilter === 'unclaimed' && hasAccount) return false;
 
@@ -735,7 +852,7 @@ export default function AdminMahasiswa({
       counts: { all: mahasiswaList.length, active, unclaimed },
       filteredList: list,
     };
-  }, [mahasiswaList, activeTab, accountFilter, deferredSearch]);
+  }, [mahasiswaList, accountFilter, deferredSearch]);
 
   const handleCopyDirectory = useCallback(async () => {
     const title = `*Direktori Mahasiswa ${kodeKelas} (${filteredList.length} Orang)*`;
@@ -763,6 +880,17 @@ export default function AdminMahasiswa({
   const editInputCls =
     'w-full px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
 
+  const navTabs = isAdmin
+    ? [
+        { id: 'mhs', label: 'Data Mahasiswa', icon: Users },
+        { id: 'akun', label: 'Verifikasi & Kode', icon: KeyRound },
+        { id: 'settings', label: 'Semester', icon: Settings },
+      ]
+    : [
+        { id: 'mhs', label: 'Data Mahasiswa', icon: Users },
+        { id: 'akun', label: 'Verifikasi & Kode', icon: KeyRound },
+      ];
+
   return (
     <div className="animate-fade-in space-y-5">
       {/* Top Bar */}
@@ -778,11 +906,7 @@ export default function AdminMahasiswa({
           </button>
 
           <div className="inline-flex p-1 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)]">
-            {[
-              { id: 'mhs', label: 'Data Mahasiswa', icon: Users },
-              { id: 'akun', label: 'Akun Login', icon: KeyRound },
-              { id: 'settings', label: 'Semester', icon: Settings },
-            ].map((tab) => {
+            {navTabs.map((tab) => {
               const IconComp = tab.icon;
               const active = activeTab === tab.id;
               return (
@@ -810,10 +934,10 @@ export default function AdminMahasiswa({
         </span>
       </div>
 
-      {/* ==================== TAB 1 & 2: DATA MAHASISWA & AKUN LOGIN ==================== */}
+      {/* ==================== TAB 1 & 2: DATA MAHASISWA & VERIFIKASI KODE ==================== */}
       {(activeTab === 'mhs' || activeTab === 'akun') && (
         <div className="space-y-5">
-          {activeTab === 'mhs' && (
+          {activeTab === 'mhs' && canManageRoster && (
             <form
               onSubmit={handleTambah}
               className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
@@ -891,7 +1015,7 @@ export default function AdminMahasiswa({
                 ) : (
                   <Plus className="w-4 h-4" />
                 )}
-                <span>{saving ? 'Menyimpan...' : 'Simpan Mahasiswa'}</span>
+                <span>{saving ? 'Menyimpan...' : 'Simpan & Buat Kode'}</span>
               </button>
             </form>
           )}
@@ -899,16 +1023,22 @@ export default function AdminMahasiswa({
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
-                <GraduationCap className="w-5 h-5" />
+                {activeTab === 'akun' ? (
+                  <ShieldCheck className="w-5 h-5" />
+                ) : (
+                  <GraduationCap className="w-5 h-5" />
+                )}
               </div>
               <div>
                 <h3 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tabular-nums">
                   {activeTab === 'akun'
-                    ? `Akun Login (${filteredList.length})`
+                    ? `Verifikasi & Kode Aktivasi (${filteredList.length})`
                     : `Direktori ${kodeKelas} (${filteredList.length})`}
                 </h3>
                 <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                  Master data anggota, akun login &amp; semester.
+                  {activeTab === 'akun'
+                    ? 'Bagikan kode aktivasi secara privat ke mahasiswa terkait.'
+                    : 'Master data anggota, status verifikasi & kode klaim.'}
                 </p>
               </div>
             </div>
@@ -918,8 +1048,8 @@ export default function AdminMahasiswa({
                 <div className="inline-flex rounded-xl bg-[var(--bg-muted)] p-1 border border-[var(--border-subtle)]">
                   {[
                     { id: 'all', label: 'Semua', count: counts.all },
-                    { id: 'active', label: 'Aktif', count: counts.active },
-                    { id: 'unclaimed', label: 'Belum', count: counts.unclaimed },
+                    { id: 'active', label: 'Terverifikasi', count: counts.active },
+                    { id: 'unclaimed', label: 'Belum Klaim', count: counts.unclaimed },
                   ].map((tab) => (
                     <button
                       key={tab.id}
@@ -1000,6 +1130,10 @@ export default function AdminMahasiswa({
                 const isEditing = editingId === item.id && editDraft;
                 const hasAccount = Boolean(item.userId);
                 const isBusy = busyAkunId === item.id;
+                const isGenerating = generatingCodeId === item.id;
+                const actInfo = activationMap[String(item.id)] || null;
+                const activeCode = !hasAccount ? actInfo?.kode_aktivasi || '' : '';
+                const isCodeCopied = copiedCodeId === item.id;
 
                 return (
                   <div
@@ -1036,11 +1170,11 @@ export default function AdminMahasiswa({
                                 }`}
                               >
                                 {hasAccount && <CheckCircle2 className="w-3 h-3" />}
-                                <span>{hasAccount ? 'Akun Aktif' : 'Belum Aktivasi'}</span>
+                                <span>{hasAccount ? 'Terverifikasi' : 'Belum Klaim'}</span>
                               </span>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-0.5 text-xs text-[var(--text-muted)]">
+                            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-[var(--text-muted)]">
                               <span className="inline-flex items-center gap-1 font-mono font-semibold text-[var(--text-secondary)]">
                                 <Hash className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8]" />
                                 <span>{item.nim || '-'}</span>
@@ -1049,6 +1183,12 @@ export default function AdminMahasiswa({
                                 <span className="inline-flex items-center gap-1 truncate">
                                   <Mail className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
                                   <span className="truncate">{item.email}</span>
+                                </span>
+                              )}
+                              {!hasAccount && activeCode && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-sky-500/12 border border-[#38BDF8]/35 font-mono text-[11px] font-extrabold text-[#0284C7] dark:text-[#7DD3FC]">
+                                  <KeyRound className="w-3 h-3" />
+                                  <span>{activeCode}</span>
                                 </span>
                               )}
                             </div>
@@ -1089,29 +1229,98 @@ export default function AdminMahasiswa({
                                 </button>
                               </>
                             ) : (
-                              <span className="text-[11px] font-semibold text-[var(--text-muted)] px-2">
-                                Belum tertaut
-                              </span>
+                              <>
+                                {activeCode && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyActivationCode(item, activeCode)}
+                                    className={`${
+                                      isCodeCopied ? 'badge-success' : 'badge-info'
+                                    } hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer`}
+                                  >
+                                    {isCodeCopied ? (
+                                      <Check className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <Copy className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>{isCodeCopied ? 'Tersalin' : 'Salin Kode'}</span>
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  disabled={isGenerating}
+                                  onClick={() => handleGenerateActivationCode(item)}
+                                  className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                >
+                                  {isGenerating ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : activeCode ? (
+                                    <RefreshCw className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Sparkles className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>{activeCode ? 'Reset Kode' : 'Buat Kode'}</span>
+                                </button>
+                              </>
                             )
                           ) : (
                             <>
-                              <button
-                                type="button"
-                                onClick={() => startEdit(item)}
-                                className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                                <span>Edit</span>
-                              </button>
+                              {!hasAccount && activeCode && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyActivationCode(item, activeCode)}
+                                  title="Salin NIM & Kode Aktivasi"
+                                  className={`${
+                                    isCodeCopied ? 'badge-success' : 'badge-info'
+                                  } hover:opacity-90 text-xs font-bold px-2.5 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer`}
+                                >
+                                  {isCodeCopied ? (
+                                    <Check className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>{isCodeCopied ? 'Tersalin' : 'Kode'}</span>
+                                </button>
+                              )}
 
-                              <button
-                                type="button"
-                                onClick={() => handleHapus(item)}
-                                className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>Hapus</span>
-                              </button>
+                              {!hasAccount && !activeCode && canManageRoster && (
+                                <button
+                                  type="button"
+                                  disabled={isGenerating}
+                                  onClick={() => handleGenerateActivationCode(item)}
+                                  className="badge-info hover:opacity-90 text-xs font-bold px-2.5 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                >
+                                  {isGenerating ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <KeyRound className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>Buat Kode</span>
+                                </button>
+                              )}
+
+                              {canManageRoster && (
+                                <button
+                                  type="button"
+                                  onClick={() => startEdit(item)}
+                                  className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  <span>Edit</span>
+                                </button>
+                              )}
+
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleHapus(item)}
+                                  className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Hapus</span>
+                                </button>
+                              )}
                             </>
                           )}
                         </div>
@@ -1254,7 +1463,7 @@ export default function AdminMahasiswa({
       )}
 
       {/* ==================== TAB 3: PENGATURAN SEMESTER ==================== */}
-      {activeTab === 'settings' && (
+      {activeTab === 'settings' && isAdmin && (
         <div className="space-y-5">
           <div className="liquid-glass-subtle p-5 rounded-2xl space-y-4">
             <div className="flex items-center gap-3">

@@ -45,6 +45,8 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+const MAHASISWA_SELECT_COLUMNS =
+  'id, no, nim, nama, userId, username, email, nickname, avatar_url, verified_at';
 const TUGAS_SELECT_COLUMNS =
   'id, semester, matkul, judul, deskripsi, deadline, link_kumpul, created_at, kategori, label, tanggal_mulai, jenis_kumpul';
 const RANDOMIZER_SELECT_COLUMNS = 'id, judul, groups, created_at';
@@ -88,6 +90,7 @@ function sanitizeMahasiswaRecord(row) {
     nickname: sanitizePlainText(row.nickname, { maxLen: 60, preserveNewlines: false }),
     email,
     avatar_url: row.avatar_url ? sanitizeAvatarUrl(row.avatar_url) || null : null,
+    verified_at: typeof row.verified_at === 'string' ? row.verified_at : null,
     ...(row.jabatan !== undefined
       ? { jabatan: sanitizePlainText(row.jabatan, { maxLen: 80, preserveNewlines: false }) }
       : {}),
@@ -868,7 +871,7 @@ export function PortalProvider({
         isLoggedIn
           ? supabase
               .from('mahasiswa')
-              .select('id, no, nim, nama, userId, username, email, nickname, avatar_url')
+              .select(MAHASISWA_SELECT_COLUMNS)
               .order('nama', { ascending: true })
           : Promise.resolve({ data: [], error: null }),
         supabase
@@ -1000,7 +1003,7 @@ export function PortalProvider({
     }
   }, [isLoggedIn, effectiveUserId, markRandomizerEventProcessed, persistGlobalSnapshot]);
 
-  // Efek 1: Kanal Realtime + Broadcast + Penjaga Head 8 detik (aktif di #beranda & #randomizer setelah authReady)
+  // Efek 1: Kanal Realtime + Broadcast + Penjaga Head 8 detik (aktif setelah authReady)
   useEffect(() => {
     if (!isSupabaseConfigured || !authReady) return undefined;
 
@@ -1177,7 +1180,7 @@ export function PortalProvider({
       void initRealtimeChannels();
     }, STRICT_MODE_JOIN_DELAY_MS);
 
-    // Penjaga sinkronisasi head ringan global (berjalan di #beranda & #randomizer saat tab aktif)
+    // Penjaga sinkronisasi head ringan global (berjalan saat tab aktif)
     const checkRandomizerHead = async () => {
       if (
         !isMountedRef.current ||

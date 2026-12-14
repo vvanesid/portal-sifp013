@@ -913,6 +913,25 @@ export function sanitizeNim(rawNim) {
 }
 
 /**
+ * Normalisasi format Kode Aktivasi sekali pakai (XXXX-XXXX).
+ */
+export function sanitizeActivationCode(rawCode) {
+  const clean = stripControlChars(rawCode, false)
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 8);
+  if (clean.length > 4) {
+    return `${clean.slice(0, 4)}-${clean.slice(4)}`;
+  }
+  return clean;
+}
+
+export function isValidActivationCodeFormat(rawCode) {
+  const clean = sanitizeActivationCode(rawCode).replace('-', '');
+  return clean.length >= 6 && clean.length <= 8;
+}
+
+/**
  * Menyensor NIM sesuai prinsip minimisasi data UU PDP untuk tampilan publik/tamu.
  */
 export function maskNim(nim) {

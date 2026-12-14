@@ -41,6 +41,7 @@ import {
   ZoomIn,
   ZoomOut,
   Move,
+  BadgeCheck,
 } from 'lucide-react';
 
 const ADMIN_EMAIL = normalizeEmail(
@@ -66,7 +67,7 @@ const MAX_ZOOM = 3;
 const MAX_COMPRESSED_BASE64_LEN = 2_400_000;
 
 const PROFIL_SELECT_COLUMNS =
-  'id, no, nim, nama, userId, username, email, nickname, avatar_url';
+  'id, no, nim, nama, userId, username, email, nickname, avatar_url, verified_at';
 
 const SAFE_EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -133,6 +134,7 @@ function normalizeProfilRecord(row) {
     email: normalizeEmail(row.email),
     nickname: sanitizeNickname(row.nickname || ''),
     avatar_url: sanitizeAvatarUrl(row.avatar_url || ''),
+    verified_at: typeof row.verified_at === 'string' ? row.verified_at : null,
     userId:
       typeof row.userId === 'string'
         ? sanitizePlainText(row.userId, { maxLen: 64, preserveNewlines: false })
@@ -813,6 +815,8 @@ function ProfilContent({
   onPasswordChanged,
 }) {
   const nicknameFieldId = useId();
+  const lockedNamaFieldId = useId();
+  const lockedNimFieldId = useId();
   const newEmailFieldId = useId();
   const newPassFieldId = useId();
   const confirmPassFieldId = useId();
@@ -960,6 +964,7 @@ function ProfilContent({
     [normalizedEmail, userId, patchLocalProfile, onProfileUpdated]
   );
 
+  // Kueri profil dikunci pada userId terverifikasi (tanpa auto-link berbasis email di klien)
   const fetchProfil = useCallback(async () => {
     if (!isSupabaseConfigured) return;
 
@@ -969,8 +974,7 @@ function ProfilContent({
       const { data: authData } = await supabase.auth.getUser();
       const authUser = authData?.user;
       const meta = authUser?.user_metadata || {};
-      const uid = userId || authUser?.id || null;
-      const activeEmail = normalizeEmail(normalizedEmail || authUser?.email || '');
+      const uid = authUser?.id || userId || null;
 
       let mhsData = null;
 
@@ -983,27 +987,6 @@ function ProfilContent({
 
         if (!uidErr && byUid) {
           mhsData = byUid;
-        }
-      }
-
-      if (!resolvedIsAdmin && !mhsData && activeEmail && SAFE_EMAIL_RE.test(activeEmail)) {
-        const { data: byEmail, error: emailErr } = await supabase
-          .from('mahasiswa')
-          .select(PROFIL_SELECT_COLUMNS)
-          .ilike('email', activeEmail)
-          .maybeSingle();
-
-        if (!emailErr && byEmail) {
-          mhsData = byEmail;
-          if (uid && !byEmail.userId) {
-            const { error: linkErr } = await supabase
-              .from('mahasiswa')
-              .update({ userId: uid })
-              .eq('id', byEmail.id);
-            if (!linkErr) {
-              mhsData = { ...byEmail, userId: uid };
-            }
-          }
         }
       }
 
@@ -1032,7 +1015,7 @@ function ProfilContent({
         setLoading(false);
       }
     }
-  }, [normalizedEmail, userId, resolvedIsAdmin, cacheKey]);
+  }, [userId, resolvedIsAdmin, cacheKey]);
 
   useEffect(() => {
     fetchProfil();
@@ -1214,12 +1197,12 @@ function ProfilContent({
         });
         if (metaErr) throw new Error('Gagal menyimpan foto ke akun.');
 
-        const uid = userId || updatedAuth?.user?.id || session.user?.id || null;
+        const uid = updatedAuth?.user?.id || session.user?.id || userId || null;
         let updatedRow = profil;
 
-        if (!resolvedIsAdmin) {
+        if (!resolvedIsAdmin && uid) {
           let targetRow = profil;
-          if (!targetRow?.id && uid) {
+          if (!targetRow?.id) {
             const { data: foundByUid } = await supabase
               .from('mahasiswa')
               .select(PROFIL_SELECT_COLUMNS)
@@ -1229,15 +1212,11 @@ function ProfilContent({
           }
 
           if (targetRow?.id !== null && targetRow?.id !== undefined) {
-            const updatePayload = { avatar_url: cleanUrl };
-            if (uid && !targetRow.userId) {
-              updatePayload.userId = uid;
-            }
-
             const { data: updatedRows, error: dbErr } = await supabase
               .from('mahasiswa')
-              .update(updatePayload)
+              .update({ avatar_url: cleanUrl })
               .eq('id', targetRow.id)
+              .eq('userId', uid)
               .select('id');
 
             if (dbErr || !updatedRows || updatedRows.length === 0) {
@@ -1246,7 +1225,6 @@ function ProfilContent({
             updatedRow = {
               ...targetRow,
               avatar_url: cleanUrl,
-              userId: uid || targetRow.userId,
             };
           }
         }
@@ -1326,22 +1304,18 @@ function ProfilContent({
       });
       if (metaErr) throw metaErr;
 
-      const uid = userId || updatedAuth?.user?.id || null;
+      const uid = updatedAuth?.user?.id || userId || null;
       let updatedRow = profil;
 
-      if (profil?.id !== null && profil?.id !== undefined) {
-        const updatePayload = {
-          nickname: cleanNick || null,
-          avatar_url: cleanAvatar,
-        };
-        if (uid && !profil.userId) {
-          updatePayload.userId = uid;
-        }
-
+      if (!resolvedIsAdmin && uid && profil?.id !== null && profil?.id !== undefined) {
         const { data: updatedRows, error: dbErr } = await supabase
           .from('mahasiswa')
-          .update(updatePayload)
+          .update({
+            nickname: cleanNick || null,
+            avatar_url: cleanAvatar,
+          })
           .eq('id', profil.id)
+          .eq('userId', uid)
           .select('id');
 
         if (dbErr || !updatedRows || updatedRows.length === 0) {
@@ -1352,7 +1326,6 @@ function ProfilContent({
           ...profil,
           nickname: cleanNick || '',
           avatar_url: cleanAvatar || '',
-          userId: uid || profil.userId,
         };
       }
 
@@ -1532,9 +1505,14 @@ function ProfilContent({
         if (
           normalizeEmail(updateData?.user?.email) === cleanEmail &&
           profil?.id !== null &&
-          profil?.id !== undefined
+          profil?.id !== undefined &&
+          userId
         ) {
-          await supabase.from('mahasiswa').update({ email: cleanEmail }).eq('id', profil.id);
+          await supabase
+            .from('mahasiswa')
+            .update({ email: cleanEmail })
+            .eq('id', profil.id)
+            .eq('userId', userId);
         } else {
           emailNotice = ` Konfirmasi dikirim ke ${cleanEmail}.`;
         }
@@ -1610,6 +1588,7 @@ function ProfilContent({
   const namaAsli =
     profil?.nama || (resolvedIsAdmin ? 'Administrator SIFP013' : emailFallbackName);
   const previewName = nickname.trim() || namaAsli;
+  const isVerifiedIdentity = Boolean(resolvedIsAdmin || profil?.userId || profil?.verified_at);
   const passStrength = evaluatePasswordStrength(passwordBaru);
   const isPasswordMismatch =
     Boolean(passwordBaru) &&
@@ -1708,6 +1687,12 @@ function ProfilContent({
                 <div className="text-center sm:text-left min-w-0 flex-1 relative">
                   <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                     <h3 className="font-extrabold text-lg truncate text-white">{previewName}</h3>
+                    {isVerifiedIdentity && (
+                      <span className="inline-flex items-center gap-1 text-[10px] bg-emerald-400/20 text-emerald-200 border border-emerald-400/40 px-2 py-0.5 rounded-full font-extrabold">
+                        <BadgeCheck className="w-3 h-3 text-emerald-300" />
+                        <span>Terverifikasi</span>
+                      </span>
+                    )}
                     {nickname.trim() && (
                       <span className="text-[11px] bg-[#38BDF8]/15 text-[#7DD3FC] border border-[#38BDF8]/40 px-2 py-0.5 rounded-full font-bold">
                         @{nickname.trim()}
@@ -1823,17 +1808,61 @@ function ProfilContent({
                 />
               </div>
 
-              <div className="liquid-glass-subtle grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl text-sm">
-                <div>
-                  <span className="text-[11px] text-[var(--text-muted)] block">Nama Lengkap</span>
-                  <span className="font-extrabold text-[var(--text-primary)]">{namaAsli}</span>
-                </div>
-                <div>
-                  <span className="text-[11px] text-[var(--text-muted)] block">NIM</span>
-                  <span className="font-mono font-extrabold text-[var(--text-primary)]">
-                    {profil?.nim || '-'}
+              {/* Identitas Resmi Terkunci (Read-Only Anti-Impersonation) */}
+              <div className="liquid-glass-subtle p-4 rounded-xl space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                    <span>Identitas Resmi</span>
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 text-[10.5px] font-extrabold px-2 py-0.5 rounded-full ${
+                      isVerifiedIdentity ? 'badge-success' : 'badge-warning'
+                    }`}
+                  >
+                    {isVerifiedIdentity && <BadgeCheck className="w-3 h-3" />}
+                    <span>{isVerifiedIdentity ? 'Terverifikasi' : 'Belum Tertaut'}</span>
                   </span>
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor={lockedNamaFieldId}
+                      className="text-[11px] font-bold text-[var(--text-muted)] block mb-1"
+                    >
+                      Nama Resmi
+                    </label>
+                    <input
+                      id={lockedNamaFieldId}
+                      type="text"
+                      readOnly
+                      disabled
+                      value={namaAsli}
+                      className="w-full px-3 py-2 bg-[var(--bg-muted)] border border-[var(--border-subtle)] rounded-xl text-xs sm:text-sm font-extrabold text-[var(--text-secondary)] cursor-not-allowed"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor={lockedNimFieldId}
+                      className="text-[11px] font-bold text-[var(--text-muted)] block mb-1"
+                    >
+                      NIM
+                    </label>
+                    <input
+                      id={lockedNimFieldId}
+                      type="text"
+                      readOnly
+                      disabled
+                      value={profil?.nim || '-'}
+                      className="w-full px-3 py-2 bg-[var(--bg-muted)] border border-[var(--border-subtle)] rounded-xl text-xs sm:text-sm font-mono font-extrabold text-[var(--text-secondary)] cursor-not-allowed"
+                    />
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Identitas terkunci sesuai roster kelas. Hubungi pengurus jika ada kesalahan data.
+                </p>
               </div>
 
               <div className="flex items-center gap-2.5">

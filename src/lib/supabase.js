@@ -148,3 +148,34 @@ export const supabase = createClient(activeUrl, activeKey, {
     },
   },
 });
+
+/**
+ * Memeriksa apakah objek user Supabase Auth telah menyelesaikan konfirmasi email (Lapis 2).
+ */
+export function isEmailConfirmedUser(user) {
+  if (!user || typeof user !== 'object') return false;
+  return Boolean(user.email_confirmed_at || user.confirmed_at);
+}
+
+/**
+ * Memverifikasi sesi aktif langsung ke server Supabase Auth beserta status konfirmasi emailnya.
+ */
+export async function getVerifiedAuthState() {
+  if (!isSupabaseConfigured || !isAuthOriginTrusted) {
+    return { user: null, isConfirmed: false, error: new Error('Auth tidak tersedia.') };
+  }
+  try {
+    const { data, error } = await supabase.auth.getUser();
+    const user = data?.user || null;
+    if (error || !user) {
+      return { user: null, isConfirmed: false, error: error || null };
+    }
+    return {
+      user,
+      isConfirmed: isEmailConfirmedUser(user),
+      error: null,
+    };
+  } catch (err) {
+    return { user: null, isConfirmed: false, error: err };
+  }
+}
