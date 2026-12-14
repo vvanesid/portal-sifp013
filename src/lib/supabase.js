@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { isCurrentOriginTrusted } from '../utils/portalUtils';
 
 const STORAGE_KEY = 'sifp013-supabase-auth';
 const FALLBACK_URL = 'https://unconfigured.supabase.co';
@@ -7,6 +8,10 @@ const RESTRICTED_KEY_PREFIXES = ['sb_secret_', 'sbp_'];
 const RESTRICTED_JWT_ROLES = new Set(['service_role', 'supabase_admin']);
 
 const memoryStorageFallback = new Map();
+
+function isDevRuntime() {
+  return Boolean(import.meta.env?.DEV);
+}
 
 function getBrowserLocalStorage() {
   if (typeof window === 'undefined') return null;
@@ -17,6 +22,7 @@ function getBrowserLocalStorage() {
   }
 }
 
+// Penyimpanan sesi host-only (localStorage terisolasi ketat per-origin, tidak bocor ke subdomain lain)
 const safeAuthStorage = {
   getItem(key) {
     const storageKey = String(key);
@@ -67,10 +73,14 @@ function isValidSupabaseUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl.trim());
     if (!parsed.hostname || parsed.username || parsed.password) return false;
-    if (parsed.protocol === 'https:') return true;
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol === 'https:') {
+      return host.endsWith('.supabase.co') && host.length > '.supabase.co'.length;
+    }
     return (
+      isDevRuntime() &&
       parsed.protocol === 'http:' &&
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+      (host === 'localhost' || host === '127.0.0.1')
     );
   } catch {
     return false;
@@ -113,6 +123,7 @@ const validUrl = isValidSupabaseUrl(rawEnvUrl);
 const validPublicKey = Boolean(rawEnvAnonKey) && !isExposedSecretKey(rawEnvAnonKey);
 
 export const isSupabaseConfigured = validUrl && validPublicKey;
+export const isAuthOriginTrusted = typeof window === 'undefined' ? true : isCurrentOriginTrusted();
 
 const activeUrl = isSupabaseConfigured ? rawEnvUrl : FALLBACK_URL;
 const activeKey = isSupabaseConfigured ? rawEnvAnonKey : FALLBACK_KEY;
@@ -120,9 +131,9 @@ const activeKey = isSupabaseConfigured ? rawEnvAnonKey : FALLBACK_KEY;
 export const supabase = createClient(activeUrl, activeKey, {
   auth: {
     flowType: 'pkce',
-    persistSession: isSupabaseConfigured,
-    autoRefreshToken: isSupabaseConfigured,
-    detectSessionInUrl: isSupabaseConfigured,
+    persistSession: isSupabaseConfigured && isAuthOriginTrusted,
+    autoRefreshToken: isSupabaseConfigured && isAuthOriginTrusted,
+    detectSessionInUrl: isSupabaseConfigured && isAuthOriginTrusted,
     storageKey: STORAGE_KEY,
     storage: safeAuthStorage,
   },

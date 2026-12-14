@@ -6,6 +6,15 @@ const STORAGE_VAULT_KEY = 'sifp013_vault_seed_v1';
 const SENSITIVE_CACHE_PREFIXES = ['sifp013_', 'tugas_kuliah_cache', 'tugas_done_'];
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+export const DEFAULT_PRODUCTION_ORIGINS = Object.freeze([
+  'https://portal-sifp013.vercel.app',
+]);
+const DEV_LOCAL_ORIGINS = Object.freeze([
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+]);
+export const TRUSTED_AVATAR_CDN_HOSTS = Object.freeze(['i.ibb.co']);
+
 export const MAX_RANDOMIZER_HISTORY = 20;
 const MAX_RANDOMIZER_GROUPS = 50;
 const MAX_RANDOMIZER_MEMBERS_PER_GROUP = 100;
@@ -26,6 +35,146 @@ export const PORTAL_EVENTS = {
   RANDOMIZER_UPDATED: 'sifp013-randomizer-updated',
   FORUM_UPDATED: 'sifp013-forum-updated',
 };
+
+function isDevRuntime() {
+  return Boolean(import.meta.env?.DEV);
+}
+
+/**
+ * Menormalisasi origin secara ketat (exact origin tanpa wildcard, kredensial, atau path).
+ */
+export function normalizeTrustedOrigin(rawOrigin, { allowLocalHttp = isDevRuntime() } = {}) {
+  const trimmed = String(rawOrigin || '').trim();
+  if (!trimmed || trimmed.includes('*')) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.hostname || parsed.username || parsed.password) return '';
+    if (parsed.protocol === 'https:') {
+      return parsed.origin.toLowerCase();
+    }
+    if (
+      allowLocalHttp &&
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return parsed.origin.toLowerCase();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+let cachedAllowedOrigins = null;
+
+/**
+ * Daftar exact-match origin resmi portal (sinkron dengan api/upload-avatar.js).
+ */
+export function getAllowedOrigins() {
+  if (cachedAllowedOrigins) return cachedAllowedOrigins;
+
+  const allowLocalHttp = isDevRuntime();
+  const allowed = new Set();
+
+  const rawEnvOrigins = String(import.meta.env?.VITE_ALLOWED_ORIGINS || '').trim();
+  if (rawEnvOrigins) {
+    rawEnvOrigins
+      .split(',')
+      .map((item) => normalizeTrustedOrigin(item, { allowLocalHttp }))
+      .filter(Boolean)
+      .forEach((origin) => allowed.add(origin));
+  }
+
+  if (allowed.size === 0) {
+    DEFAULT_PRODUCTION_ORIGINS.forEach((origin) => {
+      const normalized = normalizeTrustedOrigin(origin, { allowLocalHttp: false });
+      if (normalized) allowed.add(normalized);
+    });
+  }
+
+  if (allowLocalHttp) {
+    DEV_LOCAL_ORIGINS.forEach((origin) => {
+      const normalized = normalizeTrustedOrigin(origin, { allowLocalHttp: true });
+      if (normalized) allowed.add(normalized);
+    });
+  }
+
+  cachedAllowedOrigins = allowed;
+  return cachedAllowedOrigins;
+}
+
+export function isTrustedOrigin(rawOrigin) {
+  const normalized = normalizeTrustedOrigin(rawOrigin, { allowLocalHttp: isDevRuntime() });
+  if (!normalized) return false;
+  return getAllowedOrigins().has(normalized);
+}
+
+export function isCurrentOriginTrusted() {
+  if (typeof window === 'undefined' || !window.location?.origin) return false;
+  return isTrustedOrigin(window.location.origin);
+}
+
+/**
+ * Memvalidasi path redirect internal agar kebal dari Open Redirect (//evil.com, https://..., \evil).
+ */
+export function sanitizeSafeRedirectPath(rawPath, fallback = '/') {
+  const cleaned = stripControlChars(rawPath, false).trim();
+  if (!cleaned) return fallback;
+  if (!cleaned.startsWith('/') || cleaned.startsWith('//') || cleaned.includes('\\')) {
+    return fallback;
+  }
+  if (/^\/[a-zA-Z][a-zA-Z\d+\-.]*:/.test(cleaned)) {
+    return fallback;
+  }
+  return cleaned.slice(0, 256);
+}
+
+/**
+ * Menghasilkan URL redirectTo yang terkunci ke origin resmi untuk alur Auth/PKCE Supabase.
+ * Mengembalikan null bila halaman berjalan pada origin/subdomain tidak terdaftar.
+ */
+export function getSafeAuthRedirectUrl(relativePath = '/#reset-password') {
+  if (typeof window === 'undefined' || !window.location?.origin) return null;
+  const currentOrigin = normalizeTrustedOrigin(window.location.origin, {
+    allowLocalHttp: isDevRuntime(),
+  });
+  if (!currentOrigin || !getAllowedOrigins().has(currentOrigin)) {
+    return null;
+  }
+  const safePath = sanitizeSafeRedirectPath(relativePath, '/');
+  return `${currentOrigin}${safePath}`;
+}
+
+/**
+ * Listener window.postMessage yang memverifikasi event.origin === window.location.origin
+ * serta kecocokan allowlist origin resmi secara ketat.
+ */
+export function onTrustedWindowMessage(handler) {
+  if (typeof window === 'undefined' || typeof handler !== 'function') {
+    return () => {};
+  }
+  const listener = (event) => {
+    if (!event || typeof event.origin !== 'string') return;
+    if (event.origin !== window.location.origin) return;
+    if (!isTrustedOrigin(event.origin)) return;
+    handler(event.data, event);
+  };
+  window.addEventListener('message', listener);
+  return () => window.removeEventListener('message', listener);
+}
+
+function getTrustedAvatarHosts() {
+  const hosts = new Set(TRUSTED_AVATAR_CDN_HOSTS);
+  getAllowedOrigins().forEach((origin) => {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.hostname) hosts.add(parsed.hostname.toLowerCase());
+    } catch {
+      // Abaikan origin tidak valid
+    }
+  });
+  return hosts;
+}
 
 function safeJsonParse(raw) {
   return JSON.parse(raw, (key, value) => (FORBIDDEN_JSON_KEYS.has(key) ? undefined : value));
@@ -355,8 +504,8 @@ export function sanitizeHttpUrl(rawUrl, { autoProtocol = false } = {}) {
 }
 
 /**
- * Memvalidasi dan menormalisasi URL avatar agar hanya memakai HTTPS publik
- * (termasuk ImgBB i.ibb.co) atau URL blob: satu-origin saat pratinjau lokal.
+ * Memvalidasi URL avatar secara ketat: hanya menerima protokol HTTPS pada hostname
+ * CDN terpercaya (i.ibb.co) atau domain resmi portal, serta URL blob: satu-origin.
  */
 export function sanitizeAvatarUrl(rawUrl, { allowBlob = false } = {}) {
   const trimmed = stripControlChars(rawUrl, false).trim();
@@ -387,21 +536,17 @@ export function sanitizeAvatarUrl(rawUrl, { allowBlob = false } = {}) {
     return '';
   }
 
-  const clean = sanitizeHttpUrl(trimmed);
-  if (!clean) return '';
-
   try {
-    const parsed = new URL(clean);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return '';
-    }
-    if (isRestrictedHost(parsed.hostname)) {
-      return '';
-    }
-    // Paksa HTTPS untuk host pihak ketiga eksternal
-    if (parsed.protocol === 'http:') {
-      parsed.protocol = 'https:';
-    }
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return '';
+    if (parsed.username || parsed.password || parsed.port) return '';
+
+    const host = parsed.hostname.toLowerCase();
+    if (isRestrictedHost(host)) return '';
+
+    const trustedHosts = getTrustedAvatarHosts();
+    if (!trustedHosts.has(host)) return '';
+
     return parsed.href;
   } catch {
     return '';

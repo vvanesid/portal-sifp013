@@ -16,7 +16,7 @@ function extractInitials(label) {
 const SafeAvatar = memo(function SafeAvatar({
   src,
   alt = 'Avatar',
-  className = 'w-9 h-9 rounded-full object-cover border border-[#D3E1F0]',
+  className = 'w-9 h-9 rounded-full object-cover border border-[var(--border-subtle)]',
   fallback = null,
   allowBlob = true,
 }) {

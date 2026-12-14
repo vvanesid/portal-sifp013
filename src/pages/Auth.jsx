@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { isAuthOriginTrusted, isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   PORTAL_EVENTS,
   emitPortalEvent,
+  getSafeAuthRedirectUrl,
   maskEmail,
   normalizeEmail,
   removeStorageKey,
@@ -115,7 +116,13 @@ function hasRegisteredAccount(row) {
 }
 
 function normalizeStudentPublicRow(row) {
-  if (!row || typeof row !== 'object' || Array.isArray(row) || row.id === undefined || row.id === null) {
+  if (
+    !row ||
+    typeof row !== 'object' ||
+    Array.isArray(row) ||
+    row.id === undefined ||
+    row.id === null
+  ) {
     return null;
   }
   const nama = sanitizePlainText(row.nama || '', { maxLen: 140 });
@@ -445,6 +452,11 @@ export default function Auth({ showAlert, onLoginSuccess }) {
     setErrorMsg('');
     setSuccessMsg('');
 
+    if (!isAuthOriginTrusted) {
+      setErrorMsg('Domain tidak resmi. Buka alamat portal resmi untuk masuk.');
+      return;
+    }
+
     if (!isSupabaseConfigured) {
       setErrorMsg('Layanan autentikasi belum terkonfigurasi.');
       return;
@@ -530,6 +542,12 @@ export default function Auth({ showAlert, onLoginSuccess }) {
     if (submittingRef.current || loading) return;
     setErrorMsg('');
     setSuccessMsg('');
+
+    const safeEmailRedirectUrl = getSafeAuthRedirectUrl('/');
+    if (!isAuthOriginTrusted || !safeEmailRedirectUrl) {
+      setErrorMsg('Domain tidak resmi. Aktivasi hanya di alamat portal resmi.');
+      return;
+    }
 
     if (!isSupabaseConfigured) {
       setErrorMsg('Layanan pendaftaran belum terkonfigurasi.');
@@ -633,6 +651,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
         email: emailClean,
         password: regPassword,
         options: {
+          emailRedirectTo: safeEmailRedirectUrl,
           data: {
             nama: freshTarget.nama,
             nickname: usernameClean,
@@ -708,6 +727,12 @@ export default function Auth({ showAlert, onLoginSuccess }) {
     setErrorMsg('');
     setSuccessMsg('');
 
+    const safeRedirectUrl = getSafeAuthRedirectUrl('/#reset-password');
+    if (!isAuthOriginTrusted || !safeRedirectUrl) {
+      setErrorMsg('Domain tidak resmi. Permintaan reset sandi diblokir.');
+      return;
+    }
+
     if (!isSupabaseConfigured) {
       setErrorMsg('Layanan autentikasi belum terkonfigurasi.');
       return;
@@ -737,7 +762,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
       }
 
       const { error: resetErr } = await supabase.auth.resetPasswordForEmail(targetEmail, {
-        redirectTo: `${window.location.origin}/#reset-password`,
+        redirectTo: safeRedirectUrl,
       });
       if (resetErr) {
         if (isMountedRef.current) {
@@ -773,6 +798,16 @@ export default function Auth({ showAlert, onLoginSuccess }) {
         </div>
 
         <div className="p-7">
+          {!isAuthOriginTrusted && (
+            <div
+              role="alert"
+              className="bg-amber-50 border border-amber-200 text-amber-800 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-start gap-2 mb-4"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>Domain tidak resmi. Autentikasi dinonaktifkan demi keamanan.</span>
+            </div>
+          )}
+
           {errorMsg && (
             <div
               role="alert"
@@ -849,7 +884,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                 <button
                   type="button"
                   onClick={handleForgotPassword}
-                  disabled={loading}
+                  disabled={loading || !isAuthOriginTrusted}
                   className="text-xs text-[#0369A1] hover:text-[#0B1324] hover:underline font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-50"
                 >
                   <KeyRound className="w-3 h-3" />
@@ -858,7 +893,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
               </div>
               <button
                 type="submit"
-                disabled={loading || cooldownSec > 0}
+                disabled={loading || cooldownSec > 0 || !isAuthOriginTrusted}
                 className="w-full flex justify-center items-center gap-2 py-2.5 px-4 text-xs font-extrabold rounded-xl text-[#7DD3FC] bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] border border-[#38BDF8]/45 transition disabled:opacity-60 cursor-pointer shadow-sm"
               >
                 {loading ? (
@@ -1114,7 +1149,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
 
               <button
                 type="submit"
-                disabled={loading || !selectedStudent}
+                disabled={loading || !selectedStudent || !isAuthOriginTrusted}
                 className="w-full flex justify-center items-center gap-2 py-2.5 px-4 text-xs font-extrabold rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 transition disabled:opacity-55 cursor-pointer shadow-sm"
               >
                 {loading ? (

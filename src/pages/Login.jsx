@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { isAuthOriginTrusted, isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   PORTAL_EVENTS,
   emitPortalEvent,
+  getSafeAuthRedirectUrl,
   maskEmail,
   normalizeEmail,
   readSecureStorageJson,
@@ -700,6 +701,11 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
     setErrorMsg('');
     setSuccessMsg('');
 
+    if (!isAuthOriginTrusted) {
+      setErrorMsg('Domain tidak resmi. Buka alamat portal resmi untuk masuk.');
+      return;
+    }
+
     if (!isSupabaseConfigured) {
       setErrorMsg('Layanan autentikasi belum terkonfigurasi.');
       return;
@@ -786,6 +792,12 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
     setErrorMsg('');
     setSuccessMsg('');
 
+    const safeRedirectUrl = getSafeAuthRedirectUrl('/#reset-password');
+    if (!isAuthOriginTrusted || !safeRedirectUrl) {
+      setErrorMsg('Domain tidak resmi. Permintaan reset sandi diblokir.');
+      return;
+    }
+
     if (!isSupabaseConfigured) {
       setErrorMsg('Layanan autentikasi belum terkonfigurasi.');
       return;
@@ -809,7 +821,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
       }
 
       const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
-        redirectTo: `${window.location.origin}/#reset-password`,
+        redirectTo: safeRedirectUrl,
       });
       if (error) {
         if (isMountedRef.current) {
@@ -839,6 +851,12 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
     if (submittingRef.current || loading) return;
     setErrorMsg('');
     setSuccessMsg('');
+
+    const safeEmailRedirectUrl = getSafeAuthRedirectUrl('/');
+    if (!isAuthOriginTrusted || !safeEmailRedirectUrl) {
+      setErrorMsg('Domain tidak resmi. Pendaftaran hanya di alamat portal resmi.');
+      return;
+    }
 
     if (!isSupabaseConfigured) {
       setErrorMsg('Layanan pendaftaran belum terkonfigurasi.');
@@ -948,6 +966,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
         email: cleanEmail,
         password: regPassword,
         options: {
+          emailRedirectTo: safeEmailRedirectUrl,
           data: {
             nama: finalNama,
             nickname: cleanUsername,
@@ -1027,6 +1046,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
   };
 
   const isRegisterSubmitBlocked =
+    !isAuthOriginTrusted ||
     loading ||
     !selectedStudent ||
     Boolean(usernameStatus && !usernameStatus.ok) ||
@@ -1097,6 +1117,16 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
               <span>Daftar</span>
             </button>
           </div>
+
+          {!isAuthOriginTrusted && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl badge-warning text-xs font-bold flex items-center gap-2 animate-fade-in"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>Domain tidak resmi. Autentikasi dinonaktifkan demi keamanan.</span>
+            </div>
+          )}
 
           {successMsg && (
             <div
@@ -1194,7 +1224,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
 
                 <button
                   type="button"
-                  disabled={resettingPwd || resetCooldown > 0}
+                  disabled={resettingPwd || resetCooldown > 0 || !isAuthOriginTrusted}
                   onClick={handleForgotPassword}
                   className="text-xs font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 >
@@ -1211,7 +1241,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
 
               <button
                 type="submit"
-                disabled={loading || loginLockSeconds > 0}
+                disabled={loading || loginLockSeconds > 0 || !isAuthOriginTrusted}
                 className="btn-primary w-full py-2.5 px-4 text-xs font-extrabold"
               >
                 {loading ? (

@@ -1,6 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 
+const DEFAULT_PRODUCTION_ORIGINS = ['https://portal-sifp013.vercel.app'];
+const DEV_LOCAL_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+const TRUSTED_IMGBB_HOSTS = new Set(['i.ibb.co']);
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const MAX_RAW_BODY_BYTES = 3_200_000; // ~3.2 MB batas payload HTTP mentah
@@ -17,6 +20,126 @@ const JWT_PATTERN = /^[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+$/;
 const PROCESS_SALT = randomBytes(16).toString('hex');
 const userUploadHistory = new Map();
 const ipUploadHistory = new Map();
+
+function isProductionRuntime() {
+  const vercelEnv = String(process.env.VERCEL_ENV || '').trim().toLowerCase();
+  const nodeEnv = String(process.env.NODE_ENV || '').trim().toLowerCase();
+  return vercelEnv === 'production' || (vercelEnv === '' && nodeEnv === 'production');
+}
+
+function normalizeOrigin(rawOrigin, { allowLocalHttp = false } = {}) {
+  const trimmed = String(rawOrigin || '').trim();
+  if (!trimmed || trimmed.includes('*')) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.hostname || parsed.username || parsed.password) return '';
+    if (parsed.protocol === 'https:') {
+      return parsed.origin.toLowerCase();
+    }
+    if (
+      allowLocalHttp &&
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return parsed.origin.toLowerCase();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function buildAllowedOrigins() {
+  const allowLocalHttp = !isProductionRuntime();
+  const allowed = new Set();
+
+  const rawEnvList = String(
+    process.env.ALLOWED_ORIGINS || process.env.VITE_ALLOWED_ORIGINS || ''
+  ).trim();
+
+  if (rawEnvList) {
+    rawEnvList
+      .split(',')
+      .map((item) => normalizeOrigin(item, { allowLocalHttp }))
+      .filter(Boolean)
+      .forEach((origin) => allowed.add(origin));
+  }
+
+  const vercelProdHost = String(process.env.VERCEL_PROJECT_PRODUCTION_URL || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '');
+  if (vercelProdHost) {
+    const prodOrigin = normalizeOrigin(`https://${vercelProdHost}`);
+    if (prodOrigin) allowed.add(prodOrigin);
+  }
+
+  if (allowed.size === 0) {
+    DEFAULT_PRODUCTION_ORIGINS.forEach((origin) => {
+      const normalized = normalizeOrigin(origin);
+      if (normalized) allowed.add(normalized);
+    });
+  }
+
+  if (allowLocalHttp) {
+    DEV_LOCAL_ORIGINS.forEach((origin) => {
+      const normalized = normalizeOrigin(origin, { allowLocalHttp: true });
+      if (normalized) allowed.add(normalized);
+    });
+  }
+
+  return allowed;
+}
+
+function validateStrictOrigin(req, allowedOrigins) {
+  const allowLocalHttp = !isProductionRuntime();
+
+  // Tolak lintas-subdomain (same-site) maupun lintas-domain (cross-site)
+  const fetchSite = String(req.headers['sec-fetch-site'] || '')
+    .trim()
+    .toLowerCase();
+  if (fetchSite && fetchSite !== 'same-origin') {
+    return { ok: false, origin: '' };
+  }
+
+  // Header Origin wajib ada pada request mutasi POST / preflight OPTIONS
+  const rawOrigin = String(req.headers.origin || '').trim();
+  const normalizedOrigin = normalizeOrigin(rawOrigin, { allowLocalHttp });
+  if (!normalizedOrigin || !allowedOrigins.has(normalizedOrigin)) {
+    return { ok: false, origin: '' };
+  }
+
+  // Pastikan host pada Origin cocok persis dengan Host server
+  const requestHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (requestHost) {
+    try {
+      const originHost = new URL(normalizedOrigin).host.toLowerCase();
+      if (originHost !== requestHost) {
+        return { ok: false, origin: '' };
+      }
+    } catch {
+      return { ok: false, origin: '' };
+    }
+  }
+
+  // Jika header Referer dikirim, origin-nya wajib cocok persis dengan Origin & allowlist
+  const rawReferer = String(req.headers.referer || '').trim();
+  if (rawReferer) {
+    const normalizedRefererOrigin = normalizeOrigin(rawReferer, { allowLocalHttp });
+    if (
+      !normalizedRefererOrigin ||
+      normalizedRefererOrigin !== normalizedOrigin ||
+      !allowedOrigins.has(normalizedRefererOrigin)
+    ) {
+      return { ok: false, origin: '' };
+    }
+  }
+
+  return { ok: true, origin: normalizedOrigin };
+}
 
 function safeJsonParse(raw) {
   return JSON.parse(raw, (key, value) => (FORBIDDEN_JSON_KEYS.has(key) ? undefined : value));
@@ -119,53 +242,18 @@ function getClientIp(req) {
   return String(req.socket?.remoteAddress || '').slice(0, 64);
 }
 
-function isSameOriginRequest(req) {
-  const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
-  if (
-    fetchSite &&
-    fetchSite !== 'same-origin' &&
-    fetchSite !== 'same-site' &&
-    fetchSite !== 'none'
-  ) {
-    return false;
-  }
-
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '')
-    .trim()
-    .toLowerCase();
-  if (!host) return true;
-
-  const origin = String(req.headers.origin || '').trim();
-  if (origin) {
-    try {
-      const parsedOrigin = new URL(origin);
-      return parsedOrigin.host.toLowerCase() === host;
-    } catch {
-      return false;
-    }
-  }
-
-  const referer = String(req.headers.referer || '').trim();
-  if (referer) {
-    try {
-      const parsedReferer = new URL(referer);
-      return parsedReferer.host.toLowerCase() === host;
-    } catch {
-      return false;
-    }
-  }
-
-  return true;
-}
-
 function isValidSupabaseEndpoint(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
     if (!parsed.hostname || parsed.username || parsed.password) return false;
-    if (parsed.protocol === 'https:') return true;
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol === 'https:') {
+      return host.endsWith('.supabase.co') && host.length > '.supabase.co'.length;
+    }
     return (
+      !isProductionRuntime() &&
       parsed.protocol === 'http:' &&
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+      (host === 'localhost' || host === '127.0.0.1')
     );
   } catch {
     return false;
@@ -394,7 +482,7 @@ function isTrustedImgbbUrl(rawUrl) {
     const parsed = new URL(rawUrl.trim());
     if (parsed.protocol !== 'https:') return false;
     if (parsed.username || parsed.password || parsed.port) return false;
-    return parsed.hostname === 'i.ibb.co' || parsed.hostname.endsWith('.ibb.co');
+    return TRUSTED_IMGBB_HOSTS.has(parsed.hostname.toLowerCase());
   } catch {
     return false;
   }
@@ -412,20 +500,38 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 14000) {
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  res.setHeader('Vary', 'Origin');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Origin-Agent-Cluster', '?1');
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
 
+  const allowedOrigins = buildAllowedOrigins();
+  const originCheck = validateStrictOrigin(req, allowedOrigins);
+
+  if (req.method === 'OPTIONS') {
+    if (!originCheck.ok) {
+      return res.status(403).json({ error: 'Akses ditolak.' });
+    }
+    res.setHeader('Access-Control-Allow-Origin', originCheck.origin);
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Max-Age', '600');
+    return res.status(204).end();
+  }
+
   if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
+    res.setHeader('Allow', 'POST, OPTIONS');
     return res.status(405).json({ error: 'Metode tidak diizinkan.' });
   }
 
-  if (!isSameOriginRequest(req)) {
-    return res.status(403).json({ error: 'Permintaan lintas sumber ditolak.' });
+  if (!originCheck.ok) {
+    return res.status(403).json({ error: 'Sumber permintaan tidak diizinkan.' });
   }
+
+  res.setHeader('Access-Control-Allow-Origin', originCheck.origin);
 
   const contentType = String(req.headers['content-type'] || '').toLowerCase();
   if (!contentType.includes('application/json')) {
