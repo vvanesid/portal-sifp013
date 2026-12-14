@@ -17,7 +17,7 @@ import {
   PORTAL_EVENTS,
   PORTAL_ROUTE_CONFIG,
   PORTAL_ROUTE_TITLES,
-  buildSafeRouteHash,
+  clearActiveSessionRoute,
   clearPendingPostLoginRoute,
   clearPortalSensitiveStorage,
   consumePendingPostLoginRoute,
@@ -28,11 +28,13 @@ import {
   normalizeEmail,
   onPortalEvent,
   parseSafeRouteFromHash,
+  readActiveSessionRoute,
   readSecureStorageJson,
   removeStorageKey,
   resolvePortalRouteId,
   sanitizeAvatarUrl,
   sanitizePlainText,
+  saveActiveSessionRoute,
   savePendingPostLoginRoute,
   verifyAuthorizedAdmin,
   writeSecureStorageJson,
@@ -1266,18 +1268,31 @@ function AppShell({
 }
 
 export default function App() {
-  const [initialHashInfo] = useState(() =>
-    typeof window !== 'undefined'
-      ? parseSafeRouteFromHash(window.location.hash)
-      : {
-          route: 'beranda',
-          canonicalHash: '#beranda',
-          isAuthCallback: false,
-          isInvalid: false,
-          isDangerous: false,
-          needsCanonicalReplace: false,
-        }
-  );
+  const [initialHashInfo] = useState(() => {
+    if (typeof window === 'undefined') {
+      return {
+        route: 'beranda',
+        isAuthCallback: false,
+        isInvalid: false,
+        isDangerous: false,
+      };
+    }
+
+    const rawHash = String(window.location.hash || '').trim();
+    if (rawHash && rawHash !== '#' && rawHash !== '#/') {
+      return parseSafeRouteFromHash(rawHash);
+    }
+
+    const restoredRoute =
+      resolvePortalRouteId(window.history.state?.route) || readActiveSessionRoute() || 'beranda';
+
+    return {
+      route: restoredRoute,
+      isAuthCallback: false,
+      isInvalid: false,
+      isDangerous: false,
+    };
+  });
 
   const [theme, setTheme] = useState(() => resolveInitialTheme());
   const [session, setSession] = useState(null);
@@ -1528,20 +1543,27 @@ export default function App() {
   ]);
 
   const commitTabToHistory = useCallback((routeId, replace = false) => {
-    const safeHash = buildSafeRouteHash(routeId);
-    setActiveTabState(routeId);
-    if (typeof window !== 'undefined' && window.location.hash !== safeHash) {
-      if (replace) {
-        window.history.replaceState(null, '', safeHash);
+    const safeRoute = resolvePortalRouteId(routeId) || 'beranda';
+    setActiveTabState(safeRoute);
+    saveActiveSessionRoute(safeRoute);
+
+    if (typeof window !== 'undefined') {
+      const currentStateRoute = resolvePortalRouteId(window.history.state?.route);
+      const hasNonAuthHash =
+        Boolean(window.location.hash) && !isSupabaseAuthCallbackHash(window.location.hash);
+      const needsCleanUrl = window.location.pathname !== '/' || hasNonAuthHash;
+
+      if (replace || needsCleanUrl || currentStateRoute === safeRoute) {
+        window.history.replaceState({ route: safeRoute }, '', '/');
       } else {
-        window.history.pushState(null, '', safeHash);
+        window.history.pushState({ route: safeRoute }, '', '/');
       }
     }
   }, []);
 
   /**
    * Fungsi navigasi aman terpusat (navigateToRoute):
-   * Memvalidasi allowlist rute dan izin RBAC sebelum memperbarui state maupun hash URL.
+   * Memvalidasi allowlist rute dan izin RBAC sebelum memperbarui state maupun history.
    */
   const navigateToRoute = useCallback(
     (nextTab, { replace = false, silent = false } = {}) => {
@@ -1595,14 +1617,13 @@ export default function App() {
     ]
   );
 
-  // Sanitasi hash awal (tidak menimpa callback auth Supabase sebelum sesi selesai diproses)
+  // Bersihkan URL awal ke '/' (tanpa menimpa callback auth Supabase sebelum sesi diproses)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (initialHashInfo.isAuthCallback) return;
 
-    if (initialHashInfo.needsCanonicalReplace) {
-      window.history.replaceState(null, '', initialHashInfo.canonicalHash);
-    }
+    window.history.replaceState({ route: initialHashInfo.route }, '', '/');
+    saveActiveSessionRoute(initialHashInfo.route);
 
     if (initialHashInfo.isInvalid && !initialInvalidHandledRef.current) {
       initialInvalidHandledRef.current = true;
@@ -1615,46 +1636,78 @@ export default function App() {
     }
   }, [initialHashInfo, showAlert]);
 
-  // Bersihkan fragmen callback auth Supabase setelah sesi selesai diverifikasi
+  // Bersihkan fragmen callback auth Supabase ke '/' setelah sesi selesai diverifikasi
   useEffect(() => {
     if (!authReady || typeof window === 'undefined') return;
     if (isSupabaseAuthCallbackHash(window.location.hash)) {
-      window.history.replaceState(null, '', buildSafeRouteHash(activeTabRef.current));
+      window.history.replaceState({ route: activeTabRef.current }, '', '/');
     }
   }, [authReady]);
 
-  // Listener perubahan hash & tombol back/forward browser dengan sanitasi strict allowlist
+  // Tangkap tombol Back/Forward (popstate) & cegah manipulasi hash manual (hashchange)
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
 
-    const syncFromUrl = () => {
-      const parsed = parseSafeRouteFromHash(window.location.hash);
-      if (parsed.isAuthCallback) return;
+    const handlePopState = (e) => {
+      const rawHash = String(window.location.hash || '').trim();
+      if (rawHash && isSupabaseAuthCallbackHash(rawHash)) return;
+
+      const stateRoute = resolvePortalRouteId(e.state?.route);
+      if (stateRoute) {
+        setActiveTabState(stateRoute);
+        saveActiveSessionRoute(stateRoute);
+        if (rawHash || window.location.pathname !== '/') {
+          window.history.replaceState({ route: stateRoute }, '', '/');
+        }
+        return;
+      }
+
+      if (rawHash && rawHash !== '#' && rawHash !== '#/') {
+        const parsed = parseSafeRouteFromHash(rawHash);
+        window.history.replaceState({ route: parsed.route }, '', '/');
+        setActiveTabState(parsed.route);
+        saveActiveSessionRoute(parsed.route);
+        if (parsed.isInvalid) {
+          showAlert(
+            parsed.isDangerous
+              ? 'Parameter URL tidak valid. Dialihkan ke Beranda.'
+              : 'Halaman tidak ditemukan.',
+            'warning'
+          );
+        }
+        return;
+      }
+
+      setActiveTabState('beranda');
+      saveActiveSessionRoute('beranda');
+    };
+
+    const handleHashChange = () => {
+      const rawHash = String(window.location.hash || '').trim();
+      if (!rawHash || rawHash === '#' || rawHash === '#/' || isSupabaseAuthCallbackHash(rawHash)) {
+        return;
+      }
+
+      const parsed = parseSafeRouteFromHash(rawHash);
+      window.history.replaceState({ route: parsed.route }, '', '/');
+      setActiveTabState(parsed.route);
+      saveActiveSessionRoute(parsed.route);
 
       if (parsed.isInvalid) {
-        window.history.replaceState(null, '', '#beranda');
-        setActiveTabState('beranda');
         showAlert(
           parsed.isDangerous
             ? 'Parameter URL tidak valid. Dialihkan ke Beranda.'
             : 'Halaman tidak ditemukan.',
           'warning'
         );
-        return;
       }
-
-      if (parsed.needsCanonicalReplace) {
-        window.history.replaceState(null, '', parsed.canonicalHash);
-      }
-
-      setActiveTabState(parsed.route);
     };
 
-    window.addEventListener('hashchange', syncFromUrl);
-    window.addEventListener('popstate', syncFromUrl);
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('hashchange', handleHashChange);
     return () => {
-      window.removeEventListener('hashchange', syncFromUrl);
-      window.removeEventListener('popstate', syncFromUrl);
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('hashchange', handleHashChange);
     };
   }, [showAlert]);
 
@@ -2147,8 +2200,9 @@ export default function App() {
         setAdminAccess({ ...EMPTY_ADMIN_ACCESS });
         setServerVerifyState({ key: '', verified: false });
         clearPendingPostLoginRoute();
+        clearActiveSessionRoute();
         clearPortalSensitiveStorage();
-        commitTabToHistory('beranda', false);
+        commitTabToHistory('beranda', true);
         showAlert(
           reason === 'idle' ? 'Sesi berakhir otomatis.' : 'Berhasil keluar.',
           'info'

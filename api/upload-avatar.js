@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 
-const DEFAULT_PRODUCTION_ORIGINS = ['https://portal-sifp013.vercel.app'];
+const DEFAULT_PRODUCTION_ORIGINS = ['https://portal-sifp013.vercel.app', 'https://sifp013.vercel.app'];
 const DEV_LOCAL_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 const TRUSTED_IMGBB_HOSTS = new Set(['i.ibb.co']);

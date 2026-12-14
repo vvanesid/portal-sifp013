@@ -4,11 +4,13 @@ const ENV_ADMIN_EMAIL = String(import.meta.env?.VITE_ADMIN_EMAIL || 'admin@sifp0
 
 const STORAGE_VAULT_KEY = 'sifp013_vault_seed_v1';
 const PENDING_ROUTE_STORAGE_KEY = 'sifp013_pending_route_v1';
+const ACTIVE_ROUTE_STORAGE_KEY = 'sifp013_active_route_v1';
 const PENDING_ROUTE_TTL_MS = 10 * 60 * 1000;
 const SENSITIVE_CACHE_PREFIXES = ['sifp013_', 'tugas_kuliah_cache', 'tugas_done_'];
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export const DEFAULT_PRODUCTION_ORIGINS = Object.freeze([
+  'https://sifp013.vercel.app',
   'https://portal-sifp013.vercel.app',
 ]);
 const DEV_LOCAL_ORIGINS = Object.freeze([
@@ -497,6 +499,36 @@ export function consumePendingPostLoginRoute() {
   }
 }
 
+export function saveActiveSessionRoute(rawRoute) {
+  if (typeof window === 'undefined' || !window.sessionStorage) return;
+  const resolved = resolvePortalRouteId(rawRoute);
+  if (!resolved) return;
+  try {
+    window.sessionStorage.setItem(ACTIVE_ROUTE_STORAGE_KEY, resolved);
+  } catch {
+    // Abaikan jika sessionStorage dibatasi
+  }
+}
+
+export function readActiveSessionRoute() {
+  if (typeof window === 'undefined' || !window.sessionStorage) return 'beranda';
+  try {
+    const raw = window.sessionStorage.getItem(ACTIVE_ROUTE_STORAGE_KEY);
+    return resolvePortalRouteId(raw) || 'beranda';
+  } catch {
+    return 'beranda';
+  }
+}
+
+export function clearActiveSessionRoute() {
+  if (typeof window === 'undefined' || !window.sessionStorage) return;
+  try {
+    window.sessionStorage.removeItem(ACTIVE_ROUTE_STORAGE_KEY);
+  } catch {
+    // Abaikan jika sessionStorage dibatasi
+  }
+}
+
 function isDevRuntime() {
   return Boolean(import.meta.env?.DEV);
 }
@@ -802,6 +834,7 @@ export function clearPortalSensitiveStorage() {
     }
     keysToRemove.forEach((k) => window.localStorage.removeItem(k));
     clearPendingPostLoginRoute();
+    clearActiveSessionRoute();
   } catch {
     // Abaikan error storage
   }

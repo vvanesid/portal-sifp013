@@ -122,17 +122,17 @@
   "redirects": [
     {
       "source": "/admin",
-      "destination": "/#beranda",
+      "destination": "/",
       "permanent": false
     },
     {
       "source": "/admin/:path*",
-      "destination": "/#beranda",
+      "destination": "/",
       "permanent": false
     },
     {
       "source": "/admin-panel",
-      "destination": "/#beranda",
+      "destination": "/",
       "permanent": false
     },
     {
