@@ -6,6 +6,7 @@
       window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
     var theme = saved === 'dark' || saved === 'light' ? saved : prefersDark ? 'dark' : 'light';
     var root = document.documentElement;
+    root.classList.add('portal-preload');
     if (theme === 'dark') {
       root.classList.add('dark');
     } else {
@@ -13,6 +14,12 @@
     }
     root.setAttribute('data-theme', theme);
     root.style.colorScheme = theme;
+    root.style.backgroundColor = theme === 'dark' ? '#060A14' : '#F3F7FC';
+
+    // Pengaman: pastikan kelas preload selalu dilepas meski bundle gagal dimuat
+    window.setTimeout(function releasePreloadFallback() {
+      root.classList.remove('portal-preload');
+    }, 600);
   } catch {
     // Abaikan jika browser membatasi akses storage
   }

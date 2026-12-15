@@ -182,6 +182,11 @@ html.dark {
 
 /* ==================== 3. BASE LAYER ==================== */
 @layer base {
+  html.portal-preload,
+  html.portal-preload * {
+    transition: none !important;
+  }
+
   html {
     scroll-behavior: smooth;
     scrollbar-width: thin;

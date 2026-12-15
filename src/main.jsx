@@ -5,6 +5,7 @@ import App from './App.jsx';
 
 const SW_CLEANUP_FLAG = 'sifp013_sw_cleaned_v1';
 const CSS_RELOAD_FLAG = 'sifp013_css_reload_v2';
+const STYLESHEET_WAIT_TIMEOUT_MS = 1200;
 
 function stripRecoveryQueryParam() {
   if (typeof window === 'undefined') return;
@@ -76,13 +77,13 @@ function isStylesheetBroken(link) {
 }
 
 function retryBrokenStylesheet(link) {
-  if (!link || !document.head || link.dataset.cssRetried === '1') return;
+  if (!link || !document.head || link.dataset.cssRetried === '1') return null;
   link.dataset.cssRetried = '1';
 
   try {
     const parsed = new URL(link.href, window.location.origin);
     if (parsed.origin !== window.location.origin || !parsed.pathname.startsWith('/assets/')) {
-      return;
+      return null;
     }
     parsed.searchParams.set('v', String(Date.now()));
 
@@ -98,8 +99,10 @@ function retryBrokenStylesheet(link) {
     });
 
     document.head.appendChild(freshLink);
+    return freshLink;
   } catch {
     triggerSingleCacheBustedReload(CSS_RELOAD_FLAG);
+    return null;
   }
 }
 
@@ -134,6 +137,65 @@ function installStylesheetRecoveryGuard() {
   } else {
     window.addEventListener('load', inspectAllStylesheets, { once: true });
   }
+}
+
+// Tunggu stylesheet lokal siap sebelum mount React (mencegah FOUC pada refresh)
+function waitForStylesheetsReady(timeoutMs = STYLESHEET_WAIT_TIMEOUT_MS) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve();
+  }
+
+  const localLinks = Array.from(document.querySelectorAll('link[rel="stylesheet"]')).filter(
+    isLocalAssetStylesheet
+  );
+
+  if (localLinks.length === 0) {
+    return Promise.resolve();
+  }
+
+  const pendingPromises = [];
+
+  for (const link of localLinks) {
+    if (!isStylesheetBroken(link)) continue;
+
+    // Jika dokumen sudah selesai tapi stylesheet tetap kosong, segera retry
+    const targetLink =
+      document.readyState === 'complete' ? retryBrokenStylesheet(link) || link : link;
+
+    pendingPromises.push(
+      new Promise((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        targetLink.addEventListener('load', done, { once: true });
+        targetLink.addEventListener('error', done, { once: true });
+        if (!isStylesheetBroken(targetLink)) done();
+      })
+    );
+  }
+
+  if (pendingPromises.length === 0) {
+    return Promise.resolve();
+  }
+
+  return Promise.race([
+    Promise.all(pendingPromises),
+    new Promise((resolve) => window.setTimeout(resolve, timeoutMs)),
+  ]);
+}
+
+function releasePreloadTransitionLock() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const root = document.documentElement;
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
+      root.classList.remove('portal-preload');
+      root.style.backgroundColor = '';
+    });
+  });
 }
 
 function isEmbeddedInCrossOriginFrame() {
@@ -188,11 +250,15 @@ const rootElement = document.getElementById('root');
 if (rootElement) {
   if (isEmbeddedInCrossOriginFrame()) {
     renderFrameBlockedNotice(rootElement);
+    releasePreloadTransitionLock();
   } else {
-    createRoot(rootElement).render(
-      <StrictMode>
-        <App />
-      </StrictMode>
-    );
+    void waitForStylesheetsReady().then(() => {
+      createRoot(rootElement).render(
+        <StrictMode>
+          <App />
+        </StrictMode>
+      );
+      releasePreloadTransitionLock();
+    });
   }
 }

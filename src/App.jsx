@@ -768,6 +768,14 @@ function AppShell({
   const { aktifSmt = 3, prefetchTab, isFiturAktif } = usePortalData() || {};
   const [commandOpen, setCommandOpen] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
+  const initialTabRef = useRef(activeTab);
+  const [hasSwitchedTab, setHasSwitchedTab] = useState(false);
+
+  useEffect(() => {
+    if (activeTab !== initialTabRef.current) {
+      setHasSwitchedTab(true);
+    }
+  }, [activeTab]);
 
   const goRoute = navigateToRoute || setActiveTab;
 
@@ -1146,7 +1154,7 @@ function AppShell({
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-7">
         <PortalErrorBoundary resetKey={activeTab} onGoHome={() => goRoute('beranda')}>
-          <div key={activeTab} className="animate-fade-in">
+          <div key={activeTab} className={hasSwitchedTab ? 'animate-fade-in' : undefined}>
             {renderContent()}
           </div>
         </PortalErrorBoundary>
@@ -2181,7 +2189,12 @@ export default function App() {
     };
   }, [requiredVerifyKey, activeTab, serverVerifyState, showAlert, commitTabToHistory]);
 
+  const hasMountedTabScrollRef = useRef(false);
   useEffect(() => {
+    if (!hasMountedTabScrollRef.current) {
+      hasMountedTabScrollRef.current = true;
+      return;
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [activeTab]);
 

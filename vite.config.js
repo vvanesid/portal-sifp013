@@ -86,6 +86,7 @@ export default defineConfig(({ mode }) => {
     build: {
       target: 'es2022',
       sourcemap: false,
+      cssCodeSplit: false,
       rollupOptions: {
         output: {
           manualChunks(id) {
@@ -109,7 +110,7 @@ export default defineConfig(({ mode }) => {
             }
 
             return undefined;
-          }
+          },
         },
       },
     },
