@@ -134,7 +134,7 @@ export function filterMentionCandidates(candidates = [], query = '', limit = 6) 
     const sub = (c.subLabel || '').toLowerCase();
     const nim = (c.nim || '').toLowerCase();
 
-    if (h.startsWith(q) || n.startsWith(q)) {
+    if (h.startsWith(q) || n.startsWith(q) || (nim && nim.startsWith(q))) {
       startsWith.push(c);
     } else if (
       h.includes(q) ||
@@ -199,9 +199,13 @@ export function extractMentions(text, candidates = []) {
   return candidates.filter((c) => {
     const primaryHandle = (c.handle || '').toLowerCase();
     const fallbackNameHandle = buildMentionHandle(c.nama || c.label || '');
+    const nimKey = String(c.nim || '')
+      .trim()
+      .toLowerCase();
     return (
       foundHandles.has(primaryHandle) ||
-      (fallbackNameHandle && foundHandles.has(fallbackNameHandle))
+      (fallbackNameHandle && foundHandles.has(fallbackNameHandle)) ||
+      (nimKey && foundHandles.has(nimKey))
     );
   });
 }
@@ -238,10 +242,37 @@ function buildHandleEmailLookup(mahasiswaMap) {
     registerKey(buildMentionHandle(mhs.username), email);
     registerKey(firstToken(mhs.nama), email);
     registerKey(buildMentionHandle(mhs.nama), email);
+    if (mhs.nim) {
+      registerKey(String(mhs.nim), email);
+    }
     registerKey(email.split('@')[0], email);
   });
 
   return lookup;
+}
+
+/**
+ * Mengekstrak & memetakan @mention (@nama, @nickname, @username, @nim) pada teks
+ * menjadi daftar email mahasiswa valid yang terdeduplikasi untuk kolom mentioned_emails (text[]).
+ */
+export function resolveMentionedEmails(text, mahasiswaMap = {}, { excludeEmail = '' } = {}) {
+  const handles = extractMentions(text);
+  if (handles.length === 0) return [];
+
+  const handleLookup = buildHandleEmailLookup(mahasiswaMap);
+  const cleanExclude = normalizeEmail(excludeEmail);
+  const resolved = new Set();
+
+  for (let i = 0; i < handles.length; i += 1) {
+    const handle = String(handles[i] || '').toLowerCase();
+    const matchedEmail = handleLookup.get(handle);
+    if (!matchedEmail || !SAFE_EMAIL_RE.test(matchedEmail)) continue;
+    if (cleanExclude && matchedEmail === cleanExclude) continue;
+    resolved.add(matchedEmail);
+    if (resolved.size >= MAX_MENTIONS_PER_POST) break;
+  }
+
+  return Array.from(resolved);
 }
 
 // Kirim notifikasi personal forum (balasan, @mention, solusi) ke portal_notifications & forum_notifications
@@ -253,6 +284,7 @@ export async function sendForumNotifications({
   type = 'reply',
   targetEmail = '',
   mahasiswaMap = {},
+  isAnonymous = false,
 } = {}) {
   if (!isSupabaseConfigured || !thread || thread.id === null || thread.id === undefined) {
     return { sent: 0 };
@@ -268,11 +300,13 @@ export async function sendForumNotifications({
       return { sent: 0 };
     }
 
-    const cleanSenderName =
-      sanitizePlainText(senderName || sessionEmail.split('@')[0] || 'Anggota Kelas', {
-        maxLen: 80,
-        preserveNewlines: false,
-      }) || 'Anggota Kelas';
+    const effectiveAnonymous = Boolean(isAnonymous || (type === 'post' && thread.is_anonymous));
+    const cleanSenderName = effectiveAnonymous
+      ? 'Mahasiswa Anonim'
+      : sanitizePlainText(senderName || sessionEmail.split('@')[0] || 'Anggota Kelas', {
+          maxLen: 80,
+          preserveNewlines: false,
+        }) || 'Anggota Kelas';
 
     const cleanThreadTitle =
       sanitizePlainText(thread.judul || 'Diskusi Forum', {
@@ -322,21 +356,24 @@ export async function sendForumNotifications({
         );
       }
 
-      const mentionedHandles = extractMentions(content);
-      if (mentionedHandles.length > 0) {
-        const handleLookup = buildHandleEmailLookup(mahasiswaMap);
-        mentionedHandles.forEach((handle) => {
-          const matchedEmail = handleLookup.get(String(handle || '').toLowerCase());
-          if (matchedEmail) {
-            addRecipient(
-              matchedEmail,
-              'mention',
-              `${cleanSenderName} menyebutmu di "${cleanThreadTitle}"`,
-              cleanSnippet || `${cleanSenderName} menyebutmu di forum.`
-            );
-          }
-        });
-      }
+      const mentionedEmails = resolveMentionedEmails(content, mahasiswaMap, {
+        excludeEmail: sessionEmail,
+      });
+
+      const isPrivatePost = type === 'post' && Boolean(thread.is_mention_only);
+      mentionedEmails.forEach((matchedEmail) => {
+        addRecipient(
+          matchedEmail,
+          'mention',
+          isPrivatePost
+            ? `${cleanSenderName} mengirim diskusi khusus untukmu`
+            : `${cleanSenderName} menyebutmu di "${cleanThreadTitle}"`,
+          cleanSnippet ||
+            (isPrivatePost
+              ? `Diskusi privat: ${cleanThreadTitle}`
+              : `${cleanSenderName} menyebutmu di forum.`)
+        );
+      });
     }
 
     if (recipientsMap.size === 0) {

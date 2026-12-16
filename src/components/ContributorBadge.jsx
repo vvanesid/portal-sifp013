@@ -7,8 +7,10 @@ import {
   Code2,
   Compass,
   Crown,
+  EyeOff,
   Flame,
   GraduationCap,
+  Lock,
   MessageCircle,
   Shield,
   ShieldCheck,
@@ -95,6 +97,16 @@ const BADGE_PRESETS = {
     cls: 'badge-info',
     Icon: Sparkles,
   },
+  anonim: {
+    label: 'Anonim',
+    cls: 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-strong)]',
+    Icon: EyeOff,
+  },
+  private_mention: {
+    label: 'Khusus Mention',
+    cls: 'bg-indigo-500/14 text-indigo-700 border-indigo-500/35 dark:bg-indigo-400/18 dark:text-indigo-300 dark:border-indigo-400/40',
+    Icon: Lock,
+  },
 };
 
 const SIZE_STYLES = {
@@ -124,6 +136,7 @@ const ContributorBadge = memo(function ContributorBadge({
   points,
   email = '',
   isMod = false,
+  isAnonymous = false,
   showPoints = false,
   compact = false,
 }) {
@@ -138,13 +151,13 @@ const ContributorBadge = memo(function ContributorBadge({
   }, [points]);
 
   const isModerator = useMemo(
-    () => Boolean(isMod || isModeratorEmail(email)),
-    [isMod, email]
+    () => Boolean(!isAnonymous && (isMod || isModeratorEmail(email))),
+    [isAnonymous, isMod, email]
   );
 
   const progress = useMemo(
-    () => (isPointsMode && !isModerator ? getContributorProgress(safePoints) : null),
-    [isPointsMode, isModerator, safePoints]
+    () => (isPointsMode && !isModerator && !isAnonymous ? getContributorProgress(safePoints) : null),
+    [isPointsMode, isModerator, isAnonymous, safePoints]
   );
 
   const badgeSpec = useMemo(() => {
@@ -156,6 +169,7 @@ const ContributorBadge = memo(function ContributorBadge({
           Icon: ShieldCheck,
         };
       }
+      if (!progress) return null;
       const tier = progress.tier;
       return {
         label: tier.label,
@@ -173,18 +187,16 @@ const ContributorBadge = memo(function ContributorBadge({
     return BADGE_PRESETS[raw] || BADGE_PRESETS.kontributor;
   }, [isPointsMode, isModerator, progress, type, role]);
 
-  const IconComp = badgeSpec.Icon;
-  const resolvedSizeKey = compact ? 'xs' : size;
-  const sizeSpec = SIZE_STYLES[resolvedSizeKey] || SIZE_STYLES.sm;
-
   const displayLabel = useMemo(() => {
+    if (!badgeSpec) return '';
     if (label) {
       return sanitizePlainText(label, { maxLen: 36, preserveNewlines: false }) || badgeSpec.label;
     }
     return badgeSpec.label;
-  }, [label, badgeSpec.label]);
+  }, [label, badgeSpec]);
 
   const safeTitle = useMemo(() => {
+    if (!badgeSpec) return '';
     if (title) {
       return sanitizePlainText(title, { maxLen: 120, preserveNewlines: false }) || displayLabel;
     }
@@ -196,7 +208,15 @@ const ContributorBadge = memo(function ContributorBadge({
       return `${displayLabel} • ${safePoints}p (Level maksimal)`;
     }
     return displayLabel;
-  }, [title, displayLabel, isPointsMode, isModerator, progress, safePoints]);
+  }, [badgeSpec, title, displayLabel, isPointsMode, isModerator, progress, safePoints]);
+
+  // Jangan pernah tampilkan badge tier/poin asli pada konten anonim
+  if (isAnonymous && isPointsMode) return null;
+  if (!badgeSpec) return null;
+
+  const IconComp = badgeSpec.Icon;
+  const resolvedSizeKey = compact ? 'xs' : size;
+  const sizeSpec = SIZE_STYLES[resolvedSizeKey] || SIZE_STYLES.sm;
 
   const safeCount =
     Number.isFinite(Number(count)) && Number(count) > 0

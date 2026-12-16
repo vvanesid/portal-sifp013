@@ -23,6 +23,7 @@ import {
   removeStorageKey,
   sanitizeHttpUrl,
   sanitizePlainText,
+  savePendingPostLoginRoute,
   verifyAuthorizedAdmin,
   writeSecureStorageJson,
   writeStorageJson,
@@ -1629,6 +1630,31 @@ export default function Beranda({
     }
   };
 
+  const handleGoForumLogin = useCallback(() => {
+    savePendingPostLoginRoute('forum');
+    showAlertRef.current?.('Masuk untuk melihat dan ikut berdiskusi.', 'info');
+    setActiveTab('login');
+  }, [setActiveTab]);
+
+  const handleOpenForumSafe = useCallback(() => {
+    if (isGuest) {
+      handleGoForumLogin();
+      return;
+    }
+    setActiveTab('forum');
+  }, [isGuest, handleGoForumLogin, setActiveTab]);
+
+  const handleOpenThreadSafe = useCallback(
+    (threadId) => {
+      if (isGuest) {
+        handleGoForumLogin();
+        return;
+      }
+      onOpenThread?.(threadId);
+    },
+    [isGuest, handleGoForumLogin, onOpenThread]
+  );
+
   const handleToggleTugasInModal = async (tugasId) => {
     const cleanTaskId = String(tugasId ?? '').trim();
     if (!cleanTaskId || FORBIDDEN_KEYS.has(cleanTaskId)) return;
@@ -1944,7 +1970,7 @@ export default function Beranda({
   const doneIdSet = useMemo(() => new Set(doneTugasIds.map(String)), [doneTugasIds]);
 
   return (
-    <div className="space-y-5 animate-fade-in">
+    <div className="space-y-5">
       {/* 1. HERO HEADER — OBSIDIAN & CYBER BLUE WITH GLASS DEPTH */}
       <div className="hero-pattern rounded-2xl p-5 sm:p-6 text-white border border-sky-400/25 shadow-[inset_0_1px_0_rgba(125,211,252,0.22),0_16px_36px_-16px_rgba(6,10,20,0.45)] relative overflow-hidden">
         <div className="pointer-events-none absolute -right-12 -top-12 w-56 h-56 rounded-full bg-[#38BDF8]/14 blur-2xl" />
@@ -2479,14 +2505,16 @@ export default function Beranda({
         </div>
       </div>
 
-      {/* 4. BARIS SEKUNDER: DISKUSI FORUM & SEMINAR WORKSHOP */}
+      {/* 4. BARIS SEKUNDER: DISKUSI FORUM (TERKUNCI PADA MODE TAMU) & SEMINAR WORKSHOP */}
       {(showForumWidget || showSeminarWidget) && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {showForumWidget && (
             <div className={showSeminarWidget ? 'lg:col-span-8' : 'lg:col-span-12'}>
               <ForumHotWidget
-                onOpenForum={() => setActiveTab('forum')}
-                onOpenThread={onOpenThread}
+                isGuest={isGuest}
+                onOpenForum={handleOpenForumSafe}
+                onOpenThread={handleOpenThreadSafe}
+                onOpenLogin={handleGoForumLogin}
               />
             </div>
           )}

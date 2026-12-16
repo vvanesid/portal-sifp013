@@ -91,6 +91,13 @@ const THEME_STORAGE_KEY = 'portal_theme_v1';
 const PROFILE_CACHE_KEY = 'sifp013_profil_mhs_v1';
 const AUTH_META_CACHE_KEY = 'sifp013_auth_meta_v1';
 const GLOBAL_CACHE_KEY = 'sifp013_portal_global_v2';
+const FORUM_CACHE_KEYS = [
+  'sifp013_forum_cache_v3',
+  'sifp013_forum_cache_v2',
+  'sifp013_forum_cache_v1',
+  'sifp013_forum_hot_cache_v3',
+  'sifp013_forum_hot_cache_v2',
+];
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 menit
 const IDLE_WARNING_MS = 28 * 60 * 1000; // Peringatan di menit ke-28
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -106,6 +113,12 @@ const EMPTY_ADMIN_ACCESS = {
   rolesList: [],
   label: '',
 };
+
+function clearForumCacheStorage() {
+  for (let i = 0; i < FORUM_CACHE_KEYS.length; i += 1) {
+    removeStorageKey(FORUM_CACHE_KEYS[i]);
+  }
+}
 
 function resolveInitialTheme() {
   if (typeof window === 'undefined') return 'light';
@@ -299,7 +312,7 @@ function CommandPalette({
         id: 'nav-beranda',
         group: 'Navigasi',
         title: 'Beranda',
-        subtitle: 'Jadwal, tugas, pengumuman & forum',
+        subtitle: 'Jadwal, tugas & pengumuman kelas',
         keywords: 'home dashboard jadwal tugas pengumuman online',
         icon: Home,
         tabId: 'beranda',
@@ -307,13 +320,14 @@ function CommandPalette({
       },
     ];
 
-    if (forumEnabled || isSuperAdmin) {
+    // Hanya tampilkan menu Forum pada Command Palette untuk akun terautentikasi
+    if (!isGuest && (forumEnabled || isSuperAdmin)) {
       list.push({
         id: 'nav-forum',
         group: 'Navigasi',
         title: 'Forum Diskusi',
-        subtitle: 'Diskusi materi, tugas & perkuliahan',
-        keywords: 'diskusi tanya jawab thread komentar chat',
+        subtitle: 'Diskusi umum, tanya jawab & berbagi info',
+        keywords: 'diskusi tanya jawab thread komentar chat anonim mention',
         icon: MessageSquare,
         tabId: 'forum',
         action: () => onSelectTab('forum'),
@@ -404,8 +418,8 @@ function CommandPalette({
           id: 'nav-login',
           group: 'Akun',
           title: 'Masuk Akun',
-          subtitle: 'Login akun mahasiswa',
-          keywords: 'login sign in masuk',
+          subtitle: 'Login untuk akses forum & fitur anggota',
+          keywords: 'login sign in masuk forum',
           icon: LogIn,
           action: () => onSelectTab('login'),
         },
@@ -860,18 +874,6 @@ function AppShell({
     };
   }, []);
 
-  const handleOpenThreadFromHome = useCallback(
-    (threadId) => {
-      if (!forumEnabled && !isSuperAdmin) {
-        showAlert('Forum sedang nonaktif.', 'warning');
-        return;
-      }
-      setSelectedForumThreadId(threadId);
-      goRoute('forum');
-    },
-    [forumEnabled, isSuperAdmin, showAlert, setSelectedForumThreadId, goRoute]
-  );
-
   const handleRequireLogin = useCallback(
     (sourceRoute, reason) => {
       const targetRoute = resolvePortalRouteId(sourceRoute);
@@ -884,6 +886,22 @@ function AppShell({
       goRoute('login', { silent: true });
     },
     [showAlert, goRoute]
+  );
+
+  const handleOpenThreadFromHome = useCallback(
+    (threadId) => {
+      if (isGuest) {
+        handleRequireLogin('forum', 'Masuk untuk membuka forum diskusi.');
+        return;
+      }
+      if (!forumEnabled && !isSuperAdmin) {
+        showAlert('Forum sedang nonaktif.', 'warning');
+        return;
+      }
+      setSelectedForumThreadId(threadId);
+      goRoute('forum');
+    },
+    [isGuest, handleRequireLogin, forumEnabled, isSuperAdmin, showAlert, setSelectedForumThreadId, goRoute]
   );
 
   const renderBeranda = () => (
@@ -904,7 +922,7 @@ function AppShell({
   const renderContent = () => {
     const routeCfg = PORTAL_ROUTE_CONFIG[activeTab] || PORTAL_ROUTE_CONFIG.beranda;
 
-    if (!authReady && routeCfg.access !== 'public') {
+    if (!authReady && (routeCfg.access !== 'public' || activeTab === 'forum')) {
       return <RouteVerifyingFallback label="Memverifikasi sesi..." />;
     }
 
@@ -994,6 +1012,42 @@ function AppShell({
           renderBeranda()
         );
       case 'forum':
+        // Gerbang Wajib Login untuk Mode Tamu (tidak ada kueri forum sebelum terautentikasi)
+        if (isGuest) {
+          return (
+            <div className="liquid-glass-strong rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
+              <div className="w-12 h-12 rounded-2xl badge-info flex items-center justify-center mx-auto">
+                <Lock className="w-6 h-6" />
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
+                  Forum Khusus Anggota
+                </h2>
+                <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+                  Masuk untuk melihat dan ikut berdiskusi bersama anggota kelas.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleRequireLogin('forum')}
+                  className="btn-primary px-4 py-2 text-xs rounded-full"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>Masuk untuk Akses Forum</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => goRoute('beranda')}
+                  className="btn-ghost px-4 py-2 text-xs rounded-full"
+                >
+                  <Home className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                  <span>Beranda</span>
+                </button>
+              </div>
+            </div>
+          );
+        }
         if (!forumEnabled && !isSuperAdmin) {
           return (
             <div className="liquid-glass-strong rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
@@ -1074,7 +1128,7 @@ function AppShell({
     }
   };
 
-  const canAccessForum = forumEnabled || isSuperAdmin;
+  const canAccessForum = !isGuest && (forumEnabled || isSuperAdmin);
 
   const bottomNavItems = isSuperAdmin
     ? [
@@ -1094,7 +1148,6 @@ function AppShell({
     : isGuest
     ? [
         { id: 'beranda', label: 'Beranda', icon: Home },
-        ...(canAccessForum ? [{ id: 'forum', label: 'Forum', icon: MessageSquare }] : []),
         { id: 'login', label: 'Masuk', icon: LogIn },
       ]
     : [
@@ -1756,13 +1809,15 @@ export default function App() {
     }
   }, []);
 
-  // Preload chunk tab utama saat browser idle
+  // Preload chunk tab utama saat browser idle (tidak memuat Forum saat Mode Tamu)
   useEffect(() => {
-    if (!authReady || typeof window === 'undefined') return undefined;
+    if (!authReady || isGuest || typeof window === 'undefined') return undefined;
 
     const runIdlePrefetch = () => {
-      prefetchChunk('forum');
-      if (!isGuest) prefetchChunk('profil');
+      if (isFiturAktifApp('modul_forum') || isSuperAdmin) {
+        prefetchChunk('forum');
+      }
+      prefetchChunk('profil');
       if (hasAdminAccess) prefetchChunk('admin-panel');
       if (isSuperAdmin) {
         prefetchChunk('jadwal');
@@ -1776,7 +1831,7 @@ export default function App() {
     }
     const timerId = window.setTimeout(runIdlePrefetch, 1200);
     return () => window.clearTimeout(timerId);
-  }, [authReady, isGuest, hasAdminAccess, isSuperAdmin, prefetchChunk]);
+  }, [authReady, isGuest, hasAdminAccess, isSuperAdmin, isFiturAktifApp, prefetchChunk]);
 
   const fetchProfilMhs = useCallback(async (email, uid, meta = {}) => {
     const seq = ++profileFetchSeqRef.current;
@@ -1944,6 +1999,8 @@ export default function App() {
       lastAuthFingerprintRef.current = fingerprint;
 
       if (!email && !uid) {
+        setSelectedForumThreadId(null);
+        clearForumCacheStorage();
         clearPortalSensitiveStorage();
       }
 
@@ -2212,8 +2269,10 @@ export default function App() {
         setAuthMeta({});
         setAdminAccess({ ...EMPTY_ADMIN_ACCESS });
         setServerVerifyState({ key: '', verified: false });
+        setSelectedForumThreadId(null);
         clearPendingPostLoginRoute();
         clearActiveSessionRoute();
+        clearForumCacheStorage();
         clearPortalSensitiveStorage();
         commitTabToHistory('beranda', true);
         showAlert(

@@ -22,13 +22,16 @@ import {
   getInitials,
   getKategoriShortLabel,
   getKategoriStyle,
+  normalizeForumCategory,
   parseAttachmentLinks,
 } from '../utils/forumHelpers';
 import {
   ArrowRight,
   CheckCircle2,
+  EyeOff,
   Flame,
   Lock,
+  LogIn,
   MessageSquare,
   Paperclip,
   Pin,
@@ -43,32 +46,53 @@ const LEGACY_FORUM_CACHE_KEY = 'sifp013_forum_cache_v1';
 const SOLUTIONS_STORAGE_KEY = 'sifp013_forum_solutions_v1';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const STRICT_MODE_JOIN_DELAY_MS = 60;
-const QUICK_CATEGORIES = ['Semua', 'Kisi-Kisi', 'Tanya Tugas', 'Catatan Materi'];
+const QUICK_CATEGORIES = [
+  'Semua',
+  'Diskusi Umum',
+  'Tanya Jawab',
+  'Berbagi Info',
+  'Opini & Cerita',
+];
 const THREAD_SELECT_COLUMNS =
-  'id, author_email, author_name, kategori, semester, matkul, judul, konten, upvotes, is_pinned, is_locked, solution_comment_id, link_lampiran, created_at';
+  'id, author_email, author_name, kategori, semester, matkul, judul, konten, upvotes, is_pinned, is_locked, solution_comment_id, link_lampiran, created_at, is_anonymous, is_mention_only, mentioned_emails';
 const EMPTY_MAP = {};
+
+function normalizeEmailArray(rawArr) {
+  if (!Array.isArray(rawArr)) return [];
+  const unique = new Set();
+  for (let i = 0; i < rawArr.length; i += 1) {
+    const clean = normalizeEmail(rawArr[i]);
+    if (clean) unique.add(clean);
+  }
+  return Array.from(unique);
+}
 
 function sanitizeThreadSnapshot(row) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
   if (row.id === null || row.id === undefined || String(row.id).trim() === '') return null;
 
+  const isAnonymous = Boolean(row.is_anonymous);
+  const isMentionOnly = Boolean(row.is_mention_only);
+
   return {
     id: row.id,
     author_email: normalizeEmail(row.author_email),
-    author_name: sanitizePlainText(row.author_name || 'Mahasiswa', {
-      maxLen: 120,
-      preserveNewlines: false,
-    }),
-    cached_author_name: sanitizePlainText(row.cached_author_name || '', {
-      maxLen: 120,
-      preserveNewlines: false,
-    }),
-    cached_author_avatar: sanitizeAvatarUrl(row.cached_author_avatar || '') || null,
-    kategori:
-      sanitizePlainText(row.kategori || 'Diskusi', {
-        maxLen: 60,
-        preserveNewlines: false,
-      }) || 'Diskusi',
+    author_name: isAnonymous
+      ? 'Mahasiswa Anonim'
+      : sanitizePlainText(row.author_name || 'Mahasiswa', {
+          maxLen: 120,
+          preserveNewlines: false,
+        }),
+    cached_author_name: isAnonymous
+      ? 'Mahasiswa Anonim'
+      : sanitizePlainText(row.cached_author_name || '', {
+          maxLen: 120,
+          preserveNewlines: false,
+        }),
+    cached_author_avatar: isAnonymous
+      ? null
+      : sanitizeAvatarUrl(row.cached_author_avatar || '') || null,
+    kategori: normalizeForumCategory(row.kategori),
     semester: Number(row.semester) || 3,
     matkul: sanitizePlainText(row.matkul || '', { maxLen: 100, preserveNewlines: false }),
     judul: sanitizePlainText(row.judul || 'Diskusi Kelas', {
@@ -79,6 +103,9 @@ function sanitizeThreadSnapshot(row) {
     upvotes: Array.isArray(row.upvotes) ? row.upvotes : [],
     is_pinned: Boolean(row.is_pinned),
     is_locked: Boolean(row.is_locked),
+    is_anonymous: isAnonymous,
+    is_mention_only: isMentionOnly,
+    mentioned_emails: normalizeEmailArray(row.mentioned_emails),
     solution_comment_id: row.solution_comment_id ? String(row.solution_comment_id) : null,
     link_lampiran: typeof row.link_lampiran === 'string' ? row.link_lampiran.slice(0, 2000) : '',
     created_at: row.created_at || null,
@@ -86,11 +113,12 @@ function sanitizeThreadSnapshot(row) {
 }
 
 function buildCacheableThread(thread) {
+  const isAnonymous = Boolean(thread.is_anonymous);
   return {
     id: thread.id,
-    author_name: thread.author_name,
-    cached_author_name: thread.cached_author_name,
-    cached_author_avatar: thread.cached_author_avatar,
+    author_name: isAnonymous ? 'Mahasiswa Anonim' : thread.author_name,
+    cached_author_name: isAnonymous ? 'Mahasiswa Anonim' : thread.cached_author_name,
+    cached_author_avatar: isAnonymous ? null : thread.cached_author_avatar,
     kategori: thread.kategori,
     semester: thread.semester,
     matkul: thread.matkul,
@@ -99,6 +127,9 @@ function buildCacheableThread(thread) {
     upvotes: thread.upvotes,
     is_pinned: thread.is_pinned,
     is_locked: thread.is_locked,
+    is_anonymous: isAnonymous,
+    is_mention_only: Boolean(thread.is_mention_only),
+    mentioned_emails: thread.mentioned_emails || [],
     solution_comment_id: thread.solution_comment_id,
     link_lampiran: thread.link_lampiran,
     created_at: thread.created_at,
@@ -165,20 +196,30 @@ function readCachedForumSnapshot() {
 function ForumHotWidget({
   onOpenThread,
   onOpenForum,
+  onOpenLogin,
   onViewAll,
   viewAllLabel = 'Lihat semua',
   limit = 3,
   variant = 'default',
+  isGuest: isGuestProp,
   externalThreads,
   externalComments,
   externalMahasiswaMap,
 }) {
   const portalData = usePortalData();
+  const isLoggedIn =
+    typeof isGuestProp === 'boolean'
+      ? !isGuestProp
+      : Boolean(portalData?.isAuthenticated);
+  const myEmail = normalizeEmail(portalData?.userEmail);
+  const isAdmin = Boolean(portalData?.isAdmin);
+
   const hasExternalData = Array.isArray(externalThreads);
   const isSidebar = variant === 'sidebar';
   const headerAction = onViewAll || onOpenForum;
 
   const mahasiswaMap = useMemo(() => {
+    if (!isLoggedIn) return EMPTY_MAP;
     if (
       externalMahasiswaMap &&
       typeof externalMahasiswaMap === 'object' &&
@@ -187,13 +228,13 @@ function ForumHotWidget({
       return externalMahasiswaMap;
     }
     return portalData?.mahasiswaMap || EMPTY_MAP;
-  }, [externalMahasiswaMap, portalData?.mahasiswaMap]);
+  }, [isLoggedIn, externalMahasiswaMap, portalData?.mahasiswaMap]);
 
   const safeLimit = Math.max(1, Math.min(12, Number(limit) || (isSidebar ? 4 : 3)));
 
   const initialCache = useMemo(
-    () => (hasExternalData ? null : readCachedForumSnapshot()),
-    [hasExternalData]
+    () => (!isLoggedIn || hasExternalData ? null : readCachedForumSnapshot()),
+    [isLoggedIn, hasExternalData]
   );
   const [threads, setThreads] = useState(() => initialCache?.threads || []);
   const [comments, setComments] = useState(() => initialCache?.comments || []);
@@ -203,7 +244,7 @@ function ForumHotWidget({
     return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   });
   const [loading, setLoading] = useState(
-    () => !hasExternalData && !initialCache && isSupabaseConfigured
+    () => isLoggedIn && !hasExternalData && !initialCache && isSupabaseConfigured
   );
 
   const lastFetchRef = useRef(0);
@@ -222,8 +263,19 @@ function ForumHotWidget({
     };
   }, []);
 
+  // Bersihkan state & cache forum segera saat Mode Tamu
+  useEffect(() => {
+    if (!isLoggedIn) {
+      setThreads([]);
+      setComments([]);
+      setLoading(false);
+      removeStorageKey(HOT_FORUM_CACHE_KEY);
+      removeStorageKey(LEGACY_HOT_CACHE_KEY);
+    }
+  }, [isLoggedIn]);
+
   const fetchHotForumData = useCallback(async () => {
-    if (hasExternalData) {
+    if (!isLoggedIn || hasExternalData) {
       if (isMountedRef.current) setLoading(false);
       return;
     }
@@ -254,6 +306,13 @@ function ForumHotWidget({
         .map((row) => {
           const clean = sanitizeThreadSnapshot(row);
           if (!clean) return null;
+          if (clean.is_anonymous) {
+            return {
+              ...clean,
+              cached_author_name: 'Mahasiswa Anonim',
+              cached_author_avatar: null,
+            };
+          }
           const mhs = clean.author_email ? currentMap[clean.author_email] : null;
           return {
             ...clean,
@@ -268,8 +327,10 @@ function ForumHotWidget({
 
       setThreads(nextThreads);
 
-      // Minimalisasi data UU PDP: simpan cache tanpa author_email mentah
-      const cacheableThreads = nextThreads.map(buildCacheableThread);
+      // Minimalisasi data UU PDP: hanya cache thread publik non-mention-only tanpa author_email
+      const cacheableThreads = nextThreads
+        .filter((t) => !t.is_mention_only)
+        .map(buildCacheableThread);
 
       if (nextThreads.length === 0) {
         setComments([]);
@@ -310,9 +371,10 @@ function ForumHotWidget({
         setLoading(false);
       }
     }
-  }, [hasExternalData]);
+  }, [isLoggedIn, hasExternalData]);
 
   useEffect(() => {
+    if (!isLoggedIn) return undefined;
     const handleSolutionsStorage = (e) => {
       if (e.key === SOLUTIONS_STORAGE_KEY) {
         const raw = readStorageJson(SOLUTIONS_STORAGE_KEY, {});
@@ -321,10 +383,10 @@ function ForumHotWidget({
     };
     window.addEventListener('storage', handleSolutionsStorage);
     return () => window.removeEventListener('storage', handleSolutionsStorage);
-  }, []);
+  }, [isLoggedIn]);
 
   useEffect(() => {
-    if (hasExternalData) {
+    if (!isLoggedIn || hasExternalData) {
       setLoading(false);
       return undefined;
     }
@@ -411,17 +473,31 @@ function ForumHotWidget({
         supabase.removeChannel(channel);
       }
     };
-  }, [hasExternalData, fetchHotForumData]);
+  }, [isLoggedIn, hasExternalData, fetchHotForumData]);
 
   const activeThreadsSource = useMemo(() => {
-    if (!hasExternalData) return threads;
-    return externalThreads.map(sanitizeThreadSnapshot).filter(Boolean);
-  }, [hasExternalData, externalThreads, threads]);
+    if (!isLoggedIn) return [];
+    const base = hasExternalData
+      ? externalThreads.map(sanitizeThreadSnapshot).filter(Boolean)
+      : threads;
+
+    // Isolasi berlapis di UI untuk postingan is_mention_only
+    return base.filter((t) => {
+      if (!t.is_mention_only) return true;
+      if (isAdmin) return true;
+      if (myEmail && t.author_email === myEmail) return true;
+      if (myEmail && Array.isArray(t.mentioned_emails) && t.mentioned_emails.includes(myEmail)) {
+        return true;
+      }
+      return false;
+    });
+  }, [isLoggedIn, hasExternalData, externalThreads, threads, isAdmin, myEmail]);
 
   const activeCommentsSource = useMemo(() => {
+    if (!isLoggedIn) return [];
     if (Array.isArray(externalComments)) return externalComments;
     return comments;
-  }, [externalComments, comments]);
+  }, [isLoggedIn, externalComments, comments]);
 
   const commentCountMap = useMemo(() => {
     const counts = {};
@@ -439,7 +515,7 @@ function ForumHotWidget({
     const filtered =
       selectedKategori === 'Semua'
         ? activeThreadsSource
-        : activeThreadsSource.filter((t) => t.kategori === selectedKategori);
+        : activeThreadsSource.filter((t) => normalizeForumCategory(t.kategori) === selectedKategori);
 
     return [...filtered]
       .sort((a, b) => {
@@ -471,6 +547,14 @@ function ForumHotWidget({
 
   const resolveAuthor = useCallback(
     (thread) => {
+      if (thread?.is_anonymous) {
+        const isSelf = Boolean(myEmail && thread.author_email === myEmail);
+        return {
+          name: isSelf ? 'Anonim (Anda)' : 'Mahasiswa Anonim',
+          avatarUrl: null,
+          isAnonymous: true,
+        };
+      }
       const email = normalizeEmail(thread?.author_email);
       const mhs = email ? mahasiswaMap[email] : null;
       const rawName =
@@ -485,9 +569,10 @@ function ForumHotWidget({
       return {
         name: sanitizePlainText(rawName, { maxLen: 120, preserveNewlines: false }) || 'Mahasiswa',
         avatarUrl: sanitizeAvatarUrl(rawAvatar) || null,
+        isAnonymous: false,
       };
     },
-    [mahasiswaMap]
+    [mahasiswaMap, myEmail]
   );
 
   const handleOpenCard = useCallback(
@@ -500,6 +585,62 @@ function ForumHotWidget({
     },
     [onOpenThread, headerAction]
   );
+
+  const handleGoLogin = useCallback(() => {
+    if (onOpenLogin) {
+      onOpenLogin();
+    } else if (typeof portalData?.navigateToRoute === 'function') {
+      portalData.navigateToRoute('login');
+    } else {
+      headerAction?.();
+    }
+  }, [onOpenLogin, portalData, headerAction]);
+
+  // LOCKED STATE UNTUK MODE TAMU (TIDAK ADA KUERI ATAU CUPLIKAN THREAD)
+  if (!isLoggedIn) {
+    return (
+      <section className="liquid-glass rounded-2xl overflow-hidden animate-fade-in">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
+              <Flame className="w-3.5 h-3.5" />
+            </div>
+            <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
+              Diskusi Hangat
+            </h3>
+          </div>
+          <span className="badge-warning inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
+            <Lock className="w-2.5 h-2.5" />
+            <span>Khusus Anggota</span>
+          </span>
+        </div>
+
+        <div className="p-5 sm:p-6 text-center space-y-3">
+          <div className="w-11 h-11 rounded-2xl bg-[var(--bg-muted)] border border-[var(--border-strong)] text-[#0EA5E9] dark:text-[#38BDF8] flex items-center justify-center mx-auto">
+            <Lock className="w-5 h-5" />
+          </div>
+          <div className="space-y-1 max-w-sm mx-auto">
+            <h4 className="text-sm font-extrabold text-[var(--text-primary)]">
+              Diskusi Kelas Terkunci
+            </h4>
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              Masuk untuk melihat dan ikut berdiskusi bersama anggota kelas.
+            </p>
+          </div>
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={handleGoLogin}
+              className="btn-primary px-4 py-2 text-xs rounded-full active:scale-95"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Masuk untuk Akses Forum</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="liquid-glass rounded-2xl overflow-hidden animate-fade-in">
@@ -647,16 +788,25 @@ function ForumHotWidget({
                 style={{ animationDelay: `${Math.min(idx, 5) * 30}ms` }}
                 className="animate-card-enter group px-3.5 py-2.5 flex items-center gap-2.5 hover:bg-[var(--bg-subtle)]/75 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#38BDF8]/50"
               >
-                <SafeAvatar
-                  src={author.avatarUrl}
-                  alt={author.name}
-                  className="w-7 h-7 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
-                  fallback={
-                    <span className="w-7 h-7 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0">
-                      {getInitials(author.name)}
-                    </span>
-                  }
-                />
+                {author.isAnonymous ? (
+                  <span
+                    title={author.name}
+                    className="w-7 h-7 rounded-full bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)] inline-flex items-center justify-center shrink-0"
+                  >
+                    <EyeOff className="w-3.5 h-3.5" />
+                  </span>
+                ) : (
+                  <SafeAvatar
+                    src={author.avatarUrl}
+                    alt={author.name}
+                    className="w-7 h-7 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
+                    fallback={
+                      <span className="w-7 h-7 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0">
+                        {getInitials(author.name)}
+                      </span>
+                    }
+                  />
+                )}
 
                 <div className="flex-1 min-w-0">
                   <h4 className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] transition-colors line-clamp-2 leading-snug">
@@ -671,6 +821,12 @@ function ForumHotWidget({
                       <MessageSquare className="w-3 h-3" />
                       <span>{replyCount}</span>
                     </span>
+                    {thread.is_mention_only && (
+                      <Lock
+                        title="Khusus Mention"
+                        className="w-3 h-3 text-indigo-500 dark:text-indigo-300 shrink-0"
+                      />
+                    )}
                     {isSolved && (
                       <CheckCircle2
                         title="Terjawab"
@@ -719,16 +875,25 @@ function ForumHotWidget({
                 style={{ animationDelay: `${Math.min(idx, 5) * 30}ms` }}
                 className="animate-card-enter group px-4 sm:px-5 py-3.5 flex items-start gap-2.5 hover:bg-[var(--bg-subtle)]/70 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#38BDF8]/50"
               >
-                <SafeAvatar
-                  src={author.avatarUrl}
-                  alt={author.name}
-                  className="w-7 h-7 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)] mt-0.5"
-                  fallback={
-                    <span className="w-7 h-7 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
-                      {getInitials(author.name)}
-                    </span>
-                  }
-                />
+                {author.isAnonymous ? (
+                  <span
+                    title={author.name}
+                    className="w-7 h-7 rounded-full bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)] inline-flex items-center justify-center shrink-0 mt-0.5"
+                  >
+                    <EyeOff className="w-3.5 h-3.5" />
+                  </span>
+                ) : (
+                  <SafeAvatar
+                    src={author.avatarUrl}
+                    alt={author.name}
+                    className="w-7 h-7 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)] mt-0.5"
+                    fallback={
+                      <span className="w-7 h-7 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
+                        {getInitials(author.name)}
+                      </span>
+                    }
+                  />
+                )}
 
                 <div className="flex-1 min-w-0 space-y-1">
                   <div className="flex items-center justify-between gap-1.5">
@@ -742,6 +907,15 @@ function ForumHotWidget({
                       >
                         · {formatTimeShort(thread.created_at)}
                       </span>
+                      {thread.is_mention_only && (
+                        <span
+                          title="Khusus Mention"
+                          className="inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full bg-indigo-500/14 text-indigo-700 dark:text-indigo-300 border border-indigo-500/35 shrink-0"
+                        >
+                          <Lock className="w-2.5 h-2.5" />
+                          <span className="hidden sm:inline">Privat</span>
+                        </span>
+                      )}
                       {thread.is_pinned && (
                         <Pin
                           title="Disematkan"

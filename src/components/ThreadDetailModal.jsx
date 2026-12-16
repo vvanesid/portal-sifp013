@@ -39,6 +39,7 @@ import {
   Edit3,
   ExternalLink,
   Eye,
+  EyeOff,
   Link2,
   Loader2,
   Lock,
@@ -116,7 +117,13 @@ function formatBlockquoteSnippet(rawText) {
     .join('\n');
 }
 
-function deriveMentionHandle(displayName, email) {
+function isAnonymousDisplayLabel(label) {
+  const lower = String(label || '').trim().toLowerCase();
+  return lower === 'mahasiswa anonim' || lower === 'anonim (anda)' || lower === 'anonim';
+}
+
+function deriveMentionHandle(displayName, email, isAnonymous = false) {
+  if (isAnonymous || isAnonymousDisplayLabel(displayName)) return '';
   const base = (displayName || email?.split('@')[0] || '')
     .trim()
     .split(/\s+/)[0]
@@ -223,13 +230,18 @@ const CommentNode = memo(function CommentNode({
 }) {
   const [collapsed, setCollapsed] = useState(false);
 
+  const isCommentAnonymous = Boolean(node.is_anonymous);
   const commentAuthorEmail = normalizeEmail(node.author_email);
   const threadAuthorEmail = normalizeEmail(thread.author_email);
   const isThreadOwner = Boolean(threadAuthorEmail) && threadAuthorEmail === normalizedUserEmail;
   const isCommentOwner = Boolean(commentAuthorEmail) && commentAuthorEmail === normalizedUserEmail;
   const isThreadCreator = Boolean(commentAuthorEmail) && commentAuthorEmail === threadAuthorEmail;
+  // Jangan bocorkan identitas pembuat thread non-anonim yang memilih membalas secara anonim
+  const showOpBadge = isThreadCreator && (!isCommentAnonymous || Boolean(thread.is_anonymous));
 
-  const authorInfo = resolveAuthorProfile(node.author_email, node.author_name);
+  const authorInfo = resolveAuthorProfile(node.author_email, node.author_name, {
+    isAnonymous: isCommentAnonymous,
+  });
   const agreeEmails = normalizeAgreeEmails(node, localAgrees);
   const hasAgreed =
     !isGuest && Boolean(normalizedUserEmail) && agreeEmails.includes(normalizedUserEmail);
@@ -262,18 +274,27 @@ const CommentNode = memo(function CommentNode({
       <div className="flex items-stretch gap-2.5 sm:gap-3">
         {/* Kolom Kiri: Avatar + Garis Vertikal Konektor (Threads / Reddit Style) */}
         <div className="flex flex-col items-center shrink-0">
-          <SafeAvatar
-            src={authorInfo.avatarUrl}
-            alt={authorInfo.displayName}
-            className={`${avatarSizeCls} rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0 mt-0.5`}
-            fallback={
-              <span
-                className={`${avatarSizeCls} rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5`}
-              >
-                {getInitials(authorInfo.displayName)}
-              </span>
-            }
-          />
+          {isCommentAnonymous ? (
+            <span
+              title={authorInfo.displayName}
+              className={`${avatarSizeCls} rounded-full bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)] inline-flex items-center justify-center shrink-0 mt-0.5`}
+            >
+              <EyeOff className={depth === 0 ? 'w-3.5 h-3.5' : 'w-3 h-3'} />
+            </span>
+          ) : (
+            <SafeAvatar
+              src={authorInfo.avatarUrl}
+              alt={authorInfo.displayName}
+              className={`${avatarSizeCls} rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0 mt-0.5`}
+              fallback={
+                <span
+                  className={`${avatarSizeCls} rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5`}
+                >
+                  {getInitials(authorInfo.displayName)}
+                </span>
+              }
+            />
+          )}
           {showVerticalConnector && (
             <div
               aria-hidden="true"
@@ -300,13 +321,30 @@ const CommentNode = memo(function CommentNode({
                   {authorInfo.displayName}
                 </span>
 
-                {isThreadCreator && (
+                {isCommentAnonymous && isAdmin && authorInfo.realName && (
+                  <span
+                    title={`Identitas asli (Moderasi Admin): ${authorInfo.realName}`}
+                    className="badge-danger inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full shrink-0"
+                  >
+                    <ShieldCheck className="w-2.5 h-2.5" />
+                    <span className="truncate max-w-[100px]">{authorInfo.realName}</span>
+                  </span>
+                )}
+
+                {showOpBadge && (
                   <span className="badge-info text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full">
                     OP
                   </span>
                 )}
 
-                <ContributorBadge points={authorInfo.points} email={node.author_email} compact />
+                {!isCommentAnonymous && (
+                  <ContributorBadge
+                    points={authorInfo.points}
+                    email={node.author_email}
+                    isAnonymous={isCommentAnonymous}
+                    compact
+                  />
+                )}
 
                 {isOfficialSolution && (
                   <span className="badge-success inline-flex items-center gap-0.5 text-[10px] font-extrabold px-1.5 py-0.2 rounded-full">
@@ -388,7 +426,7 @@ const CommentNode = memo(function CommentNode({
               </div>
             ) : (
               <div
-                data-quotable-author={authorInfo.displayName}
+                data-quotable-author={isCommentAnonymous ? 'Mahasiswa Anonim' : authorInfo.displayName}
                 className="text-[13px] sm:text-[13.5px] text-[var(--text-primary)] leading-relaxed whitespace-pre-line break-words select-text"
               >
                 <FormattedText text={node.konten} maxChars={1600} />
@@ -582,6 +620,8 @@ export default function ThreadDetailModal({
   triggerAutoToast,
 }) {
   const threadId = thread?.id ?? null;
+  const isThreadAnonymous = Boolean(thread?.is_anonymous);
+  const isThreadMentionOnly = Boolean(thread?.is_mention_only);
   const threadAuthorEmail = normalizeEmail(thread?.author_email);
   const isThreadOwner =
     !isGuest && Boolean(threadAuthorEmail) && threadAuthorEmail === normalizedUserEmail;
@@ -606,10 +646,11 @@ export default function ThreadDetailModal({
   const [editingCommentText, setEditingCommentText] = useState('');
   const [savingCommentEdit, setSavingCommentEdit] = useState(false);
 
-  // State Form Balasan Baru
+  // State Form Balasan Baru (termasuk Mode Anonim)
   const [replyText, setReplyText] = useState(() => readSessionReplyDraft(threadId));
   const [replyTab, setReplyTab] = useState('write');
   const [replyTarget, setReplyTarget] = useState(null);
+  const [isAnonymousReply, setIsAnonymousReply] = useState(false);
   const [sendingReply, setSendingReply] = useState(false);
 
   // State @Mention Autocomplete Balasan
@@ -642,7 +683,7 @@ export default function ThreadDetailModal({
 
   // Kunci scroll halaman latar saat modal aktif tanpa merusak modal lain
   useEffect(() => {
-    if (typeof document === 'undefined') return undefined;
+    if (isGuest || typeof document === 'undefined') return undefined;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
@@ -653,7 +694,7 @@ export default function ThreadDetailModal({
         document.body.style.overflow = prevOverflow === 'hidden' ? '' : prevOverflow;
       }
     };
-  }, []);
+  }, [isGuest]);
 
   // Reset state lokal saat berpindah thread lewat Prev / Next
   useEffect(() => {
@@ -665,6 +706,7 @@ export default function ThreadDetailModal({
     setEditingCommentId(null);
     setEditingCommentText('');
     setReplyTarget(null);
+    setIsAnonymousReply(false);
     setMentionState(null);
     setSelectionQuote(null);
     setReplyTab('write');
@@ -677,8 +719,9 @@ export default function ThreadDetailModal({
 
   // Persist draft balasan per thread di sessionStorage
   useEffect(() => {
+    if (isGuest) return;
     writeSessionReplyDraft(threadId, replyText);
-  }, [threadId, replyText]);
+  }, [isGuest, threadId, replyText]);
 
   // Validasi real-time URL lampiran saat Edit Thread
   const editLinkValidation = useMemo(() => {
@@ -711,7 +754,7 @@ export default function ThreadDetailModal({
 
   // Supabase Realtime Broadcast untuk indikator sedang mengetik (jeda 60ms StrictMode guard)
   useEffect(() => {
-    if (!threadId || !isSupabaseConfigured) return undefined;
+    if (isGuest || !threadId || !isSupabaseConfigured) return undefined;
 
     let cancelled = false;
     let channel = null;
@@ -728,11 +771,9 @@ export default function ThreadDetailModal({
           const senderEmail = normalizeEmail(payload.email);
           if (!senderEmail || senderEmail === normalizedUserEmail) return;
 
-          const cleanName = sanitizeModalInput(
-            payload.name || senderEmail.split('@')[0],
-            40,
-            false
-          );
+          const cleanName = payload.isAnonymous
+            ? 'Mahasiswa Anonim'
+            : sanitizeModalInput(payload.name || senderEmail.split('@')[0], 40, false);
           if (!cleanName) return;
 
           setTypingUsers((prev) => ({
@@ -777,7 +818,7 @@ export default function ThreadDetailModal({
         supabase.removeChannel(channel);
       }
     };
-  }, [threadId, normalizedUserEmail]);
+  }, [isGuest, threadId, normalizedUserEmail]);
 
   const broadcastTypingSignal = useCallback(() => {
     if (isGuest || !normalizedUserEmail || !typingChannelRef.current || !isSupabaseConfigured) {
@@ -787,11 +828,9 @@ export default function ThreadDetailModal({
     if (now - lastTypingSentAtRef.current < TYPING_THROTTLE_MS) return;
     lastTypingSentAtRef.current = now;
 
-    const safeName = sanitizeModalInput(
-      currentUserName || userEmail?.split('@')[0] || 'Anggota',
-      40,
-      false
-    );
+    const safeName = isAnonymousReply
+      ? 'Mahasiswa Anonim'
+      : sanitizeModalInput(currentUserName || userEmail?.split('@')[0] || 'Anggota', 40, false);
 
     typingChannelRef.current
       .send({
@@ -800,14 +839,16 @@ export default function ThreadDetailModal({
         payload: {
           email: normalizedUserEmail,
           name: safeName,
+          isAnonymous: Boolean(isAnonymousReply),
           ts: now,
         },
       })
       .catch(() => {});
-  }, [isGuest, normalizedUserEmail, currentUserName, userEmail]);
+  }, [isGuest, normalizedUserEmail, isAnonymousReply, currentUserName, userEmail]);
 
   // Pintasan keyboard modal: Escape & Navigasi Prev/Next
   useEffect(() => {
+    if (isGuest) return undefined;
     const handleKeyDown = (e) => {
       if (document.querySelector('[data-confirm-modal="true"], [data-forum-lightbox="true"]')) {
         return;
@@ -860,6 +901,7 @@ export default function ThreadDetailModal({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
+    isGuest,
     mentionState,
     selectionQuote,
     editingCommentId,
@@ -947,7 +989,7 @@ export default function ThreadDetailModal({
       return;
     }
 
-    const handle = deriveMentionHandle(selectionQuote.authorName, '');
+    const handle = deriveMentionHandle(selectionQuote.authorName, '', false);
     const attribution = handle ? `@${handle}\n` : '';
     const insertion = `${attribution}${quotedBlock}\n\n`;
 
@@ -975,8 +1017,11 @@ export default function ThreadDetailModal({
   }, [selectionQuote, triggerAutoToast]);
 
   const authorInfo = useMemo(
-    () => resolveAuthorProfile(thread?.author_email, thread?.author_name),
-    [resolveAuthorProfile, thread?.author_email, thread?.author_name]
+    () =>
+      resolveAuthorProfile(thread?.author_email, thread?.author_name, {
+        isAnonymous: isThreadAnonymous,
+      }),
+    [resolveAuthorProfile, thread?.author_email, thread?.author_name, isThreadAnonymous]
   );
 
   const upvoteList = Array.isArray(thread?.upvotes) ? thread.upvotes : [];
@@ -1010,7 +1055,8 @@ export default function ThreadDetailModal({
     if (!officialSolutionComment) return null;
     return resolveAuthorProfile(
       officialSolutionComment.author_email,
-      officialSolutionComment.author_name
+      officialSolutionComment.author_name,
+      { isAnonymous: Boolean(officialSolutionComment.is_anonymous) }
     );
   }, [officialSolutionComment, resolveAuthorProfile]);
 
@@ -1255,9 +1301,10 @@ export default function ThreadDetailModal({
     [savingCommentEdit, onSaveEditComment, editingCommentText]
   );
 
-  // Handlers Balas & Kutip Komentar
+  // Handlers Balas & Kutip Komentar (tanpa membocorkan handle email komentar anonim)
   const handleReplyToComment = useCallback((comment, displayName) => {
-    const handle = deriveMentionHandle(displayName, comment.author_email);
+    const isAnon = Boolean(comment.is_anonymous);
+    const handle = deriveMentionHandle(displayName, comment.author_email, isAnon);
     const snippet =
       (comment.konten || '').length > 75
         ? `${comment.konten.slice(0, 75).trimEnd()}...`
@@ -1265,7 +1312,7 @@ export default function ThreadDetailModal({
 
     setReplyTarget({
       id: comment.id,
-      authorName: displayName,
+      authorName: isAnon ? 'Mahasiswa Anonim' : displayName,
       snippet,
     });
     setReplyTab('write');
@@ -1289,15 +1336,16 @@ export default function ThreadDetailModal({
   }, []);
 
   const handleQuoteComment = useCallback((comment, displayName) => {
+    const isAnon = Boolean(comment.is_anonymous);
     const quoted = formatBlockquoteSnippet(comment.konten || '');
     if (!quoted) return;
-    const handle = deriveMentionHandle(displayName, comment.author_email);
+    const handle = deriveMentionHandle(displayName, comment.author_email, isAnon);
     const header = handle ? `@${handle}\n` : '';
     const block = `${header}${quoted}\n\n`;
 
     setReplyTarget({
       id: comment.id,
-      authorName: displayName,
+      authorName: isAnon ? 'Mahasiswa Anonim' : displayName,
       snippet:
         (comment.konten || '').length > 75
           ? `${comment.konten.slice(0, 75).trimEnd()}...`
@@ -1339,10 +1387,11 @@ export default function ThreadDetailModal({
       const rawParentId = replyTarget?.id ?? null;
       const parentId =
         rawParentId !== null && !String(rawParentId).startsWith('temp-') ? rawParentId : null;
-      const ok = await onAddComment(thread, replyText, parentId);
+      const ok = await onAddComment(thread, replyText, parentId, isAnonymousReply);
       if (ok && isMountedRef.current) {
         setReplyText('');
         setReplyTarget(null);
+        setIsAnonymousReply(false);
         setMentionState(null);
         setReplyTab('write');
         writeSessionReplyDraft(thread.id, '');
@@ -1353,12 +1402,14 @@ export default function ThreadDetailModal({
     }
   };
 
-  if (!thread || typeof document === 'undefined') return null;
+  if (isGuest || !thread || typeof document === 'undefined') return null;
 
   const topAccentLine = officialSolutionComment
     ? 'from-emerald-400 via-emerald-500 to-teal-400'
     : thread.is_locked
     ? 'from-amber-400 via-amber-500 to-orange-400'
+    : isThreadMentionOnly
+    ? 'from-indigo-400 via-indigo-500 to-sky-400'
     : 'from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]';
 
   return createPortal(
@@ -1437,6 +1488,16 @@ export default function ThreadDetailModal({
               </button>
             </div>
 
+            {isThreadMentionOnly && (
+              <span
+                title="Diskusi privat: hanya terlihat oleh pembuat, admin, dan mahasiswa yang di-mention"
+                className="inline-flex items-center gap-1 text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full bg-indigo-500/14 text-indigo-700 border border-indigo-500/35 dark:bg-indigo-400/18 dark:text-indigo-300 dark:border-indigo-400/40 shrink-0"
+              >
+                <Lock className="w-2.5 h-2.5" />
+                <span>Khusus Mention</span>
+              </span>
+            )}
+
             <span
               className={`text-[10.5px] font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${getKategoriStyle(
                 thread.kategori
@@ -1499,16 +1560,25 @@ export default function ThreadDetailModal({
             {/* Post Utama dengan Garis Konektor Vertikal */}
             <section className="flex items-stretch gap-3 sm:gap-3.5">
               <div className="flex flex-col items-center shrink-0">
-                <SafeAvatar
-                  src={authorInfo.avatarUrl}
-                  alt={authorInfo.displayName}
-                  className="w-10 h-10 rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0"
-                  fallback={
-                    <span className="w-10 h-10 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 text-xs font-extrabold inline-flex items-center justify-center shrink-0">
-                      {getInitials(authorInfo.displayName)}
-                    </span>
-                  }
-                />
+                {isThreadAnonymous ? (
+                  <span
+                    title={authorInfo.displayName}
+                    className="w-10 h-10 rounded-full bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)] inline-flex items-center justify-center shrink-0"
+                  >
+                    <EyeOff className="w-5 h-5" />
+                  </span>
+                ) : (
+                  <SafeAvatar
+                    src={authorInfo.avatarUrl}
+                    alt={authorInfo.displayName}
+                    className="w-10 h-10 rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0"
+                    fallback={
+                      <span className="w-10 h-10 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 text-xs font-extrabold inline-flex items-center justify-center shrink-0">
+                        {getInitials(authorInfo.displayName)}
+                      </span>
+                    }
+                  />
+                )}
                 {comments.length > 0 && (
                   <div
                     aria-hidden="true"
@@ -1525,12 +1595,24 @@ export default function ThreadDetailModal({
                       <span className="text-sm font-extrabold text-[var(--text-primary)] truncate">
                         {authorInfo.displayName}
                       </span>
-                      <ContributorBadge
-                        points={authorInfo.points}
-                        email={thread.author_email}
-                        showPoints
-                        compact
-                      />
+                      {isThreadAnonymous && isAdmin && authorInfo.realName && (
+                        <span
+                          title={`Identitas asli (Moderasi Admin): ${authorInfo.realName}`}
+                          className="badge-danger inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0"
+                        >
+                          <ShieldCheck className="w-3 h-3" />
+                          <span>Asli: {authorInfo.realName}</span>
+                        </span>
+                      )}
+                      {!isThreadAnonymous && (
+                        <ContributorBadge
+                          points={authorInfo.points}
+                          email={thread.author_email}
+                          isAnonymous={isThreadAnonymous}
+                          showPoints
+                          compact
+                        />
+                      )}
                     </div>
                     <p
                       title={formatFullTimestamp(thread.created_at)}
@@ -1893,7 +1975,7 @@ export default function ThreadDetailModal({
                     </h2>
 
                     <div
-                      data-quotable-author={authorInfo.displayName}
+                      data-quotable-author={isThreadAnonymous ? 'Mahasiswa Anonim' : authorInfo.displayName}
                       className="text-sm text-[var(--text-secondary)] leading-relaxed whitespace-pre-line break-words select-text"
                     >
                       <FormattedText text={thread.konten} maxChars={10000} />
@@ -2057,32 +2139,59 @@ export default function ThreadDetailModal({
                   </div>
 
                   <div className="flex items-start gap-2.5">
-                    <SafeAvatar
-                      src={officialSolutionAuthor.avatarUrl}
-                      alt={officialSolutionAuthor.displayName}
-                      className="w-7 h-7 rounded-full object-cover border border-emerald-500/35 bg-[var(--bg-surface)] shrink-0 mt-0.5"
-                      fallback={
-                        <span className="w-7 h-7 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
-                          {getInitials(officialSolutionAuthor.displayName)}
-                        </span>
-                      }
-                    />
+                    {officialSolutionComment.is_anonymous ? (
+                      <span
+                        title={officialSolutionAuthor.displayName}
+                        className="w-7 h-7 rounded-full bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-emerald-500/35 inline-flex items-center justify-center shrink-0 mt-0.5"
+                      >
+                        <EyeOff className="w-3.5 h-3.5" />
+                      </span>
+                    ) : (
+                      <SafeAvatar
+                        src={officialSolutionAuthor.avatarUrl}
+                        alt={officialSolutionAuthor.displayName}
+                        className="w-7 h-7 rounded-full object-cover border border-emerald-500/35 bg-[var(--bg-surface)] shrink-0 mt-0.5"
+                        fallback={
+                          <span className="w-7 h-7 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
+                            {getInitials(officialSolutionAuthor.displayName)}
+                          </span>
+                        }
+                      />
+                    )}
                     <div className="flex-1 min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-extrabold text-[var(--text-primary)] truncate">
                           {officialSolutionAuthor.displayName}
                         </span>
-                        <ContributorBadge
-                          points={officialSolutionAuthor.points}
-                          email={officialSolutionComment.author_email}
-                          compact
-                        />
+                        {officialSolutionComment.is_anonymous &&
+                          isAdmin &&
+                          officialSolutionAuthor.realName && (
+                            <span
+                              title={`Identitas asli (Moderasi Admin): ${officialSolutionAuthor.realName}`}
+                              className="badge-danger inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full shrink-0"
+                            >
+                              <ShieldCheck className="w-2.5 h-2.5" />
+                              <span>{officialSolutionAuthor.realName}</span>
+                            </span>
+                          )}
+                        {!officialSolutionComment.is_anonymous && (
+                          <ContributorBadge
+                            points={officialSolutionAuthor.points}
+                            email={officialSolutionComment.author_email}
+                            isAnonymous={Boolean(officialSolutionComment.is_anonymous)}
+                            compact
+                          />
+                        )}
                         <span className="text-[11px] text-[var(--text-muted)]">
                           · {formatTimeAgo(officialSolutionComment.created_at)}
                         </span>
                       </div>
                       <div
-                        data-quotable-author={officialSolutionAuthor.displayName}
+                        data-quotable-author={
+                          officialSolutionComment.is_anonymous
+                            ? 'Mahasiswa Anonim'
+                            : officialSolutionAuthor.displayName
+                        }
                         className="text-[13px] sm:text-[13.5px] text-[var(--text-primary)] leading-relaxed whitespace-pre-line break-words select-text"
                       >
                         <FormattedText text={officialSolutionComment.konten} maxChars={900} />
@@ -2149,23 +2258,7 @@ export default function ThreadDetailModal({
             </div>
           )}
 
-          {isGuest ? (
-            <div className="flex items-center justify-between gap-3 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-4 py-2.5">
-              <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                Masuk untuk membalas diskusi.
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  requireLogin?.('forum', 'Masuk untuk membalas diskusi.');
-                }}
-                className="btn-primary px-3.5 py-1.5 text-xs rounded-full shrink-0"
-              >
-                Masuk
-              </button>
-            </div>
-          ) : thread.is_locked && !isAdmin ? (
+          {thread.is_locked && !isAdmin ? (
             <div className="badge-warning flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold">
               <Lock className="w-4 h-4 shrink-0" />
               <span>Diskusi dikunci moderator.</span>
@@ -2192,7 +2285,7 @@ export default function ThreadDetailModal({
                 </div>
               )}
 
-              {/* Toolbar Formatting & Switch Tulis/Pratinjau */}
+              {/* Toolbar Formatting, Toggle Balas Anonim & Switch Tulis/Pratinjau */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1">
                   <button
@@ -2222,6 +2315,21 @@ export default function ThreadDetailModal({
                     className="btn-ghost px-2 py-1 text-[11px]"
                   >
                     @Mention
+                  </button>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={isAnonymousReply}
+                    onClick={() => setIsAnonymousReply((prev) => !prev)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border inline-flex items-center gap-1 transition active:scale-95 cursor-pointer ${
+                      isAnonymousReply
+                        ? 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/65 dark:bg-sky-400/20 dark:text-[#7DD3FC]'
+                        : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <EyeOff className="w-3 h-3" />
+                    <span>Balas Anonim</span>
                   </button>
                 </div>
 
@@ -2382,7 +2490,9 @@ export default function ThreadDetailModal({
                       }
                     }}
                     placeholder={
-                      replyTarget
+                      isAnonymousReply
+                        ? 'Tulis balasan sebagai Mahasiswa Anonim...'
+                        : replyTarget
                         ? `Balas ${replyTarget.authorName}...`
                         : 'Tulis balasan... (@mention, Ctrl+Enter kirim)'
                     }

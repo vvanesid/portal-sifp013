@@ -238,47 +238,65 @@ function resolveAuthorKey(record) {
   );
   if (uid) return `uid:${uid}`;
 
+  if (record.is_anonymous) return '';
+
   const name = sanitizePlainText(
     String(record.author_name || record.nama_penulis || record.nama || ''),
     { maxLen: 120, preserveNewlines: false }
   ).toLowerCase();
-  if (name && name !== 'mahasiswa' && name !== 'anonim') return `name:${name}`;
+  if (name && name !== 'mahasiswa' && name !== 'anonim' && name !== 'mahasiswa anonim') {
+    return `name:${name}`;
+  }
 
   return '';
 }
 
-// Bangun peringkat kontributor tanpa menyimpan PII sensitif (UU PDP)
+// Bangun peringkat kontributor tanpa menyimpan PII sensitif maupun membocorkan akun yang hanya anonim (UU PDP)
 export function buildContributorLeaderboard(threads = [], replies = [], { limit = 10 } = {}) {
   const map = new Map();
   const threadAuthorById = new Map();
   const solutionIds = new Set();
 
   const ensureEntry = (record, key) => {
+    const isAnon = Boolean(record?.is_anonymous);
     if (!map.has(key)) {
       map.set(key, {
         key,
-        name:
-          sanitizePlainText(
-            String(record.author_name || record.nama_penulis || record.nama || 'Mahasiswa'),
-            { maxLen: 120, preserveNewlines: false }
-          ) || 'Mahasiswa',
-        nim: sanitizePlainText(String(record.author_nim || record.nim || ''), {
-          maxLen: 30,
-          preserveNewlines: false,
-        }),
-        avatarUrl: sanitizeAvatarUrl(record.author_avatar || record.avatar_url || ''),
+        name: isAnon
+          ? 'Mahasiswa'
+          : sanitizePlainText(
+              String(record.author_name || record.nama_penulis || record.nama || 'Mahasiswa'),
+              { maxLen: 120, preserveNewlines: false }
+            ) || 'Mahasiswa',
+        nim: isAnon
+          ? ''
+          : sanitizePlainText(String(record.author_nim || record.nim || ''), {
+              maxLen: 30,
+              preserveNewlines: false,
+            }),
+        avatarUrl: isAnon
+          ? ''
+          : sanitizeAvatarUrl(record.author_avatar || record.avatar_url || ''),
         threadsCount: 0,
         qualifyingThreadsCount: 0,
         repliesCount: 0,
         qualifyingRepliesCount: 0,
         likesCount: 0,
         solvedCount: 0,
+        publicActivityCount: 0,
         score: 0,
         rank: 0,
         tier: CONTRIBUTOR_TIERS[CONTRIBUTOR_TIERS.length - 1],
       });
-    } else {
+    } else if (!isAnon) {
       const existing = map.get(key);
+      if (existing.name === 'Mahasiswa') {
+        const nextName = sanitizePlainText(
+          String(record.author_name || record.nama_penulis || record.nama || ''),
+          { maxLen: 120, preserveNewlines: false }
+        );
+        if (nextName) existing.name = nextName;
+      }
       if (!existing.avatarUrl && (record.author_avatar || record.avatar_url)) {
         existing.avatarUrl = sanitizeAvatarUrl(record.author_avatar || record.avatar_url);
       }
@@ -309,6 +327,9 @@ export function buildContributorLeaderboard(threads = [], replies = [], { limit 
 
       const contentLen = getSubstantiveLength(th.konten || th.content || '', 5000);
       entry.threadsCount += 1;
+      if (!th.is_anonymous) {
+        entry.publicActivityCount += 1;
+      }
       if (contentLen >= SCORE_MIN_LENGTHS.THREAD) {
         entry.qualifyingThreadsCount += 1;
       }
@@ -335,6 +356,9 @@ export function buildContributorLeaderboard(threads = [], replies = [], { limit 
       const contentLen = getSubstantiveLength(rep.konten || rep.content || '', 3000);
 
       entry.repliesCount += 1;
+      if (!rep.is_anonymous) {
+        entry.publicActivityCount += 1;
+      }
       if (!isOwnThread && contentLen >= SCORE_MIN_LENGTHS.REPLY) {
         entry.qualifyingRepliesCount += 1;
       }
@@ -369,7 +393,7 @@ export function buildContributorLeaderboard(threads = [], replies = [], { limit 
         tier: getContributorTier(score),
       };
     })
-    .filter((item) => item.score > 0)
+    .filter((item) => item.score > 0 && item.publicActivityCount > 0)
     .sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
       if (b.solvedCount !== a.solvedCount) return b.solvedCount - a.solvedCount;
@@ -391,6 +415,9 @@ export function buildContributorLeaderboard(threads = [], replies = [], { limit 
  * - Komentar substantif di thread orang lain (>= 15 karakter): +2p
  * - Upvote / Setuju valid dari user lain (terdeduplikasi): +3p
  * - Jawaban ditandai Terjawab (is_solved): +15p
+ *
+ * Kontribusi anonim tetap dihitung adil pada `scoreMap` pemilik akun,
+ * namun akun yang hanya berkontribusi secara anonim tidak ditampilkan di papan `ranking` publik.
  */
 export function buildContributorMap(threads = [], comments = [], mahasiswaMap = {}) {
   const scoreMap = {};
@@ -417,12 +444,14 @@ export function buildContributorMap(threads = [], comments = [], mahasiswaMap = 
       ? mahasiswaMap
       : {};
 
-  const ensureAuthor = (email, fallbackName) => {
+  const ensureAuthor = (email, fallbackName, isAnonymous = false) => {
     const cleanEmail = normalizeEmail(email);
-    const cleanFallback = sanitizePlainText(String(fallbackName || ''), {
-      maxLen: 120,
-      preserveNewlines: false,
-    });
+    const cleanFallback = isAnonymous
+      ? ''
+      : sanitizePlainText(String(fallbackName || ''), {
+          maxLen: 120,
+          preserveNewlines: false,
+        });
     const key = cleanEmail || cleanFallback.toLowerCase();
     if (!key || FORBIDDEN_KEYS.has(key)) return null;
 
@@ -449,6 +478,7 @@ export function buildContributorMap(threads = [], comments = [], mahasiswaMap = 
         qualifyingRepliesCount: 0,
         likesCount: 0,
         solvedCount: 0,
+        publicActivityCount: 0,
         rank: 0,
         tier: CONTRIBUTOR_TIERS[CONTRIBUTOR_TIERS.length - 1],
       };
@@ -459,7 +489,8 @@ export function buildContributorMap(threads = [], comments = [], mahasiswaMap = 
   if (Array.isArray(threads)) {
     threads.forEach((t) => {
       if (!t || typeof t !== 'object') return;
-      const entry = ensureAuthor(t.author_email, t.author_name);
+      const isAnon = Boolean(t.is_anonymous);
+      const entry = ensureAuthor(t.author_email, t.author_name, isAnon);
       if (!entry) return;
 
       const contentLen = getSubstantiveLength(t.konten || '', 5000);
@@ -467,6 +498,9 @@ export function buildContributorMap(threads = [], comments = [], mahasiswaMap = 
       const validUpvotes = countValidExternalVotes(t.upvotes, entry.email);
 
       entry.threadsCount += 1;
+      if (!isAnon) {
+        entry.publicActivityCount += 1;
+      }
       if (isSubstantiveThread) {
         entry.qualifyingThreadsCount += 1;
         entry.points += SCORE_WEIGHTS.THREAD;
@@ -479,7 +513,8 @@ export function buildContributorMap(threads = [], comments = [], mahasiswaMap = 
   if (Array.isArray(comments)) {
     comments.forEach((c) => {
       if (!c || typeof c !== 'object') return;
-      const entry = ensureAuthor(c.author_email, c.author_name);
+      const isAnon = Boolean(c.is_anonymous);
+      const entry = ensureAuthor(c.author_email, c.author_name, isAnon);
       if (!entry) return;
 
       const threadOwnerEmail = threadAuthorById.get(String(c.thread_id || '')) || '';
@@ -491,6 +526,9 @@ export function buildContributorMap(threads = [], comments = [], mahasiswaMap = 
       const isSol = Boolean(c.is_solution) || solutionIds.has(String(c.id));
 
       entry.repliesCount += 1;
+      if (!isAnon) {
+        entry.publicActivityCount += 1;
+      }
       if (isSubstantiveReply) {
         entry.qualifyingRepliesCount += 1;
         entry.points += SCORE_WEIGHTS.REPLY;
@@ -509,7 +547,12 @@ export function buildContributorMap(threads = [], comments = [], mahasiswaMap = 
   });
 
   const ranking = Object.values(scoreMap)
-    .filter((item) => item.points > 0 && item.email !== MODERATOR_EMAIL)
+    .filter(
+      (item) =>
+        item.points > 0 &&
+        item.publicActivityCount > 0 &&
+        item.email !== MODERATOR_EMAIL
+    )
     .sort((a, b) => {
       if (b.points !== a.points) return b.points - a.points;
       if (b.solvedCount !== a.solvedCount) return b.solvedCount - a.solvedCount;

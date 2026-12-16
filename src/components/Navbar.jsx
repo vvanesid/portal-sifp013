@@ -81,6 +81,7 @@ export default function Navbar({
     userId && UUID_PATTERN.test(String(userId).trim()) ? String(userId).trim() : null;
   const forumEnabled =
     typeof isFiturAktif === 'function' ? isFiturAktif('modul_forum') : true;
+  const canAccessForum = !isGuest && (forumEnabled || isAdmin);
 
   const goTab = useCallback(
     (tabId) => {
@@ -98,11 +99,11 @@ export default function Navbar({
   const handlePrefetch = useCallback(
     (tabId) => {
       const safeRoute = resolvePortalRouteId(tabId);
-      if (safeRoute) {
-        prefetchTab?.(safeRoute);
-      }
+      if (!safeRoute) return;
+      if (safeRoute === 'forum' && isGuest) return;
+      prefetchTab?.(safeRoute);
     },
-    [prefetchTab]
+    [prefetchTab, isGuest]
   );
 
   const handleOpenTaskDestination = useCallback(
@@ -243,7 +244,7 @@ export default function Navbar({
             <span>Beranda</span>
           </button>
 
-          {(forumEnabled || isAdmin) && (
+          {canAccessForum && (
             <button
               type="button"
               onMouseEnter={() => handlePrefetch('forum')}
@@ -384,7 +385,7 @@ export default function Navbar({
             isAdmin={isAdmin}
             activeTasks={activeTugasList}
             urgentTaskCount={urgentTugasCount}
-            onOpenThread={onOpenThread}
+            onOpenThread={isGuest ? undefined : onOpenThread}
             onNavigateTab={goTab}
             onOpenTask={handleOpenTaskDestination}
             onOpenLogin={() => (onOpenLogin ? onOpenLogin() : goTab('login'))}
@@ -517,7 +518,7 @@ export default function Navbar({
               <span>Beranda</span>
             </button>
 
-            {(forumEnabled || isAdmin) && (
+            {canAccessForum && (
               <button
                 type="button"
                 onClick={() => goTab('forum')}

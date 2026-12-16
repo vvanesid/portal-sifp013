@@ -13,26 +13,56 @@ import {
 import ContributorBadge from '../components/ContributorBadge';
 export { ContributorBadge };
 import {
-  BookOpen,
   Check,
   Copy,
   ExternalLink,
+  Feather,
   FileText,
   Film,
   Globe,
   HelpCircle,
   Image as ImageIcon,
+  Lightbulb,
   Maximize2,
+  Megaphone,
   MessageSquare,
   Play,
   Share2,
+  Smile,
   Sparkles,
-  Target,
 } from 'lucide-react';
 
 export const ADMIN_EMAIL = MODERATOR_EMAIL;
-export const KATEGORI_FORUM = ['Semua', 'Kisi-Kisi', 'Catatan Materi', 'Tanya Tugas', 'Diskusi'];
+export const KATEGORI_FORUM = [
+  'Semua',
+  'Diskusi Umum',
+  'Tanya Jawab',
+  'Berbagi Info',
+  'Opini & Cerita',
+  'Hiburan & Santai',
+  'Saran & Masukan',
+];
+export const DEFAULT_FORUM_CATEGORY = 'Diskusi Umum';
 export const MAX_ATTACHMENTS = 4;
+
+const VALID_GENERAL_CATEGORIES = new Set(KATEGORI_FORUM.filter((k) => k !== 'Semua'));
+
+const LEGACY_CATEGORY_MAP = {
+  diskusi: 'Diskusi Umum',
+  'diskusi umum': 'Diskusi Umum',
+  umum: 'Diskusi Umum',
+  'tanya tugas': 'Tanya Jawab',
+  'tanya jawab': 'Tanya Jawab',
+  'kisi-kisi': 'Berbagi Info',
+  'catatan materi': 'Berbagi Info',
+  catatan: 'Berbagi Info',
+  uts: 'Berbagi Info',
+  uas: 'Berbagi Info',
+  'berbagi info': 'Berbagi Info',
+  'opini & cerita': 'Opini & Cerita',
+  'hiburan & santai': 'Hiburan & Santai',
+  'saran & masukan': 'Saran & Masukan',
+};
 
 const MAX_INLINE_RENDER_LEN = 12000;
 const SAFE_IFRAME_SANDBOX =
@@ -101,76 +131,118 @@ export const UPLOAD_PLATFORMS = [
   },
 ];
 
+/**
+ * Memetakan nama kategori lama (Kisi-Kisi, Catatan Materi, Tanya Tugas, Diskusi, dll.)
+ * ke 6 Kategori Umum baru secara konsisten tanpa error.
+ */
+export function normalizeForumCategory(rawKat) {
+  const trimmed = String(rawKat || '').trim();
+  if (!trimmed) return DEFAULT_FORUM_CATEGORY;
+  if (trimmed === 'Semua') return 'Semua';
+  if (VALID_GENERAL_CATEGORIES.has(trimmed)) return trimmed;
+  const mapped = LEGACY_CATEGORY_MAP[trimmed.toLowerCase()];
+  return mapped || DEFAULT_FORUM_CATEGORY;
+}
+
 export function getKategoriLabel(kat) {
-  switch (kat) {
-    case 'Semua':
-      return 'Semua';
-    case 'Kisi-Kisi':
-      return 'Kisi-Kisi';
-    case 'Catatan Materi':
-      return 'Catatan Materi';
-    case 'Tanya Tugas':
-      return 'Tanya Tugas';
-    case 'Diskusi':
-      return 'Diskusi';
-    default:
-      return kat || 'Diskusi';
-  }
+  if (kat === 'Semua') return 'Semua';
+  return normalizeForumCategory(kat);
 }
 
 export function getKategoriShortLabel(kat) {
-  if (kat === 'Catatan Materi') return 'Catatan';
-  return getKategoriLabel(kat);
+  if (kat === 'Semua') return 'Semua';
+  const normalized = normalizeForumCategory(kat);
+  switch (normalized) {
+    case 'Diskusi Umum':
+      return 'Umum';
+    case 'Tanya Jawab':
+      return 'Tanya';
+    case 'Berbagi Info':
+      return 'Info';
+    case 'Opini & Cerita':
+      return 'Opini';
+    case 'Hiburan & Santai':
+      return 'Santai';
+    case 'Saran & Masukan':
+      return 'Saran';
+    default:
+      return normalized;
+  }
 }
 
 export function getKategoriStyle(kat) {
-  switch (kat) {
-    case 'Kisi-Kisi':
-      return 'badge-info';
-    case 'Catatan Materi':
-      return 'badge-success';
-    case 'Tanya Tugas':
+  const normalized = normalizeForumCategory(kat);
+  switch (normalized) {
+    case 'Tanya Jawab':
       return 'badge-warning';
+    case 'Berbagi Info':
+      return 'badge-info';
+    case 'Opini & Cerita':
+      return 'bg-indigo-500/14 text-indigo-700 border-indigo-500/35 dark:bg-indigo-400/18 dark:text-indigo-300 dark:border-indigo-400/40';
+    case 'Hiburan & Santai':
+      return 'bg-fuchsia-500/12 text-fuchsia-700 border-fuchsia-500/35 dark:bg-fuchsia-400/16 dark:text-fuchsia-300 dark:border-fuchsia-400/35';
+    case 'Saran & Masukan':
+      return 'badge-success';
+    case 'Diskusi Umum':
     default:
       return 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]';
   }
 }
 
 export function getKategoriVisualMeta(kat) {
-  switch (kat) {
-    case 'Kisi-Kisi':
-      return {
-        Icon: Target,
-        boxCls:
-          'bg-gradient-to-br from-sky-500/20 via-[#0EA5E9]/15 to-[#0A1326]/20 border-[#38BDF8]/40 text-[#0284C7] dark:text-[#7DD3FC]',
-        iconBgCls: 'bg-sky-500/15 text-[#0284C7] dark:text-[#7DD3FC] border-[#38BDF8]/35',
-        shortTag: 'Kisi-Kisi',
-      };
-    case 'Catatan Materi':
-      return {
-        Icon: BookOpen,
-        boxCls:
-          'bg-gradient-to-br from-emerald-500/20 via-teal-500/15 to-[#0A1326]/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300',
-        iconBgCls:
-          'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35',
-        shortTag: 'Catatan',
-      };
-    case 'Tanya Tugas':
+  const normalized = normalizeForumCategory(kat);
+  switch (normalized) {
+    case 'Tanya Jawab':
       return {
         Icon: HelpCircle,
         boxCls:
           'bg-gradient-to-br from-amber-500/20 via-orange-500/15 to-[#0A1326]/15 border-amber-500/35 text-amber-700 dark:text-amber-300',
         iconBgCls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35',
-        shortTag: 'Tugas',
+        shortTag: 'Tanya',
       };
+    case 'Berbagi Info':
+      return {
+        Icon: Megaphone,
+        boxCls:
+          'bg-gradient-to-br from-sky-500/20 via-[#0EA5E9]/15 to-[#0A1326]/20 border-[#38BDF8]/40 text-[#0284C7] dark:text-[#7DD3FC]',
+        iconBgCls: 'bg-sky-500/15 text-[#0284C7] dark:text-[#7DD3FC] border-[#38BDF8]/35',
+        shortTag: 'Info',
+      };
+    case 'Opini & Cerita':
+      return {
+        Icon: Feather,
+        boxCls:
+          'bg-gradient-to-br from-indigo-500/20 via-violet-500/15 to-[#0A1326]/20 border-indigo-400/40 text-indigo-700 dark:text-indigo-300',
+        iconBgCls:
+          'bg-indigo-500/14 text-indigo-700 dark:text-indigo-300 border-indigo-400/35',
+        shortTag: 'Opini',
+      };
+    case 'Hiburan & Santai':
+      return {
+        Icon: Smile,
+        boxCls:
+          'bg-gradient-to-br from-fuchsia-500/18 via-pink-500/12 to-[#0A1326]/15 border-fuchsia-400/35 text-fuchsia-700 dark:text-fuchsia-300',
+        iconBgCls:
+          'bg-fuchsia-500/14 text-fuchsia-700 dark:text-fuchsia-300 border-fuchsia-400/35',
+        shortTag: 'Santai',
+      };
+    case 'Saran & Masukan':
+      return {
+        Icon: Lightbulb,
+        boxCls:
+          'bg-gradient-to-br from-emerald-500/20 via-teal-500/15 to-[#0A1326]/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300',
+        iconBgCls:
+          'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35',
+        shortTag: 'Saran',
+      };
+    case 'Diskusi Umum':
     default:
       return {
         Icon: MessageSquare,
         boxCls:
-          'bg-gradient-to-br from-indigo-500/18 via-sky-500/12 to-[#0A1326]/20 border-indigo-400/35 text-indigo-700 dark:text-indigo-300',
-        iconBgCls:
-          'bg-indigo-500/14 text-indigo-700 dark:text-indigo-300 border-indigo-400/35',
-        shortTag: 'Diskusi',
+          'bg-gradient-to-br from-slate-500/18 via-sky-500/12 to-[#0A1326]/20 border-[#38BDF8]/35 text-[#0284C7] dark:text-[#7DD3FC]',
+        iconBgCls: 'bg-sky-500/12 text-[#0284C7] dark:text-[#7DD3FC] border-[#38BDF8]/30',
+        shortTag: 'Umum',
       };
   }
 }
@@ -469,9 +541,6 @@ function extractReadablePath(rawUrl) {
   }
 }
 
-/**
- * Mengekstrak ID GIF dari seluruh variasi tautan Giphy populer.
- */
 function extractGiphyId(parsedUrl) {
   const host = parsedUrl.hostname.toLowerCase();
   const segments = parsedUrl.pathname.split('/').filter(Boolean);
@@ -722,7 +791,7 @@ function renderInlineTokens(rawStr, keyPrefix = 'seg', interactiveLinks = true) 
   const codeRegex = /(`[^`\n]{1,120}`)/g;
   const boldRegex = /(\*\*[^*\n]{1,120}\*\*)/g;
   const strikeRegex = /(~~[^~\n]{1,120}~~)/g;
-  const mentionRegex = /(@[a-zA-Z0-9_.-]{2,25})/g;
+  const mentionRegex = /(@[a-zA-Z0-9_.-]{2,36})/g;
 
   return boundedText.split(urlRegex).map((seg, idx) => {
     if (/^https?:\/\//i.test(seg)) {
@@ -781,7 +850,7 @@ function renderInlineTokens(rawStr, keyPrefix = 'seg', interactiveLinks = true) 
           const innerText = isStrike ? strikeSeg.slice(2, -2) : strikeSeg;
 
           const mentionNodes = innerText.split(mentionRegex).map((part, subIdx) => {
-            if (/^@[a-zA-Z0-9_.-]{2,25}$/.test(part)) {
+            if (/^@[a-zA-Z0-9_.-]{2,36}$/.test(part)) {
               return (
                 <span
                   key={`${keyPrefix}-m-${idx}-${cIdx}-${bIdx}-${sIdx}-${subIdx}`}
@@ -923,11 +992,11 @@ export const FormattedText = memo(function FormattedText({ text, maxChars = 320 
 
 /**
  * Thumbnail persegi membulat (rounded-xl) untuk kartu thread horizontal.
- * Menampilkan pratinjau media/embed jika ada, atau visual badge kategori/matkul jika teks biasa.
+ * Menampilkan pratinjau media/embed jika ada, atau visual badge kategori/semester jika teks biasa.
  */
 export const ThreadSquareThumbnail = memo(function ThreadSquareThumbnail({
   rawLinkLampiran,
-  kategori = 'Diskusi',
+  kategori = DEFAULT_FORUM_CATEGORY,
   semester = 3,
   compact = false,
 }) {
@@ -955,7 +1024,6 @@ export const ThreadSquareThumbnail = memo(function ThreadSquareThumbnail({
     : 'w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28 rounded-xl';
   const extraCount = links.length > 1 ? links.length - 1 : 0;
 
-  // 1. Pratinjau Gambar / Thumbnail YouTube / Giphy / Pixeldrain
   if (info?.thumbUrl && !imgFailed) {
     return (
       <div
@@ -992,7 +1060,6 @@ export const ThreadSquareThumbnail = memo(function ThreadSquareThumbnail({
     );
   }
 
-  // 2. Lampiran Non-Thumbnail (Instagram, Video, Drive/PDF, Tautan Web)
   if (info && links.length > 0) {
     const isVideo = info.type === 'video';
     const isDoc = info.type === 'gdrive' || info.type === 'pdf' || info.type === 'office';
@@ -1035,7 +1102,6 @@ export const ThreadSquareThumbnail = memo(function ThreadSquareThumbnail({
     );
   }
 
-  // 3. Thread Teks Biasa -> Visual Badge Ikon Kategori/Semester yang Estetik
   const visual = getKategoriVisualMeta(kategori);
   const KatIcon = visual.Icon;
 

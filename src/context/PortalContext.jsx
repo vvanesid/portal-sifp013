@@ -26,6 +26,8 @@ const TUGAS_CACHE_KEY = 'tugas_kuliah_cache_v1';
 const RANDOMIZER_CACHE_KEY = 'sifp013_randomizer_history_v3';
 const FORUM_CACHE_KEY = 'sifp013_forum_cache_v2';
 const FORUM_PAGE_CACHE_KEY = 'sifp013_forum_cache_v3';
+const HOT_FORUM_CACHE_KEY = 'sifp013_forum_hot_cache_v3';
+const LEGACY_HOT_FORUM_CACHE_KEY = 'sifp013_forum_hot_cache_v2';
 const COMPLETED_TASKS_KEY = 'sifp013_completed_tasks';
 const RANDOMIZER_BROADCAST_TOPIC = 'portal-randomizer-broadcast-v1';
 const RANDOMIZER_EVENT_DEDUPE_MS = 6000;
@@ -1270,6 +1272,8 @@ export function PortalProvider({
       };
       removeStorageKey(FORUM_CACHE_KEY);
       removeStorageKey(FORUM_PAGE_CACHE_KEY);
+      removeStorageKey(HOT_FORUM_CACHE_KEY);
+      removeStorageKey(LEGACY_HOT_FORUM_CACHE_KEY);
       const existingCache = readGlobalCache(false);
       if (existingCache) {
         writeSecureStorageJson(GLOBAL_CACHE_KEY, {
@@ -1539,11 +1543,16 @@ export function PortalProvider({
     [fiturKelas]
   );
 
-  // Pre-fetch bundle JS sekaligus data Supabase saat hover / touch (divalidasi allowlist & RBAC)
+  // Pre-fetch bundle JS sekaligus data Supabase saat hover / touch (divalidasi allowlist, login & RBAC)
   const prefetchTab = useCallback(
     async (tabId) => {
       const safeRoute = resolvePortalRouteId(tabId);
       if (!safeRoute) return;
+
+      // Blokir total pre-fetch Forum (baik chunk maupun data Supabase) pada Mode Tamu
+      if (safeRoute === 'forum' && (!authReady || !isLoggedIn)) {
+        return;
+      }
 
       const access = evaluateRouteAccess(safeRoute, {
         authReady,
@@ -1609,20 +1618,24 @@ export function PortalProvider({
               setRandomizerHistory(normalized);
             }
           }
-        } else if (safeRoute === 'forum' && snap.fiturKelas?.modul_forum !== false) {
+        } else if (
+          safeRoute === 'forum' &&
+          isLoggedIn &&
+          snap.fiturKelas?.modul_forum !== false
+        ) {
           const [{ data: threadRes, error: threadErr }, { data: commentRes, error: commentErr }] =
             await Promise.all([
               supabase
                 .from('forum_threads')
                 .select(
-                  'id, author_email, author_name, kategori, semester, matkul, judul, konten, upvotes, reactions, is_pinned, is_locked, solution_comment_id, link_lampiran, created_at'
+                  'id, author_email, author_name, kategori, semester, matkul, judul, konten, upvotes, reactions, is_pinned, is_locked, solution_comment_id, link_lampiran, created_at, is_anonymous, is_mention_only, mentioned_emails'
                 )
                 .order('created_at', { ascending: false })
                 .limit(120),
               supabase
                 .from('forum_comments')
                 .select(
-                  'id, thread_id, parent_id, author_email, author_name, konten, is_solution, agrees, created_at'
+                  'id, thread_id, parent_id, author_email, author_name, konten, is_solution, agrees, created_at, is_anonymous'
                 )
                 .order('created_at', { ascending: true })
                 .limit(350),
@@ -1669,6 +1682,7 @@ export function PortalProvider({
 
   const contextValue = useMemo(
     () => ({
+      authReady,
       isAuthenticated: isLoggedIn,
       isAdmin: effectiveIsAdmin,
       hasAdminAccess: effectiveHasAdminAccess,
@@ -1701,6 +1715,7 @@ export function PortalProvider({
       showModal,
     }),
     [
+      authReady,
       isLoggedIn,
       effectiveIsAdmin,
       effectiveHasAdminAccess,

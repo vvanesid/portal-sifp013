@@ -40,8 +40,9 @@ function ForumLeaderboardBar({
 
   const isCollapsible = variant === 'collapsible';
   const isSidebar = variant === 'sidebar';
-  const isModerator = Boolean(isAdmin || isMod || isModeratorEmail(userEmail));
   const myKey = useMemo(() => normalizeEmail(userEmail), [userEmail]);
+  const isGuest = !myKey;
+  const isModerator = Boolean(!isGuest && (isAdmin || isMod || isModeratorEmail(myKey)));
   const showMyTier = Boolean(myKey && !isModerator);
 
   const effectiveLimit = useMemo(() => {
@@ -52,11 +53,17 @@ function ForumLeaderboardBar({
   }, [maxItems, isSidebar]);
 
   const topContributors = useMemo(() => {
-    if (!Array.isArray(ranking)) return [];
+    if (isGuest || !Array.isArray(ranking)) return [];
     return ranking
-      .filter((item) => item && typeof item === 'object' && !Array.isArray(item))
+      .filter(
+        (item) =>
+          item &&
+          typeof item === 'object' &&
+          !Array.isArray(item) &&
+          (item.publicActivityCount === undefined || Number(item.publicActivityCount) > 0)
+      )
       .slice(0, effectiveLimit);
-  }, [ranking, effectiveLimit]);
+  }, [isGuest, ranking, effectiveLimit]);
 
   const showTopContributors = topContributors.length > 0;
 
@@ -87,7 +94,8 @@ function ForumLeaderboardBar({
   const myPoints = Math.max(0, Math.floor(Number(myEntry?.points) || 0));
   const myProgress = useMemo(() => getContributorProgress(myPoints), [myPoints]);
 
-  if (!showMyTier && !showTopContributors) {
+  // Blokir total pada Mode Tamu atau saat belum ada data
+  if (isGuest || (!showMyTier && !showTopContributors)) {
     return null;
   }
 
@@ -124,6 +132,9 @@ function ForumLeaderboardBar({
           </b>
         </li>
       </ul>
+      <p className="pt-1 border-t border-[var(--border-subtle)] text-[10px] text-[var(--text-muted)]">
+        Kontribusi anonim tetap menambah poin pribadimu tanpa membuka identitas.
+      </p>
     </div>
   );
 
@@ -246,7 +257,6 @@ function ForumLeaderboardBar({
     </div>
   );
 
-  // Mode Collapsible (Mobile / Compact)
   if (isCollapsible) {
     return (
       <section className="liquid-glass rounded-2xl overflow-hidden">
@@ -333,7 +343,6 @@ function ForumLeaderboardBar({
     );
   }
 
-  // Mode Sidebar Desktop (Default) & Embedded
   const body = (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
