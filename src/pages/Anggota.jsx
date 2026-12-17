@@ -373,20 +373,27 @@ export default function Anggota({ showAlert }) {
     <div className="space-y-5 animate-fade-in">
       {/* Struktur Pengurus Kelas */}
       {pengurusEnriched.length > 0 && (
-        <div className="liquid-glass-strong rounded-2xl overflow-hidden">
+        <div className="surface-card rounded-2xl overflow-hidden">
           <div
             aria-hidden="true"
-            className="h-[2.5px] w-full bg-gradient-to-r from-amber-400 via-[#38BDF8] to-[#0EA5E9]"
+            className="h-[2.5px] w-full bg-gradient-to-r from-[#D97706] via-[#FBBF24] to-[#38BDF8]"
           />
 
           <div className="p-5 sm:p-6 space-y-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl badge-warning flex items-center justify-center shrink-0">
-                <Award className="w-5 h-5" />
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl badge-warning flex items-center justify-center shrink-0">
+                  <Award className="w-5 h-5" />
+                </div>
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tracking-tight">
+                    Pengurus Kelas
+                  </h2>
+                  <span className="badge-info text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full">
+                    {kodeKelas}
+                  </span>
+                </div>
               </div>
-              <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tracking-tight">
-                Pengurus Kelas {kodeKelas}
-              </h2>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -394,20 +401,20 @@ export default function Anggota({ showAlert }) {
                 <div
                   key={`${p.jabatan}-${p.nama}-${idx}`}
                   style={{ animationDelay: `${Math.min(idx, 7) * 35}ms` }}
-                  className="animate-card-enter liquid-glass-subtle p-4 rounded-xl hover:border-[#38BDF8]/60 hover:-translate-y-0.5 transition-all duration-200 flex items-center gap-3"
+                  className="animate-card-enter surface-subcard p-4 rounded-xl hover:border-[var(--accent-royal-border)] hover:-translate-y-0.5 hover:shadow-xs transition-all duration-200 flex items-center gap-3"
                 >
                   <SafeAvatar
                     src={p.avatarUrl}
                     alt={p.nama}
-                    className="w-10 h-10 rounded-xl object-cover border border-[#38BDF8]/45 shrink-0 bg-[var(--bg-surface)]"
+                    className="w-10 h-10 rounded-xl object-cover border border-[var(--accent-cyan-border)] shrink-0 bg-[var(--bg-surface)]"
                     fallback={
-                      <div className="w-10 h-10 rounded-xl bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/40 font-extrabold text-xs flex items-center justify-center shrink-0">
+                      <div className="w-10 h-10 rounded-xl bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/40 font-extrabold text-xs flex items-center justify-center shrink-0">
                         {getInitials(p.nama)}
                       </div>
                     }
                   />
                   <div className="min-w-0">
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-300 block truncate">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#D97706] dark:text-[#FBBF24] block truncate">
                       {p.jabatan}
                     </span>
                     <p className="font-bold text-[var(--text-primary)] text-sm truncate mt-0.5">
@@ -422,10 +429,10 @@ export default function Anggota({ showAlert }) {
       )}
 
       {/* Direktori Mahasiswa */}
-      <div className="liquid-glass-strong rounded-2xl overflow-hidden">
+      <div className="surface-card rounded-2xl overflow-hidden">
         <div
           aria-hidden="true"
-          className="h-[2.5px] w-full bg-gradient-to-r from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]"
+          className="h-[2.5px] w-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8]"
         />
 
         <div className="p-5 sm:p-6">
@@ -437,7 +444,7 @@ export default function Anggota({ showAlert }) {
               <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tracking-tight">
                 Direktori Mahasiswa
               </h2>
-              <span className="badge-info text-xs font-extrabold px-2.5 py-0.5 rounded-full tabular-nums">
+              <span className="badge-indigo text-xs font-extrabold px-2.5 py-0.5 rounded-full tabular-nums">
                 {mahasiswaList.length} Anggota
               </span>
               {mahasiswaList.length > 0 && (
@@ -449,7 +456,11 @@ export default function Anggota({ showAlert }) {
             </div>
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-              <div className="scroll-fade-x inline-flex p-1 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[11px] font-bold overflow-x-auto no-scrollbar">
+              <div
+                className="segmented-control overflow-x-auto no-scrollbar"
+                role="group"
+                aria-label="Filter status akun anggota"
+              >
                 {[
                   { id: 'all', label: 'Semua' },
                   { id: 'active', label: 'Akun Aktif' },
@@ -460,9 +471,9 @@ export default function Anggota({ showAlert }) {
                     type="button"
                     aria-pressed={statusFilter === tab.id}
                     onClick={() => setStatusFilter(tab.id)}
-                    className={`px-2.5 py-1 rounded-lg whitespace-nowrap transition-all duration-200 active:scale-[0.97] cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-colors duration-200 cursor-pointer ${
                       statusFilter === tab.id
-                        ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                        ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -478,15 +489,15 @@ export default function Anggota({ showAlert }) {
                   maxLength={80}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari nama, username, NIM..."
+                  placeholder="Cari nama, @handle, NIM..."
                   aria-label="Cari mahasiswa berdasarkan nama, username, atau NIM"
-                  className="w-full pl-9 pr-8 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+                  className="w-full pl-9 pr-8 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                 />
                 {search && (
                   <button
                     type="button"
                     onClick={() => setSearch('')}
-                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)] absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                    className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-200 cursor-pointer"
                     aria-label="Hapus pencarian"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -520,7 +531,7 @@ export default function Anggota({ showAlert }) {
 
           {hasActiveFilter && !loading && (
             <div className="flex items-center justify-between gap-2 mb-3 text-xs text-[var(--text-secondary)]">
-              <span>
+              <span className="tabular-nums">
                 <b className="text-[var(--text-primary)]">{filteredMhs.length}</b> dari{' '}
                 {mahasiswaList.length} anggota
               </span>
@@ -543,13 +554,20 @@ export default function Anggota({ showAlert }) {
               {[1, 2, 3, 4, 5].map((n) => (
                 <div
                   key={n}
-                  className="h-14 rounded-xl bg-[var(--bg-muted)] opacity-70 animate-pulse"
-                />
+                  className="surface-subcard px-4 py-3 rounded-xl flex items-center gap-3"
+                >
+                  <div className="w-6 h-4 rounded skeleton-shimmer shrink-0" />
+                  <div className="w-24 h-4 rounded skeleton-shimmer shrink-0" />
+                  <div className="w-8 h-8 rounded-full skeleton-shimmer shrink-0" />
+                  <div className="h-4 w-44 max-w-[45%] rounded skeleton-shimmer" />
+                </div>
               ))}
             </div>
           ) : filteredMhs.length === 0 ? (
-            <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-3">
-              <p className="text-xs font-bold text-[var(--text-muted)]">Anggota tidak ditemukan.</p>
+            <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-3">
+              <p className="text-xs font-bold text-[var(--text-muted)]">
+                Belum ada anggota yang cocok.
+              </p>
               {hasActiveFilter && (
                 <button
                   type="button"
@@ -564,9 +582,9 @@ export default function Anggota({ showAlert }) {
               )}
             </div>
           ) : (
-            <div className="liquid-glass overflow-x-auto rounded-2xl">
+            <div className="surface-subcard overflow-x-auto rounded-2xl">
               <table className="min-w-full divide-y divide-[var(--border-subtle)]">
-                <thead className="bg-[var(--bg-muted)]/70">
+                <thead className="bg-[var(--bg-subtle)]">
                   <tr>
                     <th className="px-4 py-3 text-left text-[11px] font-extrabold text-[var(--text-secondary)] uppercase w-14">
                       No
@@ -579,7 +597,7 @@ export default function Anggota({ showAlert }) {
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)]">
+                <tbody className="bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)]">
                   {filteredMhs.map((m, idx) => {
                     const jabatan = jabatanByNamaMap.get(m.nama?.trim().toLowerCase() || '');
                     const displayHandle = m.nickname || m.username;
@@ -589,24 +607,24 @@ export default function Anggota({ showAlert }) {
                       <tr
                         key={m.id || idx}
                         style={{ animationDelay: `${Math.min(idx, 10) * 20}ms` }}
-                        className="animate-card-enter hover:bg-[var(--bg-muted)]/45 transition-colors"
+                        className="animate-card-enter hover:bg-[var(--bg-subtle)] transition-colors duration-200"
                       >
                         <td className="px-4 py-3 whitespace-nowrap text-xs font-medium text-[var(--text-muted)] tabular-nums">
                           {m.no ?? idx + 1}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-xs font-mono text-[var(--text-secondary)]">
+                        <td className="px-4 py-3 whitespace-nowrap text-xs font-mono text-[var(--text-secondary)] tabular-nums">
                           <button
                             type="button"
                             onClick={() => triggerCopyFeedback(nimCopyId, String(m.nim || ''))}
                             title="Salin NIM"
                             aria-label={`Salin NIM ${m.nama}`}
-                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--accent-royal-soft)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] transition-colors duration-200 cursor-pointer"
                           >
                             <span>{m.nim || '-'}</span>
                             {copiedKey === nimCopyId ? (
-                              <Check className="w-3 h-3 text-emerald-500" />
+                              <Check className="w-3 h-3 text-[#059669] dark:text-[#34D399]" />
                             ) : (
-                              <Copy className="w-3 h-3 opacity-50" />
+                              <Copy className="w-3 h-3 opacity-55" />
                             )}
                           </button>
                         </td>
@@ -617,7 +635,7 @@ export default function Anggota({ showAlert }) {
                               alt={m.nama}
                               className="w-8 h-8 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
                               fallback={
-                                <div className="w-8 h-8 rounded-full bg-[#0A1326] border border-[#38BDF8]/35 text-[#7DD3FC] text-xs font-extrabold flex items-center justify-center shrink-0">
+                                <div className="w-8 h-8 rounded-full bg-[#0F172A] border border-[#38BDF8]/35 text-[#38BDF8] text-xs font-extrabold flex items-center justify-center shrink-0">
                                   {getInitials(displayHandle || m.nama)}
                                 </div>
                               }
@@ -626,7 +644,7 @@ export default function Anggota({ showAlert }) {
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span>{m.nama}</span>
                               {displayHandle && (
-                                <span className="text-[11px] bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full font-semibold">
+                                <span className="badge-indigo text-[10.5px] px-2 py-0.5 rounded-full font-bold">
                                   @{displayHandle}
                                 </span>
                               )}
@@ -639,7 +657,7 @@ export default function Anggota({ showAlert }) {
                                 <span
                                   title="Akun aktif"
                                   aria-label="Akun aktif"
-                                  className="w-2 h-2 rounded-full bg-emerald-500 inline-block"
+                                  className="w-2 h-2 rounded-full bg-[#059669] dark:bg-[#34D399] inline-block"
                                 />
                               )}
                             </div>

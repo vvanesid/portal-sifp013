@@ -157,7 +157,7 @@ function getDeadlineMeta(item, nowMs = Date.now()) {
     return {
       key: 'active',
       label: 'Aktif',
-      badgeCls: 'badge-info',
+      badgeCls: 'badge-royal',
     };
   }
   const diffMs = deadlineMs - nowMs;
@@ -1160,9 +1160,9 @@ export default function AdminAkademik({
   };
 
   const inputCls =
-    'w-full px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
+    'w-full px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200';
   const editInputCls =
-    'w-full px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
+    'w-full px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200';
 
   return (
     <div className="animate-fade-in space-y-5">
@@ -1178,7 +1178,7 @@ export default function AdminAkademik({
             <span>Menu Admin</span>
           </button>
 
-          <div className="inline-flex p-1 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)]">
+          <div className="segmented-control" role="tablist">
             {[
               { id: 'matkul', label: 'Mata Kuliah', icon: BookOpen },
               { id: 'jadwal', label: 'Jadwal Kuliah', icon: CalendarRange },
@@ -1190,14 +1190,15 @@ export default function AdminAkademik({
                 <button
                   key={tab.id}
                   type="button"
-                  aria-pressed={active}
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => {
                     setActiveTab(tab.id);
                     setSearchQuery('');
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-200 cursor-pointer ${
                     active
-                      ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                      ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -1210,16 +1211,16 @@ export default function AdminAkademik({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 bg-[var(--bg-muted)] border border-[var(--border-subtle)] p-1 rounded-xl">
+          <div className="segmented-control" role="group" aria-label="Pilih semester">
             {daftarSemester.map((smt) => (
               <button
                 key={smt}
                 type="button"
                 aria-pressed={Number(selectedSmt) === Number(smt)}
                 onClick={() => setPickedSmt(smt)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-extrabold transition-colors duration-200 cursor-pointer ${
                   Number(selectedSmt) === Number(smt)
-                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                    ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -1237,14 +1238,14 @@ export default function AdminAkademik({
               aria-label="Cari data akademik"
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari..."
-              className="w-full pl-8 pr-7 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8] transition-colors"
+              className="w-full pl-8 pr-8 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Hapus pencarian"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-200 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -1258,7 +1259,7 @@ export default function AdminAkademik({
         <div className="space-y-5">
           <form
             onSubmit={handleTambahMatkul}
-            className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
+            className="surface-subcard p-5 rounded-2xl space-y-3.5"
           >
             <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
               Tambah Mata Kuliah (SMT {selectedSmt})
@@ -1332,13 +1333,13 @@ export default function AdminAkademik({
           </form>
 
           {loading ? (
-            <div className="space-y-2.5 animate-pulse" aria-hidden="true">
+            <div className="space-y-2.5" aria-hidden="true">
               {[1, 2, 3].map((n) => (
-                <div key={n} className="h-20 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
+                <div key={n} className="h-20 rounded-2xl skeleton-shimmer" />
               ))}
             </div>
           ) : filteredMatkul.length === 0 ? (
-            <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+            <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
               Belum ada mata kuliah pada Semester {selectedSmt}.
             </div>
           ) : (
@@ -1351,13 +1352,13 @@ export default function AdminAkademik({
                   <div
                     key={item.id}
                     style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className="animate-card-enter liquid-glass p-4 rounded-2xl hover:border-[#38BDF8]/60 transition-colors"
+                    className="animate-card-enter surface-card p-4 rounded-2xl hover:border-[var(--accent-royal-border)] transition-colors duration-200"
                   >
                     {!isEditing ? (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="badge-info text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full">
+                            <span className="badge-indigo text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full">
                               SMT {item.semester || selectedSmt}
                             </span>
                             {moduls.length > 0 && (
@@ -1371,7 +1372,7 @@ export default function AdminAkademik({
                             {item.nama}
                           </h4>
                           <p className="text-xs text-[var(--text-secondary)] inline-flex items-center gap-1.5">
-                            <User className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                            <User className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                             <span>{item.dosen || 'Belum ditentukan'}</span>
                           </p>
                           {moduls[0]?.link && (
@@ -1380,7 +1381,7 @@ export default function AdminAkademik({
                                 href={moduls[0].link}
                                 target="_blank"
                                 rel="noopener noreferrer nofollow"
-                                className="text-xs font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline inline-flex items-center gap-1"
+                                className="text-xs font-bold text-[var(--accent-royal)] hover:underline inline-flex items-center gap-1"
                               >
                                 <ExternalLink className="w-3 h-3" />
                                 <span>{moduls[0].judul}</span>
@@ -1403,7 +1404,7 @@ export default function AdminAkademik({
                                 extraModuls: moduls.slice(1),
                               });
                             }}
-                            className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-warning hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Edit</span>
@@ -1412,7 +1413,7 @@ export default function AdminAkademik({
                           <button
                             type="button"
                             onClick={() => handleHapusMatkul(item)}
-                            className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-danger hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Hapus</span>
@@ -1420,7 +1421,7 @@ export default function AdminAkademik({
                         </div>
                       </div>
                     ) : (
-                      <div className="liquid-glass-subtle space-y-3 p-3.5 rounded-xl">
+                      <div className="surface-subcard space-y-3 p-3.5 rounded-xl">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                           <div>
                             <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
@@ -1520,7 +1521,7 @@ export default function AdminAkademik({
         <div className="space-y-5">
           <form
             onSubmit={handleTambahJadwal}
-            className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
+            className="surface-subcard p-5 rounded-2xl space-y-3.5"
           >
             <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
               Tambah Jadwal Kuliah (SMT {selectedSmt})
@@ -1656,13 +1657,13 @@ export default function AdminAkademik({
           </form>
 
           {loading ? (
-            <div className="space-y-2.5 animate-pulse" aria-hidden="true">
+            <div className="space-y-2.5" aria-hidden="true">
               {[1, 2, 3].map((n) => (
-                <div key={n} className="h-20 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
+                <div key={n} className="h-20 rounded-2xl skeleton-shimmer" />
               ))}
             </div>
           ) : filteredJadwal.length === 0 ? (
-            <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+            <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
               Belum ada jadwal pada Semester {selectedSmt}.
             </div>
           ) : (
@@ -1675,21 +1676,21 @@ export default function AdminAkademik({
                   <div
                     key={item.id}
                     style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className={`animate-card-enter liquid-glass p-4 rounded-2xl transition-colors ${
+                    className={`animate-card-enter surface-card p-4 rounded-2xl transition-colors duration-200 ${
                       item.status_kelas === 'Diliburkan'
-                        ? 'border-rose-400/50 bg-rose-500/8 dark:bg-rose-500/12'
-                        : 'hover:border-[#38BDF8]/60'
+                        ? 'border-rose-500/45 bg-rose-500/[0.06] dark:bg-rose-500/[0.10]'
+                        : 'hover:border-[var(--accent-royal-border)]'
                     }`}
                   >
                     {!isEditing ? (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="badge-info text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
+                            <span className="badge-indigo text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
                               {item.hari}
                             </span>
-                            <span className="text-[11px] font-bold bg-[var(--bg-muted)] text-[var(--text-primary)] border border-[var(--border-subtle)] px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 tabular-nums">
-                              <Clock className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                            <span className="pill-time text-[11px] font-bold px-2.5 py-0.5 rounded-lg inline-flex items-center gap-1">
+                              <Clock className="w-3 h-3 shrink-0" />
                               <span>{item.jam}</span>
                             </span>
                             <select
@@ -1722,13 +1723,13 @@ export default function AdminAkademik({
                             {item.matkul}
                           </h4>
 
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)]">
                             <span className="inline-flex items-center gap-1">
                               <User className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                               <span>{item.dosen || 'Belum ditentukan'}</span>
                             </span>
-                            <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
-                              <MapPin className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                            <span className="badge-indigo text-[10.5px] font-bold px-2 py-0.5 rounded-md inline-flex items-center gap-1">
+                              <MapPin className="w-3 h-3" />
                               <span>Ruang {item.ruang || '-'}</span>
                             </span>
                             {item.catatan_kelas &&
@@ -1737,7 +1738,7 @@ export default function AdminAkademik({
                                   href={safeLink}
                                   target="_blank"
                                   rel="noopener noreferrer nofollow"
-                                  className="text-[#0284C7] dark:text-[#7DD3FC] hover:underline font-bold inline-flex items-center gap-1"
+                                  className="text-[var(--accent-royal)] hover:underline font-bold inline-flex items-center gap-1"
                                 >
                                   <ExternalLink className="w-3 h-3" />
                                   <span>Link Kelas</span>
@@ -1766,7 +1767,7 @@ export default function AdminAkademik({
                                 catatan_kelas: item.catatan_kelas || '',
                               });
                             }}
-                            className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-warning hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Edit</span>
@@ -1774,7 +1775,7 @@ export default function AdminAkademik({
                           <button
                             type="button"
                             onClick={() => handleHapusJadwal(item)}
-                            className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-danger hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Hapus</span>
@@ -1782,7 +1783,7 @@ export default function AdminAkademik({
                         </div>
                       </div>
                     ) : (
-                      <div className="liquid-glass-subtle space-y-3 p-3.5 rounded-xl">
+                      <div className="surface-subcard space-y-3 p-3.5 rounded-xl">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                           <div>
                             <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
@@ -1933,7 +1934,7 @@ export default function AdminAkademik({
         <div className="space-y-5">
           <form
             onSubmit={handleTambahTugas}
-            className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
+            className="surface-subcard p-5 rounded-2xl space-y-3.5"
           >
             <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
               Tambah Tugas Kuliah (SMT {selectedSmt})
@@ -2018,7 +2019,7 @@ export default function AdminAkademik({
                         key={preset.label}
                         type="button"
                         onClick={() => setTgDeadline(getDeadlineOffset(preset.days))}
-                        className="badge-info hover:opacity-90 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md cursor-pointer transition"
+                        className="badge-royal hover:opacity-90 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md cursor-pointer transition-colors duration-200"
                       >
                         {preset.label}
                       </button>
@@ -2105,7 +2106,7 @@ export default function AdminAkademik({
           </form>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex rounded-xl bg-[var(--bg-muted)] p-1 border border-[var(--border-subtle)]">
+            <div className="segmented-control" role="group" aria-label="Filter status tugas">
               {[
                 { id: 'all', label: 'Semua', count: tugasCounts.all },
                 { id: 'active', label: 'Aktif', count: tugasCounts.active },
@@ -2117,9 +2118,9 @@ export default function AdminAkademik({
                   type="button"
                   aria-pressed={tugasFilter === tab.id}
                   onClick={() => setTugasFilter(tab.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer tabular-nums ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-200 cursor-pointer tabular-nums ${
                     tugasFilter === tab.id
-                      ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                      ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -2148,13 +2149,13 @@ export default function AdminAkademik({
           </div>
 
           {loading ? (
-            <div className="space-y-2.5 animate-pulse" aria-hidden="true">
+            <div className="space-y-2.5" aria-hidden="true">
               {[1, 2, 3].map((n) => (
-                <div key={n} className="h-24 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
+                <div key={n} className="h-24 rounded-2xl skeleton-shimmer" />
               ))}
             </div>
           ) : filteredTugas.length === 0 ? (
-            <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+            <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
               Belum ada tugas pada Semester {selectedSmt}.
             </div>
           ) : (
@@ -2169,20 +2170,20 @@ export default function AdminAkademik({
                   <div
                     key={item.id}
                     style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className={`animate-card-enter liquid-glass p-4 rounded-2xl transition-colors ${
+                    className={`animate-card-enter surface-card p-4 rounded-2xl transition-colors duration-200 ${
                       meta.key === 'urgent'
-                        ? 'border-amber-400/55 bg-amber-500/8 dark:bg-amber-500/12'
-                        : 'hover:border-[#38BDF8]/60'
+                        ? 'border-amber-500/45 bg-amber-500/[0.06] dark:bg-amber-500/[0.10]'
+                        : 'hover:border-[var(--accent-royal-border)]'
                     }`}
                   >
                     {!isEditing ? (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0 space-y-1.5 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="badge-info text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
+                            <span className="badge-indigo text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
                               {item.kategori || 'Mentari'}
                             </span>
-                            <span className="text-[11px] font-bold bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)] px-2.5 py-0.5 rounded-full">
+                            <span className="text-[11px] font-bold bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)] px-2.5 py-0.5 rounded-full">
                               {item.label || 'Digital/Online'}
                             </span>
                             <span
@@ -2193,7 +2194,7 @@ export default function AdminAkademik({
                           </div>
 
                           <div>
-                            <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#0284C7] dark:text-[#7DD3FC]">
+                            <p className="text-[11px] font-extrabold uppercase tracking-wide text-[var(--accent-cyan)]">
                               {item.matkul}
                             </p>
                             <h4 className="font-extrabold text-sm sm:text-base text-[var(--text-primary)]">
@@ -2209,8 +2210,8 @@ export default function AdminAkademik({
 
                           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-muted)]">
                             {!Number.isNaN(dObj.getTime()) && (
-                              <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
-                                <CalendarClock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                              <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)] tabular-nums">
+                                <CalendarClock className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                                 <span>
                                   {dObj.toLocaleDateString('id-ID', {
                                     weekday: 'short',
@@ -2233,7 +2234,7 @@ export default function AdminAkademik({
                                 href={safeUrl}
                                 target="_blank"
                                 rel="noopener noreferrer nofollow"
-                                className="text-[#0284C7] dark:text-[#7DD3FC] hover:underline font-bold inline-flex items-center gap-1"
+                                className="text-[var(--accent-royal)] hover:underline font-bold inline-flex items-center gap-1"
                               >
                                 <ExternalLink className="w-3 h-3" />
                                 <span>Link Kumpul</span>
@@ -2253,7 +2254,7 @@ export default function AdminAkademik({
                             {copiedKey === `tg-${item.id}` ? (
                               <Check className="w-3.5 h-3.5" />
                             ) : (
-                              <Copy className="w-3.5 h-3.5" />
+                              <Copy className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                             )}
                             <span>{copiedKey === `tg-${item.id}` ? 'Tersalin' : 'Salin'}</span>
                           </button>
@@ -2275,7 +2276,7 @@ export default function AdminAkademik({
                                 deskripsi: item.deskripsi || '',
                               });
                             }}
-                            className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-warning hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Edit</span>
@@ -2284,7 +2285,7 @@ export default function AdminAkademik({
                           <button
                             type="button"
                             onClick={() => handleHapusTugas(item)}
-                            className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-danger hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Hapus</span>
@@ -2292,7 +2293,7 @@ export default function AdminAkademik({
                         </div>
                       </div>
                     ) : (
-                      <div className="liquid-glass-subtle space-y-3 p-3.5 rounded-xl">
+                      <div className="surface-subcard space-y-3 p-3.5 rounded-xl">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                           <div className="sm:col-span-2">
                             <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">

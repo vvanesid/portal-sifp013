@@ -445,14 +445,14 @@ export default function Matkul({ showAlert }) {
 
   return (
     <div className="max-w-4xl mx-auto space-y-5 animate-fade-in">
-      {/* Header Obsidian & Cyber Blue */}
-      <div className="hero-pattern rounded-2xl p-5 sm:p-6 text-white border border-sky-400/25 shadow-[inset_0_1px_0_rgba(125,211,252,0.22),0_16px_36px_-16px_rgba(6,10,20,0.45)] relative overflow-hidden">
+      {/* Header — Cool-Slate Obsidian + Cyan Glow Border */}
+      <div className="hero-pattern hero-glow-border rounded-2xl p-5 sm:p-6 text-white relative overflow-hidden">
         <div className="absolute -right-12 -top-12 w-44 h-44 rounded-full bg-[#38BDF8]/12 blur-2xl pointer-events-none" />
 
         <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#7DD3FC] bg-[#38BDF8]/15 border border-[#38BDF8]/35 px-2.5 py-0.5 rounded-full">
-              <GraduationCap className="w-3 h-3 text-[#38BDF8]" />
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#38BDF8] bg-[#38BDF8]/15 border border-[#38BDF8]/35 px-2.5 py-0.5 rounded-full">
+              <GraduationCap className="w-3 h-3" />
               <span>{kodeKelasDinamis} • Sistem Informasi</span>
             </span>
             <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight mt-2">
@@ -475,10 +475,10 @@ export default function Matkul({ showAlert }) {
               href="https://my.unpam.ac.id"
               target="_blank"
               rel="noopener noreferrer nofollow"
-              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/18 text-white border border-white/15 text-xs font-extrabold inline-flex items-center gap-1.5 transition-all"
+              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/18 text-white border border-white/15 text-xs font-extrabold inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95"
             >
               <span>MyUNPAM</span>
-              <ExternalLink className="w-3 h-3 text-[#7DD3FC]" />
+              <ExternalLink className="w-3 h-3 text-[#38BDF8]" />
             </a>
 
             <button
@@ -486,9 +486,12 @@ export default function Matkul({ showAlert }) {
               onClick={() => fetchMatkul(true)}
               disabled={refreshing}
               aria-label="Muat ulang mata kuliah"
-              className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/18 text-slate-200 hover:text-white border border-white/15 flex items-center justify-center transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+              title="Muat ulang mata kuliah"
+              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/18 text-slate-200 hover:text-white border border-white/15 flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer disabled:opacity-50"
             >
-              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#38BDF8]' : ''}`} />
+              <RefreshCw
+                className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#38BDF8]' : ''}`}
+              />
             </button>
           </div>
         </div>
@@ -501,27 +504,27 @@ export default function Matkul({ showAlert }) {
               {stats.totalMatkul}
             </span>
           </div>
-          <div className="bg-white/8 border border-[#38BDF8]/30 rounded-xl px-3.5 py-2.5">
-            <span className="text-[11px] text-[#7DD3FC] block font-semibold">
+          <div className="bg-white/8 border border-[#818CF8]/35 rounded-xl px-3.5 py-2.5">
+            <span className="text-[11px] text-[#C7D2FE] block font-semibold">
               {showModulStat ? 'Total Modul' : 'Total SKS'}
             </span>
-            <span className="text-lg font-extrabold text-[#7DD3FC] tabular-nums">
+            <span className="text-lg font-extrabold text-[#A5B4FC] tabular-nums">
               {showModulStat ? stats.totalModul : stats.totalSks}
             </span>
           </div>
-          <div className="bg-white/8 border border-emerald-400/30 rounded-xl px-3.5 py-2.5">
-            <span className="text-[11px] text-emerald-200 block font-semibold">
+          <div className="bg-white/8 border border-[#34D399]/35 rounded-xl px-3.5 py-2.5">
+            <span className="text-[11px] text-[#A7F3D0] block font-semibold">
               {todayName ? `Hari Ini (${todayName})` : 'Hari Ini'}
             </span>
-            <span className="text-lg font-extrabold text-emerald-300 tabular-nums">
+            <span className="text-lg font-extrabold text-[#34D399] tabular-nums">
               {stats.todayCount}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Pencarian & Filter Hari — Liquid Glass */}
-      <div className="liquid-glass-strong rounded-2xl p-4 space-y-3">
+      {/* Pencarian & Filter Hari — Segmented Control */}
+      <div className="surface-card rounded-2xl p-4 space-y-3">
         <div className="relative">
           <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -531,63 +534,65 @@ export default function Matkul({ showAlert }) {
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Cari matkul, dosen, hari, ruang..."
             aria-label="Cari mata kuliah"
-            className="w-full pl-10 pr-8 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+            className="w-full pl-10 pr-9 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
               aria-label="Hapus pencarian"
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 transition-colors duration-200 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {DAY_TABS.map((day) => {
-            const active = selectedDay === day;
-            const label =
-              day === 'ALL'
-                ? 'Semua'
-                : day === 'TODAY'
-                ? `Hari Ini${todayName ? ` (${todayName})` : ''}`
-                : day;
+        <div className="scroll-fade-x overflow-x-auto pb-1 px-0.5 no-scrollbar">
+          <div className="segmented-control" role="group" aria-label="Filter hari mata kuliah">
+            {DAY_TABS.map((day) => {
+              const active = selectedDay === day;
+              const label =
+                day === 'ALL'
+                  ? 'Semua'
+                  : day === 'TODAY'
+                  ? `Hari Ini${todayName ? ` (${todayName})` : ''}`
+                  : day;
 
-            return (
-              <button
-                key={day}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setSelectedDay(day)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all active:scale-[0.97] cursor-pointer ${
-                  active
-                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
-                    : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setSelectedDay(day)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition-colors duration-200 cursor-pointer ${
+                    active
+                      ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
       {/* Grid Mata Kuliah */}
       {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 animate-pulse" aria-hidden="true">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5" aria-hidden="true">
           {[1, 2, 3, 4].map((n) => (
-            <div key={n} className="liquid-glass rounded-2xl p-5 space-y-3">
-              <div className="h-4 w-24 rounded bg-[var(--bg-muted)]" />
-              <div className="h-5 w-3/4 rounded bg-[var(--bg-muted)]" />
-              <div className="h-12 w-full rounded-xl bg-[var(--bg-muted)] opacity-70" />
+            <div key={n} className="surface-card rounded-2xl p-5 space-y-3">
+              <div className="h-4 w-24 rounded-full skeleton-shimmer" />
+              <div className="h-5 w-3/4 rounded skeleton-shimmer" />
+              <div className="h-10 w-full rounded-xl skeleton-shimmer" />
             </div>
           ))}
         </div>
       ) : filteredMatkul.length === 0 ? (
-        <div className="liquid-glass rounded-2xl p-8 text-center border-dashed space-y-2.5">
-          <BookOpen className="w-8 h-8 text-[#0EA5E9] dark:text-[#38BDF8] mx-auto opacity-80" />
+        <div className="surface-card rounded-2xl p-8 text-center border-dashed space-y-2.5">
+          <BookOpen className="w-8 h-8 text-[var(--accent-cyan)] mx-auto opacity-80" />
           <p className="text-sm font-extrabold text-[var(--text-primary)]">
             Belum ada mata kuliah cocok.
           </p>
@@ -615,10 +620,10 @@ export default function Matkul({ showAlert }) {
               <article
                 key={mk.id}
                 style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                className={`animate-card-enter liquid-glass rounded-2xl p-5 transition-all duration-200 hover:-translate-y-0.5 flex flex-col justify-between gap-4 ${
+                className={`animate-card-enter surface-card rounded-2xl p-5 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xs flex flex-col justify-between gap-4 ${
                   isToday
-                    ? 'ring-1 ring-[#38BDF8]/55 border-[#38BDF8]/70'
-                    : 'hover:border-[#38BDF8]/60'
+                    ? 'ring-1 ring-[var(--accent-royal-border)] border-[var(--accent-royal-border)]'
+                    : 'hover:border-[var(--accent-royal-border)]'
                 }`}
               >
                 <div className="space-y-2.5">
@@ -628,11 +633,11 @@ export default function Matkul({ showAlert }) {
                         <button
                           type="button"
                           onClick={() => handleCopy(`kode-${mk.id}`, mk.kode, 'Kode')}
-                          className="badge-info hover:opacity-90 inline-flex items-center gap-1 text-[11px] font-mono font-extrabold px-2.5 py-0.5 rounded-full transition cursor-pointer"
+                          className="badge-indigo hover:opacity-90 inline-flex items-center gap-1 text-[11px] font-mono font-extrabold px-2.5 py-0.5 rounded-full transition-colors duration-200 cursor-pointer"
                         >
                           <span>{mk.kode}</span>
                           {copiedId === `kode-${mk.id}` ? (
-                            <Check className="w-3 h-3 text-emerald-500" />
+                            <Check className="w-3 h-3 text-[#059669] dark:text-[#34D399]" />
                           ) : (
                             <Copy className="w-3 h-3 opacity-75" />
                           )}
@@ -640,7 +645,7 @@ export default function Matkul({ showAlert }) {
                       )}
 
                       {mk.sks > 0 && (
-                        <span className="text-[11px] font-extrabold text-[var(--text-secondary)] bg-[var(--bg-muted)] border border-[var(--border-subtle)] px-2.5 py-0.5 rounded-full">
+                        <span className="badge-indigo text-[11px] font-extrabold px-2.5 py-0.5 rounded-full tabular-nums">
                           {mk.sks} SKS
                         </span>
                       )}
@@ -666,7 +671,7 @@ export default function Matkul({ showAlert }) {
                   {mk.dosen && (
                     <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
                       <span className="inline-flex items-center gap-1.5 font-semibold truncate">
-                        <UserCheck className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
+                        <UserCheck className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
                         <span className="truncate">{mk.dosen}</span>
                       </span>
 
@@ -674,10 +679,11 @@ export default function Matkul({ showAlert }) {
                         type="button"
                         onClick={() => handleCopy(`dosen-${mk.id}`, mk.dosen, 'Dosen')}
                         aria-label={`Salin nama dosen ${mk.nama}`}
-                        className="p-1.5 rounded-lg hover:bg-[var(--bg-muted)] text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0 transition cursor-pointer"
+                        title="Salin nama dosen"
+                        className="w-7 h-7 rounded-full hover:bg-[var(--bg-muted)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center shrink-0 transition-colors duration-200 cursor-pointer"
                       >
                         {copiedId === `dosen-${mk.id}` ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-500" />
+                          <Check className="w-3.5 h-3.5 text-[#059669] dark:text-[#34D399]" />
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
                         )}
@@ -687,22 +693,22 @@ export default function Matkul({ showAlert }) {
                 </div>
 
                 <div className="space-y-3 pt-3 border-t border-[var(--border-subtle)]">
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[var(--text-secondary)]">
-                    <span className="inline-flex items-center gap-1 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2.5 py-1 rounded-lg">
-                      <CalendarDays className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
+                    <span className="surface-subcard text-[var(--text-secondary)] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg">
+                      <CalendarDays className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                       <span>{mk.hari || 'Fleksibel'}</span>
                     </span>
 
                     {mk.jam && (
-                      <span className="inline-flex items-center gap-1 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2.5 py-1 rounded-lg tabular-nums">
-                        <Clock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                      <span className="pill-time inline-flex items-center gap-1 px-2.5 py-1 rounded-lg">
+                        <Clock className="w-3.5 h-3.5 shrink-0" />
                         <span>{mk.jam}</span>
                       </span>
                     )}
 
                     {mk.ruang && (
-                      <span className="inline-flex items-center gap-1 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2.5 py-1 rounded-lg">
-                        <MapPin className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                      <span className="badge-indigo inline-flex items-center gap-1 px-2.5 py-1 rounded-lg">
+                        <MapPin className="w-3.5 h-3.5 shrink-0" />
                         <span>{mk.ruang}</span>
                       </span>
                     )}
@@ -715,7 +721,7 @@ export default function Matkul({ showAlert }) {
                           href={mk.link_grup}
                           target="_blank"
                           rel="noopener noreferrer nofollow"
-                          className="badge-success hover:opacity-90 px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-all"
+                          className="badge-success hover:opacity-90 px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95"
                         >
                           <MessageCircle className="w-3.5 h-3.5" />
                           <span>Grup WA</span>
@@ -727,7 +733,7 @@ export default function Matkul({ showAlert }) {
                           href={mk.link_materi}
                           target="_blank"
                           rel="noopener noreferrer nofollow"
-                          className="badge-info hover:opacity-90 px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-all"
+                          className="badge-indigo hover:opacity-90 px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95"
                         >
                           <FolderKanban className="w-3.5 h-3.5" />
                           <span>Materi / RPS</span>

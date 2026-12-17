@@ -170,8 +170,8 @@ function evaluatePasswordStrength(pass) {
     return {
       score: 1,
       label: 'Min. 8 Karakter',
-      color: 'bg-rose-500',
-      textColor: 'text-rose-600 dark:text-rose-400',
+      color: 'bg-[#E11D48] dark:bg-[#FB7185]',
+      textColor: 'text-[#E11D48] dark:text-[#FB7185]',
       checks,
     };
   }
@@ -179,8 +179,8 @@ function evaluatePasswordStrength(pass) {
     return {
       score: 1,
       label: 'Lemah',
-      color: 'bg-rose-500',
-      textColor: 'text-rose-600 dark:text-rose-400',
+      color: 'bg-[#E11D48] dark:bg-[#FB7185]',
+      textColor: 'text-[#E11D48] dark:text-[#FB7185]',
       checks,
     };
   }
@@ -188,16 +188,16 @@ function evaluatePasswordStrength(pass) {
     return {
       score: 2,
       label: 'Sedang',
-      color: 'bg-amber-500',
-      textColor: 'text-amber-600 dark:text-amber-400',
+      color: 'bg-[#D97706] dark:bg-[#FBBF24]',
+      textColor: 'text-[#D97706] dark:text-[#FBBF24]',
       checks,
     };
   }
   return {
     score: 3,
     label: 'Kuat',
-    color: 'bg-emerald-500',
-    textColor: 'text-emerald-600 dark:text-emerald-400',
+    color: 'bg-[#059669] dark:bg-[#34D399]',
+    textColor: 'text-[#059669] dark:text-[#34D399]',
     checks,
   };
 }
@@ -347,7 +347,7 @@ function exportCroppedAvatarDataUrl(imgElement, zoom, offset) {
     throw new Error('Gagal memproses kanvas gambar.');
   }
 
-  ctx.fillStyle = '#0A1326';
+  ctx.fillStyle = '#0F172A';
   ctx.fillRect(0, 0, CROP_OUTPUT_SIZE, CROP_OUTPUT_SIZE);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
@@ -490,7 +490,7 @@ function AvatarCropModal({
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, size, size);
 
-    ctx.fillStyle = '#060A14';
+    ctx.fillStyle = '#090E17';
     ctx.fillRect(0, 0, size, size);
 
     ctx.imageSmoothingEnabled = true;
@@ -504,7 +504,7 @@ function AvatarCropModal({
     ctx.beginPath();
     ctx.rect(0, 0, size, size);
     ctx.arc(center, center, radius, 0, Math.PI * 2, true);
-    ctx.fillStyle = 'rgba(6, 10, 20, 0.62)';
+    ctx.fillStyle = 'rgba(9, 14, 23, 0.64)';
     ctx.fill('evenodd');
     ctx.restore();
 
@@ -514,7 +514,7 @@ function AvatarCropModal({
     ctx.arc(center, center, radius, 0, Math.PI * 2);
     ctx.clip();
 
-    ctx.strokeStyle = dragging ? 'rgba(125, 211, 252, 0.55)' : 'rgba(255, 255, 255, 0.24)';
+    ctx.strokeStyle = dragging ? 'rgba(96, 165, 250, 0.6)' : 'rgba(255, 255, 255, 0.24)';
     ctx.lineWidth = 1;
     const third = size / 3;
     ctx.beginPath();
@@ -529,10 +529,10 @@ function AvatarCropModal({
     ctx.stroke();
     ctx.restore();
 
-    // Cincin panduan Cyber Blue
+    // Cincin panduan Cyber Cyan / Royal Blue
     ctx.beginPath();
     ctx.arc(center, center, radius, 0, Math.PI * 2);
-    ctx.strokeStyle = dragging ? '#7DD3FC' : '#38BDF8';
+    ctx.strokeStyle = dragging ? '#60A5FA' : '#38BDF8';
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -555,7 +555,7 @@ function AvatarCropModal({
         mCtx.beginPath();
         mCtx.arc(miniSize / 2, miniSize / 2, miniSize / 2, 0, Math.PI * 2);
         mCtx.clip();
-        mCtx.fillStyle = '#0A1326';
+        mCtx.fillStyle = '#0F172A';
         mCtx.fillRect(0, 0, miniSize, miniSize);
         mCtx.imageSmoothingEnabled = true;
         mCtx.imageSmoothingQuality = 'high';
@@ -703,9 +703,9 @@ function AvatarCropModal({
       <div className="space-y-4">
         {/* Area Kanvas Crop 1:1 */}
         <div className="flex flex-col items-center">
-          <div className="relative w-full max-w-[280px] aspect-square rounded-2xl overflow-hidden border border-[var(--border-strong)] bg-[#060A14] shadow-md">
+          <div className="relative w-full max-w-[280px] aspect-square rounded-2xl overflow-hidden border border-[var(--border-strong)] bg-[#090E17] shadow-md">
             {!imgReady ? (
-              <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[#7DD3FC]">
+              <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[#38BDF8]">
                 <Loader2 className="w-6 h-6 animate-spin" />
                 <span className="text-xs font-bold">Memuat foto...</span>
               </div>
@@ -729,9 +729,9 @@ function AvatarCropModal({
             )}
 
             {isSubmitting && (
-              <div className="absolute inset-0 bg-[#060A14]/65 backdrop-blur-[1px] flex flex-col items-center justify-center gap-2 text-white">
+              <div className="absolute inset-0 bg-[#090E17]/65 backdrop-blur-[1px] flex flex-col items-center justify-center gap-2 text-white">
                 <Loader2 className="w-7 h-7 animate-spin text-[#38BDF8]" />
-                <span className="text-xs font-extrabold text-[#7DD3FC]">
+                <span className="text-xs font-extrabold text-[#38BDF8]">
                   {uploadStage || 'Memproses...'}
                 </span>
               </div>
@@ -739,18 +739,18 @@ function AvatarCropModal({
           </div>
 
           <p className="mt-2 text-[11px] font-semibold text-[var(--text-muted)] inline-flex items-center gap-1.5">
-            <Move className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8]" />
+            <Move className="w-3 h-3 text-[var(--accent-cyan)]" />
             <span>Seret untuk atur posisi • Hasil 512×512 px</span>
           </p>
         </div>
 
         {/* Kontrol Zoom + Pratinjau Avatar Mini */}
-        <div className="liquid-glass-subtle p-3.5 rounded-xl flex items-center gap-3">
+        <div className="surface-subcard p-3.5 rounded-xl flex items-center gap-3">
           <div className="shrink-0 flex flex-col items-center gap-1">
             <canvas
               ref={miniCanvasRef}
               aria-label="Pratinjau avatar lingkaran"
-              className="w-12 h-12 rounded-full border-2 border-[#38BDF8] bg-[#0A1326] shadow-2xs"
+              className="w-12 h-12 rounded-full border-2 border-[#38BDF8] bg-[#0F172A] shadow-2xs"
             />
             <span className="text-[9.5px] font-bold text-[var(--text-muted)]">Pratinjau</span>
           </div>
@@ -760,7 +760,7 @@ function AvatarCropModal({
               <label htmlFor={zoomSliderId} className="font-extrabold text-[var(--text-primary)]">
                 Zoom
               </label>
-              <span className="font-mono font-bold text-[#0284C7] dark:text-[#7DD3FC] tabular-nums">
+              <span className="font-mono font-bold text-[var(--accent-royal)] tabular-nums">
                 {Math.round(zoom * 100)}%
               </span>
             </div>
@@ -771,7 +771,7 @@ function AvatarCropModal({
                 disabled={isSubmitting || zoom <= MIN_ZOOM}
                 onClick={() => applyZoom(Number((zoom - 0.15).toFixed(2)))}
                 aria-label="Perkecil"
-                className="btn-ghost p-1.5"
+                className="w-7 h-7 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-all duration-200 active:scale-95 disabled:opacity-45 cursor-pointer"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
               </button>
@@ -785,7 +785,7 @@ function AvatarCropModal({
                 disabled={isSubmitting || !imgReady}
                 value={zoom}
                 onChange={(e) => applyZoom(e.target.value)}
-                className="flex-1 accent-[#0EA5E9] cursor-pointer disabled:opacity-50"
+                className="flex-1 accent-[var(--accent-royal)] cursor-pointer disabled:opacity-50"
               />
 
               <button
@@ -793,7 +793,7 @@ function AvatarCropModal({
                 disabled={isSubmitting || zoom >= MAX_ZOOM}
                 onClick={() => applyZoom(Number((zoom + 0.15).toFixed(2)))}
                 aria-label="Perbesar"
-                className="btn-ghost p-1.5"
+                className="w-7 h-7 rounded-full bg-[var(--bg-surface)] hover:bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-all duration-200 active:scale-95 disabled:opacity-45 cursor-pointer"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
@@ -1569,16 +1569,13 @@ function ProfilContent({
   if (loading) {
     return (
       <div className="max-w-2xl mx-auto">
-        <div
-          className="liquid-glass-strong rounded-2xl p-5 sm:p-6 space-y-5 animate-pulse"
-          aria-hidden="true"
-        >
-          <div className="flex justify-between items-center">
-            <div className="h-10 w-40 rounded-xl bg-[var(--bg-muted)]" />
-            <div className="h-10 w-44 rounded-xl bg-[var(--bg-muted)]" />
+        <div className="surface-card rounded-2xl p-5 sm:p-6 space-y-5" aria-hidden="true">
+          <div className="flex justify-between items-center gap-3">
+            <div className="h-10 w-40 rounded-xl skeleton-shimmer" />
+            <div className="h-10 w-44 rounded-xl skeleton-shimmer" />
           </div>
-          <div className="h-32 rounded-2xl bg-[var(--bg-muted)]" />
-          <div className="h-16 rounded-xl bg-[var(--bg-muted)] opacity-75" />
+          <div className="h-32 rounded-2xl skeleton-shimmer" />
+          <div className="h-16 rounded-xl skeleton-shimmer" />
         </div>
       </div>
     );
@@ -1598,11 +1595,11 @@ function ProfilContent({
 
   return (
     <div className="max-w-2xl mx-auto space-y-5 animate-fade-in">
-      <div className="liquid-glass-strong rounded-2xl overflow-hidden">
+      <div className="surface-card rounded-2xl overflow-hidden">
         {/* Garis Aksen Atas */}
         <div
           aria-hidden="true"
-          className="h-[2.5px] w-full bg-gradient-to-r from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]"
+          className="h-[2.5px] w-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8]"
         />
 
         <div className="p-5 sm:p-6">
@@ -1615,20 +1612,21 @@ function ProfilContent({
                 <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-primary)] tracking-tight">
                   Akun Saya
                 </h2>
-                <span className="text-[11px] font-bold text-[#0284C7] dark:text-[#7DD3FC]">
+                <span className="text-[11px] font-bold text-[var(--accent-cyan)]">
                   {kodeKelas} • UNPAM
                 </span>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 bg-[var(--bg-muted)] border border-[var(--border-subtle)] p-1 rounded-xl w-full sm:w-auto">
+            <div className="segmented-control grid grid-cols-2 w-full sm:w-auto" role="tablist">
               <button
                 type="button"
-                aria-pressed={activeSubTab === 'profil'}
+                role="tab"
+                aria-selected={activeSubTab === 'profil'}
                 onClick={() => handleSwitchTab('profil')}
-                className={`px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
+                className={`px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-200 cursor-pointer ${
                   activeSubTab === 'profil'
-                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                    ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -1637,11 +1635,12 @@ function ProfilContent({
               </button>
               <button
                 type="button"
-                aria-pressed={activeSubTab === 'pengaturan'}
+                role="tab"
+                aria-selected={activeSubTab === 'pengaturan'}
                 onClick={() => handleSwitchTab('pengaturan')}
-                className={`px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] cursor-pointer ${
+                className={`px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-200 cursor-pointer ${
                   activeSubTab === 'pengaturan'
-                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                    ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -1654,15 +1653,15 @@ function ProfilContent({
           {/* TAB 1: PROFIL */}
           {activeSubTab === 'profil' && (
             <form onSubmit={handleSaveCustomization} className="space-y-5 animate-fade-in">
-              <div className="p-5 rounded-2xl hero-pattern text-white border border-sky-400/25 flex flex-col sm:flex-row items-center gap-4 shadow-[inset_0_1px_0_rgba(125,211,252,0.2)] relative overflow-hidden">
+              <div className="p-5 rounded-2xl hero-pattern hero-glow-border text-white flex flex-col sm:flex-row items-center gap-4 relative overflow-hidden">
                 <div className="absolute -right-10 -top-10 w-36 h-36 rounded-full bg-[#38BDF8]/12 blur-2xl pointer-events-none" />
                 <div className="relative shrink-0">
                   <SafeAvatar
                     src={avatarUrl}
                     alt={previewName}
-                    className="w-20 h-20 rounded-full object-cover border-2 border-[#38BDF8] shadow-md bg-[#0A1326]"
+                    className="w-20 h-20 rounded-full object-cover border-2 border-[#38BDF8] shadow-md bg-[#0F172A]"
                     fallback={
-                      <div className="w-20 h-20 rounded-full bg-[#111E38] text-[#7DD3FC] font-extrabold text-2xl flex items-center justify-center border-2 border-[#38BDF8]/60 shadow-md">
+                      <div className="w-20 h-20 rounded-full bg-[#162033] text-[#38BDF8] font-extrabold text-2xl flex items-center justify-center border-2 border-[#38BDF8]/60 shadow-md">
                         {getInitials(previewName)}
                       </div>
                     }
@@ -1674,7 +1673,7 @@ function ProfilContent({
                     disabled={uploadingAvatar}
                     aria-label="Ganti foto profil"
                     title="Ganti & potong foto"
-                    className="absolute -bottom-1 -right-1 p-2 rounded-full bg-[#38BDF8] text-[#060A14] hover:bg-[#7DD3FC] shadow-md transition-transform active:scale-95 cursor-pointer disabled:opacity-60"
+                    className="absolute -bottom-1 -right-1 p-2 rounded-full bg-[#38BDF8] text-[#090E17] hover:bg-[#7DD3FC] shadow-md transition-all duration-200 active:scale-95 cursor-pointer disabled:opacity-60"
                   >
                     {uploadingAvatar ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1688,18 +1687,18 @@ function ProfilContent({
                   <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                     <h3 className="font-extrabold text-lg truncate text-white">{previewName}</h3>
                     {isVerifiedIdentity && (
-                      <span className="inline-flex items-center gap-1 text-[10px] bg-emerald-400/20 text-emerald-200 border border-emerald-400/40 px-2 py-0.5 rounded-full font-extrabold">
-                        <BadgeCheck className="w-3 h-3 text-emerald-300" />
+                      <span className="inline-flex items-center gap-1 text-[10px] bg-[#059669]/25 text-[#A7F3D0] border border-[#34D399]/40 px-2 py-0.5 rounded-full font-extrabold">
+                        <BadgeCheck className="w-3 h-3 text-[#34D399]" />
                         <span>Terverifikasi</span>
                       </span>
                     )}
                     {nickname.trim() && (
-                      <span className="text-[11px] bg-[#38BDF8]/15 text-[#7DD3FC] border border-[#38BDF8]/40 px-2 py-0.5 rounded-full font-bold">
+                      <span className="text-[11px] bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/40 px-2 py-0.5 rounded-full font-bold">
                         @{nickname.trim()}
                       </span>
                     )}
                     {hasProfileChanges && (
-                      <span className="text-[10px] bg-amber-400 text-[#060A14] px-2 py-0.5 rounded-full font-extrabold">
+                      <span className="text-[10px] bg-[#FBBF24] text-[#090E17] px-2 py-0.5 rounded-full font-extrabold">
                         Draft
                       </span>
                     )}
@@ -1710,13 +1709,13 @@ function ProfilContent({
                       <button
                         type="button"
                         onClick={() => handleCopyText('nim', String(profil.nim))}
-                        className="bg-white/10 hover:bg-white/15 border border-[#38BDF8]/35 px-2.5 py-0.5 rounded-lg font-mono text-[#7DD3FC] inline-flex items-center gap-1.5 transition cursor-pointer"
+                        className="bg-[#818CF8]/20 hover:bg-[#818CF8]/30 border border-[#818CF8]/35 px-2.5 py-0.5 rounded-lg font-mono text-[#E0E7FF] inline-flex items-center gap-1.5 transition-colors duration-200 cursor-pointer"
                       >
                         <span>{profil.nim}</span>
                         {copiedField === 'nim' ? (
-                          <Check className="w-3 h-3 text-emerald-400" />
+                          <Check className="w-3 h-3 text-[#34D399]" />
                         ) : (
-                          <Copy className="w-3 h-3 text-[#38BDF8]" />
+                          <Copy className="w-3 h-3 text-[#A5B4FC]" />
                         )}
                       </button>
                     )}
@@ -1724,11 +1723,11 @@ function ProfilContent({
                       <button
                         type="button"
                         onClick={() => handleCopyText('email', normalizedEmail)}
-                        className="bg-white/10 hover:bg-white/15 px-2.5 py-0.5 rounded-lg text-[#CBD5E1] truncate max-w-[230px] inline-flex items-center gap-1.5 transition cursor-pointer"
+                        className="bg-white/10 hover:bg-white/15 px-2.5 py-0.5 rounded-lg text-[#CBD5E1] truncate max-w-[230px] inline-flex items-center gap-1.5 transition-colors duration-200 cursor-pointer"
                       >
                         <span className="truncate">{normalizedEmail}</span>
                         {copiedField === 'email' ? (
-                          <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                          <Check className="w-3 h-3 text-[#34D399] shrink-0" />
                         ) : (
                           <Copy className="w-3 h-3 text-[#94A3B8] shrink-0" />
                         )}
@@ -1738,7 +1737,7 @@ function ProfilContent({
                 </div>
               </div>
 
-              <div className="liquid-glass-subtle p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="surface-subcard p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <span className="text-xs font-extrabold text-[var(--text-primary)] block">
                     Foto Profil
@@ -1775,7 +1774,7 @@ function ProfilContent({
                       type="button"
                       disabled={uploadingAvatar}
                       onClick={() => setAvatarUrl('')}
-                      className="badge-danger hover:opacity-90 active:scale-[0.97] px-3 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50"
+                      className="badge-danger hover:opacity-90 active:scale-95 px-3 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1 transition-all duration-200 cursor-pointer disabled:opacity-50"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Hapus</span>
@@ -1790,7 +1789,7 @@ function ProfilContent({
                     htmlFor={nicknameFieldId}
                     className="text-xs font-extrabold text-[var(--text-secondary)] flex items-center gap-1.5"
                   >
-                    <AtSign className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                    <AtSign className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                     <span>Nickname</span>
                   </label>
                   <span className="text-[11px] font-mono text-[var(--text-muted)] tabular-nums">
@@ -1804,15 +1803,15 @@ function ProfilContent({
                   value={nickname}
                   onChange={(e) => setNickname(sanitizeNickname(e.target.value))}
                   placeholder="Nama panggilan"
-                  className="w-full px-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+                  className="w-full px-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                 />
               </div>
 
               {/* Identitas Resmi Terkunci (Read-Only Anti-Impersonation) */}
-              <div className="liquid-glass-subtle p-4 rounded-xl space-y-3">
+              <div className="surface-subcard p-4 rounded-xl space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-extrabold text-[var(--text-primary)] inline-flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                    <Lock className="w-3.5 h-3.5 text-[var(--accent-indigo)]" />
                     <span>Identitas Resmi</span>
                   </span>
                   <span
@@ -1839,7 +1838,7 @@ function ProfilContent({
                       readOnly
                       disabled
                       value={namaAsli}
-                      className="w-full px-3 py-2 bg-[var(--bg-muted)] border border-[var(--border-subtle)] rounded-xl text-xs sm:text-sm font-extrabold text-[var(--text-secondary)] cursor-not-allowed"
+                      className="w-full px-3 py-2 bg-[var(--bg-muted)]/70 border border-[var(--border-subtle)] rounded-xl text-xs sm:text-sm font-extrabold text-[var(--text-secondary)] cursor-not-allowed"
                     />
                   </div>
                   <div>
@@ -1855,7 +1854,7 @@ function ProfilContent({
                       readOnly
                       disabled
                       value={profil?.nim || '-'}
-                      className="w-full px-3 py-2 bg-[var(--bg-muted)] border border-[var(--border-subtle)] rounded-xl text-xs sm:text-sm font-mono font-extrabold text-[var(--text-secondary)] cursor-not-allowed"
+                      className="w-full px-3 py-2 bg-[var(--bg-muted)]/70 border border-[var(--border-subtle)] rounded-xl text-xs sm:text-sm font-mono font-extrabold text-[var(--text-secondary)] cursor-not-allowed"
                     />
                   </div>
                 </div>
@@ -1901,10 +1900,10 @@ function ProfilContent({
           {/* TAB 2: KEAMANAN */}
           {activeSubTab === 'pengaturan' && (
             <div className="space-y-5 animate-fade-in">
-              <div className="liquid-glass-subtle p-4 rounded-xl flex items-center justify-between gap-3 text-sm">
+              <div className="surface-subcard p-4 rounded-xl flex items-center justify-between gap-3 text-sm">
                 <div className="min-w-0">
                   <span className="text-[11px] text-[var(--text-muted)] flex items-center gap-1 font-bold">
-                    <Mail className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                    <Mail className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                     <span>Email Aktif</span>
                   </span>
                   <span className="font-extrabold text-[var(--text-primary)] block mt-0.5 truncate">
@@ -1922,7 +1921,7 @@ function ProfilContent({
                     htmlFor={newEmailFieldId}
                     className="text-xs font-extrabold text-[var(--text-secondary)] mb-1 flex items-center gap-1.5"
                   >
-                    <Mail className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                    <Mail className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                     <span>Email Baru (Opsional)</span>
                   </label>
                   <input
@@ -1934,7 +1933,7 @@ function ProfilContent({
                     onChange={(e) => setEmailBaru(e.target.value)}
                     disabled={otpSent}
                     placeholder="nama@email.com"
-                    className="w-full px-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors"
+                    className="w-full px-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors duration-200"
                   />
                 </div>
 
@@ -1944,7 +1943,7 @@ function ProfilContent({
                       htmlFor={newPassFieldId}
                       className="text-xs font-extrabold text-[var(--text-secondary)] mb-1 flex items-center gap-1.5"
                     >
-                      <Lock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                      <Lock className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                       <span>Sandi Baru</span>
                     </label>
                     <div className="relative">
@@ -1957,13 +1956,13 @@ function ProfilContent({
                         onChange={(e) => setPasswordBaru(e.target.value)}
                         disabled={otpSent}
                         placeholder="Min. 8 karakter"
-                        className="w-full pl-3.5 pr-10 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors"
+                        className="w-full pl-3.5 pr-10 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors duration-200"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPass((prev) => !prev)}
                         aria-label={showPass ? 'Sembunyikan sandi' : 'Lihat sandi'}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                        className="w-7 h-7 rounded-full absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center cursor-pointer transition-colors duration-200"
                       >
                         {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -1975,7 +1974,7 @@ function ProfilContent({
                           {[1, 2, 3].map((step) => (
                             <div
                               key={step}
-                              className={`h-1 rounded-full transition-colors ${
+                              className={`h-1 rounded-full transition-colors duration-200 ${
                                 passStrength.score >= step
                                   ? passStrength.color
                                   : 'bg-[var(--bg-muted)]'
@@ -1993,7 +1992,7 @@ function ProfilContent({
                             className={`px-2 py-0.5 rounded-full font-bold ${
                               passStrength.checks.minLen
                                 ? 'badge-success'
-                                : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
+                                : 'bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--text-muted)]'
                             }`}
                           >
                             8+ Karakter
@@ -2002,7 +2001,7 @@ function ProfilContent({
                             className={`px-2 py-0.5 rounded-full font-bold ${
                               passStrength.checks.mixedCase
                                 ? 'badge-success'
-                                : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
+                                : 'bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--text-muted)]'
                             }`}
                           >
                             Huruf Besar/Kecil
@@ -2011,7 +2010,7 @@ function ProfilContent({
                             className={`px-2 py-0.5 rounded-full font-bold ${
                               passStrength.checks.number
                                 ? 'badge-success'
-                                : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
+                                : 'bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--text-muted)]'
                             }`}
                           >
                             Angka
@@ -2026,7 +2025,7 @@ function ProfilContent({
                       htmlFor={confirmPassFieldId}
                       className="text-xs font-extrabold text-[var(--text-secondary)] mb-1 flex items-center gap-1.5"
                     >
-                      <Lock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                      <Lock className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                       <span>Konfirmasi Sandi</span>
                     </label>
                     <input
@@ -2038,17 +2037,17 @@ function ProfilContent({
                       onChange={(e) => setKonfirmasiPassword(e.target.value)}
                       disabled={otpSent}
                       placeholder="Ulangi sandi"
-                      className={`w-full px-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors ${
+                      className={`w-full px-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors duration-200 ${
                         isPasswordMismatch
-                          ? 'border-rose-400 focus:ring-rose-400/30 focus:border-rose-500'
-                          : 'border-[var(--border-strong)] focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]'
+                          ? 'border-[#E11D48] dark:border-[#FB7185] focus:ring-rose-500/30'
+                          : 'border-[var(--border-strong)] focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)]'
                       }`}
                     />
                   </div>
                 </div>
 
                 {isPasswordMismatch && (
-                  <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1">
+                  <p className="text-[11px] font-bold text-[#E11D48] dark:text-[#FB7185] flex items-center gap-1">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                     <span>Konfirmasi sandi tidak cocok.</span>
                   </p>
@@ -2077,14 +2076,14 @@ function ProfilContent({
               {otpSent && (
                 <form
                   onSubmit={handleVerifyAndSaveSecurity}
-                  className="liquid-glass-subtle p-4 border border-[#38BDF8]/45 rounded-xl space-y-3 animate-fade-in"
+                  className="surface-subcard p-4 border-[var(--accent-royal-border)] rounded-xl space-y-3 animate-fade-in"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <label
                       htmlFor={otpFieldId}
                       className="flex items-center gap-2 text-[var(--text-primary)] font-extrabold text-xs"
                     >
-                      <KeyRound className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                      <KeyRound className="w-4 h-4 text-[var(--accent-royal)]" />
                       <span>OTP 8-Digit ({normalizedEmail})</span>
                     </label>
 
@@ -2092,7 +2091,7 @@ function ProfilContent({
                       type="button"
                       disabled={otpCooldown > 0 || sendingOtp}
                       onClick={triggerSendOtp}
-                      className="text-[11px] font-extrabold text-[#0284C7] dark:text-[#7DD3FC] hover:underline disabled:text-[var(--text-muted)] disabled:cursor-not-allowed cursor-pointer"
+                      className="text-[11px] font-extrabold text-[var(--accent-royal)] hover:underline disabled:text-[var(--text-muted)] disabled:cursor-not-allowed cursor-pointer"
                     >
                       {sendingOtp
                         ? 'Mengirim...'
@@ -2123,7 +2122,7 @@ function ProfilContent({
                     value={otpCode}
                     onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
                     placeholder="12345678"
-                    className="w-full px-4 py-2.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] disabled:bg-[var(--bg-muted)]"
+                    className="w-full px-4 py-2.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] disabled:bg-[var(--bg-muted)] transition-colors duration-200"
                   />
 
                   <div className="flex gap-2">
@@ -2242,8 +2241,8 @@ export default function Profil(props) {
     if (sessionGuard.key !== accountKey || sessionGuard.status === 'pending') {
       return (
         <div className="max-w-2xl mx-auto">
-          <div className="liquid-glass-strong rounded-2xl p-6 flex items-center justify-center gap-3 text-sm font-bold text-[var(--text-primary)] animate-fade-in">
-            <Loader2 className="w-4 h-4 animate-spin text-[#0EA5E9] dark:text-[#38BDF8]" />
+          <div className="surface-card rounded-2xl p-6 flex items-center justify-center gap-3 text-sm font-bold text-[var(--text-primary)] animate-fade-in">
+            <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-royal)]" />
             <span>Memverifikasi sesi akun...</span>
           </div>
         </div>

@@ -15,6 +15,7 @@ import {
   writeStorageJson,
 } from '../utils/portalUtils';
 import {
+  ArrowRight,
   Calendar,
   Check,
   Clock,
@@ -364,7 +365,7 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
   }
 
   return (
-    <section className="liquid-glass rounded-2xl p-5 sm:p-6 space-y-4 animate-fade-in">
+    <section className="surface-card rounded-2xl p-5 sm:p-6 space-y-4 animate-fade-in">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
@@ -380,9 +381,10 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
             <button
               type="button"
               onClick={onOpenAll}
-              className="btn-ghost px-3 py-1.5 text-xs"
+              className="group inline-flex items-center gap-1 text-xs font-bold text-[var(--accent-royal)] hover:underline px-2 py-1.5 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-200 cursor-pointer"
             >
-              Semua
+              <span>Semua</span>
+              <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
             </button>
           )}
 
@@ -391,19 +393,29 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
             onClick={() => fetchSeminars(true)}
             disabled={refreshing}
             aria-label="Muat ulang agenda seminar"
-            className="btn-ghost w-8 h-8 p-0"
+            title="Muat ulang agenda seminar"
+            className="w-8 h-8 rounded-full bg-transparent hover:bg-[var(--bg-muted)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`}
+              className={`w-3.5 h-3.5 ${
+                refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''
+              }`}
             />
           </button>
         </div>
       </div>
 
       {loading ? (
-        <div className="space-y-2.5 animate-pulse" aria-hidden="true">
+        <div className="space-y-3" aria-hidden="true">
           {[1, 2].map((n) => (
-            <div key={n} className="h-24 rounded-xl bg-[var(--bg-muted)] opacity-70" />
+            <div key={n} className="surface-subcard p-4 rounded-xl space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="h-4 w-16 rounded-full skeleton-shimmer" />
+                <div className="h-4 w-20 rounded-full skeleton-shimmer" />
+              </div>
+              <div className="h-4 w-4/5 rounded skeleton-shimmer" />
+              <div className="h-3 w-2/3 rounded skeleton-shimmer" />
+            </div>
           ))}
         </div>
       ) : (
@@ -411,34 +423,37 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
           {upcomingSeminars.map((item, idx) => {
             const badge = getSeminarBadge(item.waktu_mulai, item.waktu_selesai, nowTimestamp);
             const jamRange = formatTimeRangeWib(item.waktu_mulai, item.waktu_selesai);
+            const isLive = badge.tone === 'live';
             const badgeCls =
-              badge.tone === 'live'
-                ? 'btn-success pointer-events-none'
-                : badge.tone === 'today'
+              isLive || badge.tone === 'today'
                 ? 'badge-success'
                 : badge.tone === 'soon'
                 ? 'badge-warning'
                 : badge.tone === 'past'
                 ? 'bg-[var(--bg-muted)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
-                : 'badge-info';
+                : 'badge-royal';
 
             return (
               <article
                 key={item.id}
                 style={{ animationDelay: `${Math.min(idx, 5) * 35}ms` }}
-                className="animate-card-enter liquid-glass-subtle p-4 rounded-xl hover:border-[#38BDF8]/60 transition-all duration-200 flex flex-col gap-3"
+                className={`animate-card-enter surface-subcard p-4 rounded-xl transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xs flex flex-col gap-3 ${
+                  isLive
+                    ? 'border-emerald-500/45 border-l-[3px] border-l-[#059669] dark:border-l-[#34D399]'
+                    : 'hover:border-[var(--accent-royal-border)]'
+                }`}
               >
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="badge-info text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full">
+                    <span className="badge-indigo text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full">
                       {item.kategori}
                     </span>
 
                     <span
                       className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 tabular-nums ${badgeCls}`}
                     >
-                      {badge.tone === 'live' && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+                      {isLive && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#059669] dark:bg-[#34D399] animate-pulse" />
                       )}
                       <span>{badge.label}</span>
                     </span>
@@ -454,7 +469,7 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
                     </p>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)] pt-0.5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)] pt-1">
                     {item.pembicara_text && (
                       <span className="inline-flex items-center gap-1 min-w-0">
                         <User className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
@@ -463,19 +478,19 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
                     )}
 
                     <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
-                      <Calendar className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
+                      <Calendar className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
                       <span>{badge.formatted}</span>
                     </span>
 
                     {jamRange && (
-                      <span className="inline-flex items-center gap-1 tabular-nums text-[var(--text-muted)]">
-                        <Clock className="w-3.5 h-3.5 shrink-0" />
+                      <span className="pill-time text-[11px] font-bold px-2 py-0.5 rounded-lg inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3 shrink-0" />
                         <span>{jamRange}</span>
                       </span>
                     )}
 
-                    <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
-                      <MapPin className="w-3.5 h-3.5 shrink-0" />
+                    <span className="badge-indigo text-[10.5px] font-bold px-2 py-0.5 rounded-md inline-flex items-center gap-1">
+                      <MapPin className="w-3 h-3 shrink-0" />
                       <span>{item.lokasi}</span>
                     </span>
                   </div>
@@ -486,7 +501,9 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
                     type="button"
                     onClick={() => handleCopyInfo(item)}
                     aria-label="Salin info seminar"
-                    className={`${copiedId === item.id ? 'btn-success' : 'btn-ghost'} px-2.5 py-1.5 text-xs`}
+                    className={`${
+                      copiedId === item.id ? 'btn-success' : 'btn-ghost'
+                    } px-2.5 py-1.5 text-xs`}
                   >
                     {copiedId === item.id ? (
                       <>
@@ -495,7 +512,7 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                        <Copy className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                         <span>Salin</span>
                       </>
                     )}

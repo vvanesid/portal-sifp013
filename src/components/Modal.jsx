@@ -25,7 +25,7 @@ function getPayloadTheme(type) {
   if (normalized === 'sukses' || normalized === 'success') {
     return {
       defaultTitle: 'Berhasil',
-      accentLine: 'from-emerald-400 via-emerald-500 to-teal-400',
+      accentLine: 'from-[#059669] via-[#10B981] to-[#34D399]',
       iconWrap: 'badge-success',
       btnClass: 'btn-success',
       Icon: CheckCircle2,
@@ -34,7 +34,7 @@ function getPayloadTheme(type) {
   if (normalized === 'error' || normalized === 'danger') {
     return {
       defaultTitle: 'Gagal',
-      accentLine: 'from-rose-400 via-rose-500 to-red-500',
+      accentLine: 'from-[#E11D48] via-[#F43F5E] to-[#FB7185]',
       iconWrap: 'badge-danger',
       btnClass: 'btn-danger',
       Icon: AlertCircle,
@@ -43,7 +43,7 @@ function getPayloadTheme(type) {
   if (normalized === 'warning' || normalized === 'peringatan') {
     return {
       defaultTitle: 'Perhatian',
-      accentLine: 'from-amber-400 via-amber-500 to-orange-400',
+      accentLine: 'from-[#D97706] via-[#F59E0B] to-[#FBBF24]',
       iconWrap: 'badge-warning',
       btnClass: 'btn-warning',
       Icon: AlertTriangle,
@@ -51,7 +51,7 @@ function getPayloadTheme(type) {
   }
   return {
     defaultTitle: 'Informasi',
-    accentLine: 'from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]',
+    accentLine: 'from-[#2563EB] via-[#3B82F6] to-[#38BDF8]',
     iconWrap: 'badge-info',
     btnClass: 'btn-primary',
     Icon: Info,
@@ -254,7 +254,7 @@ export default function Modal({
     (PayloadIcon ? <PayloadIcon className="w-4 h-4" /> : null);
 
   const accentLineClass =
-    payloadTheme?.accentLine || 'from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]';
+    payloadTheme?.accentLine || 'from-[#2563EB] via-[#3B82F6] to-[#38BDF8]';
   const iconWrapClass = payloadTheme?.iconWrap || 'badge-info';
   const defaultBtnClass = payloadTheme?.btnClass || 'btn-primary';
 
@@ -297,7 +297,7 @@ export default function Modal({
       data-portal-modal="true"
       onPointerDown={handleBackdropPointerDown}
       onClick={handleBackdropClick}
-      className="fixed inset-0 z-[10000] flex items-center justify-center p-3.5 sm:p-5 bg-[#060A14]/65 backdrop-blur-xs animate-fade-in"
+      className="fixed inset-0 z-[10000] flex items-center justify-center p-3.5 sm:p-5 bg-[#090E17]/65 backdrop-blur-xs animate-fade-in"
     >
       <div
         ref={dialogRef}
@@ -325,7 +325,7 @@ export default function Modal({
 
               <div className="min-w-0">
                 {safeBadge && (
-                  <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider badge-info">
+                  <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider badge-indigo">
                     {safeBadge}
                   </span>
                 )}
@@ -354,7 +354,7 @@ export default function Modal({
                 onClick={() => onCloseRef.current?.()}
                 title="Tutup (Esc)"
                 aria-label="Tutup dialog"
-                className="w-8 h-8 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -382,7 +382,7 @@ export default function Modal({
 
         {/* Footer */}
         {resolvedFooter && (
-          <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex items-center justify-end gap-2 shrink-0">
+          <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/75 flex items-center justify-end gap-2 shrink-0">
             {resolvedFooter}
           </div>
         )}

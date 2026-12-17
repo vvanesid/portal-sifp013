@@ -257,16 +257,18 @@ export default function Auth({ showAlert, onLoginSuccess }) {
     if (!regPassword) return null;
     const lower = regPassword.toLowerCase();
     if (WEAK_PASSWORDS.has(lower)) {
-      return { label: 'Terlalu umum', cls: 'text-rose-600' };
+      return { label: 'Terlalu umum', cls: 'text-[#E11D48] dark:text-[#FB7185]' };
     }
     const hasLen = regPassword.length >= 8;
     const hasLetter = /[A-Za-z]/.test(regPassword);
     const hasDigit = /\d/.test(regPassword);
     const hasSymbol = /[^A-Za-z0-9]/.test(regPassword);
     const score = [hasLen, hasLetter, hasDigit, hasSymbol].filter(Boolean).length;
-    if (score >= 4) return { label: 'Kuat', cls: 'text-emerald-700' };
-    if (hasLen && hasLetter && hasDigit) return { label: 'Standar', cls: 'text-[#0369A1]' };
-    return { label: 'Lemah', cls: 'text-rose-600' };
+    if (score >= 4) return { label: 'Kuat', cls: 'text-[#059669] dark:text-[#34D399]' };
+    if (hasLen && hasLetter && hasDigit) {
+      return { label: 'Standar', cls: 'text-[var(--accent-royal)]' };
+    }
+    return { label: 'Lemah', cls: 'text-[#E11D48] dark:text-[#FB7185]' };
   }, [regPassword]);
 
   const switchMode = (targetMode) => {
@@ -861,10 +863,11 @@ export default function Auth({ showAlert, onLoginSuccess }) {
 
   return (
     <div className="min-h-[calc(100vh-36px)] flex flex-col items-center justify-center py-10 px-4">
-      <div className="max-w-md w-full card-elevated rounded-2xl overflow-hidden border border-[#D3E1F0] bg-white shadow-lg animate-fade-in">
-        <div className="bg-gradient-to-br from-[#060A14] via-[#0A1326] to-[#111E38] px-8 py-6 text-center border-b border-[#38BDF8]/35">
-          <span className="inline-flex items-center gap-1 text-[10px] bg-[#38BDF8]/15 text-[#7DD3FC] border border-[#38BDF8]/40 px-2.5 py-0.5 rounded-full font-extrabold tracking-wider mb-2">
-            <ShieldCheck className="w-3 h-3 text-[#38BDF8]" />
+      <div className="max-w-md w-full surface-card rounded-2xl overflow-hidden animate-fade-in">
+        {/* Hero Header — Cool-Slate Obsidian + Cyber Cyan Identity */}
+        <div className="hero-pattern hero-glow-border border-x-0 border-t-0 px-8 py-6 text-center">
+          <span className="inline-flex items-center gap-1 text-[10px] bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/40 px-2.5 py-0.5 rounded-full font-extrabold tracking-wider mb-2">
+            <ShieldCheck className="w-3 h-3" />
             <span>03SIFP013 • UNPAM</span>
           </span>
           <h2 className="text-2xl font-extrabold text-white tracking-tight">Portal SIFP013</h2>
@@ -873,13 +876,13 @@ export default function Auth({ showAlert, onLoginSuccess }) {
           </p>
         </div>
 
-        <div className="p-7">
+        <div className="p-6 sm:p-7">
           {!isAuthOriginTrusted && (
             <div
               role="alert"
-              className="bg-amber-50 border border-amber-200 text-amber-800 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-start gap-2 mb-4"
+              className="badge-warning px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-start gap-2 mb-4"
             >
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>Domain tidak resmi. Autentikasi dinonaktifkan demi keamanan.</span>
             </div>
           )}
@@ -887,10 +890,10 @@ export default function Auth({ showAlert, onLoginSuccess }) {
           {errorMsg && (
             <div
               role="alert"
-              className="bg-rose-50 border border-rose-200 text-rose-700 px-3.5 py-2.5 rounded-xl text-xs font-bold space-y-2 mb-4"
+              className="badge-danger px-3.5 py-2.5 rounded-xl text-xs font-bold space-y-2 mb-4"
             >
               <div className="flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{errorMsg}</span>
               </div>
               {unconfirmedEmail && mode === 'login' && (
@@ -898,7 +901,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                   type="button"
                   disabled={resendingOtp || resendCooldownSec > 0}
                   onClick={() => handleResendVerificationEmail(unconfirmedEmail)}
-                  className="text-[11px] font-extrabold text-rose-800 underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                  className="text-[11px] font-extrabold underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                 >
                   <RefreshCw className={`w-3 h-3 ${resendingOtp ? 'animate-spin' : ''}`} />
                   <span>
@@ -914,9 +917,9 @@ export default function Auth({ showAlert, onLoginSuccess }) {
           {successMsg && (
             <div
               role="status"
-              className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-start gap-2 mb-4"
+              className="badge-success px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-start gap-2 mb-4"
             >
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{successMsg}</span>
             </div>
           )}
@@ -926,12 +929,12 @@ export default function Auth({ showAlert, onLoginSuccess }) {
               <div>
                 <label
                   htmlFor={loginUserFieldId}
-                  className="block text-xs font-bold text-[#0B1324] mb-1"
+                  className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
                 >
                   Username / NIM / Email
                 </label>
                 <div className="relative">
-                  <User className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <User className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id={loginUserFieldId}
                     type="text"
@@ -939,7 +942,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                     maxLength={80}
                     value={loginUsername}
                     onChange={(e) => setLoginUsername(e.target.value)}
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-[#0B1324] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] text-sm"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] text-sm transition-colors duration-200"
                     placeholder="username / NIM / email"
                   />
                 </div>
@@ -947,12 +950,12 @@ export default function Auth({ showAlert, onLoginSuccess }) {
               <div>
                 <label
                   htmlFor={loginPwdFieldId}
-                  className="block text-xs font-bold text-[#0B1324] mb-1"
+                  className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
                 >
                   Kata Sandi
                 </label>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id={loginPwdFieldId}
                     type={showLoginPwd ? 'text' : 'password'}
@@ -960,14 +963,14 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                     maxLength={128}
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
-                    className="w-full pl-10 pr-10 py-2.5 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-[#0B1324] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] text-sm"
+                    className="w-full pl-10 pr-10 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] text-sm transition-colors duration-200"
                     placeholder="••••••••"
                   />
                   <button
                     type="button"
                     onClick={() => setShowLoginPwd((prev) => !prev)}
                     aria-label={showLoginPwd ? 'Sembunyikan sandi' : 'Lihat sandi'}
-                    className="text-[#64748B] hover:text-[#0B1324] absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+                    className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 transition-colors duration-200 cursor-pointer"
                   >
                     {showLoginPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -978,7 +981,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                   type="button"
                   onClick={handleForgotPassword}
                   disabled={loading || !isAuthOriginTrusted}
-                  className="text-xs text-[#0369A1] hover:text-[#0B1324] hover:underline font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-50"
+                  className="text-xs text-[var(--accent-royal)] hover:underline font-bold inline-flex items-center gap-1 cursor-pointer transition-colors duration-200 disabled:opacity-50"
                 >
                   <KeyRound className="w-3 h-3" />
                   <span>Lupa sandi?</span>
@@ -987,12 +990,12 @@ export default function Auth({ showAlert, onLoginSuccess }) {
               <button
                 type="submit"
                 disabled={loading || cooldownSec > 0 || !isAuthOriginTrusted}
-                className="w-full flex justify-center items-center gap-2 py-2.5 px-4 text-xs font-extrabold rounded-xl text-[#7DD3FC] bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] border border-[#38BDF8]/45 transition disabled:opacity-60 cursor-pointer shadow-sm"
+                className="btn-primary w-full py-2.5 px-4 text-xs font-extrabold"
               >
                 {loading ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+                  <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <LogIn className="w-4 h-4 text-[#38BDF8]" />
+                  <LogIn className="w-4 h-4" />
                 )}
                 <span>
                   {cooldownSec > 0
@@ -1002,12 +1005,12 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                     : 'Masuk'}
                 </span>
               </button>
-              <p className="text-center text-xs text-[#64748B] pt-1">
+              <p className="text-center text-xs text-[var(--text-muted)] pt-1">
                 Belum aktivasi?{' '}
                 <button
                   type="button"
                   onClick={() => switchMode('register')}
-                  className="text-[#0369A1] hover:text-[#0B1324] font-extrabold hover:underline cursor-pointer transition"
+                  className="text-[var(--accent-royal)] font-extrabold hover:underline cursor-pointer transition-colors duration-200"
                 >
                   Klaim NIM
                 </button>
@@ -1018,10 +1021,8 @@ export default function Auth({ showAlert, onLoginSuccess }) {
               {/* Indikator Progres 2 Lapis */}
               <div className="grid grid-cols-2 gap-2">
                 <div
-                  className={`px-3 py-2 rounded-xl border text-[11px] font-extrabold flex items-center gap-2 ${
-                    claimStep === 1
-                      ? 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]'
-                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  className={`px-3 py-2 rounded-xl border text-[11px] font-extrabold flex items-center gap-2 transition-colors duration-200 ${
+                    claimStep === 1 ? 'badge-royal' : 'badge-success'
                   }`}
                 >
                   <span className="w-5 h-5 rounded-full bg-current/15 inline-flex items-center justify-center text-[10px]">
@@ -1030,10 +1031,10 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                   <span className="truncate">NIM &amp; Kode</span>
                 </div>
                 <div
-                  className={`px-3 py-2 rounded-xl border text-[11px] font-extrabold flex items-center gap-2 ${
+                  className={`px-3 py-2 rounded-xl border text-[11px] font-extrabold flex items-center gap-2 transition-colors duration-200 ${
                     claimStep >= 2
-                      ? 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]'
-                      : 'bg-[#F3F7FC] text-[#64748B] border-[#D3E1F0]'
+                      ? 'badge-royal'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] border-[var(--border-subtle)]'
                   }`}
                 >
                   <span className="w-5 h-5 rounded-full bg-current/15 inline-flex items-center justify-center text-[10px]">
@@ -1048,19 +1049,19 @@ export default function Auth({ showAlert, onLoginSuccess }) {
               {/* LANGKAH 1: NIM + KODE AKTIVASI */}
               {claimStep === 1 && (
                 <form onSubmit={handleVerifyActivationCode} className="space-y-3.5">
-                  <p className="text-xs text-[#334155]">
+                  <p className="text-xs text-[var(--text-secondary)]">
                     Masukkan NIM dan Kode Aktivasi sekali pakai dari pengurus kelas.
                   </p>
 
                   <div>
                     <label
                       htmlFor={claimNimFieldId}
-                      className="block text-xs font-bold text-[#0B1324] mb-1"
+                      className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
                     >
                       NIM Mahasiswa
                     </label>
                     <div className="relative">
-                      <Hash className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Hash className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         id={claimNimFieldId}
                         type="text"
@@ -1068,7 +1069,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                         maxLength={16}
                         value={claimNim}
                         onChange={(e) => setClaimNim(normalizeNim(e.target.value))}
-                        className="w-full pl-10 pr-3.5 py-2.5 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-[#0B1324] font-mono font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] text-sm"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-[var(--text-primary)] font-mono font-bold focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] text-sm transition-colors duration-200"
                         placeholder="25101170xxxx"
                       />
                     </div>
@@ -1077,12 +1078,12 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                   <div>
                     <label
                       htmlFor={claimCodeFieldId}
-                      className="block text-xs font-bold text-[#0B1324] mb-1"
+                      className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
                     >
                       Kode Aktivasi Unik
                     </label>
                     <div className="relative">
-                      <KeyRound className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <KeyRound className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         id={claimCodeFieldId}
                         type="text"
@@ -1090,7 +1091,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                         maxLength={9}
                         value={claimCode}
                         onChange={(e) => setClaimCode(formatActivationCodeInput(e.target.value))}
-                        className="w-full pl-10 pr-3.5 py-2.5 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-[#0B1324] font-mono font-extrabold tracking-widest uppercase focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] text-sm"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-[var(--text-primary)] font-mono font-extrabold tracking-widest uppercase focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] text-sm transition-colors duration-200"
                         placeholder="XXXX-XXXX"
                       />
                     </div>
@@ -1105,12 +1106,12 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                       claimNim.length < 6 ||
                       claimCode.replace('-', '').length < 6
                     }
-                    className="w-full flex justify-center items-center gap-2 py-2.5 px-4 text-xs font-extrabold rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 transition disabled:opacity-55 cursor-pointer shadow-sm"
+                    className="btn-primary w-full py-2.5 px-4 text-xs font-extrabold"
                   >
                     {loading ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+                      <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
-                      <ArrowRight className="w-4 h-4 text-[#38BDF8]" />
+                      <ArrowRight className="w-4 h-4" />
                     )}
                     <span>
                       {claimCooldownSec > 0
@@ -1126,16 +1127,16 @@ export default function Auth({ showAlert, onLoginSuccess }) {
               {/* LANGKAH 2: BUAT AKUN */}
               {claimStep === 2 && verifiedStudent && (
                 <form onSubmit={handleRegister} className="space-y-3.5">
-                  <div className="p-3 rounded-xl bg-[#F0F9FF] border border-[#BAE6FD] flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <BadgeCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <div className="surface-subcard p-3.5 rounded-xl flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <BadgeCheck className="w-5 h-5 text-[#059669] dark:text-[#34D399] shrink-0" />
                       <div className="min-w-0">
-                        <p className="text-xs font-extrabold text-[#0B1324] truncate">
+                        <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
                           {verifiedStudent.nama}
                         </p>
-                        <p className="text-[11px] font-mono font-bold text-[#0369A1]">
+                        <span className="badge-indigo inline-block text-[10.5px] font-mono font-bold px-2 py-0.2 rounded-md mt-0.5">
                           {verifiedStudent.nim}
-                        </p>
+                        </span>
                       </div>
                     </div>
                     <button
@@ -1145,7 +1146,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                         setErrorMsg('');
                         setSuccessMsg('');
                       }}
-                      className="text-[11px] font-bold text-[#0369A1] hover:underline inline-flex items-center gap-0.5 cursor-pointer shrink-0"
+                      className="btn-ghost px-2.5 py-1 text-[11px] shrink-0"
                     >
                       <ArrowLeft className="w-3 h-3" />
                       <span>Ubah</span>
@@ -1155,12 +1156,12 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                   <div>
                     <label
                       htmlFor={regUserFieldId}
-                      className="block text-xs font-bold text-[#0B1324] mb-1"
+                      className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
                     >
                       Username
                     </label>
                     <div className="relative">
-                      <User className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <User className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         id={regUserFieldId}
                         type="text"
@@ -1168,7 +1169,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                         maxLength={25}
                         value={regUsername}
                         onChange={(e) => setRegUsername(e.target.value.replace(/\s+/g, ''))}
-                        className="w-full pl-10 pr-3.5 py-2 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-[#0B1324] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] text-sm"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] text-sm transition-colors duration-200"
                         placeholder="username"
                       />
                     </div>
@@ -1177,12 +1178,12 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                   <div>
                     <label
                       htmlFor={regEmailFieldId}
-                      className="block text-xs font-bold text-[#0B1324] mb-1"
+                      className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
                     >
                       Email Aktif (Untuk OTP)
                     </label>
                     <div className="relative">
-                      <Mail className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         id={regEmailFieldId}
                         type="email"
@@ -1190,7 +1191,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                         maxLength={100}
                         value={regEmail}
                         onChange={(e) => setRegEmail(e.target.value)}
-                        className="w-full pl-10 pr-3.5 py-2 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-[#0B1324] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] text-sm"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] text-sm transition-colors duration-200"
                         placeholder="nama@email.com"
                       />
                     </div>
@@ -1200,7 +1201,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                     <div className="flex items-center justify-between mb-1">
                       <label
                         htmlFor={regPwdFieldId}
-                        className="block text-xs font-bold text-[#0B1324]"
+                        className="block text-xs font-bold text-[var(--text-secondary)]"
                       >
                         Kata Sandi
                       </label>
@@ -1211,7 +1212,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                       )}
                     </div>
                     <div className="relative">
-                      <Lock className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         id={regPwdFieldId}
                         type={showRegPwd ? 'text' : 'password'}
@@ -1219,14 +1220,14 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                         maxLength={128}
                         value={regPassword}
                         onChange={(e) => setRegPassword(e.target.value)}
-                        className="w-full pl-10 pr-10 py-2 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-[#0B1324] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] text-sm"
+                        className="w-full pl-10 pr-10 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] text-sm transition-colors duration-200"
                         placeholder="Min. 8 karakter (huruf + angka)"
                       />
                       <button
                         type="button"
                         onClick={() => setShowRegPwd((prev) => !prev)}
                         aria-label={showRegPwd ? 'Sembunyikan sandi' : 'Lihat sandi'}
-                        className="text-[#64748B] hover:text-[#0B1324] absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+                        className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 transition-colors duration-200 cursor-pointer"
                       >
                         {showRegPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -1236,12 +1237,12 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                   <button
                     type="submit"
                     disabled={loading || !isAuthOriginTrusted}
-                    className="w-full flex justify-center items-center gap-2 py-2.5 px-4 text-xs font-extrabold rounded-xl bg-gradient-to-r from-[#0A1326] to-[#111E38] hover:from-[#111E38] hover:to-[#1E3A8A] text-[#7DD3FC] border border-[#38BDF8]/45 transition disabled:opacity-55 cursor-pointer shadow-sm"
+                    className="btn-primary w-full py-2.5 px-4 text-xs font-extrabold"
                   >
                     {loading ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-[#38BDF8]" />
+                      <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
-                      <Send className="w-4 h-4 text-[#38BDF8]" />
+                      <Send className="w-4 h-4" />
                     )}
                     <span>{loading ? 'Mengirim...' : 'Kirim Kode Verifikasi'}</span>
                   </button>
@@ -1251,17 +1252,17 @@ export default function Auth({ showAlert, onLoginSuccess }) {
               {/* LANGKAH 3: VERIFIKASI OTP / LINK EMAIL */}
               {claimStep === 3 && verifiedStudent && (
                 <form onSubmit={handleVerifyOtpAndClaim} className="space-y-3.5">
-                  <div className="p-3 rounded-xl bg-[#F0F9FF] border border-[#BAE6FD] text-xs text-[#334155]">
+                  <div className="surface-subcard p-3.5 rounded-xl text-xs text-[var(--text-secondary)] leading-relaxed">
                     Masukkan kode OTP dari{' '}
-                    <strong className="text-[#0B1324]">{maskEmail(regEmail)}</strong>, atau klik
-                    tautan email lalu tekan <strong>Cek Status</strong>.
+                    <strong className="text-[var(--text-primary)]">{maskEmail(regEmail)}</strong>,
+                    atau klik tautan email lalu tekan <strong>Cek Status</strong>.
                   </div>
 
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label
                         htmlFor={otpFieldId}
-                        className="block text-xs font-bold text-[#0B1324]"
+                        className="block text-xs font-bold text-[var(--text-secondary)]"
                       >
                         Kode OTP Email
                       </label>
@@ -1269,7 +1270,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                         type="button"
                         disabled={resendingOtp || resendCooldownSec > 0}
                         onClick={() => handleResendVerificationEmail(regEmail)}
-                        className="text-[11px] font-extrabold text-[#0369A1] hover:underline disabled:text-[#94A3B8] cursor-pointer"
+                        className="text-[11px] font-extrabold text-[var(--accent-royal)] hover:underline disabled:text-[var(--text-muted)] cursor-pointer"
                       >
                         {resendingOtp
                           ? 'Mengirim...'
@@ -1288,14 +1289,14 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                       value={otpToken}
                       onChange={(e) => setOtpToken(e.target.value.replace(/\D/g, '').slice(0, 8))}
                       placeholder="123456"
-                      className="w-full px-4 py-2.5 bg-[#F3F7FC] border border-[#B8CCE0] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[#0B1324] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                      className="w-full px-4 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                     />
                   </div>
 
                   <button
                     type="submit"
                     disabled={loading || otpToken.trim().length < 6}
-                    className="w-full flex justify-center items-center gap-2 py-2.5 px-4 text-xs font-extrabold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition disabled:opacity-55 cursor-pointer shadow-sm"
+                    className="btn-success w-full py-2.5 px-4 text-xs font-extrabold"
                   >
                     {loading ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -1310,9 +1311,9 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                       type="button"
                       disabled={loading}
                       onClick={handleCheckEmailLinkConfirmed}
-                      className="flex-1 py-2 px-3 rounded-xl bg-[#F3F7FC] hover:bg-[#E8F0F8] border border-[#B8CCE0] text-xs font-bold text-[#0B1324] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="btn-ghost flex-1 py-2 px-3 text-xs"
                     >
-                      <RefreshCw className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                      <RefreshCw className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                       <span>Cek Status Link Email</span>
                     </button>
                     <button
@@ -1323,7 +1324,7 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                         setErrorMsg('');
                         setSuccessMsg('');
                       }}
-                      className="py-2 px-3 rounded-xl bg-white hover:bg-[#F3F7FC] border border-[#D3E1F0] text-xs font-bold text-[#334155] cursor-pointer"
+                      className="btn-ghost py-2 px-3 text-xs"
                     >
                       Kembali
                     </button>
@@ -1331,12 +1332,12 @@ export default function Auth({ showAlert, onLoginSuccess }) {
                 </form>
               )}
 
-              <p className="text-center text-xs text-[#64748B] pt-1">
+              <p className="text-center text-xs text-[var(--text-muted)] pt-1">
                 Sudah punya akun?{' '}
                 <button
                   type="button"
                   onClick={() => switchMode('login')}
-                  className="text-[#0369A1] hover:text-[#0B1324] font-extrabold hover:underline cursor-pointer transition"
+                  className="text-[var(--accent-royal)] font-extrabold hover:underline cursor-pointer transition-colors duration-200"
                 >
                   Masuk
                 </button>

@@ -842,7 +842,7 @@ export default function PollingWidget({
         };
 
   return (
-    <section className="liquid-glass-subtle rounded-2xl p-4 space-y-3.5 animate-fade-in">
+    <section className="surface-subcard rounded-2xl p-4 space-y-3.5 animate-fade-in">
       {/* Header + Live Status */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -879,10 +879,11 @@ export default function PollingWidget({
             onClick={() => fetchPollingData(true)}
             disabled={refreshing}
             aria-label="Muat ulang polling"
-            className="btn-ghost w-7 h-7 p-0"
+            title="Muat ulang polling"
+            className="w-7 h-7 rounded-full bg-transparent hover:bg-[var(--bg-muted)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`}
+              className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''}`}
             />
           </button>
         </div>
@@ -901,7 +902,7 @@ export default function PollingWidget({
             onChange={(e) => setNewQuestion(e.target.value)}
             placeholder="Pertanyaan polling..."
             aria-label="Pertanyaan polling"
-            className="w-full px-3 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+            className="w-full px-3 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
           />
 
           <div className="space-y-1.5">
@@ -916,14 +917,14 @@ export default function PollingWidget({
                   }
                   placeholder={`Opsi ${idx + 1}`}
                   aria-label={`Opsi ${idx + 1}`}
-                  className="flex-1 px-3 py-1.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8] transition-colors"
+                  className="flex-1 px-3 py-1.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/25 focus:border-[var(--accent-royal)] transition-colors duration-200"
                 />
                 {newOptions.length > 2 && (
                   <button
                     type="button"
                     onClick={() => handleRemoveOptionField(idx)}
                     aria-label={`Hapus opsi ${idx + 1}`}
-                    className="w-7 h-7 rounded-lg badge-danger flex items-center justify-center cursor-pointer shrink-0"
+                    className="w-7 h-7 rounded-full badge-danger flex items-center justify-center transition-transform duration-200 active:scale-95 cursor-pointer shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -962,11 +963,15 @@ export default function PollingWidget({
 
       {/* Daftar Polling */}
       {loading ? (
-        <div className="space-y-2.5 animate-pulse" aria-hidden="true">
-          <div className="h-28 rounded-xl bg-[var(--bg-muted)] opacity-75" />
+        <div className="space-y-2.5" aria-hidden="true">
+          <div className="p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2.5">
+            <div className="h-4 w-3/4 rounded skeleton-shimmer" />
+            <div className="h-9 w-full rounded-xl skeleton-shimmer" />
+            <div className="h-9 w-full rounded-xl skeleton-shimmer" />
+          </div>
         </div>
       ) : polls.length === 0 ? (
-        <div className="p-5 rounded-xl bg-[var(--bg-surface)]/70 border border-dashed border-[var(--border-strong)] text-center">
+        <div className="p-5 rounded-xl bg-[var(--bg-surface)] border border-dashed border-[var(--border-strong)] text-center">
           <p className="text-xs font-bold text-[var(--text-muted)]">Belum ada polling aktif.</p>
         </div>
       ) : (
@@ -982,9 +987,9 @@ export default function PollingWidget({
             return (
               <article
                 key={poll.id}
-                className={`p-3.5 rounded-xl bg-[var(--bg-surface)] border transition-all duration-300 space-y-2.5 ${
+                className={`p-3.5 rounded-xl bg-[var(--bg-surface)] border transition-all duration-200 space-y-2.5 ${
                   isHighlighted
-                    ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/35'
+                    ? 'border-[var(--accent-royal)] ring-2 ring-[var(--accent-royal-border)]'
                     : 'border-[var(--border-subtle)]'
                 }`}
               >
@@ -994,9 +999,9 @@ export default function PollingWidget({
                       {poll.pertanyaan}
                     </h4>
                     {isHighlighted && (
-                      <span className="badge-info inline-flex items-center gap-1 text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full animate-fade-in">
+                      <span className="badge-royal inline-flex items-center gap-1 text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full animate-fade-in">
                         <Sparkles className="w-2.5 h-2.5" />
-                        <span>Suara diperbarui</span>
+                        <span>Suara baru</span>
                       </span>
                     )}
                   </div>
@@ -1018,7 +1023,7 @@ export default function PollingWidget({
                           onClick={() => handleTogglePollStatus(poll)}
                           aria-label={closed ? 'Buka kembali polling' : 'Tutup polling'}
                           title={closed ? 'Buka polling' : 'Tutup polling'}
-                          className="badge-warning hover:opacity-90 w-6 h-6 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-50 transition"
+                          className="badge-warning hover:opacity-90 w-6 h-6 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-50 transition-all duration-200 active:scale-95"
                         >
                           {isTogglingThis ? (
                             <Loader2 className="w-3 h-3 animate-spin" />
@@ -1034,7 +1039,7 @@ export default function PollingWidget({
                           disabled={isDeletingThis}
                           onClick={() => handleDeletePoll(poll.id)}
                           aria-label="Hapus polling"
-                          className={`px-1.5 h-6 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 transition ${
+                          className={`px-1.5 h-6 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 transition-all duration-200 active:scale-95 ${
                             confirmDeleteId === poll.id
                               ? 'btn-danger'
                               : 'badge-danger hover:opacity-90'
@@ -1065,21 +1070,21 @@ export default function PollingWidget({
                         disabled={closed || isVotingThis}
                         aria-pressed={selected}
                         onClick={() => handleVote(poll, opt.id)}
-                        className={`w-full text-left relative overflow-hidden rounded-xl border px-3 py-2 transition-all active:scale-[0.99] ${
+                        className={`w-full text-left relative overflow-hidden rounded-xl border px-3 py-2 transition-all duration-200 active:scale-[0.99] ${
                           closed
                             ? 'cursor-default opacity-85'
-                            : 'cursor-pointer hover:border-[#38BDF8]/70'
+                            : 'cursor-pointer hover:border-[var(--accent-royal-border)]'
                         } ${
                           selected
-                            ? 'bg-[var(--bg-subtle)] border-[#38BDF8] ring-1 ring-[#38BDF8]/30'
+                            ? 'bg-[var(--bg-subtle)] border-[var(--accent-royal)] ring-1 ring-[var(--accent-royal-border)]'
                             : 'bg-[var(--bg-subtle)] border-[var(--border-subtle)]'
                         }`}
                       >
                         <div
                           className={`absolute inset-y-0 left-0 transition-all duration-500 ease-out ${
                             selected
-                              ? 'bg-sky-500/20 dark:bg-sky-400/22'
-                              : 'bg-[var(--bg-muted)]/75'
+                              ? 'bg-[#2563EB]/14 dark:bg-[#3B82F6]/22'
+                              : 'bg-[var(--bg-muted)]/70'
                           }`}
                           style={{ width: `${pct}%` }}
                         />
@@ -1087,14 +1092,20 @@ export default function PollingWidget({
                         <div className="relative flex items-center justify-between gap-2 text-xs">
                           <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 min-w-0">
                             {selected ? (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
+                              <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent-royal)] shrink-0" />
                             ) : (
                               <Check className="w-3.5 h-3.5 text-transparent shrink-0" />
                             )}
                             <span className="truncate">{opt.label}</span>
                           </span>
 
-                          <span className="font-extrabold text-[var(--text-secondary)] shrink-0 tabular-nums">
+                          <span
+                            className={`font-extrabold shrink-0 tabular-nums ${
+                              selected
+                                ? 'text-[var(--accent-royal)]'
+                                : 'text-[var(--text-secondary)]'
+                            }`}
+                          >
                             {pct}% ({count})
                           </span>
                         </div>
@@ -1113,10 +1124,10 @@ export default function PollingWidget({
                     <button
                       type="button"
                       onClick={() => setActiveTab('login')}
-                      className="inline-flex items-center gap-1 font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1 font-bold text-[var(--accent-royal)] hover:underline cursor-pointer"
                     >
                       <LogIn className="w-3 h-3" />
-                      <span>Masuk untuk pilih</span>
+                      <span>Masuk untuk memilih</span>
                     </button>
                   )}
                 </div>

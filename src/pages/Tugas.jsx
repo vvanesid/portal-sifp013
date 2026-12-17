@@ -892,11 +892,15 @@ export default function Tugas({
 
   const topAccentLine =
     stats.urgent > 0
-      ? 'from-rose-500 via-amber-400 to-[#38BDF8]'
-      : 'from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]';
+      ? 'from-[#E11D48] via-[#F59E0B] to-[#3B82F6]'
+      : 'from-[#2563EB] via-[#3B82F6] to-[#38BDF8]';
+
+  const hasActiveFilter = Boolean(searchQuery) || statusFilter !== 'ALL' || matkulFilter !== 'ALL';
+  const allCompletedEmpty =
+    !hasActiveFilter && stats.total > 0 && stats.pending === 0;
 
   return (
-    <div className="liquid-glass-strong rounded-2xl overflow-hidden animate-fade-in">
+    <div className="surface-card rounded-2xl overflow-hidden animate-fade-in">
       {/* Garis Aksen Atas Semantik */}
       <div aria-hidden="true" className={`h-[2.5px] w-full bg-gradient-to-r ${topAccentLine}`} />
 
@@ -925,7 +929,7 @@ export default function Tugas({
                   onClick={handleExportIcs}
                   className="btn-ghost px-3 py-1.5 text-xs"
                 >
-                  <CalendarPlus className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                  <CalendarPlus className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                   <span>.ics</span>
                 </button>
 
@@ -945,25 +949,28 @@ export default function Tugas({
               onClick={() => fetchTugas(true)}
               disabled={refreshing}
               aria-label="Muat ulang daftar tugas"
-              className="btn-ghost w-9 h-9 p-0"
+              title="Muat ulang daftar tugas"
+              className="w-9 h-9 rounded-full bg-transparent hover:bg-[var(--bg-muted)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`}
+                className={`w-4 h-4 ${
+                  refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''
+                }`}
               />
             </button>
           </div>
         </div>
 
-        {/* Ringkasan Statistik Semantik */}
+        {/* Ringkasan Statistik Semantik 4-Kolom */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <button
             type="button"
             aria-pressed={statusFilter === 'ALL'}
             onClick={() => setStatusFilter('ALL')}
-            className={`p-3.5 rounded-xl text-left transition-all active:scale-[0.98] cursor-pointer ${
+            className={`p-3.5 rounded-xl text-left transition-all duration-200 active:scale-[0.98] cursor-pointer ${
               statusFilter === 'ALL'
                 ? 'btn-primary justify-between flex-col items-start'
-                : 'liquid-glass-subtle hover:border-[#38BDF8]/60 text-[var(--text-primary)]'
+                : 'surface-subcard hover:border-[var(--accent-royal-border)] text-[var(--text-primary)]'
             }`}
           >
             <span className="text-[11px] font-bold opacity-80 block">Total</span>
@@ -974,13 +981,13 @@ export default function Tugas({
             type="button"
             aria-pressed={statusFilter === 'PENDING'}
             onClick={() => setStatusFilter('PENDING')}
-            className={`p-3.5 rounded-xl text-left transition-all active:scale-[0.98] cursor-pointer ${
+            className={`p-3.5 rounded-xl text-left transition-all duration-200 active:scale-[0.98] cursor-pointer ${
               statusFilter === 'PENDING'
                 ? 'btn-warning justify-between flex-col items-start'
                 : 'badge-warning hover:opacity-90'
             }`}
           >
-            <span className="text-[11px] font-bold opacity-85 block">Belum Selesai</span>
+            <span className="text-[11px] font-bold opacity-85 block">Belum</span>
             <span className="text-lg font-extrabold tabular-nums">{stats.pending}</span>
           </button>
 
@@ -988,7 +995,7 @@ export default function Tugas({
             type="button"
             aria-pressed={statusFilter === 'URGENT'}
             onClick={() => setStatusFilter('URGENT')}
-            className={`p-3.5 rounded-xl text-left transition-all active:scale-[0.98] cursor-pointer ${
+            className={`p-3.5 rounded-xl text-left transition-all duration-200 active:scale-[0.98] cursor-pointer ${
               statusFilter === 'URGENT'
                 ? 'btn-danger justify-between flex-col items-start'
                 : 'badge-danger hover:opacity-90'
@@ -1002,7 +1009,7 @@ export default function Tugas({
             type="button"
             aria-pressed={statusFilter === 'DONE'}
             onClick={() => setStatusFilter('DONE')}
-            className={`p-3.5 rounded-xl text-left transition-all active:scale-[0.98] cursor-pointer ${
+            className={`p-3.5 rounded-xl text-left transition-all duration-200 active:scale-[0.98] cursor-pointer ${
               statusFilter === 'DONE'
                 ? 'btn-success justify-between flex-col items-start'
                 : 'badge-success hover:opacity-90'
@@ -1024,14 +1031,14 @@ export default function Tugas({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari tugas, matkul, P1–P21..."
               aria-label="Cari tugas kuliah"
-              className="w-full pl-10 pr-8 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+              className="w-full pl-10 pr-9 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Hapus pencarian"
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 transition-colors duration-200 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -1043,7 +1050,7 @@ export default function Tugas({
               aria-label="Filter mata kuliah"
               value={matkulFilter}
               onChange={(e) => setMatkulFilter(e.target.value)}
-              className="px-3.5 py-2.5 bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] sm:max-w-[230px] cursor-pointer"
+              className="px-3.5 py-2.5 bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] sm:max-w-[230px] cursor-pointer transition-colors duration-200"
             >
               <option value="ALL">Semua Matkul</option>
               {matkulOptions.map((mk) => (
@@ -1057,16 +1064,37 @@ export default function Tugas({
 
         {/* Daftar Kartu Tugas */}
         {loading ? (
-          <div className="space-y-3 animate-pulse" aria-hidden="true">
+          <div className="space-y-3" aria-hidden="true">
             {[1, 2, 3].map((n) => (
-              <div key={n} className="h-24 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
+              <div
+                key={n}
+                className="surface-subcard p-4 rounded-2xl flex items-center justify-between gap-3"
+              >
+                <div className="space-y-2.5 flex-1">
+                  <div className="flex gap-2">
+                    <div className="h-4 w-28 rounded-full skeleton-shimmer" />
+                    <div className="h-4 w-14 rounded-full skeleton-shimmer" />
+                  </div>
+                  <div className="h-4 w-3/4 rounded skeleton-shimmer" />
+                  <div className="h-3 w-44 rounded skeleton-shimmer" />
+                </div>
+                <div className="h-8 w-20 rounded-xl skeleton-shimmer shrink-0" />
+              </div>
             ))}
           </div>
         ) : filteredTasks.length === 0 ? (
-          <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-2.5">
-            <ClipboardList className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-70" />
-            <h4 className="font-extrabold text-[var(--text-primary)] text-sm">Belum ada tugas.</h4>
-            {(searchQuery || statusFilter !== 'ALL' || matkulFilter !== 'ALL') && (
+          <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-2.5">
+            {allCompletedEmpty ? (
+              <div className="w-12 h-12 rounded-2xl badge-success flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-6 h-6" />
+              </div>
+            ) : (
+              <ClipboardList className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-70" />
+            )}
+            <h4 className="font-extrabold text-[var(--text-primary)] text-sm">
+              {allCompletedEmpty ? 'Semua tugas selesai.' : 'Belum ada tugas.'}
+            </h4>
+            {hasActiveFilter && (
               <button
                 type="button"
                 onClick={() => {
@@ -1082,7 +1110,7 @@ export default function Tugas({
           </div>
         ) : (
           <div className="space-y-3">
-            {filteredTasks.map((item) => {
+            {filteredTasks.map((item, idx) => {
               const isDone = Boolean(doneMap[item.id]?.done);
               const deadlineInfo = getDeadlineInfo(item.deadline, nowTimestamp, isDone);
 
@@ -1093,17 +1121,18 @@ export default function Tugas({
                   ? 'badge-danger'
                   : deadlineInfo.urgency === 'urgent' || deadlineInfo.urgency === 'soon'
                   ? 'badge-warning'
-                  : 'badge-info';
+                  : 'badge-royal';
 
               return (
                 <article
                   key={item.id}
-                  className={`liquid-glass p-4 rounded-2xl transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 ${
+                  style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
+                  className={`animate-card-enter surface-subcard p-4 rounded-2xl transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 ${
                     isDone
                       ? 'opacity-70'
                       : deadlineInfo.urgency === 'overdue'
-                      ? 'border-rose-400/50 bg-rose-500/5 dark:bg-rose-500/10'
-                      : 'hover:border-[#38BDF8]/65 hover:-translate-y-0.5'
+                      ? 'border-rose-500/45 bg-rose-500/[0.06] dark:bg-rose-500/[0.10]'
+                      : 'hover:border-[var(--accent-royal-border)] hover:-translate-y-0.5 hover:shadow-xs'
                   }`}
                 >
                   <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -1115,9 +1144,9 @@ export default function Tugas({
                       className="mt-0.5 hover:scale-110 active:scale-95 transition-transform shrink-0 cursor-pointer"
                     >
                       {isDone ? (
-                        <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+                        <CheckCircle2 className="w-5 h-5 text-[#059669] dark:text-[#34D399]" />
                       ) : (
-                        <Circle className="w-5 h-5 text-[var(--text-muted)] hover:text-[#0EA5E9]" />
+                        <Circle className="w-5 h-5 text-[var(--text-muted)] hover:text-[var(--accent-royal)] transition-colors duration-200" />
                       )}
                     </button>
 
@@ -1129,23 +1158,23 @@ export default function Tugas({
                         </span>
 
                         {item.pertemuan && (
-                          <span className="badge-warning inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full">
+                          <span className="badge-indigo inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full tabular-nums">
                             <Layers className="w-3 h-3" />
                             <span>P{item.pertemuan}</span>
                           </span>
                         )}
 
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--text-secondary)] bg-[var(--bg-muted)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full">
+                        <span className="badge-indigo inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full">
                           {item.kategori === 'Kelompok' ? (
-                            <Users className="w-3 h-3 text-[var(--text-muted)]" />
+                            <Users className="w-3 h-3" />
                           ) : (
-                            <User className="w-3 h-3 text-[var(--text-muted)]" />
+                            <User className="w-3 h-3" />
                           )}
                           <span>{item.kategori}</span>
                         </span>
 
                         {item.label && item.label.toLowerCase() !== item.kategori.toLowerCase() && (
-                          <span className="text-[10.5px] font-semibold text-[var(--text-muted)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full">
+                          <span className="text-[10.5px] font-semibold text-[var(--text-muted)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full">
                             {item.label}
                           </span>
                         )}
@@ -1168,8 +1197,8 @@ export default function Tugas({
                       )}
 
                       {item.deadline && (
-                        <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-                          <Clock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                        <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] tabular-nums">
+                          <Clock className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                           <span>Tenggat: {deadlineInfo.formatted} WIB</span>
                         </div>
                       )}
@@ -1178,7 +1207,7 @@ export default function Tugas({
 
                   <div className="flex items-center justify-end gap-2 shrink-0 pl-8 sm:pl-0">
                     <span
-                      className={`text-xs font-extrabold px-2.5 py-1.5 rounded-xl inline-flex items-center gap-1 whitespace-nowrap ${badgeStyle}`}
+                      className={`text-xs font-extrabold px-2.5 py-1.5 rounded-xl inline-flex items-center gap-1 whitespace-nowrap tabular-nums ${badgeStyle}`}
                     >
                       {(deadlineInfo.urgency === 'overdue' || deadlineInfo.urgency === 'urgent') &&
                         !isDone && <AlertTriangle className="w-3 h-3" />}

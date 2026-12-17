@@ -155,7 +155,7 @@ function getKelasStatusBadge(statusKelas) {
     default:
       return {
         label: 'Offline',
-        cls: 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)]',
+        cls: 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)]',
         icon: null,
       };
   }
@@ -284,7 +284,7 @@ export default function Jadwal({ showAlert }) {
     }
   }, [portalCtx?.daftarSemester, portalCtx?.aktifSmt]);
 
-  // Pembaruan jam berjalan tiap 1 menit agar badge "Berlangsung" tetap akurat
+  // Pembaruan jam berjalan tiap 1 menit agar badge "Berlangsung" & "Berikutnya" tetap akurat
   useEffect(() => {
     const syncClock = () => {
       if (!document.hidden) {
@@ -468,6 +468,17 @@ export default function Jadwal({ showAlert }) {
     [jadwalList, selectedSmt, todayName]
   );
 
+  const nextUpcomingTodayId = useMemo(() => {
+    const nextItem = jadwalFiltered.find((item) => {
+      if (item.hari !== todayName || item.status_kelas === 'Diliburkan') return false;
+      const range = parseTimeRange(item.jam);
+      if (!range) return false;
+      const startMinutes = range.startH * 60 + range.startM;
+      return startMinutes > nowMinutes;
+    });
+    return nextItem?.id ?? null;
+  }, [jadwalFiltered, todayName, nowMinutes]);
+
   const groupedByHari = useMemo(
     () =>
       jadwalFiltered.reduce((acc, item) => {
@@ -588,11 +599,11 @@ export default function Jadwal({ showAlert }) {
   }, [jadwalFiltered, selectedSmt, showAlert]);
 
   return (
-    <div className="liquid-glass-strong rounded-2xl overflow-hidden animate-fade-in">
+    <div className="surface-card rounded-2xl overflow-hidden animate-fade-in">
       {/* Garis Aksen Atas */}
       <div
         aria-hidden="true"
-        className="h-[2.5px] w-full bg-gradient-to-r from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]"
+        className="h-[2.5px] w-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8]"
       />
 
       <div className="p-5 sm:p-6 space-y-5">
@@ -618,7 +629,7 @@ export default function Jadwal({ showAlert }) {
                 type="button"
                 aria-pressed={onlyToday}
                 onClick={() => setOnlyToday((prev) => !prev)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 cursor-pointer ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 active:scale-95 inline-flex items-center gap-1.5 cursor-pointer ${
                   onlyToday ? 'btn-warning' : 'badge-warning hover:opacity-90'
                 }`}
               >
@@ -633,7 +644,7 @@ export default function Jadwal({ showAlert }) {
                   onClick={handleExportIcs}
                   className="btn-ghost px-3 py-1.5 text-xs"
                 >
-                  <CalendarPlus className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                  <CalendarPlus className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                   <span>.ics</span>
                 </button>
 
@@ -653,50 +664,64 @@ export default function Jadwal({ showAlert }) {
               onClick={() => fetchJadwal(true)}
               disabled={refreshing}
               aria-label="Muat ulang jadwal"
-              className="btn-ghost w-9 h-9 p-0"
+              title="Muat ulang jadwal"
+              className="w-9 h-9 rounded-full bg-transparent hover:bg-[var(--bg-muted)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`}
+                className={`w-4 h-4 ${
+                  refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''
+                }`}
               />
             </button>
           </div>
         </div>
 
-        {/* Pilih Semester */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar border-b border-[var(--border-subtle)]">
-          {daftarSemester.map((smt) => {
-            const isSelected = Number(selectedSmt) === Number(smt);
-            return (
-              <button
-                key={smt}
-                type="button"
-                aria-pressed={isSelected}
-                onClick={() => {
-                  userPickedSmtRef.current = true;
-                  setSelectedSmt(smt);
-                  setOnlyToday(false);
-                }}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                  isSelected
-                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
-                    : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                Semester {smt}
-              </button>
-            );
-          })}
+        {/* Pilih Semester — Segmented Control */}
+        <div className="pb-2 border-b border-[var(--border-subtle)] overflow-x-auto no-scrollbar">
+          <div className="segmented-control" role="group" aria-label="Pilih semester">
+            {daftarSemester.map((smt) => {
+              const isSelected = Number(selectedSmt) === Number(smt);
+              return (
+                <button
+                  key={smt}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    userPickedSmtRef.current = true;
+                    setSelectedSmt(smt);
+                    setOnlyToday(false);
+                  }}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors duration-200 whitespace-nowrap cursor-pointer ${
+                    isSelected
+                      ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Semester {smt}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Daftar Jadwal */}
         {loading ? (
-          <div className="space-y-3 animate-pulse" aria-hidden="true">
+          <div className="space-y-3" aria-hidden="true">
             {[1, 2, 3].map((n) => (
-              <div key={n} className="h-28 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
+              <div key={n} className="surface-subcard rounded-2xl p-4 space-y-3">
+                <div className="h-4 w-28 rounded skeleton-shimmer" />
+                <div className="flex items-center justify-between gap-3">
+                  <div className="space-y-2 flex-1">
+                    <div className="h-4 w-56 max-w-[70%] rounded skeleton-shimmer" />
+                    <div className="h-3 w-40 rounded skeleton-shimmer" />
+                  </div>
+                  <div className="h-7 w-24 rounded-lg skeleton-shimmer shrink-0" />
+                </div>
+              </div>
             ))}
           </div>
         ) : Object.keys(groupedByHari).length === 0 ? (
-          <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-1.5">
+          <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-2">
             <Calendar className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-70" />
             <h4 className="font-extrabold text-[var(--text-primary)] text-sm">
               {onlyToday ? `Kosong hari ${todayName}` : `Jadwal Semester ${selectedSmt} kosong`}
@@ -706,6 +731,15 @@ export default function Jadwal({ showAlert }) {
                 ? 'Matikan filter Hari Ini untuk melihat semua jadwal.'
                 : 'Belum ada jadwal perkuliahan.'}
             </p>
+            {onlyToday && (
+              <button
+                type="button"
+                onClick={() => setOnlyToday(false)}
+                className="btn-ghost px-3.5 py-1.5 text-xs mt-1"
+              >
+                Tampilkan Semua Hari
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-4">
@@ -714,14 +748,21 @@ export default function Jadwal({ showAlert }) {
               return (
                 <div
                   key={hari}
-                  className={`liquid-glass rounded-2xl overflow-hidden ${
-                    isToday ? 'ring-1 ring-[#38BDF8]/55 border-[#38BDF8]/65' : ''
+                  className={`surface-subcard rounded-2xl overflow-hidden ${
+                    isToday
+                      ? 'ring-1 ring-[var(--accent-royal-border)] border-[var(--accent-royal-border)]'
+                      : ''
                   }`}
                 >
-                  <div className="px-4 py-2.5 bg-[var(--bg-muted)]/70 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
-                    <span className="font-extrabold text-sm tracking-wide text-[var(--text-primary)]">
-                      {hari}
-                    </span>
+                  <div className="px-4 py-2.5 bg-[var(--bg-subtle)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-extrabold text-sm tracking-wide text-[var(--text-primary)]">
+                        {hari}
+                      </span>
+                      <span className="badge-indigo text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums">
+                        {items.length} Matkul
+                      </span>
+                    </div>
                     {isToday && (
                       <span className="badge-warning text-[10px] font-extrabold px-2.5 py-0.5 rounded-full uppercase">
                         Hari Ini
@@ -729,24 +770,27 @@ export default function Jadwal({ showAlert }) {
                     )}
                   </div>
 
-                  <div className="divide-y divide-[var(--border-subtle)]">
+                  <div className="bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)]">
                     {items.map((item) => {
                       const statusBadge = getKelasStatusBadge(item.status_kelas);
                       const safeLinkCatatan = sanitizeHttpUrl(item.catatan_kelas);
                       const isLive = isClassLiveNow(item, todayName, nowMinutes);
+                      const isNext = !isLive && item.id === nextUpcomingTodayId;
 
                       return (
                         <div
                           key={item.id}
-                          className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between transition-colors gap-3 ${
+                          className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between transition-colors duration-200 gap-3 ${
                             item.status_kelas === 'Diliburkan'
-                              ? 'bg-rose-500/8 dark:bg-rose-500/12'
+                              ? 'bg-rose-500/[0.06] dark:bg-rose-500/[0.10]'
                               : isLive
-                              ? 'bg-emerald-500/8 dark:bg-emerald-500/12'
-                              : 'hover:bg-[var(--bg-muted)]/45'
+                              ? 'bg-emerald-500/[0.06] dark:bg-emerald-500/[0.10] border-l-[3px] border-l-[#059669] dark:border-l-[#34D399]'
+                              : isNext
+                              ? 'bg-[var(--accent-royal-soft)]/50 border-l-[3px] border-l-[var(--accent-royal)]'
+                              : 'hover:bg-[var(--bg-subtle)]'
                           }`}
                         >
-                          <div className="space-y-1 flex-1 min-w-0">
+                          <div className="space-y-1.5 flex-1 min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <h4
                                 className={`font-extrabold text-sm sm:text-base ${
@@ -759,25 +803,30 @@ export default function Jadwal({ showAlert }) {
                               </h4>
                               {isLive && (
                                 <span className="badge-success inline-flex items-center gap-1.5 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#059669] dark:bg-[#34D399] animate-pulse" />
                                   <span>Berlangsung</span>
+                                </span>
+                              )}
+                              {isNext && (
+                                <span className="badge-royal inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full">
+                                  Berikutnya
                                 </span>
                               )}
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)]">
                               <span className="flex items-center gap-1">
                                 <User className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                                 {item.dosen || 'Belum ditentukan'}
                               </span>
-                              <span className="flex items-center gap-1 font-semibold text-[var(--text-primary)]">
-                                <MapPin className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
-                                Ruang {item.ruang || '-'}
+                              <span className="badge-indigo text-[10.5px] font-bold px-2 py-0.5 rounded-md inline-flex items-center gap-1">
+                                <MapPin className="w-3 h-3" />
+                                <span>Ruang {item.ruang || '-'}</span>
                               </span>
                             </div>
 
                             {item.catatan_kelas && (
-                              <div className="pt-1">
+                              <div className="pt-0.5">
                                 {safeLinkCatatan ? (
                                   <a
                                     href={safeLinkCatatan}
@@ -785,7 +834,7 @@ export default function Jadwal({ showAlert }) {
                                     rel="noopener noreferrer nofollow"
                                     className="btn-ghost text-xs px-2.5 py-1"
                                   >
-                                    <ExternalLink className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                                    <ExternalLink className="w-3 h-3 text-[var(--accent-royal)]" />
                                     <span>Link Kelas</span>
                                   </a>
                                 ) : (
@@ -805,8 +854,8 @@ export default function Jadwal({ showAlert }) {
                               <span>{statusBadge.label}</span>
                             </span>
 
-                            <div className="bg-[#0A1326] dark:bg-[#13203C] text-white border border-sky-400/25 px-3 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap flex items-center gap-1.5">
-                              <Clock className="w-3.5 h-3.5 text-[#38BDF8]" />
+                            <div className="pill-time px-3 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap flex items-center gap-1.5">
+                              <Clock className="w-3.5 h-3.5 shrink-0" />
                               <span>{item.jam}</span>
                             </div>
                           </div>

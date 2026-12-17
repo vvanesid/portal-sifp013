@@ -83,6 +83,14 @@ export default function Navbar({
     typeof isFiturAktif === 'function' ? isFiturAktif('modul_forum') : true;
   const canAccessForum = !isGuest && (forumEnabled || isAdmin);
 
+  const shortcutLabel = useMemo(() => {
+    if (typeof navigator === 'undefined') return 'Ctrl K';
+    const platform = String(
+      navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || ''
+    ).toLowerCase();
+    return platform.includes('mac') ? '⌘ K' : 'Ctrl K';
+  }, []);
+
   const goTab = useCallback(
     (tabId) => {
       setMobileOpen(false);
@@ -203,23 +211,23 @@ export default function Navbar({
   const isManageActive = ADMIN_MANAGE_ITEMS.some((item) => item.id === currentTab);
 
   const tabButtonClass = (isActive) =>
-    `inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200 active:scale-[0.97] cursor-pointer ${
+    `inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
       isActive
-        ? 'bg-sky-500/14 dark:bg-sky-400/16 text-[#0284C7] dark:text-[#7DD3FC] border border-sky-500/30 dark:border-sky-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.4)]'
-        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]/75 border border-transparent'
+        ? 'bg-[var(--accent-royal-soft)] text-[var(--accent-royal)] border border-[var(--accent-royal-border)] shadow-2xs'
+        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]/70 border border-transparent'
     }`;
 
   return (
     <header className="sticky top-0 z-40 liquid-glass-nav border-b text-[var(--text-primary)]">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
-        {/* Brand */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+        {/* Brand — Tech Cyan Identity */}
         <button
           type="button"
           onClick={() => goTab('beranda')}
-          className="flex items-center gap-2.5 group shrink-0 text-left cursor-pointer"
+          className="flex items-center gap-2.5 group shrink-0 text-left cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
         >
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#38BDF8] to-[#0284C7] p-[1px] shadow-sm shadow-sky-500/25">
-            <div className="w-full h-full rounded-[11px] bg-[#0A1326] flex items-center justify-center font-black text-xs tracking-tight text-[#7DD3FC] group-hover:text-white transition-colors">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#38BDF8] to-[#2563EB] p-[1px] shadow-sm shadow-sky-500/20">
+            <div className="w-full h-full rounded-[11px] bg-[#0F172A] flex items-center justify-center font-black text-xs tracking-tight text-[#38BDF8] group-hover:text-white transition-colors duration-200">
               SI
             </div>
           </div>
@@ -227,13 +235,13 @@ export default function Navbar({
             <span className="block text-sm font-extrabold tracking-wide text-[var(--text-primary)]">
               {kodeKelas}
             </span>
-            <span className="block text-[10px] font-semibold text-[#0284C7] dark:text-[#7DD3FC]/85">
+            <span className="block text-[10px] font-semibold text-[var(--accent-cyan)]">
               Sistem Informasi UNPAM
             </span>
           </div>
         </button>
 
-        {/* Desktop Nav */}
+        {/* Desktop Nav — Royal Blue Active State */}
         <nav className="hidden md:flex items-center gap-1" aria-label="Navigasi Utama">
           <button
             type="button"
@@ -313,13 +321,13 @@ export default function Navbar({
                           role="menuitem"
                           onMouseEnter={() => handlePrefetch(item.id)}
                           onClick={() => goTab(item.id)}
-                          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-left transition-colors cursor-pointer ${
+                          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-left transition-colors duration-200 cursor-pointer ${
                             isItemActive
-                              ? 'bg-sky-500/15 text-[#0284C7] dark:text-[#7DD3FC]'
-                              : 'text-[var(--text-primary)] hover:bg-[var(--bg-muted)]/80'
+                              ? 'bg-[var(--accent-royal-soft)] text-[var(--accent-royal)]'
+                              : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
                           }`}
                         >
-                          <IconComp className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                          <IconComp className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                           <span>{item.label}</span>
                         </button>
                       );
@@ -345,21 +353,26 @@ export default function Navbar({
 
         {/* Right Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Quick Search / Command Palette */}
+          {/* Quick Search / Command Palette — Lebih Lega + Lencana Ctrl K */}
           {onOpenCommandPalette && (
             <button
               type="button"
               onClick={onOpenCommandPalette}
-              title="Cari cepat (Ctrl+K)"
+              title={`Cari cepat (${shortcutLabel})`}
               aria-label="Cari cepat"
-              className="hidden sm:inline-flex items-center gap-2 px-2.5 py-2 rounded-xl bg-[var(--bg-muted)]/75 hover:bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              className="hidden sm:inline-flex items-center justify-between gap-3 sm:w-44 lg:w-56 px-3 py-1.5 rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)]/80 border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-all duration-200 active:scale-[0.98] cursor-pointer"
             >
-              <Search className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
-              <span className="hidden lg:inline font-medium">Cari...</span>
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Search className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
+                <span className="font-medium truncate">Cari...</span>
+              </span>
+              <kbd className="px-1.5 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[10px] font-bold text-[var(--text-secondary)] shrink-0">
+                {shortcutLabel}
+              </kbd>
             </button>
           )}
 
-          {/* Theme Switcher (Light / Dark Mode) */}
+          {/* Theme Switcher — Circular Hover Utility */}
           {onToggleTheme && (
             <button
               type="button"
@@ -367,12 +380,12 @@ export default function Navbar({
               title={isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
               aria-label={isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
               aria-pressed={isDark}
-              className="w-9 h-9 rounded-xl bg-[var(--bg-muted)]/75 hover:bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[#0EA5E9] dark:hover:text-[#38BDF8] flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer"
+              className="w-9 h-9 rounded-full bg-transparent hover:bg-[var(--bg-muted)]/85 border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer"
             >
               {isDark ? (
-                <Sun className="w-4 h-4 text-amber-300" />
+                <Sun className="w-4 h-4 text-[#FBBF24]" />
               ) : (
-                <Moon className="w-4 h-4 text-[#0284C7]" />
+                <Moon className="w-4 h-4 text-[var(--accent-indigo)]" />
               )}
             </button>
           )}
@@ -402,14 +415,14 @@ export default function Navbar({
                   setUserMenuOpen((prev) => !prev);
                   setManageMenuOpen(false);
                 }}
-                className="flex items-center gap-2 pl-1.5 pr-2.5 py-1.5 rounded-xl bg-[var(--bg-muted)]/75 hover:bg-[var(--bg-muted)] border border-[var(--border-subtle)] transition-colors cursor-pointer"
+                className="flex items-center gap-2 pl-1.5 pr-2.5 py-1.5 rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)]/80 border border-[var(--border-subtle)] transition-colors duration-200 active:scale-[0.98] cursor-pointer"
               >
                 <SafeAvatar
                   src={avatarUrl}
                   alt={displayName}
-                  className="w-7 h-7 rounded-lg object-cover border border-[#38BDF8]/40 shrink-0"
+                  className="w-7 h-7 rounded-lg object-cover border border-[var(--accent-cyan-border)] shrink-0"
                   fallback={
-                    <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#38BDF8] to-[#0284C7] text-[#060A14] font-extrabold text-xs flex items-center justify-center shrink-0">
+                    <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#38BDF8] to-[#2563EB] text-white font-extrabold text-xs flex items-center justify-center shrink-0">
                       {initials}
                     </div>
                   }
@@ -433,7 +446,7 @@ export default function Navbar({
                     <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
                       {displayName}
                     </p>
-                    <p className="text-[11px] font-semibold text-[#0284C7] dark:text-[#7DD3FC] flex items-center gap-1 mt-0.5">
+                    <p className="text-[11px] font-semibold text-[var(--accent-indigo)] flex items-center gap-1 mt-0.5">
                       <Shield className="w-3 h-3" />
                       <span>
                         {isAdmin
@@ -450,9 +463,9 @@ export default function Navbar({
                     role="menuitem"
                     onMouseEnter={() => handlePrefetch('profil')}
                     onClick={() => goTab('profil')}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-muted)]/80 text-left transition-colors cursor-pointer"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] text-left transition-colors duration-200 cursor-pointer"
                   >
-                    <UserCircle2 className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                    <UserCircle2 className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                     <span>Profil Saya</span>
                   </button>
 
@@ -463,7 +476,7 @@ export default function Navbar({
                       setUserMenuOpen(false);
                       onLogout?.();
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-600 dark:text-rose-300 hover:bg-rose-500/12 text-left transition-colors cursor-pointer"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[#E11D48] dark:text-[#FB7185] hover:bg-rose-500/12 text-left transition-colors duration-200 cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     <span>Keluar</span>
@@ -476,7 +489,7 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={() => (onOpenLogin ? onOpenLogin() : goTab('login'))}
-                className="btn-ghost px-3.5 py-2 text-xs"
+                className="btn-outline px-3.5 py-2 text-xs"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>Masuk</span>
@@ -492,22 +505,41 @@ export default function Navbar({
             </div>
           )}
 
-          {/* Mobile Hamburger */}
+          {/* Mobile Hamburger — Circular Hover */}
           <button
             type="button"
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen((prev) => !prev)}
             aria-label="Menu Navigasi"
-            className="md:hidden w-9 h-9 rounded-xl bg-[var(--bg-muted)]/75 hover:bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
+            className="md:hidden w-9 h-9 rounded-full bg-transparent hover:bg-[var(--bg-muted)]/85 border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
         </div>
       </div>
 
-      {/* Mobile Drawer — Liquid Glass */}
+      {/* Mobile Drawer — Floating Liquid Glass */}
       {mobileOpen && (
         <div className="md:hidden liquid-glass-strong border-t border-x-0 border-b-0 px-4 py-4 space-y-3 animate-fade-in">
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                onOpenCommandPalette();
+              }}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-xs text-[var(--text-muted)] cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Search className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                <span className="font-medium">Cari halaman atau aksi...</span>
+              </span>
+              <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[10px] text-[var(--text-secondary)]">
+                {shortcutLabel}
+              </kbd>
+            </button>
+          )}
+
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
@@ -584,7 +616,7 @@ export default function Navbar({
                   onClick={() => goTab('profil')}
                   className="btn-ghost justify-start px-3.5 py-2.5 text-xs"
                 >
-                  <UserCircle2 className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                  <UserCircle2 className="w-4 h-4 text-[var(--accent-cyan)]" />
                   <span className="truncate">Profil ({displayName})</span>
                 </button>
                 <button
@@ -604,7 +636,7 @@ export default function Navbar({
                 <button
                   type="button"
                   onClick={() => (onOpenLogin ? onOpenLogin() : goTab('login'))}
-                  className="btn-ghost py-2.5 text-xs"
+                  className="btn-outline py-2.5 text-xs"
                 >
                   <LogIn className="w-3.5 h-3.5" />
                   <span>Masuk</span>

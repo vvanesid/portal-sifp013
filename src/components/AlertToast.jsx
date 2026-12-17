@@ -89,39 +89,39 @@ function getToastTheme(type) {
   if (normalized === 'sukses' || normalized === 'success') {
     return {
       title: 'Berhasil',
-      accentBar: 'bg-gradient-to-r from-emerald-500 to-teal-400',
+      accentBar: 'bg-gradient-to-r from-[#059669] to-[#34D399]',
       ringCls: 'ring-1 ring-emerald-500/25 dark:ring-emerald-400/30',
       iconWrap: 'badge-success',
-      titleColor: 'text-emerald-700 dark:text-emerald-300',
+      titleColor: 'text-[#059669] dark:text-[#34D399]',
       Icon: CheckCircle2,
     };
   }
   if (normalized === 'error' || normalized === 'danger') {
     return {
       title: 'Gagal',
-      accentBar: 'bg-gradient-to-r from-rose-500 to-red-400',
+      accentBar: 'bg-gradient-to-r from-[#E11D48] to-[#FB7185]',
       ringCls: 'ring-1 ring-rose-500/25 dark:ring-rose-400/35',
       iconWrap: 'badge-danger',
-      titleColor: 'text-rose-700 dark:text-rose-300',
+      titleColor: 'text-[#E11D48] dark:text-[#FB7185]',
       Icon: AlertCircle,
     };
   }
   if (normalized === 'warning' || normalized === 'peringatan') {
     return {
       title: 'Perhatian',
-      accentBar: 'bg-gradient-to-r from-amber-500 to-yellow-400',
+      accentBar: 'bg-gradient-to-r from-[#D97706] to-[#FBBF24]',
       ringCls: 'ring-1 ring-amber-500/30 dark:ring-amber-400/35',
       iconWrap: 'badge-warning',
-      titleColor: 'text-amber-700 dark:text-amber-300',
+      titleColor: 'text-[#D97706] dark:text-[#FBBF24]',
       Icon: AlertTriangle,
     };
   }
   return {
     title: 'Info',
-    accentBar: 'bg-gradient-to-r from-[#0EA5E9] to-[#38BDF8]',
-    ringCls: 'ring-1 ring-sky-500/25 dark:ring-sky-400/30',
-    iconWrap: 'badge-info',
-    titleColor: 'text-[#0284C7] dark:text-[#7DD3FC]',
+    accentBar: 'bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8]',
+    ringCls: 'ring-1 ring-[var(--accent-royal-border)]',
+    iconWrap: 'badge-royal',
+    titleColor: 'text-[var(--accent-royal)]',
     Icon: Info,
   };
 }
@@ -299,7 +299,7 @@ const SingleToastCard = memo(function SingleToastCard({
         onStartDockDrag(e, (swipeDir) => triggerDismiss(swipeDir || 'right'))
       }
       style={{ touchAction: 'none' }}
-      className={`liquid-glass-strong relative overflow-hidden rounded-2xl text-[var(--text-primary)] ${theme.ringCls} transition-[opacity,transform] duration-200 ease-out cursor-grab active:cursor-grabbing ${exitTransformClass}`}
+      className={`liquid-glass-strong relative overflow-hidden rounded-2xl text-[var(--text-primary)] ${theme.ringCls} transition-[opacity,transform,background-color,border-color] duration-200 ease-out cursor-grab active:cursor-grabbing ${exitTransformClass}`}
     >
       <div className="px-3.5 py-3 flex items-start gap-2.5">
         <div
@@ -333,7 +333,7 @@ const SingleToastCard = memo(function SingleToastCard({
               }}
               title="Reset posisi"
               aria-label="Reset posisi notifikasi"
-              className="w-7 h-7 rounded-xl text-[var(--text-muted)] hover:text-[#0EA5E9] dark:hover:text-[#7DD3FC] hover:bg-[var(--bg-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] flex items-center justify-center transition-colors cursor-pointer"
+              className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--accent-royal)] hover:bg-[var(--bg-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -353,10 +353,10 @@ const SingleToastCard = memo(function SingleToastCard({
             }}
             title={totalCount > 1 ? 'Klik tutup • Tahan tutup semua' : 'Tutup'}
             aria-label="Tutup notifikasi"
-            className={`relative w-8 h-8 rounded-xl flex items-center justify-center transition-all duration-150 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
+            className={`relative w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${
               holdingClose
-                ? 'bg-[#0EA5E9] text-white dark:text-[#060A14] scale-95 ring-2 ring-[#38BDF8]/60'
-                : 'bg-[var(--bg-muted)]/75 hover:bg-[var(--bg-muted)] active:scale-90 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                ? 'bg-[var(--accent-royal)] text-white scale-95 ring-2 ring-[var(--accent-royal-border)]'
+                : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)] active:scale-95 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             <X className="w-4 h-4 stroke-[2.5]" />

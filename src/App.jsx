@@ -141,7 +141,7 @@ function applyThemeToDocument(theme) {
   root.setAttribute('data-theme', theme);
   root.style.colorScheme = theme;
 
-  const metaColor = isDark ? '#060A14' : '#F3F7FC';
+  const metaColor = isDark ? '#090E17' : '#F1F5F9';
   const metas = document.querySelectorAll('meta[name="theme-color"]');
   metas.forEach((meta) => {
     if (!meta.hasAttribute('media')) {
@@ -193,12 +193,12 @@ function sanitizeCachedAuthMeta(raw) {
 function RouteVerifyingFallback({ label = 'Memverifikasi akses...' }) {
   return (
     <>
-      <div className="fixed top-0 inset-x-0 h-[3px] z-[9999] overflow-hidden bg-[#0A1326]/20 pointer-events-none">
-        <div className="h-full w-2/3 bg-gradient-to-r from-[#0EA5E9] via-[#38BDF8] to-[#7DD3FC] animate-route-progress rounded-r-full shadow-[0_0_10px_#38BDF8]" />
+      <div className="fixed top-0 inset-x-0 h-[3px] z-[9999] overflow-hidden bg-[#0F172A]/20 pointer-events-none">
+        <div className="h-full w-2/3 bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8] animate-route-progress rounded-r-full shadow-[0_0_10px_rgba(59,130,246,0.65)]" />
       </div>
       <div className="flex items-center justify-center py-20 animate-fade-in">
-        <div className="liquid-glass px-6 py-4 rounded-2xl text-sm font-bold text-[var(--text-primary)] flex items-center gap-3">
-          <span className="w-2.5 h-2.5 rounded-full bg-[#38BDF8] shadow-[0_0_8px_#38BDF8] animate-pulse" />
+        <div className="surface-card px-6 py-4 rounded-2xl text-sm font-bold text-[var(--text-primary)] flex items-center gap-3">
+          <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-royal)] shadow-[0_0_8px_rgba(59,130,246,0.75)] animate-pulse" />
           <span>{label}</span>
         </div>
       </div>
@@ -209,17 +209,23 @@ function RouteVerifyingFallback({ label = 'Memverifikasi akses...' }) {
 function TabFallback() {
   return (
     <>
-      <div className="fixed top-0 inset-x-0 h-[3px] z-[9999] overflow-hidden bg-[#0A1326]/20 pointer-events-none">
-        <div className="h-full w-2/3 bg-gradient-to-r from-[#0EA5E9] via-[#38BDF8] to-[#7DD3FC] animate-route-progress rounded-r-full shadow-[0_0_10px_#38BDF8]" />
+      <div className="fixed top-0 inset-x-0 h-[3px] z-[9999] overflow-hidden bg-[#0F172A]/20 pointer-events-none">
+        <div className="h-full w-2/3 bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8] animate-route-progress rounded-r-full shadow-[0_0_10px_rgba(59,130,246,0.65)]" />
       </div>
-      <div className="space-y-4 animate-fade-in">
-        <div className="liquid-glass rounded-2xl p-5 sm:p-6 space-y-3 animate-pulse">
-          <div className="h-5 w-44 rounded-lg bg-[var(--bg-muted)]" />
-          <div className="h-3.5 w-72 max-w-full rounded bg-[var(--bg-muted)] opacity-70" />
+      <div className="space-y-4 animate-fade-in" aria-hidden="true">
+        <div className="surface-card rounded-2xl p-5 sm:p-6 space-y-3">
+          <div className="h-5 w-44 rounded-lg skeleton-shimmer" />
+          <div className="h-3.5 w-72 max-w-full rounded skeleton-shimmer" />
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="liquid-glass rounded-2xl p-5 h-32 animate-pulse" />
-          <div className="liquid-glass rounded-2xl p-5 h-32 animate-pulse" />
+          <div className="surface-card rounded-2xl p-5 space-y-3">
+            <div className="h-4 w-36 rounded skeleton-shimmer" />
+            <div className="h-14 w-full rounded-xl skeleton-shimmer" />
+          </div>
+          <div className="surface-card rounded-2xl p-5 space-y-3">
+            <div className="h-4 w-36 rounded skeleton-shimmer" />
+            <div className="h-14 w-full rounded-xl skeleton-shimmer" />
+          </div>
         </div>
       </div>
     </>
@@ -245,7 +251,7 @@ class PortalErrorBoundary extends Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="liquid-glass-strong rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
+        <div className="surface-card rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
           <div className="w-12 h-12 rounded-2xl badge-danger flex items-center justify-center mx-auto">
             <AlertTriangle className="w-6 h-6" />
           </div>
@@ -274,7 +280,7 @@ class PortalErrorBoundary extends Component {
               }}
               className="btn-ghost px-4 py-2 text-xs"
             >
-              <Home className="w-3.5 h-3.5 text-[#0EA5E9]" />
+              <Home className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
               <span>Beranda</span>
             </button>
           </div>
@@ -599,21 +605,26 @@ function CommandPalette({
       aria-modal="true"
       aria-label="Navigasi Cepat"
       onClick={onClose}
-      className="fixed inset-0 z-[9999] bg-[#060A14]/65 backdrop-blur-xs flex items-start justify-center pt-[10vh] sm:pt-[13vh] p-3 sm:p-5 animate-fade-in"
+      className="fixed inset-0 z-[9999] bg-[#090E17]/65 backdrop-blur-xs flex items-start justify-center pt-[10vh] sm:pt-[13vh] p-3 sm:p-5 animate-fade-in"
     >
       <div
         onClick={(e) => e.stopPropagation()}
         className="liquid-glass-strong w-full max-w-xl rounded-2xl overflow-hidden flex flex-col animate-card-enter"
       >
+        <div
+          aria-hidden="true"
+          className="h-[2.5px] w-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8] shrink-0"
+        />
+
         <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center gap-3">
-          <Search className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
+          <Search className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
           <input
             ref={inputRef}
             type="text"
             maxLength={80}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari cepat..."
+            placeholder="Cari halaman, jadwal, atau aksi..."
             aria-label="Cari halaman atau aksi"
             className="w-full bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-xs sm:text-sm font-medium focus:outline-none"
           />
@@ -621,7 +632,7 @@ function CommandPalette({
             <button
               type="button"
               onClick={() => setQuery('')}
-              className="text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] px-2 py-0.5 rounded-lg bg-[var(--bg-muted)] cursor-pointer transition-colors"
+              className="text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] px-2 py-0.5 rounded-lg bg-[var(--bg-muted)] cursor-pointer transition-colors duration-200"
             >
               Reset
             </button>
@@ -630,7 +641,7 @@ function CommandPalette({
             type="button"
             onClick={onClose}
             aria-label="Tutup pencarian"
-            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-200 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -668,21 +679,21 @@ function CommandPalette({
                     onClose();
                     item.action();
                   }}
-                  className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 transition-all cursor-pointer ${
+                  className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 transition-all duration-200 cursor-pointer ${
                     isSelected
                       ? item.isDanger
-                        ? 'bg-rose-500/15 text-rose-700 dark:text-rose-200 ring-1 ring-rose-500/40'
-                        : 'bg-sky-500/15 text-[#0369A1] dark:text-[#7DD3FC] ring-1 ring-[#38BDF8]/45'
-                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-muted)]/70'
+                        ? 'bg-rose-500/14 text-[#E11D48] dark:text-[#FB7185] ring-1 ring-rose-500/40'
+                        : 'bg-[var(--accent-royal-soft)] text-[var(--accent-royal)] ring-1 ring-[var(--accent-royal-border)]'
+                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors duration-200 ${
                         item.isDanger
                           ? 'badge-danger'
                           : isSelected
-                          ? 'badge-info'
+                          ? 'badge-royal'
                           : 'bg-[var(--bg-muted)] text-[var(--text-secondary)]'
                       }`}
                     >
@@ -693,7 +704,7 @@ function CommandPalette({
                         <span className="font-bold text-xs sm:text-sm truncate">
                           {item.title}
                         </span>
-                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-[var(--bg-muted)] text-[var(--text-muted)]">
+                        <span className="badge-indigo text-[10px] font-bold px-1.5 py-0.2 rounded-md">
                           {item.group}
                         </span>
                       </div>
@@ -716,28 +727,28 @@ function CommandPalette({
           )}
         </div>
 
-        <div className="px-4 py-2 border-t border-[var(--border-subtle)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+        <div className="px-4 py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
           <div className="flex items-center gap-3">
             <span>
-              <kbd className="px-1.5 py-0.5 bg-[var(--bg-muted)] rounded font-mono text-[10px] text-[var(--text-primary)]">
+              <kbd className="px-1.5 py-0.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded font-mono text-[10px] text-[var(--text-primary)]">
                 ↑↓
               </kbd>{' '}
               Pilih
             </span>
             <span>
-              <kbd className="px-1.5 py-0.5 bg-[var(--bg-muted)] rounded font-mono text-[10px] text-[var(--text-primary)]">
+              <kbd className="px-1.5 py-0.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded font-mono text-[10px] text-[var(--text-primary)]">
                 Enter
               </kbd>{' '}
               Buka
             </span>
             <span>
-              <kbd className="px-1.5 py-0.5 bg-[var(--bg-muted)] rounded font-mono text-[10px] text-[var(--text-primary)]">
+              <kbd className="px-1.5 py-0.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded font-mono text-[10px] text-[var(--text-primary)]">
                 Esc
               </kbd>{' '}
               Tutup
             </span>
           </div>
-          <span className="font-semibold text-[#0EA5E9] dark:text-[#7DD3FC]">SIFP013</span>
+          <span className="font-extrabold text-[var(--accent-cyan)]">SIFP013</span>
         </div>
       </div>
     </div>,
@@ -1015,8 +1026,8 @@ function AppShell({
         // Gerbang Wajib Login untuk Mode Tamu (tidak ada kueri forum sebelum terautentikasi)
         if (isGuest) {
           return (
-            <div className="liquid-glass-strong rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
-              <div className="w-12 h-12 rounded-2xl badge-info flex items-center justify-center mx-auto">
+            <div className="surface-card rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
+              <div className="w-12 h-12 rounded-2xl badge-royal flex items-center justify-center mx-auto">
                 <Lock className="w-6 h-6" />
               </div>
               <div className="space-y-1.5">
@@ -1041,7 +1052,7 @@ function AppShell({
                   onClick={() => goRoute('beranda')}
                   className="btn-ghost px-4 py-2 text-xs rounded-full"
                 >
-                  <Home className="w-3.5 h-3.5 text-[#0EA5E9]" />
+                  <Home className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                   <span>Beranda</span>
                 </button>
               </div>
@@ -1050,7 +1061,7 @@ function AppShell({
         }
         if (!forumEnabled && !isSuperAdmin) {
           return (
-            <div className="liquid-glass-strong rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
+            <div className="surface-card rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
               <div className="w-12 h-12 rounded-2xl badge-warning flex items-center justify-center mx-auto">
                 <Lock className="w-6 h-6" />
               </div>
@@ -1220,7 +1231,7 @@ function AppShell({
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           aria-label="Kembali ke atas"
           title="Ke atas"
-          className="portal-floating-layer liquid-glass-strong fixed left-4 sm:left-6 bottom-20 md:bottom-7 z-30 w-10 h-10 rounded-xl text-[#0EA5E9] dark:text-[#38BDF8] hover:-translate-y-0.5 active:scale-95 flex items-center justify-center transition-all duration-200 cursor-pointer animate-fade-in"
+          className="portal-floating-layer liquid-glass-strong fixed left-4 sm:left-6 bottom-20 md:bottom-7 z-30 w-10 h-10 rounded-full text-[var(--accent-royal)] hover:-translate-y-0.5 active:scale-95 flex items-center justify-center transition-all duration-200 cursor-pointer animate-fade-in"
         >
           <ArrowUp className="w-4 h-4" />
         </button>
@@ -1237,7 +1248,7 @@ function AppShell({
             </p>
           </div>
           <div className="text-center sm:text-right">
-            <p className="text-[#0EA5E9] dark:text-[#7DD3FC] font-semibold">
+            <p className="text-[var(--accent-cyan)] font-semibold">
               {isSuperAdmin
                 ? 'Administrator'
                 : hasAdminAccess
@@ -1247,8 +1258,8 @@ function AppShell({
                 : 'Portal Mahasiswa'}
             </p>
             <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-              <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-muted)] dark:bg-white/10 text-[var(--text-primary)] dark:text-slate-200">
-                Ctrl + K
+              <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] dark:bg-white/10 border border-[var(--border-subtle)] text-[var(--text-primary)] dark:text-slate-200">
+                Ctrl K
               </kbd>{' '}
               cari cepat
             </p>
@@ -1256,7 +1267,7 @@ function AppShell({
         </div>
       </footer>
 
-      {/* Bottom Nav Mobile — Liquid Glass */}
+      {/* Bottom Nav Mobile — Floating Liquid Glass */}
       <div className="md:hidden fixed bottom-0 inset-x-0 z-40 liquid-glass-nav border-t pb-safe">
         <div className={`grid ${bottomGridClass} h-[60px] px-1.5`}>
           {bottomNavItems.map((item) => {
@@ -1272,15 +1283,17 @@ function AppShell({
                 onMouseEnter={() => prefetchTab?.(item.id)}
                 onTouchStart={() => prefetchTab?.(item.id)}
                 onClick={() => goRoute(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-all duration-200 active:scale-[0.95] cursor-pointer ${
+                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
                   active
-                    ? 'text-[#0EA5E9] dark:text-[#7DD3FC]'
+                    ? 'text-[var(--accent-royal)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <span
                   className={`p-1.5 rounded-xl transition-all duration-200 ${
-                    active ? 'bg-sky-500/15 ring-1 ring-[#38BDF8]/40 -translate-y-0.5' : ''
+                    active
+                      ? 'bg-[var(--accent-royal-soft)] ring-1 ring-[var(--accent-royal-border)] -translate-y-0.5'
+                      : ''
                   }`}
                 >
                   <IconComp className="w-4 h-4" />

@@ -215,8 +215,8 @@ function evaluatePasswordPolicy(pwd, context = {}) {
       valid: false,
       label: 'Terlalu umum',
       widthCls: 'w-1/3',
-      barCls: 'bg-rose-500',
-      textCls: 'text-rose-600 dark:text-rose-400',
+      barCls: 'bg-[#E11D48] dark:bg-[#FB7185]',
+      textCls: 'text-[#E11D48] dark:text-[#FB7185]',
       checks,
     };
   }
@@ -230,8 +230,8 @@ function evaluatePasswordPolicy(pwd, context = {}) {
       valid: false,
       label: 'Hindari NIM/username',
       widthCls: 'w-1/3',
-      barCls: 'bg-rose-500',
-      textCls: 'text-rose-600 dark:text-rose-400',
+      barCls: 'bg-[#E11D48] dark:bg-[#FB7185]',
+      textCls: 'text-[#E11D48] dark:text-[#FB7185]',
       checks,
     };
   }
@@ -248,8 +248,8 @@ function evaluatePasswordPolicy(pwd, context = {}) {
       valid: false,
       label: 'Lemah',
       widthCls: 'w-1/3',
-      barCls: 'bg-rose-500',
-      textCls: 'text-rose-600 dark:text-rose-400',
+      barCls: 'bg-[#E11D48] dark:bg-[#FB7185]',
+      textCls: 'text-[#E11D48] dark:text-[#FB7185]',
       checks,
     };
   }
@@ -258,8 +258,8 @@ function evaluatePasswordPolicy(pwd, context = {}) {
       valid: true,
       label: 'Sedang',
       widthCls: 'w-2/3',
-      barCls: 'bg-amber-500',
-      textCls: 'text-amber-600 dark:text-amber-400',
+      barCls: 'bg-[#D97706] dark:bg-[#FBBF24]',
+      textCls: 'text-[#D97706] dark:text-[#FBBF24]',
       checks,
     };
   }
@@ -267,8 +267,8 @@ function evaluatePasswordPolicy(pwd, context = {}) {
     valid: true,
     label: 'Kuat',
     widthCls: 'w-full',
-    barCls: 'bg-emerald-500',
-    textCls: 'text-emerald-600 dark:text-emerald-400',
+    barCls: 'bg-[#059669] dark:bg-[#34D399]',
+    textCls: 'text-[#059669] dark:text-[#34D399]',
     checks,
   };
 }
@@ -798,28 +798,25 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
   };
 
   // Eksekusi RPC Lapis 2 (setelah email_confirmed_at terverifikasi)
-  const executeClaimRpc = useCallback(
-    async ({ nim, code, username }) => {
-      const { data: claimRes, error: claimErr } = await supabase.rpc('claim_mahasiswa_account', {
-        p_nim: normalizeNim(nim),
-        p_kode_aktivasi: formatActivationCodeInput(code),
-        p_username: username.trim().toLowerCase(),
-      });
+  const executeClaimRpc = useCallback(async ({ nim, code, username }) => {
+    const { data: claimRes, error: claimErr } = await supabase.rpc('claim_mahasiswa_account', {
+      p_nim: normalizeNim(nim),
+      p_kode_aktivasi: formatActivationCodeInput(code),
+      p_username: username.trim().toLowerCase(),
+    });
 
-      if (claimErr) {
-        return { ok: false, message: 'Gagal menautkan akun. Coba lagi.' };
-      }
-      if (!claimRes?.success) {
-        return {
-          ok: false,
-          code: claimRes?.code || '',
-          message: claimRes?.message || 'Verifikasi klaim akun gagal.',
-        };
-      }
-      return { ok: true, data: claimRes };
-    },
-    []
-  );
+    if (claimErr) {
+      return { ok: false, message: 'Gagal menautkan akun. Coba lagi.' };
+    }
+    if (!claimRes?.success) {
+      return {
+        ok: false,
+        code: claimRes?.code || '',
+        message: claimRes?.message || 'Verifikasi klaim akun gagal.',
+      };
+    }
+    return { ok: true, data: claimRes };
+  }, []);
 
   // ==================== LANGKAH 2: SIGNUP & KIRIM OTP/EMAIL VERIFIKASI ====================
   const handleCreateAccountSubmit = async (e) => {
@@ -1053,14 +1050,14 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
 
   return (
     <div className="max-w-md mx-auto py-6 sm:py-8 animate-fade-in">
-      <div className="liquid-glass-strong rounded-2xl overflow-hidden">
+      <div className="surface-card rounded-2xl overflow-hidden">
         {/* Garis Aksen Atas Semantik */}
         <div
           aria-hidden="true"
           className={`h-[2.5px] w-full bg-gradient-to-r ${
             mode === 'register'
-              ? 'from-emerald-400 via-[#38BDF8] to-[#0EA5E9]'
-              : 'from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]'
+              ? 'from-[#059669] via-[#34D399] to-[#38BDF8]'
+              : 'from-[#2563EB] via-[#3B82F6] to-[#38BDF8]'
           }`}
         />
 
@@ -1086,14 +1083,16 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
         </div>
 
         <div className="p-6 sm:p-7 space-y-5">
-          {/* Tab Masuk / Klaim Akun */}
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)]">
+          {/* Tab Masuk / Klaim Akun — Segmented Control */}
+          <div className="segmented-control grid grid-cols-2 w-full" role="tablist">
             <button
               type="button"
+              role="tab"
+              aria-selected={mode === 'login'}
               onClick={() => switchMode('login')}
-              className={`py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              className={`py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-200 cursor-pointer ${
                 mode === 'login'
-                  ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                  ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -1103,10 +1102,12 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
 
             <button
               type="button"
+              role="tab"
+              aria-selected={mode === 'register'}
               onClick={() => switchMode('register')}
-              className={`py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              className={`py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-200 cursor-pointer ${
                 mode === 'register'
-                  ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                  ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -1181,7 +1182,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     placeholder="username / NIM / email"
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                   />
                 </div>
               </div>
@@ -1212,12 +1213,12 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                     onKeyDown={handlePasswordKeyEvent}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Kata sandi"
-                    className="w-full pl-10 pr-10 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+                    className="w-full pl-10 pr-10 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)] absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer transition-colors"
+                    className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer transition-colors duration-200"
                     aria-label={showPassword ? 'Sembunyikan sandi' : 'Tampilkan sandi'}
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1231,7 +1232,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                     type="checkbox"
                     checked={rememberUser}
                     onChange={(e) => setRememberUser(e.target.checked)}
-                    className="rounded border-[var(--border-strong)] accent-[#0EA5E9] focus:ring-[#38BDF8]"
+                    className="rounded border-[var(--border-strong)] accent-[var(--accent-royal)] focus:ring-[var(--accent-royal)]"
                   />
                   <span>Ingat akun</span>
                 </label>
@@ -1240,7 +1241,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                   type="button"
                   disabled={resettingPwd || resetCooldown > 0 || !isAuthOriginTrusted}
                   onClick={handleForgotPassword}
-                  className="text-xs font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  className="text-xs font-bold text-[var(--accent-royal)] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 >
                   <KeyRound className="w-3 h-3" />
                   <span>
@@ -1277,7 +1278,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                 <button
                   type="button"
                   onClick={() => switchMode('register')}
-                  className="font-extrabold text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
+                  className="font-extrabold text-[var(--accent-royal)] hover:underline cursor-pointer"
                 >
                   Klaim NIM
                 </button>
@@ -1288,10 +1289,8 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
               {/* Indikator Progres 2 Lapis */}
               <div className="grid grid-cols-2 gap-2">
                 <div
-                  className={`px-3 py-2 rounded-xl border text-[11px] font-extrabold flex items-center gap-2 ${
-                    claimStep === 1
-                      ? 'badge-info'
-                      : 'badge-success'
+                  className={`px-3 py-2 rounded-xl border text-[11px] font-extrabold flex items-center gap-2 transition-colors duration-200 ${
+                    claimStep === 1 ? 'badge-royal' : 'badge-success'
                   }`}
                 >
                   <span className="w-5 h-5 rounded-full bg-current/15 inline-flex items-center justify-center text-[10px]">
@@ -1300,9 +1299,9 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                   <span className="truncate">NIM &amp; Kode</span>
                 </div>
                 <div
-                  className={`px-3 py-2 rounded-xl border text-[11px] font-extrabold flex items-center gap-2 ${
+                  className={`px-3 py-2 rounded-xl border text-[11px] font-extrabold flex items-center gap-2 transition-colors duration-200 ${
                     claimStep >= 2
-                      ? 'badge-info'
+                      ? 'badge-royal'
                       : 'bg-[var(--bg-subtle)] border-[var(--border-subtle)] text-[var(--text-muted)]'
                   }`}
                 >
@@ -1339,7 +1338,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                         value={claimNim}
                         onChange={(e) => setClaimNim(normalizeNim(e.target.value))}
                         placeholder="25101170xxxx"
-                        className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm font-mono font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm font-mono font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                       />
                     </div>
                   </div>
@@ -1361,7 +1360,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                         value={claimCode}
                         onChange={(e) => setClaimCode(formatActivationCodeInput(e.target.value))}
                         placeholder="XXXX-XXXX"
-                        className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm font-mono font-extrabold tracking-widest uppercase text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm font-mono font-extrabold tracking-widest uppercase text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                       />
                     </div>
                   </div>
@@ -1397,16 +1396,16 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
               {claimStep === 2 && verifiedStudent && (
                 <form onSubmit={handleCreateAccountSubmit} className="space-y-3.5 animate-fade-in">
                   {/* Kartu Identitas Terkunci */}
-                  <div className="liquid-glass-subtle p-3.5 rounded-xl flex items-center justify-between gap-2">
+                  <div className="surface-subcard p-3.5 rounded-xl flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <BadgeCheck className="w-5 h-5 text-emerald-500 shrink-0" />
+                      <BadgeCheck className="w-5 h-5 text-[#059669] dark:text-[#34D399] shrink-0" />
                       <div className="min-w-0">
                         <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
                           {verifiedStudent.nama}
                         </p>
-                        <p className="text-[11px] font-mono font-bold text-[#0284C7] dark:text-[#7DD3FC]">
+                        <span className="badge-indigo inline-block text-[10.5px] font-mono font-bold px-2 py-0.2 rounded-md mt-0.5">
                           {verifiedStudent.nim}
-                        </p>
+                        </span>
                       </div>
                     </div>
                     <button
@@ -1437,7 +1436,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                           const suggested = suggestUsernameFromName(verifiedStudent.nama);
                           if (suggested) setRegUsername(suggested);
                         }}
-                        className="text-[10px] font-extrabold text-[#0284C7] dark:text-[#7DD3FC] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                        className="text-[10px] font-extrabold text-[var(--accent-royal)] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
                       >
                         <Sparkles className="w-2.5 h-2.5" />
                         <span>Saran</span>
@@ -1453,15 +1452,15 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                         value={regUsername}
                         onChange={(e) => setRegUsername(e.target.value.replace(/\s+/g, ''))}
                         placeholder="username"
-                        className="w-full pl-10 pr-3 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+                        className="w-full pl-10 pr-3 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                       />
                     </div>
                     {usernameStatus && (
                       <p
                         className={`text-[10px] font-bold mt-1 ${
                           usernameStatus.ok
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-rose-600 dark:text-rose-400'
+                            ? 'text-[#059669] dark:text-[#34D399]'
+                            : 'text-[#E11D48] dark:text-[#FB7185]'
                         }`}
                       >
                         {usernameStatus.text}
@@ -1486,10 +1485,10 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                         value={regEmail}
                         onChange={(e) => setRegEmail(e.target.value)}
                         placeholder="nama@email.com"
-                        className={`w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors ${
+                        className={`w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-200 ${
                           emailStatus && !emailStatus.ok
-                            ? 'border-rose-400 focus:ring-rose-400/30 focus:border-rose-500'
-                            : 'border-[var(--border-strong)] focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]'
+                            ? 'border-[#E11D48] dark:border-[#FB7185] focus:ring-rose-500/30'
+                            : 'border-[var(--border-strong)] focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)]'
                         }`}
                       />
                     </div>
@@ -1497,8 +1496,8 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                       <p
                         className={`text-[10px] font-bold mt-1 ${
                           emailStatus.ok
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-rose-600 dark:text-rose-400'
+                            ? 'text-[#059669] dark:text-[#34D399]'
+                            : 'text-[#E11D48] dark:text-[#FB7185]'
                         }`}
                       >
                         {emailStatus.text}
@@ -1530,12 +1529,12 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                         value={regPassword}
                         onChange={(e) => setRegPassword(e.target.value)}
                         placeholder="Min. 8 karakter (huruf + angka)"
-                        className="w-full pl-10 pr-10 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+                        className="w-full pl-10 pr-10 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                       />
                       <button
                         type="button"
                         onClick={() => setShowRegPassword((prev) => !prev)}
-                        className="text-[var(--text-muted)] hover:text-[var(--text-primary)] absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer transition-colors"
+                        className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer transition-colors duration-200"
                         aria-label={showRegPassword ? 'Sembunyikan sandi' : 'Tampilkan sandi'}
                       >
                         {showRegPassword ? (
@@ -1557,7 +1556,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                             className={`px-2 py-0.5 rounded-full ${
                               passwordPolicy.checks.minLen
                                 ? 'badge-success'
-                                : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
+                                : 'bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--text-muted)]'
                             }`}
                           >
                             8+ Karakter
@@ -1566,7 +1565,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                             className={`px-2 py-0.5 rounded-full ${
                               passwordPolicy.checks.hasLetter
                                 ? 'badge-success'
-                                : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
+                                : 'bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--text-muted)]'
                             }`}
                           >
                             Huruf
@@ -1575,7 +1574,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                             className={`px-2 py-0.5 rounded-full ${
                               passwordPolicy.checks.hasNumber
                                 ? 'badge-success'
-                                : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
+                                : 'bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--text-muted)]'
                             }`}
                           >
                             Angka
@@ -1597,8 +1596,8 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                         <span
                           className={`text-[10px] font-extrabold ${
                             passwordsMatch
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-rose-600 dark:text-rose-400'
+                              ? 'text-[#059669] dark:text-[#34D399]'
+                              : 'text-[#E11D48] dark:text-[#FB7185]'
                           }`}
                         >
                           {passwordsMatch ? 'Cocok' : 'Tidak cocok'}
@@ -1615,10 +1614,10 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                         value={regConfirmPassword}
                         onChange={(e) => setRegConfirmPassword(e.target.value)}
                         placeholder="Ulangi sandi"
-                        className={`w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors ${
+                        className={`w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-200 ${
                           passwordsMatch === false
-                            ? 'border-rose-400 focus:ring-rose-400/30 focus:border-rose-500'
-                            : 'border-[var(--border-strong)] focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]'
+                            ? 'border-[#E11D48] dark:border-[#FB7185] focus:ring-rose-500/30'
+                            : 'border-[var(--border-strong)] focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)]'
                         }`}
                       />
                     </div>
@@ -1642,7 +1641,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
               {/* LANGKAH 3: VERIFIKASI OTP / LINK EMAIL + EKSEKUSI RPC KLAIM */}
               {claimStep === 3 && verifiedStudent && (
                 <form onSubmit={handleVerifyOtpAndClaim} className="space-y-4 animate-fade-in">
-                  <div className="liquid-glass-subtle p-3.5 rounded-xl space-y-1">
+                  <div className="surface-subcard p-3.5 rounded-xl space-y-1">
                     <p className="text-xs font-extrabold text-[var(--text-primary)]">
                       Verifikasi Email Diperlukan
                     </p>
@@ -1667,7 +1666,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                         type="button"
                         disabled={resendingOtp || resendCooldown > 0}
                         onClick={() => handleResendVerificationEmail(regEmail)}
-                        className="text-[11px] font-extrabold text-[#0284C7] dark:text-[#7DD3FC] hover:underline disabled:text-[var(--text-muted)] disabled:cursor-not-allowed cursor-pointer"
+                        className="text-[11px] font-extrabold text-[var(--accent-royal)] hover:underline disabled:text-[var(--text-muted)] disabled:cursor-not-allowed cursor-pointer"
                       >
                         {resendingOtp
                           ? 'Mengirim...'
@@ -1686,7 +1685,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                       value={otpToken}
                       onChange={(e) => setOtpToken(e.target.value.replace(/\D/g, '').slice(0, 8))}
                       placeholder="123456"
-                      className="w-full px-4 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors"
+                      className="w-full px-4 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                     />
                   </div>
 
@@ -1710,7 +1709,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                       onClick={handleCheckEmailLinkConfirmed}
                       className="btn-ghost flex-1 py-2 px-3 text-xs"
                     >
-                      <RefreshCw className="w-3.5 h-3.5" />
+                      <RefreshCw className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                       <span>Cek Status Link Email</span>
                     </button>
 
@@ -1736,7 +1735,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
                 <button
                   type="button"
                   onClick={() => switchMode('login')}
-                  className="font-extrabold text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
+                  className="font-extrabold text-[var(--accent-royal)] hover:underline cursor-pointer"
                 >
                   Masuk
                 </button>

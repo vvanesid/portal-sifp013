@@ -54,7 +54,7 @@ const KONSUMSI_COLUMNS = 'id, namamenu, divisi, created_at';
 const KOORDINATOR_COLUMNS = 'id, posisi, nama';
 
 const STATUS_KEGIATAN_OPTIONS = [
-  { id: 'On Progress', badgeCls: 'badge-info' },
+  { id: 'On Progress', badgeCls: 'badge-royal' },
   { id: 'Coming Soon', badgeCls: 'badge-warning' },
   { id: 'Selesai', badgeCls: 'badge-success' },
   { id: 'Cancelled', badgeCls: 'badge-danger' },
@@ -67,7 +67,7 @@ const PAYMENT_STATUS_OPTIONS = [
     id: 'BELUM',
     label: 'Belum Bayar',
     badgeCls:
-      'bg-[var(--bg-muted)] text-[var(--text-muted)] border border-[var(--border-subtle)]',
+      'bg-[var(--bg-subtle)] text-[var(--text-muted)] border border-[var(--border-subtle)]',
   },
 ];
 
@@ -1146,12 +1146,12 @@ export default function AdminMakrab({
   const safeInfoLokasiUrl = sanitizeHttpUrl(infoLokasi);
 
   const inputCls =
-    'w-full px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
+    'w-full px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200';
   const editInputCls =
-    'w-full px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
+    'w-full px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200';
 
   const makrabStatusBadgeCls =
-    STATUS_KEGIATAN_OPTIONS.find((s) => s.id === makrabInfo.status)?.badgeCls || 'badge-info';
+    STATUS_KEGIATAN_OPTIONS.find((s) => s.id === makrabInfo.status)?.badgeCls || 'badge-royal';
 
   return (
     <div className="animate-fade-in space-y-5">
@@ -1167,14 +1167,15 @@ export default function AdminMakrab({
             <span>Menu Admin</span>
           </button>
 
-          <div className="inline-flex p-1 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)]">
+          <div className="segmented-control" role="tablist">
             <button
               type="button"
-              aria-pressed={activeTab === 'kegiatan'}
+              role="tab"
+              aria-selected={activeTab === 'kegiatan'}
               onClick={() => setActiveTab('kegiatan')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-200 cursor-pointer ${
                 activeTab === 'kegiatan'
-                  ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                  ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -1185,11 +1186,12 @@ export default function AdminMakrab({
             {canManageMakrab && (
               <button
                 type="button"
-                aria-pressed={activeTab === 'makrab'}
+                role="tab"
+                aria-selected={activeTab === 'makrab'}
                 onClick={() => setActiveTab('makrab')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-200 cursor-pointer ${
                   activeTab === 'makrab'
-                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                    ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -1213,7 +1215,7 @@ export default function AdminMakrab({
           {hasAllKegiatanScope && (
             <form
               onSubmit={handleTambahKegiatan}
-              className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
+              className="surface-subcard p-5 rounded-2xl space-y-3.5"
             >
               <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
                 Tambah Kegiatan Kelas
@@ -1244,7 +1246,7 @@ export default function AdminMakrab({
                       maxLength={8}
                       value={kegIkon}
                       onChange={(e) => setKegIkon(e.target.value)}
-                      className="w-16 px-2.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-center text-sm text-[var(--text-primary)]"
+                      className="w-16 px-2.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-center text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)]"
                     />
                     <div className="flex flex-wrap gap-1">
                       {ICON_PRESETS.slice(0, 4).map((ic) => (
@@ -1252,10 +1254,10 @@ export default function AdminMakrab({
                           key={ic}
                           type="button"
                           onClick={() => setKegIkon(ic)}
-                          className={`w-7 h-7 rounded-lg border text-sm flex items-center justify-center transition cursor-pointer ${
+                          className={`w-7 h-7 rounded-lg border text-sm flex items-center justify-center transition-colors duration-200 cursor-pointer ${
                             kegIkon === ic
-                              ? 'bg-[#0EA5E9]/20 border-[#38BDF8]'
-                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[#38BDF8]/60'
+                              ? 'bg-[var(--accent-royal-soft)] border-[var(--accent-royal-border)]'
+                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--accent-royal-border)]'
                           }`}
                         >
                           {ic}
@@ -1329,7 +1331,7 @@ export default function AdminMakrab({
 
             {scopedKegiatanList.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-xl bg-[var(--bg-muted)] p-1 border border-[var(--border-subtle)]">
+                <div className="segmented-control" role="group" aria-label="Filter status kegiatan">
                   {[
                     { id: 'all', label: 'Semua', count: kegiatanCounts.all },
                     { id: 'active', label: 'Aktif', count: kegiatanCounts.active },
@@ -1340,9 +1342,9 @@ export default function AdminMakrab({
                       type="button"
                       aria-pressed={filterStatusKeg === tab.id}
                       onClick={() => setFilterStatusKeg(tab.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer tabular-nums ${
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-200 cursor-pointer tabular-nums ${
                         filterStatusKeg === tab.id
-                          ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                          ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
@@ -1361,14 +1363,14 @@ export default function AdminMakrab({
                     aria-label="Cari kegiatan"
                     onChange={(e) => setSearchKeg(e.target.value)}
                     placeholder="Cari kegiatan..."
-                    className="w-full pl-8 pr-7 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8] transition-colors"
+                    className="w-full pl-8 pr-8 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                   />
                   {searchKeg && (
                     <button
                       type="button"
                       onClick={() => setSearchKeg('')}
                       aria-label="Hapus pencarian"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-200 cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1379,13 +1381,13 @@ export default function AdminMakrab({
           </div>
 
           {loading ? (
-            <div className="space-y-3 animate-pulse" aria-hidden="true">
+            <div className="space-y-3" aria-hidden="true">
               {[1, 2].map((n) => (
-                <div key={n} className="h-24 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
+                <div key={n} className="h-24 rounded-2xl skeleton-shimmer" />
               ))}
             </div>
           ) : visibleKegiatanList.length === 0 ? (
-            <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+            <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
               {scopedKegiatanList.length === 0
                 ? 'Belum ada kegiatan terdaftar.'
                 : 'Kegiatan tidak ditemukan.'}
@@ -1402,7 +1404,7 @@ export default function AdminMakrab({
                   <div
                     key={item.id}
                     style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className="animate-card-enter liquid-glass p-4 rounded-2xl hover:border-[#38BDF8]/60 transition-colors"
+                    className="animate-card-enter surface-card p-4 rounded-2xl hover:border-[var(--accent-royal-border)] transition-colors duration-200"
                   >
                     {!isEditing ? (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1453,7 +1455,7 @@ export default function AdminMakrab({
                                 deskripsi: item.deskripsi,
                               });
                             }}
-                            className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
+                            className="badge-warning hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             <span>Edit</span>
@@ -1463,7 +1465,7 @@ export default function AdminMakrab({
                             <button
                               type="button"
                               onClick={() => handleHapusKegiatan(item)}
-                              className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
+                              className="badge-danger hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                               <span>Hapus</span>
@@ -1472,7 +1474,7 @@ export default function AdminMakrab({
                         </div>
                       </div>
                     ) : (
-                      <div className="liquid-glass-subtle space-y-3 p-3.5 rounded-xl">
+                      <div className="surface-subcard space-y-3 p-3.5 rounded-xl">
                         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                           <div className="sm:col-span-2">
                             <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
@@ -1576,9 +1578,9 @@ export default function AdminMakrab({
       {activeTab === 'makrab' && canManageMakrab && (
         <div className="space-y-5">
           {/* Ringkasan Dana Makrab */}
-          <div className="hero-pattern rounded-2xl border border-sky-400/25 shadow-[inset_0_1px_0_rgba(125,211,252,0.2)] p-4 sm:p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="hero-pattern hero-glow-border rounded-2xl p-4 sm:p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
-              <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#7DD3FC]">
+              <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#38BDF8]">
                 Malam Keakraban {kodeKelas} • {makrabInfo.status}
               </span>
               <p className="text-xl font-extrabold text-white tabular-nums">
@@ -1605,9 +1607,9 @@ export default function AdminMakrab({
                     type="button"
                     aria-pressed={active}
                     onClick={() => setMakrabSubTab(sub.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 border transition cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 border transition-all duration-200 active:scale-95 cursor-pointer ${
                       active
-                        ? 'bg-[#38BDF8] text-[#060A14] border-[#38BDF8]'
+                        ? 'bg-[#2563EB] text-white border-[#3B82F6] shadow-xs'
                         : 'bg-white/10 text-[#E0F2FE] border-white/15 hover:bg-white/18'
                     }`}
                   >
@@ -1624,7 +1626,7 @@ export default function AdminMakrab({
             <div className="space-y-4">
               <form
                 onSubmit={handleTambahPesertaMakrab}
-                className="liquid-glass-subtle p-4 rounded-2xl flex flex-col sm:flex-row gap-2.5"
+                className="surface-subcard p-4 rounded-2xl flex flex-col sm:flex-row gap-2.5"
               >
                 <input
                   type="text"
@@ -1634,13 +1636,13 @@ export default function AdminMakrab({
                   aria-label="Nama peserta makrab"
                   onChange={(e) => setPesertaNama(e.target.value)}
                   placeholder="Pilih atau ketik nama peserta..."
-                  className="flex-1 px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs sm:text-sm text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8]"
+                  className="flex-1 px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                 />
                 <select
                   value={pesertaStatus}
                   aria-label="Status pembayaran awal"
                   onChange={(e) => setPesertaStatus(e.target.value)}
-                  className="px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)]"
+                  className="px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)]"
                 >
                   {PAYMENT_STATUS_OPTIONS.map((st) => (
                     <option key={st.id} value={st.id}>
@@ -1663,7 +1665,7 @@ export default function AdminMakrab({
               </form>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex rounded-xl bg-[var(--bg-muted)] p-1 border border-[var(--border-subtle)] text-[11px] font-bold">
+                <div className="segmented-control text-[11px] font-bold" role="group">
                   {[
                     { id: 'ALL', label: `Semua (${makrabStats.total})` },
                     { id: 'LUNAS', label: `Lunas (${makrabStats.lunas})` },
@@ -1675,9 +1677,9 @@ export default function AdminMakrab({
                       type="button"
                       aria-pressed={pesertaFilter === st.id}
                       onClick={() => setPesertaFilter(st.id)}
-                      className={`px-2.5 py-1 rounded-lg transition cursor-pointer tabular-nums ${
+                      className={`px-2.5 py-1 rounded-lg transition-colors duration-200 cursor-pointer tabular-nums ${
                         pesertaFilter === st.id
-                          ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                          ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
@@ -1696,14 +1698,14 @@ export default function AdminMakrab({
                       aria-label="Cari peserta makrab"
                       onChange={(e) => setPesertaSearch(e.target.value)}
                       placeholder="Cari peserta..."
-                      className="w-full pl-8 pr-7 py-1.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8] transition-colors"
+                      className="w-full pl-8 pr-8 py-1.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                     />
                     {pesertaSearch && (
                       <button
                         type="button"
                         onClick={() => setPesertaSearch('')}
                         aria-label="Hapus pencarian"
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                        className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-200 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -1730,13 +1732,13 @@ export default function AdminMakrab({
               </div>
 
               {filteredMakrabList.length === 0 ? (
-                <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+                <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
                   {makrabList.length === 0
                     ? 'Belum ada peserta Makrab.'
                     : 'Peserta tidak ditemukan.'}
                 </div>
               ) : (
-                <div className="liquid-glass divide-y divide-[var(--border-subtle)] rounded-2xl overflow-hidden">
+                <div className="surface-card divide-y divide-[var(--border-subtle)] rounded-2xl overflow-hidden">
                   {filteredMakrabList.map((p, idx) => {
                     const stMeta =
                       PAYMENT_STATUS_OPTIONS.find((opt) => opt.id === p.status) ||
@@ -1744,7 +1746,7 @@ export default function AdminMakrab({
                     return (
                       <div
                         key={p.id}
-                        className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-[var(--bg-muted)]/45 transition-colors"
+                        className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-[var(--bg-subtle)] transition-colors duration-200"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <span className="text-[var(--text-muted)] font-mono w-6 tabular-nums">
@@ -1774,7 +1776,7 @@ export default function AdminMakrab({
                             type="button"
                             onClick={() => handleHapusPeserta(p)}
                             aria-label={`Hapus ${p.nama}`}
-                            className="w-7 h-7 rounded-lg badge-danger hover:opacity-90 flex items-center justify-center cursor-pointer transition"
+                            className="w-7 h-7 rounded-lg badge-danger hover:opacity-90 active:scale-95 flex items-center justify-center cursor-pointer transition-all duration-200"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1792,7 +1794,7 @@ export default function AdminMakrab({
             <div className="space-y-4">
               <form
                 onSubmit={handleTambahKonsumsi}
-                className="liquid-glass-subtle p-4 rounded-2xl grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                className="surface-subcard p-4 rounded-2xl grid grid-cols-1 sm:grid-cols-3 gap-2.5"
               >
                 <input
                   type="text"
@@ -1827,31 +1829,31 @@ export default function AdminMakrab({
               </form>
 
               {konsumsiList.length === 0 ? (
-                <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+                <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
                   Belum ada daftar konsumsi.
                 </div>
               ) : (
-                <div className="liquid-glass divide-y divide-[var(--border-subtle)] rounded-2xl overflow-hidden">
+                <div className="surface-card divide-y divide-[var(--border-subtle)] rounded-2xl overflow-hidden">
                   {konsumsiList.map((item) => (
                     <div
                       key={item.id}
-                      className="px-4 py-3 flex items-center justify-between gap-2 text-xs hover:bg-[var(--bg-muted)]/45 transition-colors"
+                      className="px-4 py-3 flex items-center justify-between gap-2 text-xs hover:bg-[var(--bg-subtle)] transition-colors duration-200"
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <Utensils className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0" />
+                        <Utensils className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
                         <span className="font-bold text-[var(--text-primary)] truncate">
                           {item.namamenu}
                         </span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className="badge-info px-2.5 py-0.5 rounded-full font-bold">
+                        <span className="badge-indigo px-2.5 py-0.5 rounded-full font-bold">
                           {item.divisi}
                         </span>
                         <button
                           type="button"
                           onClick={() => handleHapusKonsumsi(item)}
                           aria-label={`Hapus menu ${item.namamenu}`}
-                          className="w-7 h-7 rounded-lg badge-danger hover:opacity-90 flex items-center justify-center cursor-pointer transition"
+                          className="w-7 h-7 rounded-lg badge-danger hover:opacity-90 active:scale-95 flex items-center justify-center cursor-pointer transition-all duration-200"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1868,7 +1870,7 @@ export default function AdminMakrab({
             <div className="space-y-4">
               <form
                 onSubmit={handleTambahKoordinator}
-                className="liquid-glass-subtle p-4 rounded-2xl grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                className="surface-subcard p-4 rounded-2xl grid grid-cols-1 sm:grid-cols-3 gap-2.5"
               >
                 <input
                   type="text"
@@ -1904,7 +1906,7 @@ export default function AdminMakrab({
               </form>
 
               {koordinatorList.length === 0 ? (
-                <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+                <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
                   Belum ada koordinator terdaftar.
                 </div>
               ) : (
@@ -1912,13 +1914,13 @@ export default function AdminMakrab({
                   {koordinatorList.map((item) => (
                     <div
                       key={item.id}
-                      className="liquid-glass p-4 rounded-2xl flex items-center justify-between gap-2"
+                      className="surface-card p-4 rounded-2xl flex items-center justify-between gap-2 hover:border-[var(--accent-royal-border)] transition-colors duration-200"
                     >
                       <div className="min-w-0">
-                        <span className="text-[10.5px] font-extrabold uppercase tracking-wide text-[#0284C7] dark:text-[#7DD3FC]">
+                        <span className="badge-indigo text-[10px] font-extrabold uppercase tracking-wide px-2 py-0.5 rounded-md inline-block">
                           {item.posisi}
                         </span>
-                        <p className="font-extrabold text-sm text-[var(--text-primary)] truncate mt-0.5">
+                        <p className="font-extrabold text-sm text-[var(--text-primary)] truncate mt-1.5">
                           {item.nama}
                         </p>
                       </div>
@@ -1926,7 +1928,7 @@ export default function AdminMakrab({
                         type="button"
                         onClick={() => handleHapusKoordinator(item)}
                         aria-label={`Hapus koordinator ${item.nama}`}
-                        className="w-8 h-8 rounded-xl badge-danger hover:opacity-90 flex items-center justify-center cursor-pointer shrink-0 transition"
+                        className="w-8 h-8 rounded-xl badge-danger hover:opacity-90 active:scale-95 flex items-center justify-center cursor-pointer shrink-0 transition-all duration-200"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1941,7 +1943,7 @@ export default function AdminMakrab({
           {makrabSubTab === 'info' && (
             <form
               onSubmit={handleSimpanMakrabInfo}
-              className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
+              className="surface-subcard p-5 rounded-2xl space-y-3.5"
             >
               <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
                 Waktu, Lokasi &amp; Status Makrab
@@ -1970,7 +1972,7 @@ export default function AdminMakrab({
                     Waktu Pelaksanaan
                   </label>
                   <div className="relative">
-                    <Calendar className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Calendar className="w-4 h-4 text-[var(--accent-cyan)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
                       maxLength={MAX_WAKTU_LEN}
@@ -2003,7 +2005,7 @@ export default function AdminMakrab({
                         aria-label="Buka tautan lokasi"
                         className="btn-ghost w-10 h-10 p-0 shrink-0"
                       >
-                        <ExternalLink className="w-4 h-4 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                        <ExternalLink className="w-4 h-4 text-[var(--accent-royal)]" />
                       </a>
                     )}
                   </div>

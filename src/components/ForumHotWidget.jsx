@@ -28,6 +28,7 @@ import {
 import {
   ArrowRight,
   CheckCircle2,
+  ChevronRight,
   EyeOff,
   Flame,
   Lock,
@@ -599,7 +600,7 @@ function ForumHotWidget({
   // LOCKED STATE UNTUK MODE TAMU (TIDAK ADA KUERI ATAU CUPLIKAN THREAD)
   if (!isLoggedIn) {
     return (
-      <section className="liquid-glass rounded-2xl overflow-hidden animate-fade-in">
+      <section className="surface-card rounded-2xl overflow-hidden animate-fade-in">
         <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
@@ -616,7 +617,7 @@ function ForumHotWidget({
         </div>
 
         <div className="p-5 sm:p-6 text-center space-y-3">
-          <div className="w-11 h-11 rounded-2xl bg-[var(--bg-muted)] border border-[var(--border-strong)] text-[#0EA5E9] dark:text-[#38BDF8] flex items-center justify-center mx-auto">
+          <div className="w-11 h-11 rounded-2xl badge-royal flex items-center justify-center mx-auto">
             <Lock className="w-5 h-5" />
           </div>
           <div className="space-y-1 max-w-sm mx-auto">
@@ -643,7 +644,7 @@ function ForumHotWidget({
   }
 
   return (
-    <section className="liquid-glass rounded-2xl overflow-hidden animate-fade-in">
+    <section className="surface-card rounded-2xl overflow-hidden animate-fade-in">
       {/* Header Kompak */}
       <div
         className={`${
@@ -661,7 +662,7 @@ function ForumHotWidget({
 
         <div className="flex items-center gap-2 shrink-0">
           {!isSidebar && activeThreadsSource.length > 0 && (
-            <div className="hidden md:flex items-center gap-1">
+            <div className="hidden md:inline-flex segmented-control" role="group">
               {QUICK_CATEGORIES.map((kat) => {
                 const active = selectedKategori === kat;
                 return (
@@ -670,10 +671,10 @@ function ForumHotWidget({
                     type="button"
                     aria-pressed={active}
                     onClick={() => setSelectedKategori(kat)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors duration-200 cursor-pointer ${
                       active
-                        ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
-                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]'
+                        ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {getKategoriShortLabel(kat)}
@@ -687,7 +688,7 @@ function ForumHotWidget({
             <button
               type="button"
               onClick={headerAction}
-              className="btn-ghost group px-2.5 py-1 text-[11px] sm:text-xs font-extrabold text-[#0284C7] dark:text-[#7DD3FC] shrink-0"
+              className="group inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-extrabold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-200 cursor-pointer shrink-0"
             >
               <span>{isSidebar ? viewAllLabel : 'Forum'}</span>
               <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -707,10 +708,10 @@ function ForumHotWidget({
                 type="button"
                 aria-pressed={active}
                 onClick={() => setSelectedKategori(kat)}
-                className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition shrink-0 cursor-pointer ${
+                className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-colors duration-200 shrink-0 cursor-pointer ${
                   active
-                    ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] border-transparent'
-                    : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[var(--accent-royal)] text-white border-transparent'
+                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {getKategoriShortLabel(kat)}
@@ -724,12 +725,12 @@ function ForumHotWidget({
       {loading ? (
         <div className="divide-y divide-[var(--border-subtle)]" aria-hidden="true">
           {[1, 2, 3].map((idx) => (
-            <div key={idx} className="px-4 py-3 flex items-start gap-2.5 animate-pulse">
-              <div className="w-7 h-7 rounded-full bg-[var(--bg-muted)] shrink-0" />
+            <div key={idx} className="px-4 py-3 flex items-start gap-2.5">
+              <div className="w-7 h-7 rounded-full skeleton-shimmer shrink-0" />
               <div className="flex-1 min-w-0 space-y-2">
-                <div className="h-3 w-24 rounded bg-[var(--bg-muted)]" />
-                <div className="h-3.5 w-4/5 rounded bg-[var(--bg-muted)]" />
-                <div className="h-3 w-1/2 rounded bg-[var(--bg-muted)] opacity-75" />
+                <div className="h-3 w-24 rounded skeleton-shimmer" />
+                <div className="h-3.5 w-4/5 rounded skeleton-shimmer" />
+                <div className="h-3 w-1/2 rounded skeleton-shimmer" />
               </div>
             </div>
           ))}
@@ -786,7 +787,7 @@ function ForumHotWidget({
                   }
                 }}
                 style={{ animationDelay: `${Math.min(idx, 5) * 30}ms` }}
-                className="animate-card-enter group px-3.5 py-2.5 flex items-center gap-2.5 hover:bg-[var(--bg-subtle)]/75 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#38BDF8]/50"
+                className="animate-card-enter group px-3.5 py-2.5 flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors duration-200 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-royal)]"
               >
                 {author.isAnonymous ? (
                   <span
@@ -801,7 +802,7 @@ function ForumHotWidget({
                     alt={author.name}
                     className="w-7 h-7 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
                     fallback={
-                      <span className="w-7 h-7 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0">
+                      <span className="w-7 h-7 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0">
                         {getInitials(author.name)}
                       </span>
                     }
@@ -809,11 +810,11 @@ function ForumHotWidget({
                 )}
 
                 <div className="flex-1 min-w-0">
-                  <h4 className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] transition-colors line-clamp-2 leading-snug">
+                  <h4 className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-200 line-clamp-2 leading-snug">
                     {thread.judul}
                   </h4>
                   <div className="mt-1 flex items-center gap-2 text-[10.5px] text-[var(--text-muted)] tabular-nums">
-                    <span className="inline-flex items-center gap-0.5 font-bold text-[#0284C7] dark:text-[#7DD3FC]">
+                    <span className="inline-flex items-center gap-0.5 font-bold text-[var(--accent-royal)]">
                       <Flame className="w-3 h-3" />
                       <span>{upvoteCount}</span>
                     </span>
@@ -824,25 +825,25 @@ function ForumHotWidget({
                     {thread.is_mention_only && (
                       <Lock
                         title="Khusus Mention"
-                        className="w-3 h-3 text-indigo-500 dark:text-indigo-300 shrink-0"
+                        className="w-3 h-3 text-[var(--accent-indigo)] shrink-0"
                       />
                     )}
                     {isSolved && (
                       <CheckCircle2
                         title="Terjawab"
-                        className="w-3 h-3 text-emerald-500 shrink-0"
+                        className="w-3 h-3 text-[#059669] dark:text-[#34D399] shrink-0"
                       />
                     )}
                     {thread.is_pinned && (
                       <Pin
                         title="Disematkan"
-                        className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0"
+                        className="w-3 h-3 text-[var(--accent-royal)] shrink-0"
                       />
                     )}
                   </div>
                 </div>
 
-                <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-[#0284C7] dark:group-hover:text-[#38BDF8] group-hover:translate-x-0.5 transition-all shrink-0" />
+                <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] group-hover:translate-x-0.5 transition-all duration-200 shrink-0" />
               </article>
             );
           })}
@@ -873,7 +874,7 @@ function ForumHotWidget({
                   }
                 }}
                 style={{ animationDelay: `${Math.min(idx, 5) * 30}ms` }}
-                className="animate-card-enter group px-4 sm:px-5 py-3.5 flex items-start gap-2.5 hover:bg-[var(--bg-subtle)]/70 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#38BDF8]/50"
+                className="animate-card-enter group px-4 sm:px-5 py-3.5 flex items-start gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors duration-200 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-royal)]"
               >
                 {author.isAnonymous ? (
                   <span
@@ -888,7 +889,7 @@ function ForumHotWidget({
                     alt={author.name}
                     className="w-7 h-7 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)] mt-0.5"
                     fallback={
-                      <span className="w-7 h-7 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
+                      <span className="w-7 h-7 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
                         {getInitials(author.name)}
                       </span>
                     }
@@ -910,7 +911,7 @@ function ForumHotWidget({
                       {thread.is_mention_only && (
                         <span
                           title="Khusus Mention"
-                          className="inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full bg-indigo-500/14 text-indigo-700 dark:text-indigo-300 border border-indigo-500/35 shrink-0"
+                          className="badge-indigo inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full shrink-0"
                         >
                           <Lock className="w-2.5 h-2.5" />
                           <span className="hidden sm:inline">Privat</span>
@@ -919,19 +920,19 @@ function ForumHotWidget({
                       {thread.is_pinned && (
                         <Pin
                           title="Disematkan"
-                          className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8] shrink-0"
+                          className="w-3 h-3 text-[var(--accent-royal)] shrink-0"
                         />
                       )}
                       {isSolved && (
                         <CheckCircle2
                           title="Terjawab"
-                          className="w-3 h-3 text-emerald-500 shrink-0"
+                          className="w-3 h-3 text-[#059669] dark:text-[#34D399] shrink-0"
                         />
                       )}
                       {thread.is_locked && (
                         <Lock
                           title="Dikunci"
-                          className="w-3 h-3 text-amber-500 shrink-0"
+                          className="w-3 h-3 text-[#D97706] dark:text-[#FBBF24] shrink-0"
                         />
                       )}
                     </div>
@@ -945,7 +946,7 @@ function ForumHotWidget({
                     </span>
                   </div>
 
-                  <h4 className="text-[13.5px] line-clamp-1 font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] transition-colors leading-snug">
+                  <h4 className="text-[13.5px] line-clamp-1 font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-200 leading-snug">
                     {thread.judul}
                   </h4>
 
@@ -955,7 +956,7 @@ function ForumHotWidget({
 
                   <div className="pt-0.5 flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
                     <div className="flex items-center gap-1 min-w-0">
-                      <span className="font-bold text-[#0284C7] dark:text-[#7DD3FC] shrink-0">
+                      <span className="font-bold text-[var(--accent-indigo)] shrink-0 tabular-nums">
                         SMT {thread.semester || 3}
                       </span>
                       {thread.matkul && thread.matkul !== 'Umum' && (
@@ -974,15 +975,16 @@ function ForumHotWidget({
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2.5 font-bold text-[var(--text-secondary)] shrink-0 tabular-nums">
+                    <div className="flex items-center gap-2 font-bold text-[var(--text-secondary)] shrink-0 tabular-nums">
                       <span className="inline-flex items-center gap-0.5">
-                        <Flame className="w-3 h-3 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                        <Flame className="w-3 h-3 text-[var(--accent-royal)]" />
                         <span>{upvoteCount}</span>
                       </span>
                       <span className="inline-flex items-center gap-0.5">
                         <MessageSquare className="w-3 h-3 text-[var(--text-muted)]" />
                         <span>{replyCount}</span>
                       </span>
+                      <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] group-hover:translate-x-0.5 transition-all duration-200" />
                     </div>
                   </div>
                 </div>

@@ -244,7 +244,7 @@ export default function ConfirmModal({
     if (variant === 'danger') {
       return {
         title: customTitle || (hasManagerRole ? 'Hapus Permanen?' : 'Konfirmasi Hapus'),
-        accentLine: 'from-rose-400 via-rose-500 to-red-500',
+        accentLine: 'from-[#E11D48] via-[#F43F5E] to-[#FB7185]',
         iconWrapCls: 'badge-danger',
         icon: <AlertTriangle className="w-5 h-5" />,
         confirmBtnCls: 'btn-danger',
@@ -255,7 +255,7 @@ export default function ConfirmModal({
     if (variant === 'warning') {
       return {
         title: customTitle || 'Konfirmasi Ubah',
-        accentLine: 'from-amber-400 via-amber-500 to-orange-400',
+        accentLine: 'from-[#D97706] via-[#F59E0B] to-[#FBBF24]',
         iconWrapCls: 'badge-warning',
         icon: <HelpCircle className="w-5 h-5" />,
         confirmBtnCls: 'btn-warning',
@@ -266,7 +266,7 @@ export default function ConfirmModal({
     if (variant === 'success') {
       return {
         title: customTitle || 'Konfirmasi Simpan',
-        accentLine: 'from-emerald-400 via-emerald-500 to-teal-400',
+        accentLine: 'from-[#059669] via-[#10B981] to-[#34D399]',
         iconWrapCls: 'badge-success',
         icon: <CheckCircle2 className="w-5 h-5" />,
         confirmBtnCls: 'btn-success',
@@ -276,11 +276,11 @@ export default function ConfirmModal({
 
     return {
       title: customTitle || 'Konfirmasi Aksi',
-      accentLine: 'from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]',
-      iconWrapCls: 'badge-info',
+      accentLine: 'from-[#2563EB] via-[#3B82F6] to-[#38BDF8]',
+      iconWrapCls: 'badge-royal',
       icon: <CheckCircle2 className="w-5 h-5" />,
       confirmBtnCls: 'btn-primary',
-      impactBoxCls: 'badge-info',
+      impactBoxCls: 'badge-royal',
     };
   }, [variant, options.title, hasManagerRole]);
 
@@ -329,12 +329,12 @@ export default function ConfirmModal({
     : hasManagerRole
     ? {
         label: 'Pengurus',
-        cls: 'badge-info',
+        cls: 'badge-indigo',
         icon: <ShieldCheck className="w-3 h-3" />,
       }
     : {
         label: 'Akun',
-        cls: 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)]',
+        cls: 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)]',
         icon: <UserCheck className="w-3 h-3" />,
       };
 
@@ -356,7 +356,7 @@ export default function ConfirmModal({
       aria-labelledby={titleId}
       aria-describedby={descId}
       data-confirm-modal="true"
-      className="fixed inset-0 z-[10050] flex items-center justify-center p-4 bg-[#060A14]/65 backdrop-blur-xs animate-fade-in"
+      className="fixed inset-0 z-[10050] flex items-center justify-center p-4 bg-[#090E17]/65 backdrop-blur-xs animate-fade-in"
       onMouseDown={handleBackdropMouseDown}
       onClick={handleBackdropClick}
     >
@@ -410,7 +410,7 @@ export default function ConfirmModal({
             onClick={() => onCloseRef.current?.()}
             title="Tutup (Esc)"
             aria-label="Tutup dialog"
-            className="w-8 h-8 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer shrink-0"
+            className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-all duration-200 active:scale-95 disabled:opacity-40 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -448,7 +448,7 @@ export default function ConfirmModal({
             )}
 
             {requireKeyword && (
-              <div className="p-3.5 rounded-xl bg-[var(--bg-subtle)] border border-rose-400/40 space-y-2">
+              <div className="p-3.5 rounded-xl bg-[var(--bg-subtle)] border border-rose-500/35 space-y-2">
                 <label
                   htmlFor={keywordInputId}
                   className="block text-xs font-bold text-[var(--text-primary)]"
@@ -479,13 +479,13 @@ export default function ConfirmModal({
                   }}
                   disabled={submitting}
                   placeholder={requireKeyword}
-                  className="w-full px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-extrabold uppercase tracking-wider text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-rose-400/50 focus:border-rose-500 transition-colors"
+                  className="w-full px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-extrabold uppercase tracking-wider text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-rose-500/40 focus:border-[#E11D48] dark:focus:border-[#FB7185] transition-colors duration-200"
                 />
               </div>
             )}
 
             {requireAck && !requireKeyword && (
-              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-[#38BDF8] transition-colors cursor-pointer select-none">
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-[var(--accent-royal-border)] transition-colors duration-200 cursor-pointer select-none">
                 <input
                   ref={ackCheckboxRef}
                   type="checkbox"
@@ -495,7 +495,7 @@ export default function ConfirmModal({
                     setAcknowledged(e.target.checked);
                   }}
                   disabled={submitting}
-                  className="mt-0.5 w-4 h-4 rounded accent-[#0EA5E9] focus:ring-2 focus:ring-[#38BDF8] cursor-pointer"
+                  className="mt-0.5 w-4 h-4 rounded accent-[var(--accent-royal)] focus:ring-2 focus:ring-[var(--accent-royal)] cursor-pointer"
                 />
                 <span className="text-xs font-semibold text-[var(--text-secondary)] leading-snug">
                   Paham, lanjutkan permanen.
@@ -506,7 +506,7 @@ export default function ConfirmModal({
         )}
 
         {/* Footer Tombol Semantik */}
-        <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex items-center justify-end gap-2.5">
+        <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/75 flex items-center justify-end gap-2.5">
           <button
             type="button"
             disabled={submitting}

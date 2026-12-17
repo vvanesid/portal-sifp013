@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowRight,
   ChevronDown,
+  ChevronRight,
   HelpCircle,
   Trophy,
   X,
@@ -100,14 +100,14 @@ function ForumLeaderboardBar({
   }
 
   const pointInfoPanel = showPointInfo && (
-    <div className="p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] space-y-1.5 text-[11px] animate-fade-in">
+    <div className="surface-subcard p-3 rounded-xl space-y-1.5 text-[11px] animate-fade-in">
       <div className="flex items-center justify-between gap-2">
         <span className="font-extrabold text-[var(--text-primary)]">Bobot Poin Kontributor</span>
         <button
           type="button"
           onClick={() => setShowPointInfo(false)}
           aria-label="Tutup info poin"
-          className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+          className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-200 active:scale-95 cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -115,19 +115,19 @@ function ForumLeaderboardBar({
       <ul className="space-y-1 text-[var(--text-secondary)]">
         <li className="flex items-center justify-between gap-2">
           <span>Thread baru (min. {SCORE_MIN_LENGTHS.THREAD} kar)</span>
-          <b className="text-[#0284C7] dark:text-[#7DD3FC] tabular-nums">+{SCORE_WEIGHTS.THREAD}p</b>
+          <b className="text-[var(--accent-royal)] tabular-nums">+{SCORE_WEIGHTS.THREAD}p</b>
         </li>
         <li className="flex items-center justify-between gap-2">
           <span>Balasan thread lain (min. {SCORE_MIN_LENGTHS.REPLY} kar)</span>
-          <b className="text-[#0284C7] dark:text-[#7DD3FC] tabular-nums">+{SCORE_WEIGHTS.REPLY}p</b>
+          <b className="text-[var(--accent-royal)] tabular-nums">+{SCORE_WEIGHTS.REPLY}p</b>
         </li>
         <li className="flex items-center justify-between gap-2">
           <span>Upvote / Setuju unik user lain</span>
-          <b className="text-[#0284C7] dark:text-[#7DD3FC] tabular-nums">+{SCORE_WEIGHTS.UPVOTE}p</b>
+          <b className="text-[var(--accent-royal)] tabular-nums">+{SCORE_WEIGHTS.UPVOTE}p</b>
         </li>
         <li className="flex items-center justify-between gap-2">
           <span>Jawaban Terpilih</span>
-          <b className="text-emerald-600 dark:text-emerald-400 tabular-nums">
+          <b className="text-[#059669] dark:text-[#34D399] tabular-nums">
             +{SCORE_WEIGHTS.SOLUTION}p
           </b>
         </li>
@@ -139,10 +139,10 @@ function ForumLeaderboardBar({
   );
 
   const myProgressCard = showMyTier && (
-    <div className="p-3 rounded-xl bg-[var(--bg-subtle)]/85 border border-[var(--border-subtle)] space-y-2">
+    <div className="surface-subcard p-3 rounded-xl space-y-2">
       <div className="flex items-center justify-between gap-2">
         <ContributorBadge points={myPoints} email={myKey} compact />
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <span className="text-xs font-extrabold text-[var(--text-primary)] tabular-nums">
             {myPoints}p
           </span>
@@ -152,7 +152,7 @@ function ForumLeaderboardBar({
             aria-label="Info bobot poin"
             onClick={() => setShowPointInfo((prev) => !prev)}
             title="Info bobot poin"
-            className="text-[var(--text-muted)] hover:text-[#0EA5E9] dark:hover:text-[#38BDF8] transition-colors cursor-pointer"
+            className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--accent-royal)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-200 active:scale-95 cursor-pointer"
           >
             <HelpCircle className="w-3.5 h-3.5" />
           </button>
@@ -198,7 +198,7 @@ function ForumLeaderboardBar({
 
         const rankCls =
           idx === 0
-            ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
+            ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
             : idx === 1
             ? 'badge-info'
             : idx === 2
@@ -212,10 +212,10 @@ function ForumLeaderboardBar({
             aria-pressed={isSelected}
             title={`Filter diskusi ${safeName} (${tierLabel} • ${itemPoints}p)`}
             onClick={() => onSelectAuthor?.(isSelected ? '' : filterValue)}
-            className={`group w-full px-2.5 py-2 rounded-xl border text-left transition active:scale-95 cursor-pointer flex items-center gap-2 ${
+            className={`group w-full px-2.5 py-2 rounded-xl border text-left transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${
               isSelected
-                ? 'bg-sky-500/12 border-[#38BDF8] ring-1 ring-[#38BDF8]/40'
-                : 'bg-[var(--bg-surface)]/75 border-[var(--border-subtle)] hover:border-[#38BDF8]/60 hover:bg-[var(--bg-subtle)]/80'
+                ? 'bg-[var(--accent-royal-soft)] border-[var(--accent-royal-border)] ring-1 ring-[var(--accent-royal-border)]'
+                : 'surface-subcard hover:border-[var(--accent-royal-border)]'
             }`}
           >
             <span
@@ -229,26 +229,32 @@ function ForumLeaderboardBar({
               alt={safeName}
               className="w-7 h-7 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
               fallback={
-                <span className="w-7 h-7 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
                   {getInitials(safeName)}
                 </span>
               }
             />
 
             <div className="flex-1 min-w-0">
-              <p className="text-xs font-extrabold text-[var(--text-primary)] truncate leading-tight">
+              <p
+                className={`text-xs font-extrabold truncate leading-tight transition-colors duration-200 ${
+                  isSelected
+                    ? 'text-[var(--accent-royal)]'
+                    : 'text-[var(--text-primary)] group-hover:text-[var(--accent-royal)]'
+                }`}
+              >
                 {safeName}
               </p>
               <p className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5 tabular-nums">
-                {tierLabel} · <b className="text-[#0284C7] dark:text-[#7DD3FC]">{itemPoints}p</b>
+                {tierLabel} · <b className="text-[var(--accent-royal)]">{itemPoints}p</b>
               </p>
             </div>
 
-            <ArrowRight
-              className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+            <ChevronRight
+              className={`w-3.5 h-3.5 shrink-0 transition-all duration-200 ${
                 isSelected
-                  ? 'text-[#0284C7] dark:text-[#38BDF8] translate-x-0.5'
-                  : 'text-[var(--text-muted)] group-hover:text-[#0284C7] dark:group-hover:text-[#38BDF8] group-hover:translate-x-0.5'
+                  ? 'text-[var(--accent-royal)] translate-x-0.5'
+                  : 'text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] group-hover:translate-x-0.5'
               }`}
             />
           </button>
@@ -259,15 +265,15 @@ function ForumLeaderboardBar({
 
   if (isCollapsible) {
     return (
-      <section className="liquid-glass rounded-2xl overflow-hidden">
+      <section className="surface-card rounded-2xl overflow-hidden">
         <button
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded((prev) => !prev)}
-          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-subtle)]/60 transition-colors cursor-pointer"
+          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-subtle)] transition-colors duration-200 cursor-pointer"
         >
           <div className="flex items-center gap-2 min-w-0">
-            <Trophy className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+            <Trophy className="w-4 h-4 text-[#D97706] dark:text-[#FBBF24] shrink-0" />
             {showMyTier ? (
               <div className="flex items-center gap-1.5 min-w-0">
                 <ContributorBadge points={myPoints} email={myKey} compact />
@@ -284,7 +290,7 @@ function ForumLeaderboardBar({
 
           <div className="flex items-center gap-1.5 shrink-0">
             {selectedAuthor && (
-              <span className="badge-info text-[10px] font-bold px-2 py-0.5 rounded-full">
+              <span className="badge-royal text-[10px] font-bold px-2 py-0.5 rounded-full">
                 Difilter
               </span>
             )}
@@ -317,7 +323,7 @@ function ForumLeaderboardBar({
                         aria-expanded={showPointInfo}
                         aria-label="Info bobot poin"
                         onClick={() => setShowPointInfo((prev) => !prev)}
-                        className="text-[var(--text-muted)] hover:text-[#0EA5E9] dark:hover:text-[#38BDF8] cursor-pointer"
+                        className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--accent-royal)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-200 cursor-pointer"
                       >
                         <HelpCircle className="w-3.5 h-3.5" />
                       </button>
@@ -326,7 +332,7 @@ function ForumLeaderboardBar({
                       <button
                         type="button"
                         onClick={() => onSelectAuthor?.('')}
-                        className="badge-danger text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-0.5 cursor-pointer"
+                        className="badge-danger hover:opacity-90 text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-0.5 transition-colors duration-200 cursor-pointer"
                       >
                         <X className="w-3 h-3" />
                         <span>Reset</span>
@@ -347,7 +353,7 @@ function ForumLeaderboardBar({
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-amber-500/12 border border-amber-500/30 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+          <div className="w-7 h-7 rounded-lg badge-warning flex items-center justify-center shrink-0">
             <Trophy className="w-3.5 h-3.5" />
           </div>
           <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
@@ -360,7 +366,7 @@ function ForumLeaderboardBar({
             <button
               type="button"
               onClick={() => onSelectAuthor?.('')}
-              className="badge-danger hover:opacity-90 text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-0.5 transition cursor-pointer"
+              className="badge-danger hover:opacity-90 text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-0.5 transition-colors duration-200 cursor-pointer"
             >
               <X className="w-3 h-3" />
               <span>Reset</span>
@@ -373,7 +379,7 @@ function ForumLeaderboardBar({
               aria-label="Info bobot poin"
               onClick={() => setShowPointInfo((prev) => !prev)}
               title="Info bobot poin"
-              className="text-[var(--text-muted)] hover:text-[#0EA5E9] dark:hover:text-[#38BDF8] transition-colors cursor-pointer"
+              className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--accent-royal)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-200 active:scale-95 cursor-pointer"
             >
               <HelpCircle className="w-3.5 h-3.5" />
             </button>
@@ -391,7 +397,7 @@ function ForumLeaderboardBar({
     return <div>{body}</div>;
   }
 
-  return <section className="liquid-glass rounded-2xl p-4 animate-fade-in">{body}</section>;
+  return <section className="surface-card rounded-2xl p-4 animate-fade-in">{body}</section>;
 }
 
 export default memo(ForumLeaderboardBar);

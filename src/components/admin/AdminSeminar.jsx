@@ -697,9 +697,9 @@ export default function AdminSeminar({
   }, [seminarList, filterState, deferredSearch, nowMs]);
 
   const inputCls =
-    'w-full px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
+    'w-full px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200';
   const editInputCls =
-    'w-full px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8] transition-colors';
+    'w-full px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200';
 
   return (
     <div ref={formTopRef} className="animate-fade-in space-y-5">
@@ -719,10 +719,13 @@ export default function AdminSeminar({
           disabled={refreshing}
           onClick={handleManualRefresh}
           aria-label="Muat ulang daftar seminar"
-          className="btn-ghost w-9 h-9 p-0"
+          title="Muat ulang daftar seminar"
+          className="w-9 h-9 rounded-full bg-transparent hover:bg-[var(--bg-muted)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
         >
           <RefreshCw
-            className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`}
+            className={`w-4 h-4 ${
+              refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''
+            }`}
           />
         </button>
       </div>
@@ -730,7 +733,7 @@ export default function AdminSeminar({
       {/* Form Tambah Seminar */}
       <form
         onSubmit={handleTambah}
-        className="liquid-glass-subtle p-5 rounded-2xl space-y-3.5"
+        className="surface-subcard p-5 rounded-2xl space-y-3.5"
       >
         <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
           Tambah Seminar &amp; Workshop
@@ -805,7 +808,7 @@ export default function AdminSeminar({
                     key={hrs}
                     type="button"
                     onClick={() => setWaktuSelesai(addHoursToLocalInput(waktuMulai, hrs))}
-                    className="badge-info hover:opacity-90 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition cursor-pointer"
+                    className="badge-royal hover:opacity-90 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition-colors duration-200 cursor-pointer"
                   >
                     +{hrs}j
                   </button>
@@ -895,7 +898,7 @@ export default function AdminSeminar({
 
         {seminarList.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl bg-[var(--bg-muted)] p-1 border border-[var(--border-subtle)]">
+            <div className="segmented-control" role="group" aria-label="Filter status seminar">
               {[
                 { id: 'all', label: 'Semua', count: counts.all },
                 { id: 'upcoming', label: 'Aktif', count: counts.upcoming },
@@ -906,9 +909,9 @@ export default function AdminSeminar({
                   type="button"
                   aria-pressed={filterState === tab.id}
                   onClick={() => setFilterState(tab.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer tabular-nums ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-200 cursor-pointer tabular-nums ${
                     filterState === tab.id
-                      ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                      ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -927,14 +930,14 @@ export default function AdminSeminar({
                 aria-label="Cari seminar atau pembicara"
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari acara / pembicara..."
-                className="w-full pl-8 pr-7 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:border-[#38BDF8] transition-colors"
+                className="w-full pl-8 pr-8 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="Hapus pencarian"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-200 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -946,13 +949,13 @@ export default function AdminSeminar({
 
       {/* Daftar Seminar */}
       {loading ? (
-        <div className="space-y-2.5 animate-pulse" aria-hidden="true">
+        <div className="space-y-2.5" aria-hidden="true">
           {[1, 2].map((n) => (
-            <div key={n} className="h-24 rounded-2xl bg-[var(--bg-muted)] opacity-70" />
+            <div key={n} className="h-24 rounded-2xl skeleton-shimmer" />
           ))}
         </div>
       ) : sortedFilteredList.length === 0 ? (
-        <div className="p-8 bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+        <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
           {seminarList.length === 0 ? 'Belum ada agenda seminar.' : 'Acara tidak ditemukan.'}
         </div>
       ) : (
@@ -971,33 +974,33 @@ export default function AdminSeminar({
               <div
                 key={item.id}
                 style={{ animationDelay: `${Math.min(idx, 8) * 30}ms` }}
-                className={`animate-card-enter liquid-glass p-4 rounded-2xl transition-colors ${
+                className={`animate-card-enter surface-card p-4 rounded-2xl transition-colors duration-200 ${
                   isLive
-                    ? 'border-emerald-400/55 bg-emerald-500/8 dark:bg-emerald-500/12'
+                    ? 'border-emerald-500/45 border-l-[3px] border-l-[#059669] dark:border-l-[#34D399] bg-emerald-500/[0.06] dark:bg-emerald-500/[0.10]'
                     : isEnded
                     ? 'opacity-70'
-                    : 'hover:border-[#38BDF8]/60'
+                    : 'hover:border-[var(--accent-royal-border)]'
                 }`}
               >
                 {!isEditing ? (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="min-w-0 space-y-1.5 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="badge-info text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
+                        <span className="badge-indigo text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
                           {item.kategori || 'Seminar'}
                         </span>
 
                         {isLive ? (
                           <span className="badge-success inline-flex items-center gap-1.5 text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#059669] dark:bg-[#34D399] animate-pulse" />
                             <span>LIVE</span>
                           </span>
                         ) : isEnded ? (
-                          <span className="text-[10.5px] font-extrabold bg-[var(--bg-muted)] text-[var(--text-muted)] border border-[var(--border-subtle)] px-2.5 py-0.5 rounded-full">
+                          <span className="text-[10.5px] font-extrabold bg-[var(--bg-subtle)] text-[var(--text-muted)] border border-[var(--border-subtle)] px-2.5 py-0.5 rounded-full">
                             Selesai
                           </span>
                         ) : (
-                          <span className="badge-info text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full">
+                          <span className="badge-royal text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full">
                             Mendatang
                           </span>
                         )}
@@ -1013,10 +1016,10 @@ export default function AdminSeminar({
                         </p>
                       )}
 
-                      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-[var(--text-muted)]">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[var(--text-muted)]">
                         {!Number.isNaN(startObj.getTime()) && (
                           <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)] tabular-nums">
-                            <CalendarClock className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                            <CalendarClock className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                             <span>
                               {startObj.toLocaleDateString('id-ID', {
                                 weekday: 'short',
@@ -1040,8 +1043,8 @@ export default function AdminSeminar({
                         )}
 
                         {item.lokasi && (
-                          <span className="inline-flex items-center gap-1">
-                            <MapPin className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                          <span className="badge-indigo text-[10.5px] font-bold px-2 py-0.5 rounded-md inline-flex items-center gap-1">
+                            <MapPin className="w-3 h-3" />
                             <span>{item.lokasi}</span>
                           </span>
                         )}
@@ -1058,7 +1061,7 @@ export default function AdminSeminar({
 
                         {speakers.length > 1 && (
                           <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
-                            <Users className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                            <Users className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                             <span>
                               {speakers
                                 .map((s) => (s.peran ? `${s.nama} (${s.peran})` : s.nama))
@@ -1072,7 +1075,7 @@ export default function AdminSeminar({
                             href={safeRegisterUrl}
                             target="_blank"
                             rel="noopener noreferrer nofollow"
-                            className="text-[#0284C7] dark:text-[#7DD3FC] hover:underline font-bold inline-flex items-center gap-1"
+                            className="text-[var(--accent-royal)] hover:underline font-bold inline-flex items-center gap-1"
                           >
                             <ExternalLink className="w-3 h-3" />
                             <span>Link Daftar</span>
@@ -1093,7 +1096,7 @@ export default function AdminSeminar({
                         {copiedId === item.id ? (
                           <Check className="w-3.5 h-3.5" />
                         ) : (
-                          <Copy className="w-3.5 h-3.5" />
+                          <Copy className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                         )}
                         <span className="hidden md:inline">
                           {copiedId === item.id ? 'Tersalin' : 'Salin'}
@@ -1113,7 +1116,7 @@ export default function AdminSeminar({
                       <button
                         type="button"
                         onClick={() => startEdit(item)}
-                        className="badge-warning hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
+                        className="badge-warning hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                         <span>Edit</span>
@@ -1122,7 +1125,7 @@ export default function AdminSeminar({
                       <button
                         type="button"
                         onClick={() => handleHapus(item)}
-                        className="badge-danger hover:opacity-90 text-xs font-bold px-3 py-1.5 rounded-xl transition-all inline-flex items-center gap-1 cursor-pointer"
+                        className="badge-danger hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>Hapus</span>
@@ -1130,7 +1133,7 @@ export default function AdminSeminar({
                     </div>
                   </div>
                 ) : (
-                  <div className="liquid-glass-subtle space-y-3 p-3.5 rounded-xl">
+                  <div className="surface-subcard space-y-3 p-3.5 rounded-xl">
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                       <div className="sm:col-span-2">
                         <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">

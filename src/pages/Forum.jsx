@@ -285,7 +285,7 @@ function formatDeadlineBox(deadlineStr) {
       month: 'TGS',
       day: '--',
       statusLabel: 'Aktif',
-      statusCls: 'badge-info',
+      statusCls: 'badge-royal',
     };
   }
   const date = new Date(deadlineStr);
@@ -294,7 +294,7 @@ function formatDeadlineBox(deadlineStr) {
       month: 'TGS',
       day: '--',
       statusLabel: 'Aktif',
-      statusCls: 'badge-info',
+      statusCls: 'badge-royal',
     };
   }
 
@@ -303,7 +303,7 @@ function formatDeadlineBox(deadlineStr) {
   const diffDays = Math.ceil(diffHours / 24);
 
   let statusLabel = `${diffDays}h lagi`;
-  let statusCls = 'badge-info';
+  let statusCls = 'badge-royal';
   if (diffHours <= 24) {
     statusLabel = diffHours <= 6 ? 'Mendesak' : 'Hari ini';
     statusCls = 'badge-danger';
@@ -334,7 +334,7 @@ const AgendaKelasCard = memo(function AgendaKelasCard({
   );
 
   return (
-    <section className="liquid-glass rounded-2xl overflow-hidden animate-fade-in">
+    <section className="surface-card rounded-2xl overflow-hidden animate-fade-in">
       <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
@@ -354,7 +354,7 @@ const AgendaKelasCard = memo(function AgendaKelasCard({
           <button
             type="button"
             onClick={onOpenTugas}
-            className="btn-ghost group px-2 py-1 text-[11px] font-extrabold text-[#0284C7] dark:text-[#7DD3FC] shrink-0"
+            className="group inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-extrabold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-200 cursor-pointer shrink-0"
           >
             <span>Lihat semua</span>
             <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
@@ -386,10 +386,10 @@ const AgendaKelasCard = memo(function AgendaKelasCard({
                 key={task.id}
                 type="button"
                 onClick={onOpenTugas}
-                className="group w-full px-3.5 py-2.5 flex items-center gap-3 text-left hover:bg-[var(--bg-subtle)]/75 transition-colors cursor-pointer"
+                className="group w-full px-3.5 py-2.5 flex items-center gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors duration-200 cursor-pointer"
               >
                 <div className="w-11 h-11 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-strong)] flex flex-col items-center justify-center shrink-0">
-                  <span className="text-[9px] font-extrabold tracking-wider text-[#0284C7] dark:text-[#7DD3FC] leading-none">
+                  <span className="text-[9px] font-extrabold tracking-wider text-[var(--accent-indigo)] leading-none">
                     {box.month}
                   </span>
                   <span className="text-sm font-black text-[var(--text-primary)] leading-tight tabular-nums">
@@ -398,7 +398,7 @@ const AgendaKelasCard = memo(function AgendaKelasCard({
                 </div>
 
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] truncate leading-snug transition-colors">
+                  <p className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] truncate leading-snug transition-colors duration-200">
                     {task.judul}
                   </p>
                   <div className="mt-1 flex items-center gap-1.5 min-w-0">
@@ -427,27 +427,27 @@ function ForumStreamSkeleton() {
       {[1, 2, 3, 4].map((idx) => (
         <div
           key={idx}
-          className="liquid-glass rounded-2xl p-3.5 sm:p-4 flex items-start gap-3.5 animate-pulse"
+          className="surface-card rounded-2xl p-3.5 sm:p-4 flex items-start gap-3.5"
         >
-          <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-xl bg-[var(--bg-muted)] shrink-0" />
+          <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-xl skeleton-shimmer shrink-0" />
           <div className="flex-1 min-w-0 space-y-2.5">
             <div className="flex items-start justify-between gap-2">
-              <div className="h-4 w-4/5 rounded bg-[var(--bg-muted)]" />
-              <div className="w-6 h-6 rounded-full bg-[var(--bg-muted)] shrink-0" />
+              <div className="h-4 w-4/5 rounded skeleton-shimmer" />
+              <div className="w-6 h-6 rounded-full skeleton-shimmer shrink-0" />
             </div>
             <div className="flex items-center gap-1.5">
-              <div className="h-4 w-16 rounded-full bg-[var(--bg-muted)]" />
-              <div className="h-4 w-12 rounded-full bg-[var(--bg-muted)]" />
-              <div className="h-4 w-24 rounded-full bg-[var(--bg-muted)]" />
+              <div className="h-4 w-16 rounded-full skeleton-shimmer" />
+              <div className="h-4 w-12 rounded-full skeleton-shimmer" />
+              <div className="h-4 w-24 rounded-full skeleton-shimmer" />
             </div>
             <div className="pt-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <div className="w-6 h-6 rounded-full bg-[var(--bg-muted)]" />
-                <div className="h-3 w-24 rounded bg-[var(--bg-muted)]" />
+                <div className="w-6 h-6 rounded-full skeleton-shimmer" />
+                <div className="h-3 w-24 rounded skeleton-shimmer" />
               </div>
               <div className="flex items-center gap-2">
-                <div className="h-6 w-16 rounded-full bg-[var(--bg-muted)]" />
-                <div className="h-6 w-14 rounded-full bg-[var(--bg-muted)]" />
+                <div className="h-6 w-16 rounded-full skeleton-shimmer" />
+                <div className="h-6 w-14 rounded-full skeleton-shimmer" />
               </div>
             </div>
           </div>
@@ -488,12 +488,12 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
           onOpen(thread);
         }
       }}
-      className={`group liquid-glass rounded-2xl p-3.5 sm:p-4 flex items-start gap-3 sm:gap-4 transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/55 ${
+      className={`group surface-card rounded-2xl p-3.5 sm:p-4 flex items-start gap-3 sm:gap-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xs cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${
         thread.is_pinned
-          ? 'border-[#38BDF8]/55 bg-sky-500/[0.045] hover:bg-sky-500/[0.075]'
+          ? 'border-[var(--accent-royal-border)] bg-[var(--accent-royal-soft)]/45 hover:bg-[var(--accent-royal-soft)]/70'
           : isMentionOnly
-          ? 'border-indigo-400/45 bg-indigo-500/[0.035] hover:bg-indigo-500/[0.06]'
-          : 'hover:border-[#38BDF8]/45 hover:bg-[var(--bg-subtle)]/65'
+          ? 'border-[var(--accent-indigo-border)] bg-[var(--accent-indigo-soft)]/40 hover:bg-[var(--accent-indigo-soft)]/65'
+          : 'hover:border-[var(--accent-royal-border)]'
       }`}
     >
       {/* Sisi Kiri: Thumbnail Persegi Membulat */}
@@ -519,17 +519,17 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
         {/* Baris Atas: Judul + Aksi Pojok Kanan */}
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 space-y-1">
-            <h3 className="text-[14px] sm:text-[15.5px] font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] transition-colors line-clamp-2 leading-snug">
+            <h3 className="text-[14px] sm:text-[15.5px] font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-200 line-clamp-2 leading-snug">
               {thread.is_pinned && (
                 <Pin
                   title="Disematkan"
-                  className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5 text-[#0EA5E9] dark:text-[#38BDF8]"
+                  className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5 text-[var(--accent-royal)]"
                 />
               )}
               {thread.is_locked && (
                 <Lock
                   title="Dikunci"
-                  className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5 text-amber-500"
+                  className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5 text-[#D97706] dark:text-[#FBBF24]"
                 />
               )}
               {thread.judul}
@@ -559,7 +559,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
                   alt={authorInfo.displayName}
                   className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
                   fallback={
-                    <span className="w-6 h-6 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[9px] font-extrabold inline-flex items-center justify-center">
+                    <span className="w-6 h-6 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-[9px] font-extrabold inline-flex items-center justify-center">
                       {getInitials(authorInfo.displayName)}
                     </span>
                   }
@@ -572,9 +572,9 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
               aria-pressed={isBookmarked}
               onClick={(e) => onToggleBookmark(e, thread.id)}
               aria-label={isBookmarked ? 'Hapus dari tersimpan' : 'Simpan diskusi'}
-              className={`p-1.5 rounded-full transition active:scale-95 cursor-pointer ${
+              className={`p-1.5 rounded-full transition-colors duration-200 active:scale-95 cursor-pointer ${
                 isBookmarked
-                  ? 'text-[#0284C7] dark:text-[#38BDF8] bg-sky-500/12'
+                  ? 'text-[var(--accent-royal)] bg-[var(--accent-royal-soft)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]'
               }`}
             >
@@ -588,7 +588,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
           {isMentionOnly && (
             <span
               title="Hanya dapat dilihat oleh pembuat, admin, dan mahasiswa yang di-mention"
-              className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-indigo-500/14 text-indigo-700 border border-indigo-500/35 dark:bg-indigo-400/18 dark:text-indigo-300 dark:border-indigo-400/40"
+              className="badge-indigo inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full"
             >
               <Lock className="w-2.5 h-2.5" />
               <span>Khusus Mention</span>
@@ -603,18 +603,18 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
             {getKategoriShortLabel(thread.kategori)}
           </span>
 
-          <span className="badge-info text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums">
+          <span className="badge-indigo text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums">
             SMT {thread.semester || 3}
           </span>
 
           {thread.matkul && thread.matkul !== 'Umum' && (
-            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--bg-muted)]/85 text-[var(--text-secondary)] border border-[var(--border-subtle)] truncate max-w-[160px] sm:max-w-[200px]">
+            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)] truncate max-w-[160px] sm:max-w-[200px]">
               {thread.matkul}
             </span>
           )}
 
           {isNewSinceVisit && (
-            <span className="badge-info text-[9.5px] font-extrabold uppercase tracking-wider px-1.5 py-0.2 rounded-full">
+            <span className="badge-royal text-[9.5px] font-extrabold uppercase tracking-wider px-1.5 py-0.2 rounded-full">
               Baru
             </span>
           )}
@@ -635,7 +635,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
                   alt={authorInfo.displayName}
                   className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
                   fallback={
-                    <span className="w-6 h-6 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[9px] font-extrabold inline-flex items-center justify-center">
+                    <span className="w-6 h-6 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-[9px] font-extrabold inline-flex items-center justify-center">
                       {getInitials(authorInfo.displayName)}
                     </span>
                   }
@@ -678,10 +678,10 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
               aria-pressed={isUpvoted}
               onClick={(e) => onToggleUpvote(e, thread)}
               aria-label="Upvote diskusi"
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition active:scale-95 cursor-pointer tabular-nums ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition-colors duration-200 active:scale-95 cursor-pointer tabular-nums ${
                 isUpvoted
-                  ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] border-transparent shadow-2xs'
-                  : 'bg-[var(--bg-muted)]/75 hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)]'
+                  ? 'bg-[var(--accent-royal)] text-white border-transparent shadow-2xs'
+                  : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)]'
               }`}
             >
               <ArrowBigUp className={`w-3.5 h-3.5 ${isUpvoted ? 'fill-current' : ''}`} />
@@ -696,7 +696,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
                 onOpen(thread);
               }}
               aria-label="Lihat komentar"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold text-[var(--text-secondary)] hover:text-[#0284C7] dark:hover:text-[#7DD3FC] hover:bg-sky-500/10 transition active:scale-95 cursor-pointer tabular-nums"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-200 active:scale-95 cursor-pointer tabular-nums"
             >
               <MessageSquare className="w-3.5 h-3.5" />
               <span>{replyCount}</span>
@@ -707,7 +707,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
               type="button"
               onClick={(e) => onShare(e, thread)}
               aria-label="Salin link diskusi"
-              className="hidden sm:inline-flex p-1.5 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition active:scale-95 cursor-pointer"
+              className="hidden sm:inline-flex p-1.5 rounded-full text-[var(--text-muted)] hover:text-[var(--accent-royal)] hover:bg-[var(--bg-muted)] transition-colors duration-200 active:scale-95 cursor-pointer"
             >
               <Share2 className="w-3.5 h-3.5" />
             </button>
@@ -720,7 +720,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
                   onDelete(thread);
                 }}
                 aria-label="Hapus thread"
-                className="p-1.5 rounded-full text-[var(--text-muted)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/12 transition active:scale-95 cursor-pointer"
+                className="p-1.5 rounded-full text-[var(--text-muted)] hover:text-[#E11D48] dark:hover:text-[#FB7185] hover:bg-rose-500/12 transition-colors duration-200 active:scale-95 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -786,7 +786,10 @@ export default function Forum({
   const [sortBy, setSortBy] = useState('terbaru');
 
   // Inline Quick Composer State
-  const initialDraft = useMemo(() => (isGuest ? null : readJsonMap(DRAFT_STORAGE_KEY, null)), [isGuest]);
+  const initialDraft = useMemo(
+    () => (isGuest ? null : readJsonMap(DRAFT_STORAGE_KEY, null)),
+    [isGuest]
+  );
   const initialDraftRef = useRef(initialDraft);
 
   const initialDraftLinks = useMemo(() => {
@@ -1009,7 +1012,7 @@ export default function Forum({
       const safeThreads = threads
         .filter((t) => !t.is_mention_only)
         .slice(0, 150)
-        .map(buildCacheableThread)
+        .map(buildCacheableThreadRow)
         .filter(Boolean);
       const safeComments = comments
         .slice(-400)
@@ -3102,7 +3105,7 @@ export default function Forum({
         aria-label={lightboxMedia.label || 'Pratinjau Media'}
         data-forum-lightbox="true"
         onClick={() => setLightboxMedia(null)}
-        className="fixed inset-0 z-[10002] bg-[#060A14]/90 backdrop-blur-sm flex flex-col items-center justify-center p-3 sm:p-6 animate-fade-in"
+        className="fixed inset-0 z-[10002] bg-[#090E17]/90 backdrop-blur-sm flex flex-col items-center justify-center p-3 sm:p-6 animate-fade-in"
       >
         <div
           onClick={(e) => e.stopPropagation()}
@@ -3117,7 +3120,7 @@ export default function Forum({
                 href={safeLightboxOriginalHref}
                 target="_blank"
                 rel="noopener noreferrer nofollow"
-                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold inline-flex items-center gap-1.5 transition"
+                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-200"
               >
                 <ExternalLink className="w-3.5 h-3.5 text-[#38BDF8]" />
                 <span>Buka Asli</span>
@@ -3152,7 +3155,7 @@ export default function Forum({
         label: 'Terbaru',
         sub: 'Diskusi terkini',
         Icon: Clock,
-        iconCls: 'bg-sky-500/15 text-[#0284C7] dark:text-[#7DD3FC] border-[#38BDF8]/35',
+        iconCls: 'badge-info',
         badge: null,
       },
       {
@@ -3160,7 +3163,7 @@ export default function Forum({
         label: 'Populer',
         sub: 'Upvote tertinggi',
         Icon: Flame,
-        iconCls: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/35',
+        iconCls: 'badge-warning',
         badge: null,
       },
       {
@@ -3168,7 +3171,7 @@ export default function Forum({
         label: 'Untuk Saya',
         sub: 'Tag & diskusi privat',
         Icon: AtSign,
-        iconCls: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border-indigo-500/35',
+        iconCls: 'badge-indigo',
         badge: mentionedMeCount > 0 ? mentionedMeCount : null,
       },
       {
@@ -3176,7 +3179,7 @@ export default function Forum({
         label: 'Belum Dijawab',
         sub: 'Butuh bantuan',
         Icon: HelpCircle,
-        iconCls: 'bg-rose-500/12 text-rose-600 dark:text-rose-400 border-rose-500/30',
+        iconCls: 'badge-danger',
         badge: unansweredCount > 0 ? unansweredCount : null,
       },
       {
@@ -3184,7 +3187,7 @@ export default function Forum({
         label: 'Tersimpan',
         sub: 'Diskusi pilihanmu',
         Icon: Bookmark,
-        iconCls: 'bg-cyan-500/14 text-cyan-700 dark:text-cyan-300 border-cyan-500/30',
+        iconCls: 'badge-royal',
         badge: activeSavedCount > 0 ? activeSavedCount : null,
       },
       {
@@ -3192,7 +3195,7 @@ export default function Forum({
         label: 'Diskusi Saya',
         sub: 'Postingan milikmu',
         Icon: UserCheck,
-        iconCls: 'bg-emerald-500/14 text-emerald-600 dark:text-emerald-400 border-emerald-500/35',
+        iconCls: 'badge-success',
         badge: myThreadsCount > 0 ? myThreadsCount : null,
       },
     ],
@@ -3208,13 +3211,13 @@ export default function Forum({
   if (isGuest) {
     return (
       <div className="max-w-lg mx-auto my-8 sm:my-12 animate-fade-in">
-        <div className="liquid-glass-strong rounded-3xl overflow-hidden text-center">
+        <div className="surface-card rounded-3xl overflow-hidden text-center">
           <div
             aria-hidden="true"
-            className="h-[3px] w-full bg-gradient-to-r from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]"
+            className="h-[3px] w-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8]"
           />
           <div className="p-6 sm:p-8 space-y-4">
-            <div className="w-14 h-14 rounded-2xl badge-info flex items-center justify-center mx-auto">
+            <div className="w-14 h-14 rounded-2xl badge-royal flex items-center justify-center mx-auto">
               <Lock className="w-7 h-7" />
             </div>
             <div className="space-y-1.5">
@@ -3261,7 +3264,7 @@ export default function Forum({
           {/* 1. Kartu Mode Feed */}
           <nav
             aria-label="Mode feed forum"
-            className="liquid-glass rounded-2xl p-3 space-y-1"
+            className="surface-card rounded-2xl p-3 space-y-1"
           >
             {feedModeItems.map((item) => {
               const active = activeFeedMode === item.id;
@@ -3272,19 +3275,23 @@ export default function Forum({
                   type="button"
                   aria-pressed={active}
                   onClick={() => handleSelectFeedMode(item.id)}
-                  className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition active:scale-95 cursor-pointer ${
+                  className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition-all duration-200 active:scale-[0.98] cursor-pointer ${
                     active
-                      ? 'bg-[#0EA5E9]/14 dark:bg-[#38BDF8]/16 text-[var(--text-primary)] ring-1 ring-[#38BDF8]/45'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]/80 hover:text-[var(--text-primary)]'
+                      ? 'bg-[var(--accent-royal-soft)] text-[var(--accent-royal)] ring-1 ring-[var(--accent-royal-border)]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <span
-                    className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${item.iconCls}`}
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${item.iconCls}`}
                   >
                     <ItemIcon className="w-4 h-4" />
                   </span>
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-extrabold truncate leading-tight">
+                    <p
+                      className={`text-xs font-extrabold truncate leading-tight ${
+                        active ? 'text-[var(--accent-royal)]' : 'text-[var(--text-primary)]'
+                      }`}
+                    >
                       {item.label}
                     </p>
                     <p className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5">
@@ -3292,7 +3299,7 @@ export default function Forum({
                     </p>
                   </div>
                   {item.badge !== null && (
-                    <span className="badge-info text-[10px] font-extrabold px-1.5 py-0.5 rounded-full tabular-nums shrink-0">
+                    <span className="badge-royal text-[10px] font-extrabold px-1.5 py-0.5 rounded-full tabular-nums shrink-0">
                       {item.badge}
                     </span>
                   )}
@@ -3302,7 +3309,7 @@ export default function Forum({
           </nav>
 
           {/* 2. Kartu Kategori Umum */}
-          <section className="liquid-glass rounded-2xl p-3.5 space-y-2.5">
+          <section className="surface-card rounded-2xl p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2 px-1">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
                 Kategori Umum
@@ -3311,7 +3318,7 @@ export default function Forum({
                 <button
                   type="button"
                   onClick={() => setFilterKategori('Semua')}
-                  className="text-[10.5px] font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
+                  className="text-[10.5px] font-bold text-[var(--accent-royal)] hover:underline cursor-pointer"
                 >
                   Semua
                 </button>
@@ -3331,10 +3338,10 @@ export default function Forum({
                     type="button"
                     aria-pressed={active}
                     onClick={() => setFilterKategori(active ? 'Semua' : kat)}
-                    className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition active:scale-95 cursor-pointer ${
+                    className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition-all duration-200 active:scale-[0.98] cursor-pointer ${
                       active
-                        ? 'bg-[#0EA5E9]/14 dark:bg-[#38BDF8]/16 ring-1 ring-[#38BDF8]/45'
-                        : 'hover:bg-[var(--bg-subtle)]/80'
+                        ? 'bg-[var(--accent-royal-soft)] ring-1 ring-[var(--accent-royal-border)]'
+                        : 'hover:bg-[var(--bg-subtle)]'
                     }`}
                   >
                     <span
@@ -3343,7 +3350,11 @@ export default function Forum({
                       <KatIcon className="w-4 h-4" />
                     </span>
                     <div className="flex-1 min-w-0">
-                      <p className="text-xs font-extrabold text-[var(--text-primary)] truncate leading-tight">
+                      <p
+                        className={`text-xs font-extrabold truncate leading-tight ${
+                          active ? 'text-[var(--accent-royal)]' : 'text-[var(--text-primary)]'
+                        }`}
+                      >
                         {getKategoriLabel(kat)}
                       </p>
                       <p className="text-[10.5px] text-[var(--text-muted)] tabular-nums mt-0.5">
@@ -3357,10 +3368,10 @@ export default function Forum({
           </section>
 
           {/* 3. Kartu Filter Semester & Mata Kuliah */}
-          <section className="liquid-glass rounded-2xl p-3.5 space-y-2.5">
+          <section className="surface-card rounded-2xl p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2 px-1">
               <div className="flex items-center gap-1.5">
-                <Filter className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                <Filter className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
                   Filter Akademik
                 </h3>
@@ -3369,7 +3380,7 @@ export default function Forum({
                 <button
                   type="button"
                   onClick={handleResetAllFilters}
-                  className="text-[10.5px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                  className="text-[10.5px] font-bold text-[#E11D48] dark:text-[#FB7185] hover:underline cursor-pointer"
                 >
                   Reset
                 </button>
@@ -3384,7 +3395,7 @@ export default function Forum({
                   setFilterSemester(e.target.value);
                   setFilterMatkul('Semua');
                 }}
-                className="w-full px-3 py-2 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-xl text-xs font-bold text-[var(--text-primary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+                className="w-full px-3 py-2 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-xl text-xs font-bold text-[var(--text-primary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
               >
                 <option value="Semua">Semua Semester</option>
                 {daftarSemester.map((smt) => (
@@ -3398,7 +3409,7 @@ export default function Forum({
                 value={filterMatkul}
                 aria-label="Filter mata kuliah"
                 onChange={(e) => setFilterMatkul(e.target.value)}
-                className="w-full px-3 py-2 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-xl text-xs font-semibold text-[var(--text-secondary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+                className="w-full px-3 py-2 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-xl text-xs font-semibold text-[var(--text-secondary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
               >
                 <option value="Semua">Semua Mata Kuliah</option>
                 <option value="Umum">Umum</option>
@@ -3417,14 +3428,14 @@ export default function Forum({
         ============================================================ */}
         <main className="lg:col-span-6 min-w-0 space-y-4">
           {/* NAVIGASI MOBILE (< lg): Segmented Tab Bar + Horizontal Kategori + Filter */}
-          <section className="lg:hidden liquid-glass-strong rounded-2xl overflow-hidden">
+          <section className="lg:hidden surface-card rounded-2xl overflow-hidden">
             <div
               aria-hidden="true"
-              className="h-[2.5px] w-full bg-gradient-to-r from-[#38BDF8] via-[#0EA5E9] to-[#0284C7]"
+              className="h-[2.5px] w-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8]"
             />
             <div className="p-3.5 space-y-2.5">
               {/* Segmented Tab Bar Mobile */}
-              <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)]">
+              <div className="segmented-control grid grid-cols-4 w-full" role="tablist">
                 {[
                   { id: 'terbaru', label: 'Terbaru', Icon: Clock },
                   { id: 'populer', label: 'Populer', Icon: Flame },
@@ -3445,11 +3456,12 @@ export default function Forum({
                     <button
                       key={tab.id}
                       type="button"
-                      aria-pressed={active}
+                      role="tab"
+                      aria-selected={active}
                       onClick={() => handleSelectFeedMode(tab.id)}
-                      className={`px-1.5 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 transition cursor-pointer ${
+                      className={`px-1.5 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-200 cursor-pointer ${
                         active
-                          ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14] shadow-2xs'
+                          ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
                           : 'text-[var(--text-secondary)]'
                       }`}
                     >
@@ -3468,10 +3480,10 @@ export default function Forum({
                     type="button"
                     aria-pressed={filterKategori === kat}
                     onClick={() => setFilterKategori(kat)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition active:scale-95 cursor-pointer shrink-0 ${
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors duration-200 active:scale-95 cursor-pointer shrink-0 ${
                       filterKategori === kat
-                        ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
-                        : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
+                        ? 'bg-[var(--accent-royal)] text-white'
+                        : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
                     }`}
                   >
                     {getKategoriShortLabel(kat)}
@@ -3484,10 +3496,10 @@ export default function Forum({
                   onClick={() =>
                     handleSelectFeedMode(onlyUnanswered ? 'terbaru' : 'belum_dijawab')
                   }
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer shrink-0 tabular-nums ${
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors duration-200 cursor-pointer shrink-0 tabular-nums ${
                     onlyUnanswered
                       ? 'badge-warning'
-                      : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
                   }`}
                 >
                   Belum Dijawab{unansweredCount > 0 ? ` (${unansweredCount})` : ''}
@@ -3532,7 +3544,7 @@ export default function Forum({
                   type="button"
                   onClick={openExpandableSearch}
                   aria-label="Cari diskusi"
-                  className="btn-ghost w-8 h-8 p-0 rounded-xl shrink-0"
+                  className="w-8 h-8 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-200 active:scale-95 shrink-0 cursor-pointer"
                 >
                   <Search className="w-3.5 h-3.5" />
                 </button>
@@ -3542,10 +3554,12 @@ export default function Forum({
                   onClick={() => fetchForumData(true)}
                   disabled={refreshing}
                   aria-label="Segarkan"
-                  className="btn-ghost w-8 h-8 p-0 rounded-xl shrink-0"
+                  className="w-8 h-8 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-200 active:scale-95 disabled:opacity-50 shrink-0 cursor-pointer"
                 >
                   <RefreshCw
-                    className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`}
+                    className={`w-3.5 h-3.5 ${
+                      refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''
+                    }`}
                   />
                 </button>
               </div>
@@ -3559,7 +3573,7 @@ export default function Forum({
                 Forum Diskusi
               </h2>
               {authorFilter && (
-                <span className="badge-info inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold">
+                <span className="badge-royal inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold">
                   <span className="truncate max-w-[120px]">{selectedAuthorLabel}</span>
                   <button
                     type="button"
@@ -3575,7 +3589,7 @@ export default function Forum({
                 <button
                   type="button"
                   onClick={handleResetAllFilters}
-                  className="badge-danger hover:opacity-90 px-2.5 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                  className="badge-danger hover:opacity-90 px-2.5 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-200 cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>Reset Filter</span>
@@ -3586,7 +3600,7 @@ export default function Forum({
             <div className="hidden lg:flex items-center gap-1.5">
               {searchExpanded || searchQuery ? (
                 <div className="relative w-56 animate-fade-in">
-                  <Search className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-3.5 h-3.5 text-[var(--accent-cyan)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     ref={searchInputRef}
                     type="text"
@@ -3606,7 +3620,7 @@ export default function Forum({
                       if (!searchQuery.trim()) setSearchExpanded(false);
                     }}
                     placeholder="Cari topik, matkul..."
-                    className="w-full pl-8 pr-7 py-1.5 bg-[var(--bg-surface)] border border-[#38BDF8]/65 rounded-full text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+                    className="w-full pl-8 pr-7 py-1.5 bg-[var(--bg-surface)] border border-[var(--accent-royal-border)] rounded-full text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                   />
                   <button
                     type="button"
@@ -3617,7 +3631,7 @@ export default function Forum({
                       setSearchExpanded(false);
                     }}
                     aria-label="Tutup pencarian"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    className="w-5 h-5 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -3628,7 +3642,7 @@ export default function Forum({
                   onClick={openExpandableSearch}
                   aria-label="Cari diskusi"
                   title="Cari (/)"
-                  className="btn-ghost w-8 h-8 p-0 rounded-full"
+                  className="w-8 h-8 rounded-full bg-transparent hover:bg-[var(--bg-muted)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer"
                 >
                   <Search className="w-3.5 h-3.5" />
                 </button>
@@ -3640,10 +3654,12 @@ export default function Forum({
                 disabled={refreshing}
                 aria-label="Segarkan forum"
                 title="Segarkan"
-                className="btn-ghost w-8 h-8 p-0 rounded-full"
+                className="w-8 h-8 rounded-full bg-transparent hover:bg-[var(--bg-muted)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
               >
                 <RefreshCw
-                  className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[#0EA5E9]' : ''}`}
+                  className={`w-3.5 h-3.5 ${
+                    refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''
+                  }`}
                 />
               </button>
             </div>
@@ -3652,7 +3668,7 @@ export default function Forum({
           {/* Input Pencarian Mobile Saat Diperluas */}
           {(searchExpanded || searchQuery) && (
             <div className="lg:hidden relative animate-fade-in">
-              <Search className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-[var(--accent-cyan)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 ref={searchInputRef}
                 type="text"
@@ -3669,7 +3685,7 @@ export default function Forum({
                   }
                 }}
                 placeholder="Cari judul, isi, atau matkul..."
-                className="w-full pl-9 pr-9 py-2 bg-[var(--bg-surface)] border border-[#38BDF8]/65 rounded-2xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+                className="w-full pl-9 pr-9 py-2 bg-[var(--bg-surface)] border border-[var(--accent-royal-border)] rounded-2xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
               />
               <button
                 type="button"
@@ -3679,7 +3695,7 @@ export default function Forum({
                   setSearchExpanded(false);
                 }}
                 aria-label="Tutup pencarian"
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -3687,7 +3703,7 @@ export default function Forum({
           )}
 
           {/* INLINE COMPOSER BAR */}
-          <section className="liquid-glass rounded-2xl overflow-hidden transition-all">
+          <section className="surface-card rounded-2xl overflow-hidden transition-all duration-200">
             {!composerExpanded ? (
               <div
                 role="button"
@@ -3699,14 +3715,14 @@ export default function Forum({
                     handleExpandComposer();
                   }
                 }}
-                className="w-full px-3.5 sm:px-4 py-3 flex items-center gap-3 text-left hover:bg-[var(--bg-subtle)]/65 transition-colors cursor-pointer"
+                className="w-full px-3.5 sm:px-4 py-3 flex items-center gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors duration-200 cursor-pointer"
               >
                 <SafeAvatar
                   src={myProfile.avatarUrl}
                   alt={myProfile.displayName}
                   className="w-9 h-9 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
                   fallback={
-                    <span className="w-9 h-9 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-xs font-extrabold inline-flex items-center justify-center shrink-0">
+                    <span className="w-9 h-9 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-xs font-extrabold inline-flex items-center justify-center shrink-0">
                       {getInitials(myProfile.displayName)}
                     </span>
                   }
@@ -3738,7 +3754,7 @@ export default function Forum({
                         alt={myProfile.displayName}
                         className="w-8 h-8 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
                         fallback={
-                          <span className="w-8 h-8 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[11px] font-extrabold inline-flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-[11px] font-extrabold inline-flex items-center justify-center shrink-0">
                             {getInitials(myProfile.displayName)}
                           </span>
                         }
@@ -3761,7 +3777,7 @@ export default function Forum({
                       <button
                         type="button"
                         onClick={handleRequestClearDraft}
-                        className="badge-warning hover:opacity-90 px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                        className="badge-warning hover:opacity-90 px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-200 cursor-pointer"
                       >
                         <RotateCcw className="w-3 h-3" />
                         <span>Reset</span>
@@ -3774,7 +3790,7 @@ export default function Forum({
                         setMentionState(null);
                       }}
                       aria-label="Tutup composer"
-                      className="btn-ghost w-8 h-8 p-0 rounded-full"
+                      className="w-8 h-8 rounded-full bg-transparent hover:bg-[var(--bg-muted)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-200 active:scale-95 cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -3788,9 +3804,9 @@ export default function Forum({
                     role="switch"
                     aria-checked={isAnonymousPost}
                     onClick={() => setIsAnonymousPost((prev) => !prev)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
                       isAnonymousPost
-                        ? 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/65 dark:bg-sky-400/20 dark:text-[#7DD3FC]'
+                        ? 'bg-[#0F172A] text-[#38BDF8] border-[#38BDF8]/65 dark:bg-sky-500/20 dark:text-[#38BDF8]'
                         : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -3799,7 +3815,7 @@ export default function Forum({
                     <span
                       className={`ml-0.5 text-[10px] px-1.5 py-0.2 rounded-full ${
                         isAnonymousPost
-                          ? 'bg-[#38BDF8] text-[#060A14]'
+                          ? 'bg-[#38BDF8] text-[#090E17]'
                           : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
                       }`}
                     >
@@ -3812,9 +3828,9 @@ export default function Forum({
                     role="switch"
                     aria-checked={isMentionOnlyPost}
                     onClick={() => setIsMentionOnlyPost((prev) => !prev)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
                       isMentionOnlyPost
-                        ? 'bg-indigo-600 text-white border-indigo-500 dark:bg-indigo-500/25 dark:text-indigo-200 dark:border-indigo-400/60'
+                        ? 'bg-[#4F46E5] text-white border-[#4F46E5] dark:bg-indigo-500/25 dark:text-[#A5B4FC] dark:border-[#818CF8]/60'
                         : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -3823,7 +3839,7 @@ export default function Forum({
                     <span
                       className={`ml-0.5 text-[10px] px-1.5 py-0.2 rounded-full ${
                         isMentionOnlyPost
-                          ? 'bg-white text-indigo-700 dark:bg-indigo-400 dark:text-[#060A14]'
+                          ? 'bg-white text-[#4F46E5] dark:bg-[#818CF8] dark:text-[#090E17]'
                           : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
                       }`}
                     >
@@ -3836,9 +3852,7 @@ export default function Forum({
                 {isMentionOnlyPost && (
                   <div
                     className={`p-2.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 animate-fade-in ${
-                      resolvedMentionEmails.length > 0
-                        ? 'bg-indigo-500/10 border-indigo-500/35 text-indigo-800 dark:text-indigo-200'
-                        : 'badge-warning'
+                      resolvedMentionEmails.length > 0 ? 'badge-indigo' : 'badge-warning'
                     }`}
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
@@ -3869,7 +3883,7 @@ export default function Forum({
                     value={newKategori}
                     onChange={(e) => setNewKategori(e.target.value)}
                     aria-label="Kategori diskusi"
-                    className="px-2.5 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+                    className="px-2.5 py-1.5 bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                   >
                     {kategoriNavItems.map((k) => (
                       <option key={k} value={k}>
@@ -3882,7 +3896,7 @@ export default function Forum({
                     value={newSemester}
                     onChange={(e) => handleChangeNewSemester(e.target.value)}
                     aria-label="Semester diskusi"
-                    className="px-2.5 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+                    className="px-2.5 py-1.5 bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                   >
                     {daftarSemester.map((smt) => (
                       <option key={smt} value={smt}>
@@ -3895,7 +3909,7 @@ export default function Forum({
                     value={newMatkul}
                     onChange={(e) => setNewMatkul(e.target.value)}
                     aria-label="Mata kuliah diskusi"
-                    className="px-2.5 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-medium text-[var(--text-primary)] max-w-[180px] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+                    className="px-2.5 py-1.5 bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-xl text-xs font-medium text-[var(--text-primary)] max-w-[180px] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                   >
                     <option value="Umum">Umum</option>
                     {matkulFormOptions.map((m) => (
@@ -3929,7 +3943,7 @@ export default function Forum({
                     aria-label="Judul diskusi"
                     onChange={(e) => setNewJudul(e.target.value)}
                     placeholder="Judul diskusi atau topik..."
-                    className="w-full px-3.5 py-2.5 pr-16 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                    className="w-full px-3.5 py-2.5 pr-16 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                   />
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
                     {newJudul.length}/{MAX_JUDUL_LENGTH}
@@ -3971,14 +3985,14 @@ export default function Forum({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-muted)] border border-[var(--border-subtle)]">
+                      <div className="segmented-control p-0.5 rounded-lg">
                         <button
                           type="button"
                           aria-pressed={composerTab === 'write'}
                           onClick={() => setComposerTab('write')}
-                          className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold transition cursor-pointer ${
+                          className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold transition-colors duration-200 cursor-pointer ${
                             composerTab === 'write'
-                              ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
+                              ? 'bg-[var(--accent-royal)] text-white'
                               : 'text-[var(--text-secondary)]'
                           }`}
                         >
@@ -3988,9 +4002,9 @@ export default function Forum({
                           type="button"
                           aria-pressed={composerTab === 'preview'}
                           onClick={() => setComposerTab('preview')}
-                          className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer ${
+                          className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold inline-flex items-center gap-1 transition-colors duration-200 cursor-pointer ${
                             composerTab === 'preview'
-                              ? 'bg-[#0EA5E9] text-white dark:bg-[#38BDF8] dark:text-[#060A14]'
+                              ? 'bg-[var(--accent-royal)] text-white'
                               : 'text-[var(--text-secondary)]'
                           }`}
                         >
@@ -4005,7 +4019,7 @@ export default function Forum({
                   </div>
 
                   {composerTab === 'preview' ? (
-                    <div className="w-full min-h-[88px] p-3.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-secondary)] leading-relaxed whitespace-pre-line">
+                    <div className="w-full min-h-[88px] p-3.5 bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-secondary)] leading-relaxed whitespace-pre-line">
                       {newKonten.trim() ? (
                         <InlineFormattedSnippet text={newKonten} />
                       ) : (
@@ -4078,12 +4092,12 @@ export default function Forum({
                           }
                         }}
                         placeholder="Tulis detail diskusi atau bagikan informasi... (@mention)"
-                        className="w-full p-3.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]"
+                        className="w-full p-3.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
                       />
 
                       {mentionState && filteredMentions.length > 0 && (
                         <div className="liquid-glass-strong mt-1.5 rounded-xl overflow-hidden z-20 animate-fade-in">
-                          <div className="px-3 py-1.5 bg-[var(--bg-muted)]/70 border-b border-[var(--border-subtle)] flex items-center justify-between text-[10px] font-bold text-[var(--text-muted)]">
+                          <div className="px-3 py-1.5 bg-[var(--bg-subtle)] border-b border-[var(--border-subtle)] flex items-center justify-between text-[10px] font-bold text-[var(--text-muted)]">
                             <span>Mention</span>
                             <span>↑↓ • Enter</span>
                           </div>
@@ -4098,8 +4112,10 @@ export default function Forum({
                                     e.preventDefault();
                                     handleSelectMention(cand);
                                   }}
-                                  className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition cursor-pointer ${
-                                    active ? 'bg-sky-500/12' : 'hover:bg-[var(--bg-muted)]/60'
+                                  className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors duration-200 cursor-pointer ${
+                                    active
+                                      ? 'bg-[var(--accent-royal-soft)]'
+                                      : 'hover:bg-[var(--bg-subtle)]'
                                   }`}
                                 >
                                   <div className="flex items-center gap-2 min-w-0">
@@ -4108,7 +4124,7 @@ export default function Forum({
                                       alt={cand.label}
                                       className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
                                       fallback={
-                                        <span className="w-6 h-6 rounded-full bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/35 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
+                                        <span className="w-6 h-6 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
                                           {getInitials(cand.label)}
                                         </span>
                                       }
@@ -4124,7 +4140,7 @@ export default function Forum({
                                       )}
                                     </div>
                                   </div>
-                                  <span className="badge-info text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0">
+                                  <span className="badge-royal text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0">
                                     @{cand.handle}
                                   </span>
                                 </button>
@@ -4138,10 +4154,10 @@ export default function Forum({
                 </div>
 
                 {/* Lampiran Link (Maks. 4) */}
-                <div className="p-3 bg-[var(--bg-subtle)]/75 rounded-xl border border-[var(--border-subtle)] space-y-2.5">
+                <div className="surface-subcard p-3 rounded-xl space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
-                      <Paperclip className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                      <Paperclip className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                       <span>
                         Lampiran ({newLinks.length}/{MAX_ATTACHMENTS})
                       </span>
@@ -4195,14 +4211,14 @@ export default function Forum({
                               }
                             }}
                             placeholder="Tempel link HTTPS (Instagram, Giphy, YouTube, Drive)..."
-                            className={`w-full pl-8 pr-24 py-2 bg-[var(--bg-surface)] border rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 ${
+                            className={`w-full pl-8 pr-24 py-2 bg-[var(--bg-surface)] border rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-200 ${
                               !linkInputValidation.empty && !linkInputValidation.valid
-                                ? 'border-rose-500 focus:ring-rose-500/30'
-                                : 'border-[var(--border-strong)] focus:ring-[#38BDF8]/35 focus:border-[#38BDF8]'
+                                ? 'border-[#E11D48] dark:border-[#FB7185] focus:ring-rose-500/30'
+                                : 'border-[var(--border-strong)] focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)]'
                             }`}
                           />
                           {linkInputValidation.info && (
-                            <span className="badge-info absolute right-2 top-1/2 -translate-y-1/2 text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full">
+                            <span className="badge-indigo absolute right-2 top-1/2 -translate-y-1/2 text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full">
                               {linkInputValidation.info.platformLabel}
                             </span>
                           )}
@@ -4243,7 +4259,7 @@ export default function Forum({
                       </div>
 
                       {!linkInputValidation.empty && !linkInputValidation.valid && (
-                        <p className="text-[11px] font-semibold text-rose-500 inline-flex items-center gap-1">
+                        <p className="text-[11px] font-semibold text-[#E11D48] dark:text-[#FB7185] inline-flex items-center gap-1">
                           <AlertCircle className="w-3 h-3 shrink-0" />
                           <span>{linkInputValidation.error}</span>
                         </p>
@@ -4262,12 +4278,12 @@ export default function Forum({
                               key={`composer-lnk-${idx}-${lnk}`}
                               className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs ${
                                 isEditingThis
-                                  ? 'bg-sky-500/10 border-[#38BDF8]'
+                                  ? 'bg-[var(--accent-royal-soft)] border-[var(--accent-royal-border)]'
                                   : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
                               }`}
                             >
                               <div className="flex items-center gap-2 min-w-0">
-                                <span className="badge-info text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full shrink-0">
+                                <span className="badge-indigo text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full shrink-0">
                                   {info?.platformLabel || 'Tautan'}
                                 </span>
                                 <span className="text-[11.5px] text-[var(--text-secondary)] truncate">
@@ -4279,7 +4295,7 @@ export default function Forum({
                                   type="button"
                                   onClick={() => handleStartEditLink(idx)}
                                   aria-label="Edit lampiran"
-                                  className="p-1 rounded-lg text-[var(--text-muted)] hover:text-amber-500 hover:bg-amber-500/10 transition cursor-pointer"
+                                  className="p-1 rounded-full text-[var(--text-muted)] hover:text-[#D97706] dark:hover:text-[#FBBF24] hover:bg-amber-500/12 transition-colors duration-200 cursor-pointer"
                                 >
                                   <Edit3 className="w-3.5 h-3.5" />
                                 </button>
@@ -4287,7 +4303,7 @@ export default function Forum({
                                   type="button"
                                   onClick={() => handleRemoveLink(idx)}
                                   aria-label="Hapus lampiran"
-                                  className="p-1 rounded-lg text-[var(--text-muted)] hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
+                                  className="p-1 rounded-full text-[var(--text-muted)] hover:text-[#E11D48] dark:hover:text-[#FB7185] hover:bg-rose-500/12 transition-colors duration-200 cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -4334,9 +4350,9 @@ export default function Forum({
           {loading ? (
             <ForumStreamSkeleton />
           ) : filteredThreads.length === 0 ? (
-            <div className="liquid-glass rounded-2xl p-10 text-center border-dashed space-y-3">
+            <div className="surface-card rounded-2xl p-10 text-center border-dashed space-y-3">
               <p className="text-xs font-semibold text-[var(--text-muted)]">
-                {hasActiveFilters ? 'Tidak ada diskusi yang cocok.' : 'Belum ada diskusi.'}
+                {hasActiveFilters ? 'Belum ada diskusi yang cocok.' : 'Belum ada diskusi.'}
               </p>
               {hasActiveFilters && (
                 <button
