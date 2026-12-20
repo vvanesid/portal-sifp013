@@ -4,14 +4,22 @@ const ENV_ADMIN_EMAIL = String(import.meta.env?.VITE_ADMIN_EMAIL || 'admin@sifp0
 
 const STORAGE_VAULT_KEY = 'sifp013_vault_seed_v1';
 const PENDING_ROUTE_STORAGE_KEY = 'sifp013_pending_route_v1';
+const PENDING_THREAD_STORAGE_KEY = 'sifp013_pending_forum_thread_v1';
 const ACTIVE_ROUTE_STORAGE_KEY = 'sifp013_active_route_v1';
 const PENDING_ROUTE_TTL_MS = 10 * 60 * 1000;
-const SENSITIVE_CACHE_PREFIXES = ['sifp013_', 'tugas_kuliah_cache', 'tugas_done_'];
+const SENSITIVE_CACHE_PREFIXES = [
+  'sifp013_',
+  'sifp013_forum_draft_',
+  'tugas_kuliah_cache',
+  'tugas_done_',
+];
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export const DEFAULT_PRODUCTION_ORIGINS = Object.freeze([
   'https://sifp013.vercel.app',
   'https://portal-sifp013.vercel.app',
+  'https://sysverse.site',
+  'https://www.sysverse.site'
 ]);
 const DEV_LOCAL_ORIGINS = Object.freeze([
   'http://localhost:5173',
@@ -143,6 +151,120 @@ const SUPABASE_AUTH_CALLBACK_RE =
 const DANGEROUS_HASH_RE =
   /(?:[<>"'`\\]|javascript:|vbscript:|data:|%3c|%3e|%22|%27|\.\.|on[a-z]+\s*=|eval\s*\(|alert\s*\()/i;
 
+const SAFE_THREAD_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+/**
+ * Pemetaan error terpusat (Supabase/jaringan/validasi/rate-limit) ke pesan ramah Bahasa Indonesia
+ * tanpa mengekspos detail internal server atau stack trace.
+ */
+export function mapSupabaseError(err, fallbackMsg = 'Terjadi kesalahan. Coba lagi.') {
+  if (!err) return fallbackMsg;
+  const code = String(err?.code || '').trim();
+  const status = Number(err?.status || err?.statusCode || 0);
+  const msg = String(err?.message || err?.error_description || '').toLowerCase();
+
+  if (
+    code === '42501' ||
+    status === 403 ||
+    msg.includes('row-level security') ||
+    msg.includes('permission denied')
+  ) {
+    return `${fallbackMsg} (izin ditolak).`;
+  }
+  if (code === '23505' || msg.includes('duplicate key') || msg.includes('already exists')) {
+    return 'Data sudah terdaftar.';
+  }
+  if (code === '23502' || msg.includes('not-null')) {
+    return 'Lengkapi kolom wajib terlebih dahulu.';
+  }
+  if (status === 401 || msg.includes('jwt expired') || msg.includes('invalid jwt')) {
+    return 'Sesi berakhir. Masuk ulang.';
+  }
+  if (status === 429 || msg.includes('rate limit') || msg.includes('too many')) {
+    return 'Terlalu banyak permintaan. Coba sebentar lagi.';
+  }
+  if (
+    err?.name === 'AbortError' ||
+    status >= 500 ||
+    msg.includes('failed to fetch') ||
+    msg.includes('network') ||
+    msg.includes('timeout') ||
+    msg.includes('load failed')
+  ) {
+    return `${fallbackMsg} (gangguan koneksi).`;
+  }
+  return fallbackMsg;
+}
+
+function isTransientNetworkOrServerError(err) {
+  if (!err) return false;
+  if (err?.name === 'AbortError') return false;
+  const status = Number(err?.status || err?.statusCode || 0);
+  const code = String(err?.code || '').trim();
+  if (code === '42501' || code === '23505' || code === '23502') return false;
+  if (status >= 400 && status < 500 && status !== 408) return false;
+  if (status >= 500 || status === 408) return true;
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('network') ||
+    msg.includes('timeout') ||
+    msg.includes('load failed') ||
+    msg.includes('fetch')
+  );
+}
+
+/**
+ * Menjalankan operasi asinkron dengan exponential backoff retry terbatas
+ * khusus untuk error jaringan/5xx transien (tidak mengulang error RLS/4xx).
+ */
+export async function withTransientRetry(
+  fn,
+  { retries = 2, baseDelayMs = 350, signal = null } = {}
+) {
+  let attempt = 0;
+  let lastError = null;
+
+  while (attempt <= retries) {
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    try {
+      const result = await fn(attempt);
+      if (result && typeof result === 'object' && result.error && attempt < retries) {
+        if (isTransientNetworkOrServerError(result.error)) {
+          lastError = result.error;
+          const wait = baseDelayMs * Math.pow(2, attempt);
+          await new Promise((resolve) => window.setTimeout(resolve, wait));
+          attempt += 1;
+          continue;
+        }
+      }
+      return result;
+    } catch (err) {
+      lastError = err;
+      if (attempt >= retries || !isTransientNetworkOrServerError(err)) {
+        throw err;
+      }
+      const wait = baseDelayMs * Math.pow(2, attempt);
+      await new Promise((resolve) => window.setTimeout(resolve, wait));
+      attempt += 1;
+    }
+  }
+
+  throw lastError;
+}
+
+/**
+ * Validasi ketat parameter ID thread untuk deep-link (#forum?thread={id} / ?thread={id}).
+ */
+export function sanitizeThreadIdParam(rawId) {
+  if (typeof rawId !== 'string') return null;
+  const clean = stripControlChars(rawId, false).trim();
+  if (!clean || !SAFE_THREAD_ID_RE.test(clean)) return null;
+  return clean;
+}
+
 export function isValidPortalRoute(routeId) {
   if (typeof routeId !== 'string') return false;
   const clean = routeId.trim().toLowerCase();
@@ -191,13 +313,14 @@ export function buildSafeRouteHash(routeId) {
 
 /**
  * Mem-parsing & mensanitasi window.location.hash terhadap strict route allowlist.
- * Memisahkan hash callback autentikasi Supabase dan menolak payload XSS / prototype pollution.
+ * Mendukung deep-link forum tervalidasi (#forum?thread={id}) serta memisahkan callback auth Supabase.
  */
 export function parseSafeRouteFromHash(rawHash = '') {
   const raw = String(rawHash || '').trim();
   if (!raw || raw === '#' || raw === '#/') {
     return {
       route: 'beranda',
+      threadId: null,
       canonicalHash: '#beranda',
       isAuthCallback: false,
       isInvalid: false,
@@ -209,6 +332,7 @@ export function parseSafeRouteFromHash(rawHash = '') {
   if (isSupabaseAuthCallbackHash(raw)) {
     return {
       route: 'beranda',
+      threadId: null,
       canonicalHash: '#beranda',
       isAuthCallback: true,
       isInvalid: false,
@@ -220,6 +344,7 @@ export function parseSafeRouteFromHash(rawHash = '') {
   if (isDangerousHashPayload(raw)) {
     return {
       route: 'beranda',
+      threadId: null,
       canonicalHash: '#beranda',
       isAuthCallback: false,
       isInvalid: true,
@@ -228,10 +353,16 @@ export function parseSafeRouteFromHash(rawHash = '') {
     };
   }
 
-  const stripped = raw.replace(/^#\/?/, '').split('?')[0].split('/')[0].trim().toLowerCase();
+  const withoutPrefix = raw.replace(/^#\/?/, '');
+  const qIdx = withoutPrefix.indexOf('?');
+  const pathPart = qIdx === -1 ? withoutPrefix : withoutPrefix.slice(0, qIdx);
+  const queryPart = qIdx === -1 ? '' : withoutPrefix.slice(qIdx + 1);
+
+  const stripped = pathPart.split('/')[0].trim().toLowerCase();
   if (!stripped || FORBIDDEN_JSON_KEYS.has(stripped)) {
     return {
       route: 'beranda',
+      threadId: null,
       canonicalHash: '#beranda',
       isAuthCallback: false,
       isInvalid: true,
@@ -244,6 +375,7 @@ export function parseSafeRouteFromHash(rawHash = '') {
   if (!resolved) {
     return {
       route: 'beranda',
+      threadId: null,
       canonicalHash: '#beranda',
       isAuthCallback: false,
       isInvalid: true,
@@ -252,9 +384,20 @@ export function parseSafeRouteFromHash(rawHash = '') {
     };
   }
 
+  let threadId = null;
+  if (resolved === 'forum' && queryPart) {
+    try {
+      const params = new URLSearchParams(queryPart);
+      threadId = sanitizeThreadIdParam(params.get('thread'));
+    } catch {
+      threadId = null;
+    }
+  }
+
   const canonicalHash = `#${resolved}`;
   return {
     route: resolved,
+    threadId,
     canonicalHash,
     isAuthCallback: false,
     isInvalid: false,
@@ -494,6 +637,47 @@ export function consumePendingPostLoginRoute() {
     const cfg = PORTAL_ROUTE_CONFIG[resolved];
     if (!cfg || cfg.access === 'guest-only') return null;
     return resolved;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Menyimpan & memulihkan ID thread forum tertunda pasca-login (untuk deep-link #forum?thread={id}).
+ */
+export function savePendingForumThreadId(rawThreadId) {
+  if (typeof window === 'undefined' || !window.sessionStorage) return;
+  const safeId = sanitizeThreadIdParam(rawThreadId);
+  if (!safeId) return;
+  try {
+    window.sessionStorage.setItem(
+      PENDING_THREAD_STORAGE_KEY,
+      JSON.stringify({ threadId: safeId, ts: Date.now() })
+    );
+  } catch {
+    // Abaikan jika sessionStorage dibatasi
+  }
+}
+
+export function clearPendingForumThreadId() {
+  if (typeof window === 'undefined' || !window.sessionStorage) return;
+  try {
+    window.sessionStorage.removeItem(PENDING_THREAD_STORAGE_KEY);
+  } catch {
+    // Abaikan jika sessionStorage dibatasi
+  }
+}
+
+export function consumePendingForumThreadId() {
+  if (typeof window === 'undefined' || !window.sessionStorage) return null;
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_THREAD_STORAGE_KEY);
+    window.sessionStorage.removeItem(PENDING_THREAD_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = safeJsonParse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (Date.now() - Number(parsed.ts || 0) > PENDING_ROUTE_TTL_MS) return null;
+    return sanitizeThreadIdParam(parsed.threadId);
   } catch {
     return null;
   }
@@ -820,7 +1004,7 @@ export function readSecureStorageJson(key, fallback = null) {
 }
 
 /**
- * Menghapus seluruh cache lokal portal saat sesi berakhir (logout).
+ * Menghapus seluruh cache lokal & draf forum portal saat sesi berakhir (logout / ganti akun).
  */
 export function clearPortalSensitiveStorage() {
   if (typeof window === 'undefined') return;
@@ -833,7 +1017,20 @@ export function clearPortalSensitiveStorage() {
       }
     }
     keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+
+    if (window.sessionStorage) {
+      const sessionKeys = [];
+      for (let i = 0; i < window.sessionStorage.length; i += 1) {
+        const sk = window.sessionStorage.key(i);
+        if (sk && sk.startsWith('sifp013_forum_draft_')) {
+          sessionKeys.push(sk);
+        }
+      }
+      sessionKeys.forEach((sk) => window.sessionStorage.removeItem(sk));
+    }
+
     clearPendingPostLoginRoute();
+    clearPendingForumThreadId();
     clearActiveSessionRoute();
   } catch {
     // Abaikan error storage

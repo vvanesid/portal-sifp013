@@ -18,21 +18,42 @@ import {
   ArrowRight,
   Calendar,
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   Clock,
   Copy,
   ExternalLink,
   MapPin,
   Presentation,
   RefreshCw,
+  Sparkles,
   User,
 } from 'lucide-react';
 
 const SEMINAR_CACHE_KEY = 'sifp013_seminar_beranda_v3';
 const LEGACY_SEMINAR_CACHE_KEY = 'sifp013_seminar_beranda_v2';
+const HAPTIC_PREF_KEY = 'sifp013_haptic_enabled';
 const SEMINAR_EVENT_NAME = PORTAL_EVENTS.SEMINAR_UPDATED || 'sifp013-seminar-updated';
 const SEMINAR_SELECT_COLUMNS =
   'id, judul, kategori, pembicara, lokasi, waktu_mulai, waktu_selesai, deskripsi, link_daftar, created_at';
 const STRICT_MODE_JOIN_DELAY_MS = 60;
+const BENEFIT_KEYWORD_RE =
+  /(sertifikat|e-sertifikat|kak|poin|skpi|doorprize|gratis|free|snack|konsumsi|modul|materi|networking|relasi|merchandise|hadiah)/i;
+
+function triggerSafeHaptic(duration = 10) {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+  if (typeof navigator.vibrate !== 'function') return;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  try {
+    const saved = window.localStorage.getItem(HAPTIC_PREF_KEY);
+    if (saved === 'false') return;
+    navigator.vibrate(duration);
+  } catch {
+    // Abaikan jika browser membatasi akses vibrate/storage
+  }
+}
 
 function parseValidDate(raw) {
   if (!raw) return null;
@@ -78,6 +99,34 @@ function formatPembicaraSummary(rawPembicara) {
     })
     .filter(Boolean)
     .join(', ');
+}
+
+function extractBenefitChips(deskripsi) {
+  const clean = sanitizePlainText(deskripsi || '', { maxLen: 260 });
+  if (!clean) return { chips: [], remainingText: '' };
+
+  const segments = clean
+    .split(/[•|,;\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (segments.length >= 2) {
+    const chips = [];
+    const rest = [];
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i];
+      if (seg.length <= 28 && BENEFIT_KEYWORD_RE.test(seg) && chips.length < 4) {
+        chips.push(seg);
+      } else {
+        rest.push(seg);
+      }
+    }
+    if (chips.length > 0) {
+      return { chips, remainingText: rest.join(' • ') };
+    }
+  }
+
+  return { chips: [], remainingText: clean };
 }
 
 function normalizeSeminarRow(row) {
@@ -132,7 +181,7 @@ function getJakartaDateKey(dateObj) {
 
 function getSeminarBadge(mulaiIso, selesaiIso, nowTs) {
   const start = parseValidDate(mulaiIso);
-  if (!start) return { label: 'Terjadwal', tone: 'neutral', formatted: '-' };
+  if (!start) return { label: 'Terjadwal', tone: 'far', formatted: '-' };
 
   const end = parseValidDate(selesaiIso);
   const formatted = new Intl.DateTimeFormat('id-ID', {
@@ -158,20 +207,24 @@ function getSeminarBadge(mulaiIso, selesaiIso, nowTs) {
   const targetKey = getJakartaDateKey(start);
 
   if (todayKey && targetKey && todayKey === targetKey) {
-    return { label: 'Hari Ini', tone: 'today', formatted };
+    return { label: 'Hari Ini', tone: 'urgent', formatted };
   }
 
   const diffDays = Math.ceil((startMs - nowTs) / 86400000);
   if (diffDays <= 1) {
-    return { label: 'Besok', tone: 'soon', formatted };
+    return { label: 'H-1', tone: 'urgent', formatted };
   }
-  if (diffDays <= 3) {
+  if (diffDays <= 7) {
     return { label: `H-${diffDays}`, tone: 'soon', formatted };
   }
-  return { label: `H-${diffDays}`, tone: 'neutral', formatted };
+  return { label: `H-${diffDays}`, tone: 'far', formatted };
 }
 
-export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, onOpenAll }) {
+export default function SeminarBerandaWidget({
+  showAlert: propShowAlert = null,
+  onOpenAll,
+  onHasItemsChange = null,
+}) {
   const portalCtx = usePortalData();
   const showAlert = propShowAlert || portalCtx?.showAlert || null;
 
@@ -180,13 +233,19 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
     () => readSeminarCache().length === 0 && isSupabaseConfigured
   );
   const [refreshing, setRefreshing] = useState(false);
+  const [spinOnce, setSpinOnce] = useState(false);
   const [copiedId, setCopiedId] = useState('');
+  const [expandedSpeakers, setExpandedSpeakers] = useState(() => ({}));
   const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
+  const [activeSlide, setActiveSlide] = useState(0);
+  const [slideDir, setSlideDir] = useState('right');
 
   const isMountedRef = useRef(true);
   const fetchSeqRef = useRef(0);
   const lastFetchRef = useRef(0);
   const copyTimerRef = useRef(null);
+  const spinTimerRef = useRef(null);
+  const swipeStartRef = useRef({ x: null, y: null, dragging: false });
   const refreshRateLimiterRef = useRef(createActionRateLimiter(1200));
 
   useEffect(() => {
@@ -194,6 +253,7 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
     return () => {
       isMountedRef.current = false;
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
     };
   }, []);
 
@@ -221,6 +281,11 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
     if (isManual) {
       if (!refreshRateLimiterRef.current.tryAcquire()) return;
       setRefreshing(true);
+      setSpinOnce(true);
+      if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
+      spinTimerRef.current = window.setTimeout(() => {
+        if (isMountedRef.current) setSpinOnce(false);
+      }, 440);
     }
 
     const seq = ++fetchSeqRef.current;
@@ -331,11 +396,73 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
         const bTime = parseValidDate(b.waktu_mulai)?.getTime() ?? Number.POSITIVE_INFINITY;
         return aTime - bTime;
       })
-      .slice(0, 3);
+      .slice(0, 5);
   }, [seminars, nowTimestamp]);
+
+  const hasVisibleSeminarItems = loading || upcomingSeminars.length > 0;
+  const safeSlideIndex =
+    upcomingSeminars.length > 0 ? Math.min(activeSlide, upcomingSeminars.length - 1) : 0;
+  const hasStack = upcomingSeminars.length > 1;
+
+  useEffect(() => {
+    if (activeSlide !== safeSlideIndex) {
+      setActiveSlide(safeSlideIndex);
+    }
+  }, [activeSlide, safeSlideIndex]);
+
+  useEffect(() => {
+    if (typeof onHasItemsChange === 'function') {
+      onHasItemsChange(hasVisibleSeminarItems);
+    }
+  }, [hasVisibleSeminarItems, onHasItemsChange]);
+
+  const goSlide = useCallback(
+    (nextIdx) => {
+      if (upcomingSeminars.length <= 1) return;
+      const total = upcomingSeminars.length;
+      const resolved = (nextIdx + total) % total;
+      setSlideDir(nextIdx >= safeSlideIndex ? 'right' : 'left');
+      setActiveSlide(resolved);
+    },
+    [upcomingSeminars.length, safeSlideIndex]
+  );
+
+  const handleTouchStart = (e) => {
+    if (!hasStack || e.touches.length !== 1) return;
+    swipeStartRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+      dragging: true,
+    };
+  };
+
+  const handleTouchEnd = (e) => {
+    if (!swipeStartRef.current.dragging || !hasStack) return;
+    const endX = e.changedTouches[0]?.clientX ?? swipeStartRef.current.x;
+    const endY = e.changedTouches[0]?.clientY ?? swipeStartRef.current.y;
+    const dx = endX - swipeStartRef.current.x;
+    const dy = endY - swipeStartRef.current.y;
+    swipeStartRef.current = { x: null, y: null, dragging: false };
+
+    if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      if (dx < 0) {
+        goSlide(safeSlideIndex + 1);
+      } else {
+        goSlide(safeSlideIndex - 1);
+      }
+    }
+  };
+
+  const handleToggleSpeaker = useCallback((id) => {
+    setExpandedSpeakers((prev) => ({
+      ...prev,
+      [id]: !prev[id],
+    }));
+  }, []);
 
   const handleCopyInfo = useCallback(
     async (item) => {
+      triggerSafeHaptic(10);
       const badge = getSeminarBadge(item.waktu_mulai, item.waktu_selesai, nowTimestamp);
       const jamRange = formatTimeRangeWib(item.waktu_mulai, item.waktu_selesai);
       const lines = [`*INFO ${item.kategori.toUpperCase()}: ${item.judul}*`];
@@ -364,24 +491,54 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
     return null;
   }
 
+  const activeItem = upcomingSeminars[safeSlideIndex] || null;
+
   return (
-    <section className="surface-card rounded-2xl p-5 sm:p-6 space-y-4 animate-fade-in">
+    <section className="surface-widget rounded-2xl p-5 sm:p-6 space-y-4 animate-fade-in">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
             <Presentation className="w-5 h-5" />
           </div>
-          <h3 className="text-base font-extrabold text-[var(--text-primary)] truncate">
-            Agenda Seminar
-          </h3>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h3 className="text-base font-extrabold text-[var(--text-primary)] truncate">
+              Seminar
+            </h3>
+            {hasStack && (
+              <span className="badge-indigo text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums shrink-0">
+                {safeSlideIndex + 1}/{upcomingSeminars.length}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {hasStack && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => goSlide(safeSlideIndex - 1)}
+                aria-label="Seminar sebelumnya"
+                className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => goSlide(safeSlideIndex + 1)}
+                aria-label="Seminar berikutnya"
+                className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {typeof onOpenAll === 'function' && (
             <button
               type="button"
               onClick={onOpenAll}
-              className="group inline-flex items-center gap-1 text-xs font-bold text-[var(--accent-royal)] hover:underline px-2 py-1.5 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-200 cursor-pointer"
+              className="group inline-flex items-center gap-1 text-xs font-bold text-[var(--accent-royal)] hover:underline px-2 py-1.5 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer"
             >
               <span>Semua</span>
               <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -392,13 +549,17 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
             type="button"
             onClick={() => fetchSeminars(true)}
             disabled={refreshing}
-            aria-label="Muat ulang agenda seminar"
-            title="Muat ulang agenda seminar"
-            className="w-8 h-8 rounded-full bg-transparent hover:bg-[var(--bg-muted)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
+            aria-label="Segarkan agenda seminar"
+            title="Segarkan agenda seminar"
+            className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${
-                refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''
+                refreshing
+                  ? 'animate-spin text-[var(--accent-royal)]'
+                  : spinOnce
+                  ? 'animate-spin-once text-[var(--accent-royal)]'
+                  : ''
               }`}
             />
           </button>
@@ -407,74 +568,143 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
 
       {loading ? (
         <div className="space-y-3" aria-hidden="true">
-          {[1, 2].map((n) => (
-            <div key={n} className="surface-subcard p-4 rounded-xl space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="h-4 w-16 rounded-full skeleton-shimmer" />
-                <div className="h-4 w-20 rounded-full skeleton-shimmer" />
-              </div>
-              <div className="h-4 w-4/5 rounded skeleton-shimmer" />
-              <div className="h-3 w-2/3 rounded skeleton-shimmer" />
+          <div className="surface-sub p-4 rounded-xl space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="h-4 w-16 rounded-full skeleton-shimmer" />
+              <div className="h-4 w-20 rounded-full skeleton-shimmer" />
             </div>
-          ))}
+            <div className="h-4 w-4/5 rounded skeleton-shimmer" />
+            <div className="h-3 w-2/3 rounded skeleton-shimmer" />
+          </div>
         </div>
-      ) : (
-        <div className="space-y-3">
-          {upcomingSeminars.map((item, idx) => {
-            const badge = getSeminarBadge(item.waktu_mulai, item.waktu_selesai, nowTimestamp);
-            const jamRange = formatTimeRangeWib(item.waktu_mulai, item.waktu_selesai);
+      ) : activeItem ? (
+        <div
+          className="relative"
+          style={{ touchAction: 'pan-y' }}
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
+        >
+          {hasStack && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-3 -bottom-2 h-6 rounded-b-xl bg-[var(--surface-sub)] border border-[var(--border-widget)] opacity-70 scale-[0.97]"
+            />
+          )}
+
+          {(() => {
+            const badge = getSeminarBadge(
+              activeItem.waktu_mulai,
+              activeItem.waktu_selesai,
+              nowTimestamp
+            );
+            const jamRange = formatTimeRangeWib(
+              activeItem.waktu_mulai,
+              activeItem.waktu_selesai
+            );
             const isLive = badge.tone === 'live';
-            const badgeCls =
-              isLive || badge.tone === 'today'
-                ? 'badge-success'
-                : badge.tone === 'soon'
-                ? 'badge-warning'
-                : badge.tone === 'past'
-                ? 'bg-[var(--bg-muted)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
-                : 'badge-royal';
+            const isUrgent = badge.tone === 'urgent';
+            const badgeCls = isLive
+              ? 'badge-success'
+              : isUrgent
+              ? 'badge-danger badge-urgent-pulse'
+              : badge.tone === 'soon'
+              ? 'badge-warning'
+              : badge.tone === 'past'
+              ? 'bg-[var(--bg-muted)] text-[var(--text-muted)] border border-[var(--border-widget)]'
+              : 'badge-royal';
+
+            const { chips: benefitChips, remainingText } = extractBenefitChips(
+              activeItem.deskripsi
+            );
+            const isLongSpeaker = activeItem.pembicara_text.length > 42;
+            const isSpeakerExpanded = Boolean(expandedSpeakers[activeItem.id]);
 
             return (
               <article
-                key={item.id}
-                style={{ animationDelay: `${Math.min(idx, 5) * 35}ms` }}
-                className={`animate-card-enter surface-subcard p-4 rounded-xl transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xs flex flex-col gap-3 ${
+                key={activeItem.id}
+                className={`relative z-10 surface-sub p-4 rounded-xl overflow-hidden flex flex-col gap-3 transition-colors duration-150 ${
+                  slideDir === 'right' ? 'animate-slide-in-right' : 'animate-slide-in-left'
+                } ${
                   isLive
-                    ? 'border-emerald-500/45 border-l-[3px] border-l-[#059669] dark:border-l-[#34D399]'
+                    ? 'border-[var(--status-success-border)] border-l-[3px] border-l-[var(--status-success-text)]'
+                    : isUrgent
+                    ? 'border-[var(--status-danger-border)] border-l-[3px] border-l-[var(--status-danger-text)]'
                     : 'hover:border-[var(--accent-royal-border)]'
                 }`}
               >
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center justify-between gap-2">
                     <span className="badge-indigo text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full">
-                      {item.kategori}
+                      {activeItem.kategori}
                     </span>
 
                     <span
                       className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 tabular-nums ${badgeCls}`}
                     >
                       {isLive && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#059669] dark:bg-[#34D399] animate-pulse" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-success-text)]" />
                       )}
                       <span>{badge.label}</span>
                     </span>
                   </div>
 
                   <h4 className="font-extrabold text-sm text-[var(--text-primary)] leading-snug">
-                    {item.judul}
+                    {activeItem.judul}
                   </h4>
 
-                  {item.deskripsi && (
+                  {benefitChips.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {benefitChips.map((chip) => (
+                        <span
+                          key={chip}
+                          className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--surface-1)] text-[var(--text-secondary)] border border-[var(--border-widget)]"
+                        >
+                          <Sparkles className="w-2.5 h-2.5 text-[var(--accent-cyan)] shrink-0" />
+                          <span>{chip}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {remainingText && (
                     <p className="text-[11.5px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
-                      {item.deskripsi}
+                      {remainingText}
                     </p>
                   )}
 
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)] pt-1">
-                    {item.pembicara_text && (
-                      <span className="inline-flex items-center gap-1 min-w-0">
-                        <User className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                        <span className="truncate">{item.pembicara_text}</span>
-                      </span>
+                    {activeItem.pembicara_text && (
+                      <div className="w-full flex items-start justify-between gap-1.5 min-w-0">
+                        <span
+                          title={activeItem.pembicara_text}
+                          className="inline-flex items-start gap-1 min-w-0 flex-1"
+                        >
+                          <User className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 mt-0.5" />
+                          <span
+                            className={
+                              isSpeakerExpanded ? 'leading-snug break-words' : 'truncate'
+                            }
+                          >
+                            {activeItem.pembicara_text}
+                          </span>
+                        </span>
+
+                        {isLongSpeaker && (
+                          <button
+                            type="button"
+                            aria-expanded={isSpeakerExpanded}
+                            onClick={() => handleToggleSpeaker(activeItem.id)}
+                            className="inline-flex items-center gap-0.5 text-[10.5px] font-bold text-[var(--accent-royal)] hover:underline shrink-0 cursor-pointer px-1.5 py-0.5 rounded-md hover:bg-[var(--accent-royal-soft)] transition-colors duration-150"
+                          >
+                            <span>{isSpeakerExpanded ? 'Ringkas' : 'Detail'}</span>
+                            {isSpeakerExpanded ? (
+                              <ChevronUp className="w-3 h-3" />
+                            ) : (
+                              <ChevronDown className="w-3 h-3" />
+                            )}
+                          </button>
+                        )}
+                      </div>
                     )}
 
                     <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
@@ -491,21 +721,21 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
 
                     <span className="badge-indigo text-[10.5px] font-bold px-2 py-0.5 rounded-md inline-flex items-center gap-1">
                       <MapPin className="w-3 h-3 shrink-0" />
-                      <span>{item.lokasi}</span>
+                      <span>{activeItem.lokasi}</span>
                     </span>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-widget)]">
                   <button
                     type="button"
-                    onClick={() => handleCopyInfo(item)}
+                    onClick={() => handleCopyInfo(activeItem)}
                     aria-label="Salin info seminar"
                     className={`${
-                      copiedId === item.id ? 'btn-success' : 'btn-ghost'
-                    } px-2.5 py-1.5 text-xs`}
+                      copiedId === activeItem.id ? 'btn-success' : 'btn-ghost'
+                    } px-3 py-1.5 text-xs`}
                   >
-                    {copiedId === item.id ? (
+                    {copiedId === activeItem.id ? (
                       <>
                         <Check className="w-3.5 h-3.5" />
                         <span>Tersalin</span>
@@ -518,12 +748,12 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
                     )}
                   </button>
 
-                  {item.link_daftar && (
+                  {activeItem.link_daftar && (
                     <a
-                      href={item.link_daftar}
+                      href={activeItem.link_daftar}
                       target="_blank"
                       rel="noopener noreferrer nofollow"
-                      className="btn-primary px-3 py-1.5 text-xs whitespace-nowrap"
+                      className="btn-primary tactile-btn px-3.5 py-1.5 text-xs whitespace-nowrap"
                     >
                       <span>Daftar</span>
                       <ExternalLink className="w-3 h-3" />
@@ -532,9 +762,33 @@ export default function SeminarBerandaWidget({ showAlert: propShowAlert = null, 
                 </div>
               </article>
             );
-          })}
+          })()}
+
+          {hasStack && (
+            <div
+              className="flex items-center justify-center gap-1.5 pt-4"
+              role="tablist"
+              aria-label="Pilih agenda seminar"
+            >
+              {upcomingSeminars.map((item, idx) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={idx === safeSlideIndex}
+                  aria-label={`Seminar ${idx + 1}: ${item.judul}`}
+                  onClick={() => goSlide(idx)}
+                  className={`h-1.5 rounded-full transition-all duration-150 cursor-pointer ${
+                    idx === safeSlideIndex
+                      ? 'w-5 bg-[var(--accent-royal)]'
+                      : 'w-1.5 bg-[var(--border-strong)] hover:bg-[var(--text-muted)]'
+                  }`}
+                />
+              ))}
+            </div>
+          )}
         </div>
-      )}
+      ) : null}
     </section>
   );
 }

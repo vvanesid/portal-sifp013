@@ -10,6 +10,7 @@ import {
   readStorageJson,
   removeStorageKey,
   sanitizePlainText,
+  withTransientRetry,
   writeSecureStorageJson,
   writeStorageJson,
 } from '../utils/portalUtils';
@@ -51,7 +52,6 @@ const EMPTY_MAP = {};
 const NOTIF_SELECT_COLUMNS =
   'id, category, type, recipient_email, sender_email, sender_name, title, message, target_tab, target_id, is_read, read_by, created_at';
 
-// Tanpa karakter '%' untuk mencegah wildcard pada filter ilike PostgREST
 const SAFE_EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 
 const ALLOWED_NAV_TABS = new Set([
@@ -229,7 +229,7 @@ function formatNotifTime(dateStr, nowMs) {
   if (Number.isNaN(target.getTime())) return '';
 
   const diffSec = Math.max(1, Math.floor((nowMs - target.getTime()) / 1000));
-  if (diffSec < 60) return 'Baru saja';
+  if (diffSec < 60) return 'Baru';
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin < 60) return `${diffMin}m`;
   const diffHour = Math.floor(diffMin / 60);
@@ -399,7 +399,7 @@ function getNotifBadgeMeta(notif) {
   return {
     label: 'Balasan',
     badgeCls:
-      'bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)]',
+      'bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-widget)]',
     iconWrapCls: 'badge-info',
     icon: <MessageSquare className="w-3 h-3 text-[var(--accent-cyan)]" />,
     fallbackIcon: null,
@@ -408,7 +408,7 @@ function getNotifBadgeMeta(notif) {
 
 function NotifSkeletonList() {
   return (
-    <div className="divide-y divide-[var(--border-subtle)]" aria-hidden="true">
+    <div className="divide-y divide-[var(--border-widget)]" aria-hidden="true">
       {[1, 2, 3].map((item) => (
         <div key={item} className="px-3.5 py-3 flex items-start gap-3">
           <div className="w-9 h-9 rounded-full skeleton-shimmer shrink-0 mt-0.5" />
@@ -431,10 +431,10 @@ const ActiveTaskRow = memo(function ActiveTaskRow({ task, meta, onSelect }) {
     <button
       type="button"
       onClick={() => onSelect(task.rawId)}
-      className={`w-full text-left px-3.5 py-2.5 flex items-start justify-between gap-2.5 transition-colors duration-200 cursor-pointer ${
+      className={`w-full text-left px-3.5 py-2.5 flex items-start justify-between gap-2.5 transition-colors duration-150 cursor-pointer ${
         meta.isUrgent
-          ? 'bg-rose-500/8 dark:bg-rose-500/12 hover:bg-rose-500/14 border-l-[3px] border-l-[#E11D48] dark:border-l-[#FB7185]'
-          : 'bg-transparent hover:bg-[var(--bg-subtle)] border-l-[3px] border-l-[var(--accent-royal)]'
+          ? 'bg-[var(--status-danger-bg)] hover:bg-[var(--surface-sub)] border-l-[3px] border-l-[var(--status-danger-text)]'
+          : 'bg-transparent hover:bg-[var(--surface-sub)] border-l-[3px] border-l-[var(--accent-royal)]'
       }`}
     >
       <div className="min-w-0 flex-1 space-y-0.5">
@@ -453,7 +453,7 @@ const ActiveTaskRow = memo(function ActiveTaskRow({ task, meta, onSelect }) {
           }`}
         >
           {meta.isUrgent && (
-            <span className="w-1.5 h-1.5 rounded-full bg-[#E11D48] dark:bg-[#FB7185] animate-pulse shrink-0" />
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-danger-text)] animate-pulse shrink-0" />
           )}
           <span>{meta.label}</span>
         </span>
@@ -511,10 +511,10 @@ const NotifItemRow = memo(function NotifItemRow({
           onSelect(notif);
         }
       }}
-      className={`group relative w-full text-left px-3.5 py-3 flex items-start gap-3 transition-colors duration-200 cursor-pointer focus:outline-none ${
+      className={`group relative w-full text-left px-3.5 py-3 flex items-start gap-3 transition-colors duration-150 cursor-pointer focus:outline-none ${
         isUnread
-          ? 'bg-[var(--accent-royal-soft)]/70 hover:bg-[var(--accent-royal-soft)] border-l-[3px] border-l-[var(--accent-royal)]'
-          : 'bg-transparent hover:bg-[var(--bg-subtle)] border-l-[3px] border-l-transparent'
+          ? 'bg-[var(--accent-royal-soft)] hover:bg-[var(--surface-sub)] border-l-[3px] border-l-[var(--accent-royal)]'
+          : 'bg-transparent hover:bg-[var(--surface-sub)] border-l-[3px] border-l-transparent'
       } ${isFocused ? 'ring-2 ring-inset ring-[var(--accent-royal)]' : ''}`}
     >
       {badgeMeta.fallbackIcon && !avatarUrl ? (
@@ -527,9 +527,9 @@ const NotifItemRow = memo(function NotifItemRow({
         <SafeAvatar
           src={avatarUrl}
           alt={displaySender}
-          className="w-9 h-9 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)] mt-0.5"
+          className="w-9 h-9 rounded-full object-cover border border-[var(--border-widget)] shrink-0 bg-[var(--surface-1)] mt-0.5"
           fallback={
-            <span className="w-9 h-9 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/40 text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
+            <span className="w-9 h-9 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
               {getInitials(displaySender)}
             </span>
           }
@@ -565,7 +565,7 @@ const NotifItemRow = memo(function NotifItemRow({
               }}
               title="Sembunyikan"
               aria-label="Sembunyikan notifikasi"
-              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-full text-[var(--text-muted)] hover:text-[#E11D48] dark:hover:text-[#FB7185] hover:bg-rose-500/12 transition-colors duration-200 cursor-pointer"
+              className="opacity-0 group-hover:opacity-100 focus:opacity-100 w-6 h-6 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] transition-colors duration-150 cursor-pointer"
             >
               <X className="w-3 h-3" />
             </button>
@@ -584,7 +584,7 @@ const NotifItemRow = memo(function NotifItemRow({
 
         <div className="space-y-1.5">
           {snippet && (
-            <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed line-clamp-2 bg-[var(--bg-subtle)] px-2.5 py-1.5 rounded-lg border-l-2 border-l-[var(--accent-cyan)] border border-[var(--border-subtle)]">
+            <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed line-clamp-2 bg-[var(--surface-sub)] px-2.5 py-1.5 rounded-lg border-l-2 border-l-[var(--accent-cyan)] border border-[var(--border-widget)]">
               {snippet}
             </p>
           )}
@@ -639,6 +639,7 @@ export default function NotificationBell({
     : EMPTY_TASKS;
 
   const [open, setOpen] = useState(false);
+  const [bellRinging, setBellRinging] = useState(false);
   const [activeCategory, setActiveCategory] = useState(() => (isGuest ? 'tugas' : 'all'));
   const [onlyUnread, setOnlyUnread] = useState(false);
   const [focusedIndex, setFocusedIndex] = useState(-1);
@@ -663,17 +664,20 @@ export default function NotificationBell({
   );
 
   const dropdownRef = useRef(null);
+  const triggerButtonRef = useRef(null);
   const lastFetchRef = useRef(0);
   const fetchSeqRef = useRef(0);
   const isMountedRef = useRef(true);
   const markingAllRef = useRef(false);
   const requestingPushRef = useRef(false);
   const desktopPushRef = useRef(desktopPushEnabled);
+  const bellRingTimerRef = useRef(null);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (bellRingTimerRef.current) window.clearTimeout(bellRingTimerRef.current);
     };
   }, []);
 
@@ -681,32 +685,51 @@ export default function NotificationBell({
     desktopPushRef.current = desktopPushEnabled;
   }, [desktopPushEnabled]);
 
+  const triggerBellPendulum = useCallback(() => {
+    setBellRinging(false);
+    window.requestAnimationFrame(() => {
+      if (isMountedRef.current) setBellRinging(true);
+    });
+    if (bellRingTimerRef.current) window.clearTimeout(bellRingTimerRef.current);
+    bellRingTimerRef.current = window.setTimeout(() => {
+      if (isMountedRef.current) setBellRinging(false);
+    }, 620);
+  }, []);
+
   // Ticker 60 detik saat tab terlihat untuk hitung mundur tenggat & waktu relatif
   useEffect(() => {
     const tick = () => {
       if (!document.hidden) setNowMs(Date.now());
     };
     const intervalId = window.setInterval(tick, 60000);
-    document.addEventListener('visibilitychange', tick);
+    document.addEventListener('visibilitychange', tick, { passive: true });
     return () => {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', tick);
     };
   }, []);
 
-  const closeDropdown = useCallback(() => {
+  const closeDropdown = useCallback(({ returnFocus = false } = {}) => {
     setOpen(false);
     setFocusedIndex(-1);
+    if (returnFocus) {
+      window.requestAnimationFrame(() => {
+        triggerButtonRef.current?.focus();
+      });
+    }
   }, []);
 
   const handleToggleDropdown = useCallback(() => {
     setOpen((prev) => {
       const next = !prev;
-      if (next) setNowMs(Date.now());
+      if (next) {
+        setNowMs(Date.now());
+        triggerBellPendulum();
+      }
       return next;
     });
     setFocusedIndex(-1);
-  }, []);
+  }, [triggerBellPendulum]);
 
   const handleSelectCategory = useCallback((catId) => {
     setActiveCategory(catId);
@@ -861,12 +884,14 @@ export default function NotificationBell({
     lastFetchRef.current = Date.now();
 
     try {
-      const { data, error } = await supabase
-        .from('portal_notifications')
-        .select(NOTIF_SELECT_COLUMNS)
-        .or(`recipient_email.ilike."${cleanEmail}",recipient_email.ilike.all`)
-        .order('created_at', { ascending: false })
-        .limit(MAX_CACHED_NOTIFS);
+      const { data, error } = await withTransientRetry(() =>
+        supabase
+          .from('portal_notifications')
+          .select(NOTIF_SELECT_COLUMNS)
+          .or(`recipient_email.ilike."${cleanEmail}",recipient_email.ilike.all`)
+          .order('created_at', { ascending: false })
+          .limit(MAX_CACHED_NOTIFS)
+      );
 
       if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
 
@@ -920,6 +945,7 @@ export default function NotificationBell({
                 if (payload.eventType === 'INSERT' && payload.new) {
                   const incoming = sanitizeNotificationRecord(payload.new);
                   if (!incoming) return;
+                  triggerBellPendulum();
                   triggerBrowserDesktopNotif(incoming);
 
                   setNotifications((prev) => {
@@ -971,9 +997,8 @@ export default function NotificationBell({
       }
     };
 
-    document.addEventListener('visibilitychange', handleVisibilityResume);
+    document.addEventListener('visibilitychange', handleVisibilityResume, { passive: true });
     window.addEventListener('storage', handleStorageSync);
-    window.addEventListener('sifp013-notifications-updated', debouncedFetch);
 
     return () => {
       cancelled = true;
@@ -982,7 +1007,6 @@ export default function NotificationBell({
       unsubNotifEvent();
       document.removeEventListener('visibilitychange', handleVisibilityResume);
       window.removeEventListener('storage', handleStorageSync);
-      window.removeEventListener('sifp013-notifications-updated', debouncedFetch);
       if (channel) {
         supabase.removeChannel(channel);
       }
@@ -993,6 +1017,7 @@ export default function NotificationBell({
     hiddenKey,
     fetchNotifications,
     persistNotifCache,
+    triggerBellPendulum,
     triggerBrowserDesktopNotif,
   ]);
 
@@ -1306,7 +1331,7 @@ export default function NotificationBell({
     const handleKeyNav = (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        closeDropdown();
+        closeDropdown({ returnFocus: true });
         return;
       }
       if (flatFilteredList.length === 0) return;
@@ -1349,42 +1374,46 @@ export default function NotificationBell({
   };
 
   return (
-    <div ref={dropdownRef} className="relative">
-      {/* Tombol Lonceng — Area Hover Lingkaran + Indikator Pembaruan */}
-      <button
-        type="button"
-        onClick={handleToggleDropdown}
-        aria-label="Pusat Notifikasi & Tugas Aktif"
-        aria-expanded={open}
-        aria-haspopup="listbox"
-        title={
-          liveUrgentCount > 0
-            ? `Notifikasi (${liveUrgentCount} tugas mendesak)`
-            : 'Notifikasi & Tugas Aktif'
-        }
-        className={`relative w-9 h-9 rounded-full border flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer ${
-          open
-            ? 'bg-[var(--accent-royal-soft)] border-[var(--accent-royal-border)] text-[var(--accent-royal)]'
-            : 'bg-transparent hover:bg-[var(--bg-muted)]/85 border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-        }`}
-      >
-        <Bell className="w-4 h-4" />
-        {totalBellBadge > 0 && (
-          <span
-            className={`absolute -top-0.5 -right-0.5 min-w-[17px] h-[17px] px-1 rounded-full text-[9.5px] font-black flex items-center justify-center ring-2 ring-[var(--bg-surface)] shadow-xs tabular-nums ${
-              liveUrgentCount > 0
-                ? 'bg-[#E11D48] text-white'
-                : 'bg-[var(--accent-royal)] text-white'
-            }`}
-          >
-            {totalBellBadge > 9 ? '9+' : totalBellBadge}
+    <div ref={dropdownRef} data-notif-open={open ? 'true' : undefined} className="relative">
+      {/* Tombol Lonceng Pendulum + Tooltip 350ms */}
+      <div className="nav-tooltip-host">
+        <button
+          ref={triggerButtonRef}
+          type="button"
+          onClick={handleToggleDropdown}
+          aria-label="Notifikasi"
+          aria-expanded={open}
+          aria-haspopup="listbox"
+          className={`bell-pendulum-trigger relative w-9 h-9 rounded-full border flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer ${
+            open
+              ? 'bg-[var(--accent-royal-soft)] border-[var(--accent-royal-border)] text-[var(--accent-royal)]'
+              : 'bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <Bell
+            className={`w-4 h-4 bell-pendulum-icon ${bellRinging ? 'bell-pendulum-active' : ''}`}
+          />
+          {totalBellBadge > 0 && (
+            <span
+              className={`absolute -top-0.5 -right-0.5 min-w-[17px] h-[17px] px-1 rounded-full text-[9.5px] font-black flex items-center justify-center ring-2 ring-[var(--surface-1)] tabular-nums ${
+                liveUrgentCount > 0
+                  ? 'bg-[#E11D48] text-white badge-urgent-pulse'
+                  : 'bg-[var(--accent-royal)] text-white'
+              }`}
+            >
+              {totalBellBadge > 9 ? '9+' : totalBellBadge}
+            </span>
+          )}
+        </button>
+        {!open && (
+          <span role="tooltip" className="nav-tooltip-bubble">
+            {liveUrgentCount > 0 ? `Notifikasi (${liveUrgentCount} mendesak)` : 'Notifikasi'}
           </span>
         )}
-      </button>
+      </div>
 
       {open && (
-        <div className="portal-floating-layer liquid-glass-strong fixed inset-x-3 top-[68px] sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2.5 sm:w-[410px] z-50 rounded-2xl overflow-hidden animate-fade-in">
-          {/* Garis Aksen Atas Semantik */}
+        <div className="portal-floating-layer surface-overlay fixed inset-x-3 top-[68px] sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2.5 sm:w-[404px] z-[40] rounded-2xl overflow-hidden origin-top-right animate-scale-fade">
           <div
             aria-hidden="true"
             className={`h-[2.5px] w-full bg-gradient-to-r ${
@@ -1394,8 +1423,8 @@ export default function NotificationBell({
             }`}
           />
 
-          {/* Header Adaptif Minimalis */}
-          <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+          {/* Header */}
+          <div className="px-4 py-3 border-b border-[var(--border-widget)] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <Bell className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
               <h4 className="text-xs font-extrabold text-[var(--text-primary)] uppercase tracking-wide truncate">
@@ -1411,11 +1440,11 @@ export default function NotificationBell({
                     Terbaca
                   </span>
                 )
-              ) : (
+              ) : activeTaskCount > 0 ? (
                 <span className="badge-royal text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 tabular-nums">
                   {activeTaskCount} Aktif
                 </span>
-              )}
+              ) : null}
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
@@ -1425,14 +1454,14 @@ export default function NotificationBell({
                   disabled={markingAll}
                   onClick={handleMarkAllRead}
                   title="Tandai semua dibaca"
-                  className="px-2 py-1 rounded-lg text-[11px] font-bold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] inline-flex items-center gap-1 transition-colors duration-200 cursor-pointer disabled:opacity-50"
+                  className="px-2 py-1 rounded-lg text-[11px] font-bold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer disabled:opacity-50"
                 >
                   {markingAll ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
                     <CheckCheck className="w-3.5 h-3.5" />
                   )}
-                  <span>Baca Semua</span>
+                  <span>Tandai dibaca</span>
                 </button>
               )}
 
@@ -1449,12 +1478,12 @@ export default function NotificationBell({
                       : 'Aktifkan notifikasi desktop'
                   }
                   aria-label="Toggle notifikasi desktop"
-                  className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors duration-200 cursor-pointer ${
+                  className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors duration-150 cursor-pointer ${
                     isDesktopBlocked
-                      ? 'text-[var(--text-muted)] opacity-45 cursor-not-allowed'
+                      ? 'bg-[var(--surface-sub)] border-[var(--border-widget)] text-[var(--text-muted)] opacity-50 cursor-not-allowed'
                       : desktopPushEnabled
                       ? 'badge-success'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]'
+                      : 'bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {desktopPushEnabled ? (
@@ -1467,17 +1496,17 @@ export default function NotificationBell({
 
               <button
                 type="button"
-                onClick={closeDropdown}
-                aria-label="Tutup Notifikasi"
-                className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-200 cursor-pointer"
+                onClick={() => closeDropdown({ returnFocus: true })}
+                aria-label="Tutup notifikasi"
+                className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Bar Filter Kategori & Toggle Belum Dibaca */}
-          <div className="px-3 py-2 bg-[var(--bg-subtle)]/80 border-b border-[var(--border-subtle)] space-y-1.5">
+          {/* Bar Filter Kategori */}
+          <div className="px-3 py-2 bg-[var(--surface-sub)] border-b border-[var(--border-widget)] space-y-1.5">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {CATEGORY_TABS.map((cat) => {
                 const isActive = activeCategory === cat.id;
@@ -1495,10 +1524,10 @@ export default function NotificationBell({
                     type="button"
                     aria-pressed={isActive}
                     onClick={() => handleSelectCategory(cat.id)}
-                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors duration-200 cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5 shrink-0 border transition-colors duration-150 cursor-pointer ${
                       isActive
-                        ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
-                        : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)]'
+                        ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)]'
+                        : 'bg-[var(--surface-1)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-widget)]'
                     }`}
                   >
                     <span>{cat.label}</span>
@@ -1508,7 +1537,7 @@ export default function NotificationBell({
                           isUrgentPill
                             ? 'bg-[#E11D48] text-white'
                             : isActive
-                            ? 'bg-white/20 text-white'
+                            ? 'bg-[#1D4ED8] text-white'
                             : 'badge-royal border-0'
                         }`}
                       >
@@ -1526,7 +1555,7 @@ export default function NotificationBell({
                   type="button"
                   aria-pressed={onlyUnread}
                   onClick={handleToggleOnlyUnread}
-                  className={`text-[10.5px] font-bold px-2 py-0.5 rounded-lg inline-flex items-center gap-1.5 transition-colors duration-200 cursor-pointer ${
+                  className={`text-[10.5px] font-bold px-2 py-0.5 rounded-lg inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                     onlyUnread
                       ? 'bg-[var(--accent-royal)] text-white'
                       : 'text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)]'
@@ -1543,18 +1572,22 @@ export default function NotificationBell({
             )}
           </div>
 
+          <span className="sr-only" aria-live="polite">
+            {totalFilteredCount} notifikasi ditampilkan
+          </span>
+
           {/* Konten Daftar: Tugas Aktif + Notifikasi */}
           <div
             role="listbox"
-            aria-label="Daftar Notifikasi dan Tugas Aktif"
-            className="max-h-[370px] overflow-y-auto overscroll-contain"
+            aria-label="Daftar Notifikasi"
+            className="max-h-[370px] overflow-y-auto overscroll-contain bg-transparent"
           >
             {/* Strip Ringkas Tugas Aktif di Tab Semua (Auth) */}
             {!isGuest && activeCategory === 'all' && activeTaskCount > 0 && (
               <button
                 type="button"
                 onClick={() => handleSelectCategory('tugas')}
-                className="w-full px-3.5 py-2.5 bg-[var(--accent-royal-soft)]/70 hover:bg-[var(--accent-royal-soft)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-left transition-colors duration-200 cursor-pointer"
+                className="w-full px-3.5 py-2.5 bg-[var(--accent-royal-soft)] hover:bg-[var(--surface-sub)] border-b border-[var(--border-widget)] flex items-center justify-between gap-2 text-left transition-colors duration-150 cursor-pointer"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <ClipboardList className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
@@ -1563,26 +1596,23 @@ export default function NotificationBell({
                   </span>
                   {liveUrgentCount > 0 && (
                     <span className="badge-danger inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 tabular-nums">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#E11D48] dark:bg-[#FB7185] animate-pulse" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-danger-text)] animate-pulse" />
                       <span>{liveUrgentCount} Mendesak</span>
                     </span>
                   )}
                 </div>
-                <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[var(--accent-royal)] shrink-0">
-                  <span>Buka</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </span>
+                <ChevronRight className="w-4 h-4 text-[var(--accent-royal)] shrink-0" />
               </button>
             )}
 
             {/* Seksi Tugas Aktif di Tab Tugas & Mode Tamu */}
             {showActiveTasksPanel && (
-              <div className="border-b border-[var(--border-subtle)]">
-                <div className="px-3.5 py-1.5 bg-[var(--bg-subtle)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+              <div className="border-b border-[var(--border-widget)]">
+                <div className="px-3.5 py-1.5 bg-[var(--surface-sub)] border-b border-[var(--border-widget)] flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <Clock className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-primary)] tabular-nums">
-                      Tugas Aktif ({activeTaskCount})
+                      Tugas Aktif{activeTaskCount > 0 ? ` (${activeTaskCount})` : ''}
                     </span>
                     {liveUrgentCount > 0 && (
                       <span className="badge-danger text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full tabular-nums">
@@ -1595,19 +1625,19 @@ export default function NotificationBell({
                     onClick={() => handleOpenTaskItem(null)}
                     className="text-[10.5px] font-bold text-[var(--accent-royal)] hover:underline cursor-pointer"
                   >
-                    Lihat Semua
+                    Semua
                   </button>
                 </div>
 
                 {activeTaskCount === 0 ? (
                   <div className="px-4 py-5 text-center space-y-1">
-                    <CheckCircle2 className="w-6 h-6 text-[#059669] dark:text-[#34D399] mx-auto" />
+                    <CheckCircle2 className="w-6 h-6 text-[var(--status-success-text)] mx-auto" />
                     <p className="text-xs font-extrabold text-[var(--text-primary)]">
-                      Semua tugas selesai.
+                      Tidak ada tugas aktif.
                     </p>
                   </div>
                 ) : (
-                  <div className="divide-y divide-[var(--border-subtle)]">
+                  <div className="divide-y divide-[var(--border-widget)]">
                     {liveActiveTasks.slice(0, 6).map(({ task, meta }) => (
                       <ActiveTaskRow
                         key={task.id}
@@ -1621,27 +1651,27 @@ export default function NotificationBell({
               </div>
             )}
 
-            {/* Konten Mode Tamu pada tab non-tugas */}
+            {/* Konten Mode Tamu */}
             {isGuest ? (
               !showActiveTasksPanel ? (
                 <div className="p-7 text-center space-y-2.5">
-                  <Bell className="w-7 h-7 text-[var(--text-muted)] mx-auto opacity-60" />
+                  <Bell className="w-7 h-7 text-[var(--text-muted)] mx-auto" />
                   <p className="text-xs font-extrabold text-[var(--text-primary)]">
-                    Masuk untuk notifikasi personal.
+                    Masuk untuk notifikasi.
                   </p>
                   <button
                     type="button"
                     onClick={handleGuestLoginClick}
-                    className="btn-primary px-3.5 py-1.5 text-xs"
+                    className="btn-primary tactile-btn px-3.5 py-1.5 text-xs"
                   >
                     <LogIn className="w-3.5 h-3.5" />
                     <span>Masuk</span>
                   </button>
                 </div>
               ) : (
-                <div className="px-3.5 py-2.5 bg-[var(--bg-subtle)]/75 flex items-center justify-between gap-2 text-[11px]">
+                <div className="px-3.5 py-2.5 bg-[var(--surface-sub)] flex items-center justify-between gap-2 text-[11px]">
                   <span className="text-[var(--text-secondary)] font-medium">
-                    Masuk untuk checklist &amp; notifikasi.
+                    Masuk untuk notifikasi.
                   </span>
                   <button
                     type="button"
@@ -1658,7 +1688,7 @@ export default function NotificationBell({
             ) : totalFilteredCount === 0 ? (
               !(activeCategory === 'tugas' && activeTaskCount > 0 && !onlyUnread) && (
                 <div className="p-7 text-center space-y-1">
-                  <Bell className="w-6 h-6 text-[var(--text-muted)] mx-auto opacity-60" />
+                  <Bell className="w-6 h-6 text-[var(--text-muted)] mx-auto" />
                   <p className="text-xs font-extrabold text-[var(--text-primary)]">
                     {onlyUnread ? 'Semua sudah dibaca.' : 'Belum ada notifikasi.'}
                   </p>
@@ -1668,10 +1698,10 @@ export default function NotificationBell({
               <div>
                 {recentList.length > 0 && (
                   <div>
-                    <div className="px-3.5 py-1.5 bg-[var(--bg-subtle)] border-b border-[var(--border-subtle)] text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] tabular-nums">
+                    <div className="px-3.5 py-1.5 bg-[var(--surface-sub)] border-b border-[var(--border-widget)] text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] tabular-nums">
                       Terbaru ({recentList.length})
                     </div>
-                    <div className="divide-y divide-[var(--border-subtle)]">
+                    <div className="divide-y divide-[var(--border-widget)]">
                       {recentList.map((notif, idx) => (
                         <NotifItemRow
                           key={notif.id}
@@ -1694,10 +1724,10 @@ export default function NotificationBell({
 
                 {earlierList.length > 0 && (
                   <div>
-                    <div className="px-3.5 py-1.5 bg-[var(--bg-subtle)] border-y border-[var(--border-subtle)] text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] tabular-nums">
+                    <div className="px-3.5 py-1.5 bg-[var(--surface-sub)] border-y border-[var(--border-widget)] text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] tabular-nums">
                       Sebelumnya ({earlierList.length})
                     </div>
-                    <div className="divide-y divide-[var(--border-subtle)]">
+                    <div className="divide-y divide-[var(--border-widget)]">
                       {earlierList.map((notif, idx) => (
                         <NotifItemRow
                           key={notif.id}
@@ -1721,26 +1751,19 @@ export default function NotificationBell({
             )}
           </div>
 
-          {/* Footer Pintasan & Bersihkan Dibaca */}
+          {/* Footer — Tanpa Teks Pintasan Keyboard */}
           {!isGuest && totalFilteredCount > 0 && (
-            <div className="px-3.5 py-2 bg-[var(--bg-subtle)]/75 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
-              <span className="hidden sm:inline">
-                <strong className="text-[var(--text-secondary)]">↑↓</strong> pilih •{' '}
-                <strong className="text-[var(--text-secondary)]">Enter</strong> buka
-              </span>
-              {readCountInView > 0 ? (
+            <div className="px-3.5 py-2 bg-[var(--surface-sub)] border-t border-[var(--border-widget)] flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+              <span className="font-semibold tabular-nums">{totalFilteredCount} item</span>
+              {readCountInView > 0 && (
                 <button
                   type="button"
                   onClick={handleClearReadInView}
-                  className="ml-auto inline-flex items-center gap-1 font-bold text-[var(--accent-royal)] hover:text-[#E11D48] dark:hover:text-[#FB7185] transition-colors duration-200 cursor-pointer"
+                  className="inline-flex items-center gap-1 font-bold text-[var(--accent-royal)] hover:text-[var(--status-danger-text)] transition-colors duration-150 cursor-pointer"
                 >
                   <Eraser className="w-3 h-3" />
                   <span>Bersihkan ({readCountInView})</span>
                 </button>
-              ) : (
-                <span className="ml-auto text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
-                  {totalFilteredCount} item
-                </span>
               )}
             </div>
           )}

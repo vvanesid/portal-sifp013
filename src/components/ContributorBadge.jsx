@@ -39,17 +39,17 @@ const TIER_ICON_MAP = {
 const BADGE_PRESETS = {
   admin: {
     label: 'Admin',
-    cls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/50 dark:bg-sky-400/20 dark:text-[#7DD3FC] dark:border-[#38BDF8]/50',
+    cls: 'bg-[#0F172A] text-[#38BDF8] border-[#154C73] dark:bg-[#0C2538] dark:text-[#7DD3FC] dark:border-[#1E6091]',
     Icon: Crown,
   },
   superadmin: {
     label: 'Admin',
-    cls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/50 dark:bg-sky-400/20 dark:text-[#7DD3FC] dark:border-[#38BDF8]/50',
+    cls: 'bg-[#0F172A] text-[#38BDF8] border-[#154C73] dark:bg-[#0C2538] dark:text-[#7DD3FC] dark:border-[#1E6091]',
     Icon: Crown,
   },
   ketua_kelas: {
     label: 'Ketua Kelas',
-    cls: 'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/45 dark:bg-sky-400/18 dark:text-[#7DD3FC] dark:border-[#38BDF8]/45',
+    cls: 'bg-[#0F172A] text-[#38BDF8] border-[#154C73] dark:bg-[#0C2538] dark:text-[#7DD3FC] dark:border-[#1E6091]',
     Icon: Crown,
   },
   sekretaris: {
@@ -64,7 +64,7 @@ const BADGE_PRESETS = {
   },
   panitia: {
     label: 'Panitia',
-    cls: 'bg-[var(--bg-muted)] text-[var(--text-primary)] border-[var(--border-strong)]',
+    cls: 'bg-[var(--surface-2)] text-[var(--text-primary)] border-[var(--border-strong)]',
     Icon: Tent,
   },
   pengurus: {
@@ -79,7 +79,7 @@ const BADGE_PRESETS = {
   },
   developer: {
     label: 'Developer',
-    cls: 'bg-indigo-500/12 text-indigo-700 border-indigo-500/35 dark:bg-indigo-400/18 dark:text-indigo-300 dark:border-indigo-400/40',
+    cls: 'badge-indigo',
     Icon: Code2,
   },
   solution: {
@@ -94,7 +94,7 @@ const BADGE_PRESETS = {
   },
   kontributor: {
     label: 'Kontributor',
-    cls: 'badge-info',
+    cls: 'badge-royal',
     Icon: Sparkles,
   },
   anonim: {
@@ -104,7 +104,7 @@ const BADGE_PRESETS = {
   },
   private_mention: {
     label: 'Khusus Mention',
-    cls: 'bg-indigo-500/14 text-indigo-700 border-indigo-500/35 dark:bg-indigo-400/18 dark:text-indigo-300 dark:border-indigo-400/40',
+    cls: 'badge-indigo',
     Icon: Lock,
   },
 };
@@ -167,6 +167,7 @@ const ContributorBadge = memo(function ContributorBadge({
           label: 'Mod Kelas',
           cls: 'badge-danger',
           Icon: ShieldCheck,
+          isTierBadge: false,
         };
       }
       if (!progress) return null;
@@ -175,6 +176,7 @@ const ContributorBadge = memo(function ContributorBadge({
         label: tier.label,
         cls: tier.badgeClass,
         Icon: TIER_ICON_MAP[tier.iconKey] || Award,
+        isTierBadge: true,
       };
     }
 
@@ -184,7 +186,8 @@ const ContributorBadge = memo(function ContributorBadge({
     })
       .toLowerCase()
       .replace(/[\s-]+/g, '_');
-    return BADGE_PRESETS[raw] || BADGE_PRESETS.kontributor;
+    const preset = BADGE_PRESETS[raw] || BADGE_PRESETS.kontributor;
+    return { ...preset, isTierBadge: false };
   }, [isPointsMode, isModerator, progress, type, role]);
 
   const displayLabel = useMemo(() => {
@@ -224,20 +227,21 @@ const ContributorBadge = memo(function ContributorBadge({
       : null;
 
   const shapeClass = isPointsMode ? 'rounded-full font-bold' : 'rounded-md font-extrabold';
+  const clayClass = badgeSpec.isTierBadge ? 'clay-badge' : '';
   const extraClassName = typeof className === 'string' ? className : '';
 
   return (
     <span
       title={safeTitle}
-      className={`inline-flex items-center border leading-none shrink-0 select-none ${shapeClass} ${badgeSpec.cls} ${sizeSpec.wrap} ${extraClassName}`}
+      className={`inline-flex items-center border leading-none shrink-0 select-none transition-colors duration-200 ${shapeClass} ${clayClass} ${badgeSpec.cls} ${sizeSpec.wrap} ${extraClassName}`}
     >
       {showIcon && <IconComp className={`${sizeSpec.icon} shrink-0`} />}
       <span>{displayLabel}</span>
       {isPointsMode && showPoints && !isModerator && (
-        <span className="opacity-75 font-extrabold tabular-nums">· {safePoints}p</span>
+        <span className="font-extrabold tabular-nums">· {safePoints}p</span>
       )}
       {!isPointsMode && safeCount !== null && (
-        <span className="px-1 py-0.2 rounded bg-black/10 text-[9px] font-black tabular-nums">
+        <span className="px-1 py-0.2 rounded bg-[var(--surface-1)] text-[var(--text-primary)] border border-[var(--border-solid)] text-[9px] font-black tabular-nums">
           {safeCount}
         </span>
       )}

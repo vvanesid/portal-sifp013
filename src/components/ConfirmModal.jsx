@@ -275,11 +275,11 @@ export default function ConfirmModal({
     }
 
     return {
-      title: customTitle || 'Konfirmasi Aksi',
+      title: customTitle || 'Konfirmasi',
       accentLine: 'from-[#2563EB] via-[#3B82F6] to-[#38BDF8]',
       iconWrapCls: 'badge-royal',
       icon: <CheckCircle2 className="w-5 h-5" />,
-      confirmBtnCls: 'btn-primary',
+      confirmBtnCls: 'btn-primary tactile-btn',
       impactBoxCls: 'badge-royal',
     };
   }, [variant, options.title, hasManagerRole]);
@@ -334,13 +334,11 @@ export default function ConfirmModal({
       }
     : {
         label: 'Akun',
-        cls: 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)]',
+        cls: 'bg-[var(--surface-2)] text-[var(--text-secondary)] border border-[var(--border-solid)]',
         icon: <UserCheck className="w-3 h-3" />,
       };
 
-  const defaultImpactText = hasManagerRole
-    ? 'Perubahan langsung berlaku untuk seluruh kelas.'
-    : null;
+  const defaultImpactText = hasManagerRole ? 'Berlaku untuk seluruh kelas.' : null;
 
   const resolvedImpactNote =
     options.impactNote !== undefined
@@ -356,7 +354,7 @@ export default function ConfirmModal({
       aria-labelledby={titleId}
       aria-describedby={descId}
       data-confirm-modal="true"
-      className="fixed inset-0 z-[10050] flex items-center justify-center p-4 bg-[#090E17]/65 backdrop-blur-xs animate-fade-in"
+      className="fixed inset-0 z-[10050] flex items-center justify-center p-4 portal-modal-backdrop animate-fade-in"
       onMouseDown={handleBackdropMouseDown}
       onClick={handleBackdropClick}
     >
@@ -364,7 +362,7 @@ export default function ConfirmModal({
         ref={dialogRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="liquid-glass-strong relative w-full max-w-md rounded-2xl overflow-hidden animate-card-enter focus:outline-none"
+        className="relative w-full max-w-md rounded-2xl bg-[var(--surface-1)] text-[var(--text-primary)] border border-[var(--border-strong)] shadow-[var(--floating-shadow)] overflow-hidden animate-card-enter focus:outline-none"
       >
         {/* Garis Aksen Semantik */}
         <div
@@ -372,8 +370,8 @@ export default function ConfirmModal({
           className={`h-[2.5px] w-full bg-gradient-to-r ${theme.accentLine}`}
         />
 
-        {/* Header Minimalis */}
-        <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
+        {/* Header Solid */}
+        <div className="px-5 py-4 border-b border-[var(--border-solid)] flex items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
             <div
               className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${theme.iconWrapCls}`}
@@ -408,9 +406,9 @@ export default function ConfirmModal({
             type="button"
             disabled={submitting}
             onClick={() => onCloseRef.current?.()}
-            title="Tutup (Esc)"
+            title="Tutup"
             aria-label="Tutup dialog"
-            className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-all duration-200 active:scale-95 disabled:opacity-40 cursor-pointer shrink-0"
+            className="w-9 h-9 rounded-full bg-[var(--surface-2)] hover:bg-[var(--bg-muted)] border border-[var(--border-solid)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-200 active:scale-95 disabled:opacity-40 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -420,7 +418,7 @@ export default function ConfirmModal({
         {(safeTargetLabel || resolvedImpactNote || actionError || requireKeyword || requireAck) && (
           <div className="px-5 py-4 space-y-3">
             {safeTargetLabel && (
-              <div className="px-3.5 py-2.5 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-xs">
+              <div className="px-3.5 py-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border-solid)] text-xs">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] block">
                   Target
                 </span>
@@ -448,13 +446,13 @@ export default function ConfirmModal({
             )}
 
             {requireKeyword && (
-              <div className="p-3.5 rounded-xl bg-[var(--bg-subtle)] border border-rose-500/35 space-y-2">
+              <div className="p-3.5 rounded-xl bg-[var(--surface-2)] border border-[var(--status-danger-border)] space-y-2">
                 <label
                   htmlFor={keywordInputId}
                   className="block text-xs font-bold text-[var(--text-primary)]"
                 >
                   Ketik{' '}
-                  <span className="px-1.5 py-0.5 rounded badge-danger font-black">
+                  <span className="px-1.5 py-0.5 rounded badge-danger font-mono font-black">
                     {requireKeyword}
                   </span>{' '}
                   untuk lanjut:
@@ -479,13 +477,13 @@ export default function ConfirmModal({
                   }}
                   disabled={submitting}
                   placeholder={requireKeyword}
-                  className="w-full px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-extrabold uppercase tracking-wider text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-rose-500/40 focus:border-[#E11D48] dark:focus:border-[#FB7185] transition-colors duration-200"
+                  className="w-full px-3 py-2 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-xs font-mono font-extrabold uppercase tracking-wider text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--status-danger-text)] focus:border-[var(--status-danger-text)] transition-colors duration-200"
                 />
               </div>
             )}
 
             {requireAck && !requireKeyword && (
-              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-[var(--accent-royal-border)] transition-colors duration-200 cursor-pointer select-none">
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border-solid)] hover:border-[var(--accent-royal-border)] transition-colors duration-200 cursor-pointer select-none">
                 <input
                   ref={ackCheckboxRef}
                   type="checkbox"
@@ -498,25 +496,22 @@ export default function ConfirmModal({
                   className="mt-0.5 w-4 h-4 rounded accent-[var(--accent-royal)] focus:ring-2 focus:ring-[var(--accent-royal)] cursor-pointer"
                 />
                 <span className="text-xs font-semibold text-[var(--text-secondary)] leading-snug">
-                  Paham, lanjutkan permanen.
+                  Saya paham, lanjutkan permanen.
                 </span>
               </label>
             )}
           </div>
         )}
 
-        {/* Footer Tombol Semantik */}
-        <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/75 flex items-center justify-end gap-2.5">
+        {/* Footer Solid — Tanpa Label Pintasan Keyboard */}
+        <div className="px-5 py-3.5 border-t border-[var(--border-solid)] bg-[var(--surface-2)] flex items-center justify-end gap-2.5">
           <button
             type="button"
             disabled={submitting}
             onClick={() => onCloseRef.current?.()}
             className="btn-ghost px-4 py-2 text-xs"
           >
-            <span>{safeCancelText}</span>
-            <kbd className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-semibold text-[var(--text-muted)]">
-              Esc
-            </kbd>
+            {safeCancelText}
           </button>
 
           <button

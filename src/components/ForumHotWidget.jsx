@@ -1,9 +1,10 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { usePortalData } from '../context/PortalContext';
 import {
   PORTAL_EVENTS,
   createDebouncedFn,
+  createThrottledFn,
   normalizeEmail,
   onPortalEvent,
   readSecureStorageJson,
@@ -13,6 +14,7 @@ import {
   sanitizePlainText,
   writeStorageJson,
 } from '../utils/portalUtils';
+import { isModeratorEmail } from '../utils/contributorUtils';
 import SafeAvatar from './SafeAvatar';
 import {
   InlineFormattedSnippet,
@@ -26,6 +28,7 @@ import {
   parseAttachmentLinks,
 } from '../utils/forumHelpers';
 import {
+  ArrowBigUp,
   ArrowRight,
   CheckCircle2,
   ChevronRight,
@@ -37,6 +40,7 @@ import {
   Paperclip,
   Pin,
   RotateCcw,
+  ShieldCheck,
 } from 'lucide-react';
 
 const HOT_FORUM_CACHE_KEY = 'sifp013_forum_hot_cache_v3';
@@ -194,12 +198,21 @@ function readCachedForumSnapshot() {
   return null;
 }
 
+function formatSupportLabel(count) {
+  return count === 0 ? 'Belum ada dukungan' : `${count} dukungan`;
+}
+
+function formatReplyTitle(count) {
+  return count === 0 ? 'Belum ada komentar' : `${count} komentar`;
+}
+
 function ForumHotWidget({
   onOpenThread,
+  onQuickPreview,
   onOpenForum,
   onOpenLogin,
   onViewAll,
-  viewAllLabel = 'Lihat semua',
+  viewAllLabel = 'Semua',
   limit = 3,
   variant = 'default',
   isGuest: isGuestProp,
@@ -217,6 +230,7 @@ function ForumHotWidget({
 
   const hasExternalData = Array.isArray(externalThreads);
   const isSidebar = variant === 'sidebar';
+  const widgetTitle = isSidebar ? 'Teratas' : 'Terhangat';
   const headerAction = onViewAll || onOpenForum;
 
   const mahasiswaMap = useMemo(() => {
@@ -240,6 +254,7 @@ function ForumHotWidget({
   const [threads, setThreads] = useState(() => initialCache?.threads || []);
   const [comments, setComments] = useState(() => initialCache?.comments || []);
   const [selectedKategori, setSelectedKategori] = useState('Semua');
+  const [catPill, setCatPill] = useState({ left: 0, width: 0, visible: false });
   const [localSolutions, setLocalSolutions] = useState(() => {
     const raw = readStorageJson(SOLUTIONS_STORAGE_KEY, {});
     return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -252,6 +267,8 @@ function ForumHotWidget({
   const fetchSeqRef = useRef(0);
   const isMountedRef = useRef(true);
   const mahasiswaMapRef = useRef(mahasiswaMap);
+  const catSegRef = useRef(null);
+  const catBtnRefs = useRef({});
 
   useEffect(() => {
     mahasiswaMapRef.current = mahasiswaMap;
@@ -455,8 +472,6 @@ function ForumHotWidget({
     document.addEventListener('visibilitychange', handleResume);
     window.addEventListener('pageshow', handleResume);
     window.addEventListener('storage', handleStorage);
-    window.addEventListener('profil-updated', debouncedFetch);
-    window.addEventListener('sifp013-roster-updated', debouncedFetch);
 
     return () => {
       cancelled = true;
@@ -468,8 +483,6 @@ function ForumHotWidget({
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('pageshow', handleResume);
       window.removeEventListener('storage', handleStorage);
-      window.removeEventListener('profil-updated', debouncedFetch);
-      window.removeEventListener('sifp013-roster-updated', debouncedFetch);
       if (channel) {
         supabase.removeChannel(channel);
       }
@@ -499,6 +512,38 @@ function ForumHotWidget({
     if (Array.isArray(externalComments)) return externalComments;
     return comments;
   }, [isLoggedIn, externalComments, comments]);
+
+  // Shared-Element Sliding Pill untuk deretan tab kategori desktop
+  const measureCatPill = useCallback(() => {
+    const activeBtn = catBtnRefs.current[selectedKategori];
+    if (!catSegRef.current || !activeBtn) {
+      setCatPill((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+      return;
+    }
+    const nextLeft = activeBtn.offsetLeft;
+    const nextWidth = activeBtn.offsetWidth;
+    setCatPill((prev) => {
+      if (prev.visible && prev.left === nextLeft && prev.width === nextWidth) {
+        return prev;
+      }
+      return { left: nextLeft, width: nextWidth, visible: nextWidth > 0 };
+    });
+  }, [selectedKategori]);
+
+  useLayoutEffect(() => {
+    if (!isLoggedIn || isSidebar || activeThreadsSource.length === 0) return;
+    measureCatPill();
+  }, [measureCatPill, isLoggedIn, isSidebar, activeThreadsSource.length]);
+
+  useEffect(() => {
+    if (!isLoggedIn || isSidebar) return undefined;
+    const onResize = createThrottledFn(measureCatPill, 100);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => {
+      onResize.cancel();
+      window.removeEventListener('resize', onResize);
+    };
+  }, [isLoggedIn, isSidebar, measureCatPill]);
 
   const commentCountMap = useMemo(() => {
     const counts = {};
@@ -577,14 +622,23 @@ function ForumHotWidget({
   );
 
   const handleOpenCard = useCallback(
-    (threadId) => {
+    (thread, replyCount, isSolved) => {
+      if (typeof onQuickPreview === 'function') {
+        onQuickPreview({
+          type: 'thread',
+          data: thread,
+          replyCount,
+          isSolved,
+        });
+        return;
+      }
       if (onOpenThread) {
-        onOpenThread(threadId);
+        onOpenThread(thread.id);
       } else {
         headerAction?.();
       }
     },
-    [onOpenThread, headerAction]
+    [onQuickPreview, onOpenThread, headerAction]
   );
 
   const handleGoLogin = useCallback(() => {
@@ -600,42 +654,42 @@ function ForumHotWidget({
   // LOCKED STATE UNTUK MODE TAMU (TIDAK ADA KUERI ATAU CUPLIKAN THREAD)
   if (!isLoggedIn) {
     return (
-      <section className="surface-card rounded-2xl overflow-hidden animate-fade-in">
-        <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+      <section className="surface-widget rounded-2xl overflow-hidden animate-fade-in">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-widget)] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
               <Flame className="w-3.5 h-3.5" />
             </div>
-            <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
-              Diskusi Hangat
+            <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] whitespace-nowrap">
+              {widgetTitle}
             </h3>
           </div>
           <span className="badge-warning inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
             <Lock className="w-2.5 h-2.5" />
-            <span>Khusus Anggota</span>
+            <span>Anggota</span>
           </span>
         </div>
 
         <div className="p-5 sm:p-6 text-center space-y-3">
-          <div className="w-11 h-11 rounded-2xl badge-royal flex items-center justify-center mx-auto">
+          <div className="w-12 h-12 clay-icon badge-royal flex items-center justify-center mx-auto">
             <Lock className="w-5 h-5" />
           </div>
-          <div className="space-y-1 max-w-sm mx-auto">
+          <div className="space-y-1 max-w-xs mx-auto">
             <h4 className="text-sm font-extrabold text-[var(--text-primary)]">
-              Diskusi Kelas Terkunci
+              Forum Terkunci
             </h4>
-            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              Masuk untuk melihat dan ikut berdiskusi bersama anggota kelas.
+            <p className="text-xs text-[var(--text-secondary)]">
+              Masuk untuk membuka forum.
             </p>
           </div>
           <div className="pt-1">
             <button
               type="button"
               onClick={handleGoLogin}
-              className="btn-primary px-4 py-2 text-xs rounded-full active:scale-95"
+              className="btn-primary tactile-btn px-4 py-2 text-xs rounded-full"
             >
               <LogIn className="w-3.5 h-3.5" />
-              <span>Masuk untuk Akses Forum</span>
+              <span>Masuk</span>
             </button>
           </div>
         </div>
@@ -644,36 +698,54 @@ function ForumHotWidget({
   }
 
   return (
-    <section className="surface-card rounded-2xl overflow-hidden animate-fade-in">
+    <section className="surface-widget rounded-2xl overflow-hidden animate-fade-in">
       {/* Header Kompak */}
       <div
         className={`${
           isSidebar ? 'px-4 py-3' : 'px-4 sm:px-5 py-3.5'
-        } border-b border-[var(--border-subtle)] flex items-center justify-between gap-2`}
+        } border-b border-[var(--border-widget)] flex items-center justify-between gap-2`}
       >
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
             <Flame className="w-3.5 h-3.5" />
           </div>
-          <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
-            Diskusi Hangat
+          <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] whitespace-nowrap">
+            {widgetTitle}
           </h3>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
           {!isSidebar && activeThreadsSource.length > 0 && (
-            <div className="hidden md:inline-flex segmented-control" role="group">
+            <div
+              ref={catSegRef}
+              className="hidden md:inline-flex segmented-control"
+              role="group"
+              aria-label="Filter kategori diskusi"
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  width: `${catPill.width}px`,
+                  transform: `translate3d(${catPill.left}px, 0, 0)`,
+                  opacity: catPill.visible ? 1 : 0,
+                }}
+                className="sliding-pill-thumb"
+              />
               {QUICK_CATEGORIES.map((kat) => {
                 const active = selectedKategori === kat;
                 return (
                   <button
                     key={kat}
+                    ref={(el) => {
+                      if (el) catBtnRefs.current[kat] = el;
+                      else delete catBtnRefs.current[kat];
+                    }}
                     type="button"
                     aria-pressed={active}
                     onClick={() => setSelectedKategori(kat)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors duration-200 cursor-pointer ${
+                    className={`relative z-10 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors duration-150 cursor-pointer ${
                       active
-                        ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
+                        ? 'text-white'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -688,7 +760,7 @@ function ForumHotWidget({
             <button
               type="button"
               onClick={headerAction}
-              className="group inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-extrabold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-200 cursor-pointer shrink-0"
+              className="group inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-extrabold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0 whitespace-nowrap"
             >
               <span>{isSidebar ? viewAllLabel : 'Forum'}</span>
               <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -697,9 +769,9 @@ function ForumHotWidget({
         </div>
       </div>
 
-      {/* Filter Horizontal dengan Edge-Fade */}
+      {/* Filter Horizontal dengan Edge-Fade (Mobile) */}
       {activeThreadsSource.length > 0 && !isSidebar && (
-        <div className="flex md:hidden scroll-fade-x items-center gap-1.5 px-4 py-2 border-b border-[var(--border-subtle)] overflow-x-auto no-scrollbar">
+        <div className="flex md:hidden scroll-fade-x items-center gap-1.5 px-4 py-2 border-b border-[var(--border-widget)] overflow-x-auto no-scrollbar">
           {QUICK_CATEGORIES.map((kat) => {
             const active = selectedKategori === kat;
             return (
@@ -708,10 +780,10 @@ function ForumHotWidget({
                 type="button"
                 aria-pressed={active}
                 onClick={() => setSelectedKategori(kat)}
-                className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-colors duration-200 shrink-0 cursor-pointer ${
+                className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-colors duration-150 shrink-0 cursor-pointer ${
                   active
-                    ? 'bg-[var(--accent-royal)] text-white border-transparent'
-                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)]'
+                    : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {getKategoriShortLabel(kat)}
@@ -723,7 +795,7 @@ function ForumHotWidget({
 
       {/* Konten Daftar */}
       {loading ? (
-        <div className="divide-y divide-[var(--border-subtle)]" aria-hidden="true">
+        <div className="divide-y divide-[var(--border-widget)]" aria-hidden="true">
           {[1, 2, 3].map((idx) => (
             <div key={idx} className="px-4 py-3 flex items-start gap-2.5">
               <div className="w-7 h-7 rounded-full skeleton-shimmer shrink-0" />
@@ -736,58 +808,60 @@ function ForumHotWidget({
           ))}
         </div>
       ) : hotThreads.length === 0 ? (
-        <div className="px-4 py-4 flex flex-wrap items-center justify-between gap-2">
+        <div
+          key={`empty-${selectedKategori}`}
+          className="px-4 py-4 flex flex-wrap items-center justify-between gap-2 animate-fade-in"
+        >
           <span className="text-xs font-semibold text-[var(--text-muted)]">
             {selectedKategori === 'Semua'
               ? 'Belum ada diskusi.'
               : `Kosong di ${getKategoriShortLabel(selectedKategori)}.`}
           </span>
-          {selectedKategori !== 'Semua' ? (
+          {selectedKategori !== 'Semua' && (
             <button
               type="button"
               onClick={() => setSelectedKategori('Semua')}
               className="btn-ghost px-2.5 py-1 text-xs inline-flex items-center gap-1"
             >
               <RotateCcw className="w-3 h-3" />
-              <span>Reset Filter</span>
+              <span>Reset</span>
             </button>
-          ) : (
-            headerAction && (
-              <button
-                type="button"
-                onClick={headerAction}
-                className="btn-primary px-3 py-1 text-xs"
-              >
-                <MessageSquare className="w-3 h-3" />
-                <span>Mulai</span>
-              </button>
-            )
           )}
         </div>
       ) : isSidebar ? (
-        <div className="divide-y divide-[var(--border-subtle)]">
-          {hotThreads.map((thread, idx) => {
+        <div
+          key={`sidebar-${selectedKategori}`}
+          className="hover-dim-list divide-y divide-[var(--border-widget)] animate-fade-in"
+        >
+          {hotThreads.map((thread) => {
             const author = resolveAuthor(thread);
             const upvoteCount = Array.isArray(thread.upvotes) ? thread.upvotes.length : 0;
             const replyCount = commentCountMap[String(thread.id)] || 0;
             const isSolved = Boolean(
               thread.solution_comment_id || localSolutions?.[String(thread.id)]
             );
+            const isPrivateMention = Boolean(thread.is_mention_only);
+            const isModPost = !thread.is_anonymous && isModeratorEmail(thread.author_email);
 
             return (
               <article
                 key={thread.id}
                 role="button"
                 tabIndex={0}
-                onClick={() => handleOpenCard(thread.id)}
+                onClick={() => handleOpenCard(thread, replyCount, isSolved)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    handleOpenCard(thread.id);
+                    handleOpenCard(thread, replyCount, isSolved);
                   }
                 }}
-                style={{ animationDelay: `${Math.min(idx, 5) * 30}ms` }}
-                className="animate-card-enter group px-3.5 py-2.5 flex items-center gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors duration-200 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-royal)]"
+                className={`hover-dim-item group px-3.5 py-2.5 flex items-center gap-2.5 transition-[opacity,background-color] duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-royal)] ${
+                  isPrivateMention
+                    ? 'forum-card-special-private hover:bg-[var(--surface-sub)]'
+                    : isModPost
+                    ? 'forum-card-special-mod hover:bg-[var(--surface-sub)]'
+                    : 'bg-transparent hover:bg-[var(--surface-sub)]'
+                }`}
               >
                 {author.isAnonymous ? (
                   <span
@@ -800,9 +874,9 @@ function ForumHotWidget({
                   <SafeAvatar
                     src={author.avatarUrl}
                     alt={author.name}
-                    className="w-7 h-7 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
+                    className="w-7 h-7 rounded-full object-cover border border-[var(--border-solid)] shrink-0 bg-[var(--surface-1)]"
                     fallback={
-                      <span className="w-7 h-7 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0">
+                      <span className="w-7 h-7 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0">
                         {getInitials(author.name)}
                       </span>
                     }
@@ -810,28 +884,42 @@ function ForumHotWidget({
                 )}
 
                 <div className="flex-1 min-w-0">
-                  <h4 className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-200 line-clamp-2 leading-snug">
+                  <h4 className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-150 line-clamp-2 leading-snug">
                     {thread.judul}
                   </h4>
                   <div className="mt-1 flex items-center gap-2 text-[10.5px] text-[var(--text-muted)] tabular-nums">
-                    <span className="inline-flex items-center gap-0.5 font-bold text-[var(--accent-royal)]">
-                      <Flame className="w-3 h-3" />
+                    <span
+                      title={formatSupportLabel(upvoteCount)}
+                      aria-label={formatSupportLabel(upvoteCount)}
+                      className="inline-flex items-center gap-0.5 font-bold text-[var(--accent-royal)]"
+                    >
+                      <ArrowBigUp className="w-3.5 h-3.5" />
                       <span>{upvoteCount}</span>
                     </span>
-                    <span className="inline-flex items-center gap-0.5">
+                    <span
+                      title={formatReplyTitle(replyCount)}
+                      aria-label={formatReplyTitle(replyCount)}
+                      className="inline-flex items-center gap-0.5"
+                    >
                       <MessageSquare className="w-3 h-3" />
                       <span>{replyCount}</span>
                     </span>
-                    {thread.is_mention_only && (
+                    {isPrivateMention && (
                       <Lock
                         title="Khusus Mention"
                         className="w-3 h-3 text-[var(--accent-indigo)] shrink-0"
                       />
                     )}
+                    {isModPost && (
+                      <ShieldCheck
+                        title="Mod Kelas"
+                        className="w-3 h-3 text-[var(--status-danger-text)] shrink-0"
+                      />
+                    )}
                     {isSolved && (
                       <CheckCircle2
                         title="Terjawab"
-                        className="w-3 h-3 text-[#059669] dark:text-[#34D399] shrink-0"
+                        className="w-3 h-3 text-[var(--status-success-text)] shrink-0"
                       />
                     )}
                     {thread.is_pinned && (
@@ -843,20 +931,25 @@ function ForumHotWidget({
                   </div>
                 </div>
 
-                <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] group-hover:translate-x-0.5 transition-all duration-200 shrink-0" />
+                <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] group-hover:translate-x-0.5 transition-transform duration-150 shrink-0" />
               </article>
             );
           })}
         </div>
       ) : (
-        <div className="divide-y divide-[var(--border-subtle)]">
-          {hotThreads.map((thread, idx) => {
+        <div
+          key={`list-${selectedKategori}`}
+          className="hover-dim-list divide-y divide-[var(--border-widget)] animate-fade-in"
+        >
+          {hotThreads.map((thread) => {
             const author = resolveAuthor(thread);
             const upvoteCount = Array.isArray(thread.upvotes) ? thread.upvotes.length : 0;
             const replyCount = commentCountMap[String(thread.id)] || 0;
             const isSolved = Boolean(
               thread.solution_comment_id || localSolutions?.[String(thread.id)]
             );
+            const isPrivateMention = Boolean(thread.is_mention_only);
+            const isModPost = !thread.is_anonymous && isModeratorEmail(thread.author_email);
             const attachmentLinks = parseAttachmentLinks(thread.link_lampiran);
             const attachmentSummary =
               attachmentLinks.length > 0 ? getAttachmentSummaryLabel(thread.link_lampiran) : '';
@@ -866,15 +959,20 @@ function ForumHotWidget({
                 key={thread.id}
                 role="button"
                 tabIndex={0}
-                onClick={() => handleOpenCard(thread.id)}
+                onClick={() => handleOpenCard(thread, replyCount, isSolved)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    handleOpenCard(thread.id);
+                    handleOpenCard(thread, replyCount, isSolved);
                   }
                 }}
-                style={{ animationDelay: `${Math.min(idx, 5) * 30}ms` }}
-                className="animate-card-enter group px-4 sm:px-5 py-3.5 flex items-start gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors duration-200 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-royal)]"
+                className={`hover-dim-item group px-4 sm:px-5 py-3.5 flex items-start gap-2.5 transition-[opacity,background-color] duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-royal)] ${
+                  isPrivateMention
+                    ? 'forum-card-special-private hover:bg-[var(--surface-sub)]'
+                    : isModPost
+                    ? 'forum-card-special-mod hover:bg-[var(--surface-sub)]'
+                    : 'bg-transparent hover:bg-[var(--surface-sub)]'
+                }`}
               >
                 {author.isAnonymous ? (
                   <span
@@ -887,9 +985,9 @@ function ForumHotWidget({
                   <SafeAvatar
                     src={author.avatarUrl}
                     alt={author.name}
-                    className="w-7 h-7 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)] mt-0.5"
+                    className="w-7 h-7 rounded-full object-cover border border-[var(--border-solid)] shrink-0 bg-[var(--surface-1)] mt-0.5"
                     fallback={
-                      <span className="w-7 h-7 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
+                      <span className="w-7 h-7 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] text-[9.5px] font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5">
                         {getInitials(author.name)}
                       </span>
                     }
@@ -908,7 +1006,16 @@ function ForumHotWidget({
                       >
                         · {formatTimeShort(thread.created_at)}
                       </span>
-                      {thread.is_mention_only && (
+                      {isModPost && (
+                        <span
+                          title="Mod Kelas"
+                          className="badge-danger inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full shrink-0"
+                        >
+                          <ShieldCheck className="w-2.5 h-2.5" />
+                          <span className="hidden sm:inline">Mod</span>
+                        </span>
+                      )}
+                      {isPrivateMention && (
                         <span
                           title="Khusus Mention"
                           className="badge-indigo inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full shrink-0"
@@ -926,13 +1033,13 @@ function ForumHotWidget({
                       {isSolved && (
                         <CheckCircle2
                           title="Terjawab"
-                          className="w-3 h-3 text-[#059669] dark:text-[#34D399] shrink-0"
+                          className="w-3 h-3 text-[var(--status-success-text)] shrink-0"
                         />
                       )}
                       {thread.is_locked && (
                         <Lock
                           title="Dikunci"
-                          className="w-3 h-3 text-[#D97706] dark:text-[#FBBF24] shrink-0"
+                          className="w-3 h-3 text-[var(--status-warning-text)] shrink-0"
                         />
                       )}
                     </div>
@@ -946,7 +1053,7 @@ function ForumHotWidget({
                     </span>
                   </div>
 
-                  <h4 className="text-[13.5px] line-clamp-1 font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-200 leading-snug">
+                  <h4 className="text-[13.5px] line-clamp-1 font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-150 leading-snug">
                     {thread.judul}
                   </h4>
 
@@ -976,15 +1083,23 @@ function ForumHotWidget({
                     </div>
 
                     <div className="flex items-center gap-2 font-bold text-[var(--text-secondary)] shrink-0 tabular-nums">
-                      <span className="inline-flex items-center gap-0.5">
-                        <Flame className="w-3 h-3 text-[var(--accent-royal)]" />
+                      <span
+                        title={formatSupportLabel(upvoteCount)}
+                        aria-label={formatSupportLabel(upvoteCount)}
+                        className="inline-flex items-center gap-0.5 text-[var(--accent-royal)]"
+                      >
+                        <ArrowBigUp className="w-3.5 h-3.5" />
                         <span>{upvoteCount}</span>
                       </span>
-                      <span className="inline-flex items-center gap-0.5">
+                      <span
+                        title={formatReplyTitle(replyCount)}
+                        aria-label={formatReplyTitle(replyCount)}
+                        className="inline-flex items-center gap-0.5"
+                      >
                         <MessageSquare className="w-3 h-3 text-[var(--text-muted)]" />
                         <span>{replyCount}</span>
                       </span>
-                      <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] group-hover:translate-x-0.5 transition-all duration-200" />
+                      <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] group-hover:translate-x-0.5 transition-transform duration-150" />
                     </div>
                   </div>
                 </div>

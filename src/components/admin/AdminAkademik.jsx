@@ -14,6 +14,7 @@ import {
   createDebouncedFn,
   emitPortalEvent,
   normalizeEmail,
+  onPortalEvent,
   readStorageJson,
   removeStorageKey,
   sanitizeHttpUrl,
@@ -35,6 +36,7 @@ import {
   FolderKanban,
   Loader2,
   MapPin,
+  MoreVertical,
   Plus,
   Search,
   Trash2,
@@ -154,32 +156,16 @@ function normalizeModulArray(rawModul) {
 function getDeadlineMeta(item, nowMs = Date.now()) {
   const deadlineMs = new Date(item?.deadline || 0).getTime();
   if (!Number.isFinite(deadlineMs) || deadlineMs <= 0) {
-    return {
-      key: 'active',
-      label: 'Aktif',
-      badgeCls: 'badge-royal',
-    };
+    return { key: 'active', label: 'Aktif', badgeCls: 'badge-royal' };
   }
   const diffMs = deadlineMs - nowMs;
   if (diffMs < 0) {
-    return {
-      key: 'overdue',
-      label: 'Lewat',
-      badgeCls: 'badge-danger',
-    };
+    return { key: 'overdue', label: 'Lewat', badgeCls: 'badge-danger' };
   }
   if (diffMs <= 24 * 60 * 60 * 1000) {
-    return {
-      key: 'urgent',
-      label: '< 24 Jam',
-      badgeCls: 'badge-warning',
-    };
+    return { key: 'urgent', label: '< 24 Jam', badgeCls: 'badge-warning' };
   }
-  return {
-    key: 'active',
-    label: 'Aktif',
-    badgeCls: 'badge-success',
-  };
+  return { key: 'active', label: 'Aktif', badgeCls: 'badge-success' };
 }
 
 function readAkademikCache() {
@@ -314,9 +300,10 @@ export default function AdminAkademik({
   const [tgDeadline, setTgDeadline] = useState(defaultDeadline);
   const [tgLink, setTgLink] = useState('');
   const [tgDeskripsi, setTgDeskripsi] = useState('');
-  const [tugasFilter, setTugasFilter] = useState('all'); // 'all' | 'active' | 'urgent' | 'overdue'
+  const [tugasFilter, setTugasFilter] = useState('all');
   const [editingTgId, setEditingTgId] = useState(null);
   const [editTgDraft, setEditTgDraft] = useState(null);
+  const [openTugasMenuId, setOpenTugasMenuId] = useState(null);
 
   // State Proses & Salin
   const [saving, setSaving] = useState(false);
@@ -337,13 +324,32 @@ export default function AdminAkademik({
     };
   }, []);
 
-  // Pembaruan jam lokal tiap 60 detik untuk status tenggat tugas (< 24 Jam / Lewat)
+  useEffect(() => {
+    if (!openTugasMenuId) return undefined;
+    const handleOutside = (e) => {
+      if (!e.target.closest?.('[data-tugas-menu-root="true"]')) {
+        setOpenTugasMenuId(null);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setOpenTugasMenuId(null);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside, { passive: true });
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [openTugasMenuId]);
+
   useEffect(() => {
     const tick = () => {
       if (!document.hidden) setNowMs(Date.now());
     };
     const intervalId = window.setInterval(tick, 60000);
-    document.addEventListener('visibilitychange', tick);
+    document.addEventListener('visibilitychange', tick, { passive: true });
     return () => {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', tick);
@@ -352,7 +358,6 @@ export default function AdminAkademik({
 
   const broadcastSync = useCallback((domain = 'all') => {
     emitPortalEvent(AKADEMIK_EVENT_NAME, { domain });
-    window.dispatchEvent(new Event('sifp013-akademik-updated'));
     if (domain === 'jadwal' || domain === 'all') {
       emitPortalEvent(PORTAL_EVENTS.JADWAL_UPDATED);
     }
@@ -431,6 +436,7 @@ export default function AdminAkademik({
         }, STRICT_MODE_JOIN_DELAY_MS)
       : null;
 
+    const unsubAkademik = onPortalEvent(AKADEMIK_EVENT_NAME, debouncedFetch);
     const handleStorage = (e) => {
       if (e.key === AKADEMIK_CACHE_KEY && isMountedRef.current) {
         const synced = readAkademikCache();
@@ -443,14 +449,13 @@ export default function AdminAkademik({
     };
 
     window.addEventListener('storage', handleStorage);
-    window.addEventListener('sifp013-akademik-updated', debouncedFetch);
 
     return () => {
       cancelled = true;
       if (joinTimer) window.clearTimeout(joinTimer);
       debouncedFetch.cancel();
+      unsubAkademik();
       window.removeEventListener('storage', handleStorage);
-      window.removeEventListener('sifp013-akademik-updated', debouncedFetch);
       if (channel) supabase.removeChannel(channel);
     };
   }, [fetchAllAkademik]);
@@ -1160,14 +1165,14 @@ export default function AdminAkademik({
   };
 
   const inputCls =
-    'w-full px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200';
+    'w-full px-3.5 py-2 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150';
   const editInputCls =
-    'w-full px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200';
+    'w-full px-3 py-1.5 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150';
 
   return (
     <div className="animate-fade-in space-y-5">
-      {/* Top Bar: Kembali + Switch Sub-Modul + Pilih Semester */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-subtle)]">
+      {/* Top Bar */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-widget)]">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -1175,13 +1180,13 @@ export default function AdminAkademik({
             className="btn-ghost px-3.5 py-2 text-xs group"
           >
             <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
-            <span>Menu Admin</span>
+            <span>Kembali</span>
           </button>
 
           <div className="segmented-control" role="tablist">
             {[
-              { id: 'matkul', label: 'Mata Kuliah', icon: BookOpen },
-              { id: 'jadwal', label: 'Jadwal Kuliah', icon: CalendarRange },
+              { id: 'matkul', label: 'Matkul', icon: BookOpen },
+              { id: 'jadwal', label: 'Jadwal', icon: CalendarRange },
               { id: 'tugas', label: 'Tugas', icon: CheckSquare },
             ].map((tab) => {
               const IconComp = tab.icon;
@@ -1195,10 +1200,11 @@ export default function AdminAkademik({
                   onClick={() => {
                     setActiveTab(tab.id);
                     setSearchQuery('');
+                    setOpenTugasMenuId(null);
                   }}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-200 cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                     active
-                      ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
+                      ? 'bg-[var(--accent-royal)] text-white'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -1218,9 +1224,9 @@ export default function AdminAkademik({
                 type="button"
                 aria-pressed={Number(selectedSmt) === Number(smt)}
                 onClick={() => setPickedSmt(smt)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-extrabold transition-colors duration-200 cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-extrabold transition-colors duration-150 cursor-pointer tabular-nums ${
                   Number(selectedSmt) === Number(smt)
-                    ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
+                    ? 'bg-[var(--accent-royal)] text-white'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -1238,14 +1244,14 @@ export default function AdminAkademik({
               aria-label="Cari data akademik"
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari..."
-              className="w-full pl-8 pr-8 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
+              className="w-full pl-8 pr-8 py-2 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Hapus pencarian"
-                className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-200 cursor-pointer"
+                className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 transition-colors duration-150 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -1259,10 +1265,10 @@ export default function AdminAkademik({
         <div className="space-y-5">
           <form
             onSubmit={handleTambahMatkul}
-            className="surface-subcard p-5 rounded-2xl space-y-3.5"
+            className="surface-sub p-5 rounded-2xl space-y-3.5"
           >
             <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
-              Tambah Mata Kuliah (SMT {selectedSmt})
+              Tambah Matkul (SMT {selectedSmt})
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
@@ -1293,7 +1299,7 @@ export default function AdminAkademik({
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Label Modul (Opsional)
+                  Label Modul
                 </label>
                 <input
                   type="text"
@@ -1306,7 +1312,7 @@ export default function AdminAkademik({
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Link Modul / Drive (Opsional)
+                  Link Modul / Drive
                 </label>
                 <input
                   type="url"
@@ -1321,14 +1327,14 @@ export default function AdminAkademik({
             <button
               type="submit"
               disabled={saving}
-              className="btn-success px-5 py-2.5 text-xs font-extrabold"
+              className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <Plus className="w-4 h-4" />
               )}
-              <span>{saving ? 'Menyimpan...' : 'Tambah Matkul'}</span>
+              <span>{saving ? 'Menyimpan...' : 'Simpan'}</span>
             </button>
           </form>
 
@@ -1339,26 +1345,25 @@ export default function AdminAkademik({
               ))}
             </div>
           ) : filteredMatkul.length === 0 ? (
-            <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
-              Belum ada mata kuliah pada Semester {selectedSmt}.
+            <div className="surface-sub p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+              Belum ada matkul.
             </div>
           ) : (
             <div className="space-y-2.5">
-              {filteredMatkul.map((item, idx) => {
+              {filteredMatkul.map((item) => {
                 const isEditing = editingMkId === item.id && editMkDraft;
                 const moduls = normalizeModulArray(item.modul);
 
                 return (
                   <div
                     key={item.id}
-                    style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className="animate-card-enter surface-card p-4 rounded-2xl hover:border-[var(--accent-royal-border)] transition-colors duration-200"
+                    className="surface-widget p-4 rounded-2xl hover:border-[var(--accent-royal-border)] transition-colors duration-150"
                   >
                     {!isEditing ? (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="badge-indigo text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full">
+                            <span className="badge-indigo text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full tabular-nums">
                               SMT {item.semester || selectedSmt}
                             </span>
                             {moduls.length > 0 && (
@@ -1404,24 +1409,26 @@ export default function AdminAkademik({
                                 extraModuls: moduls.slice(1),
                               });
                             }}
-                            className="badge-warning hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
+                            title="Edit mata kuliah"
+                            aria-label={`Edit ${item.nama}`}
+                            className="badge-warning active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer"
                           >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>Edit</span>
+                            <Edit3 className="w-4 h-4" />
                           </button>
 
                           <button
                             type="button"
                             onClick={() => handleHapusMatkul(item)}
-                            className="badge-danger hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
+                            title="Hapus mata kuliah"
+                            aria-label={`Hapus ${item.nama}`}
+                            className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Hapus</span>
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       </div>
                     ) : (
-                      <div className="surface-subcard space-y-3 p-3.5 rounded-xl">
+                      <div className="surface-sub space-y-3 p-3.5 rounded-xl">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                           <div>
                             <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
@@ -1521,10 +1528,10 @@ export default function AdminAkademik({
         <div className="space-y-5">
           <form
             onSubmit={handleTambahJadwal}
-            className="surface-subcard p-5 rounded-2xl space-y-3.5"
+            className="surface-sub p-5 rounded-2xl space-y-3.5"
           >
             <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
-              Tambah Jadwal Kuliah (SMT {selectedSmt})
+              Tambah Jadwal (SMT {selectedSmt})
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
@@ -1645,14 +1652,14 @@ export default function AdminAkademik({
             <button
               type="submit"
               disabled={saving}
-              className="btn-success px-5 py-2.5 text-xs font-extrabold"
+              className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <Plus className="w-4 h-4" />
               )}
-              <span>{saving ? 'Menyimpan...' : 'Tambah Jadwal'}</span>
+              <span>{saving ? 'Menyimpan...' : 'Simpan'}</span>
             </button>
           </form>
 
@@ -1663,22 +1670,21 @@ export default function AdminAkademik({
               ))}
             </div>
           ) : filteredJadwal.length === 0 ? (
-            <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
-              Belum ada jadwal pada Semester {selectedSmt}.
+            <div className="surface-sub p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+              Belum ada jadwal.
             </div>
           ) : (
             <div className="space-y-2.5">
-              {filteredJadwal.map((item, idx) => {
+              {filteredJadwal.map((item) => {
                 const isEditing = editingJdId === item.id && editJdDraft;
                 const safeLink = sanitizeHttpUrl(item.catatan_kelas);
 
                 return (
                   <div
                     key={item.id}
-                    style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className={`animate-card-enter surface-card p-4 rounded-2xl transition-colors duration-200 ${
+                    className={`surface-widget p-4 rounded-2xl transition-colors duration-150 ${
                       item.status_kelas === 'Diliburkan'
-                        ? 'border-rose-500/45 bg-rose-500/[0.06] dark:bg-rose-500/[0.10]'
+                        ? 'bg-[var(--status-danger-bg)] border-[var(--status-danger-border)] border-l-[3px] border-l-[var(--status-danger-text)]'
                         : 'hover:border-[var(--accent-royal-border)]'
                     }`}
                   >
@@ -1702,7 +1708,7 @@ export default function AdminAkademik({
                                   ? 'badge-danger'
                                   : item.status_kelas === 'Online'
                                   ? 'badge-info'
-                                  : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
+                                  : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border border-[var(--border-widget)]'
                               }`}
                             >
                               {STATUS_KELAS_OPTIONS.map((st) => (
@@ -1767,23 +1773,25 @@ export default function AdminAkademik({
                                 catatan_kelas: item.catatan_kelas || '',
                               });
                             }}
-                            className="badge-warning hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
+                            title="Edit jadwal"
+                            aria-label={`Edit jadwal ${item.matkul}`}
+                            className="badge-warning active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer"
                           >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>Edit</span>
+                            <Edit3 className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
                             onClick={() => handleHapusJadwal(item)}
-                            className="badge-danger hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
+                            title="Hapus jadwal"
+                            aria-label={`Hapus jadwal ${item.matkul}`}
+                            className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Hapus</span>
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       </div>
                     ) : (
-                      <div className="surface-subcard space-y-3 p-3.5 rounded-xl">
+                      <div className="surface-sub space-y-3 p-3.5 rounded-xl">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                           <div>
                             <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
@@ -1934,10 +1942,10 @@ export default function AdminAkademik({
         <div className="space-y-5">
           <form
             onSubmit={handleTambahTugas}
-            className="surface-subcard p-5 rounded-2xl space-y-3.5"
+            className="surface-sub p-5 rounded-2xl space-y-3.5"
           >
             <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
-              Tambah Tugas Kuliah (SMT {selectedSmt})
+              Tambah Tugas (SMT {selectedSmt})
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -2019,7 +2027,7 @@ export default function AdminAkademik({
                         key={preset.label}
                         type="button"
                         onClick={() => setTgDeadline(getDeadlineOffset(preset.days))}
-                        className="badge-royal hover:opacity-90 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md cursor-pointer transition-colors duration-200"
+                        className="badge-royal text-[10px] font-extrabold px-1.5 py-0.5 rounded-md cursor-pointer transition-colors duration-150"
                       >
                         {preset.label}
                       </button>
@@ -2053,7 +2061,7 @@ export default function AdminAkademik({
 
               <div>
                 <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Mulai (Opsional)
+                  Mulai
                 </label>
                 <input
                   type="datetime-local"
@@ -2065,7 +2073,7 @@ export default function AdminAkademik({
 
               <div className="sm:col-span-3">
                 <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Link Kumpul (Opsional)
+                  Link Kumpul
                 </label>
                 <input
                   type="url"
@@ -2078,7 +2086,7 @@ export default function AdminAkademik({
 
               <div className="sm:col-span-2 lg:col-span-4">
                 <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Catatan (Opsional)
+                  Catatan
                 </label>
                 <input
                   type="text"
@@ -2094,7 +2102,7 @@ export default function AdminAkademik({
             <button
               type="submit"
               disabled={saving}
-              className="btn-success px-5 py-2.5 text-xs font-extrabold"
+              className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -2118,14 +2126,14 @@ export default function AdminAkademik({
                   type="button"
                   aria-pressed={tugasFilter === tab.id}
                   onClick={() => setTugasFilter(tab.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-200 cursor-pointer tabular-nums ${
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer tabular-nums ${
                     tugasFilter === tab.id
-                      ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
+                      ? 'bg-[var(--accent-royal)] text-white'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <span>{tab.label}</span>
-                  <span className="text-[10px] opacity-80">({tab.count})</span>
+                  {tab.count > 0 && <span className="text-[10px]">({tab.count})</span>}
                 </button>
               ))}
             </div>
@@ -2135,7 +2143,7 @@ export default function AdminAkademik({
                 type="button"
                 onClick={handleCopyRekapTugas}
                 className={`${
-                  copiedKey === 'bulk-tugas' ? 'btn-success' : 'btn-primary'
+                  copiedKey === 'bulk-tugas' ? 'btn-success' : 'btn-primary tactile-btn'
                 } px-3.5 py-1.5 text-xs`}
               >
                 {copiedKey === 'bulk-tugas' ? (
@@ -2143,7 +2151,7 @@ export default function AdminAkademik({
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
-                <span>{copiedKey === 'bulk-tugas' ? 'Tersalin' : 'Salin Rekap'}</span>
+                <span>{copiedKey === 'bulk-tugas' ? 'Tersalin' : 'Salin WA'}</span>
               </button>
             )}
           </div>
@@ -2155,35 +2163,35 @@ export default function AdminAkademik({
               ))}
             </div>
           ) : filteredTugas.length === 0 ? (
-            <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
-              Belum ada tugas pada Semester {selectedSmt}.
+            <div className="surface-sub p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+              Belum ada tugas.
             </div>
           ) : (
             <div className="space-y-3">
-              {filteredTugas.map((item, idx) => {
+              {filteredTugas.map((item) => {
                 const isEditing = editingTgId === item.id && editTgDraft;
                 const meta = getDeadlineMeta(item, nowMs);
                 const dObj = new Date(item.deadline);
                 const safeUrl = sanitizeHttpUrl(item.link_kumpul);
+                const isMenuOpen = openTugasMenuId === item.id;
 
                 return (
                   <div
                     key={item.id}
-                    style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className={`animate-card-enter surface-card p-4 rounded-2xl transition-colors duration-200 ${
+                    className={`surface-widget p-4 rounded-2xl transition-colors duration-150 ${
                       meta.key === 'urgent'
-                        ? 'border-amber-500/45 bg-amber-500/[0.06] dark:bg-amber-500/[0.10]'
+                        ? 'bg-[var(--status-warning-bg)] border-[var(--status-warning-border)] border-l-[3px] border-l-[var(--status-warning-text)]'
                         : 'hover:border-[var(--accent-royal-border)]'
                     }`}
                   >
                     {!isEditing ? (
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0 space-y-1.5 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="badge-indigo text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
                               {item.kategori || 'Mentari'}
                             </span>
-                            <span className="text-[11px] font-bold bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)] px-2.5 py-0.5 rounded-full">
+                            <span className="text-[11px] font-bold bg-[var(--surface-sub)] text-[var(--text-secondary)] border border-[var(--border-widget)] px-2.5 py-0.5 rounded-full">
                               {item.label || 'Digital/Online'}
                             </span>
                             <span
@@ -2243,57 +2251,88 @@ export default function AdminAkademik({
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-center shrink-0">
+                        <div data-tugas-menu-root="true" className="relative shrink-0">
                           <button
                             type="button"
-                            onClick={() => handleCopySingleTugas(item)}
-                            className={`${
-                              copiedKey === `tg-${item.id}` ? 'btn-success' : 'btn-ghost'
-                            } text-xs px-2.5 py-1.5`}
+                            aria-expanded={isMenuOpen}
+                            aria-haspopup="menu"
+                            aria-label={`Opsi tugas ${item.judul}`}
+                            title="Opsi"
+                            onClick={() =>
+                              setOpenTugasMenuId((prev) => (prev === item.id ? null : item.id))
+                            }
+                            className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
                           >
-                            {copiedKey === `tg-${item.id}` ? (
-                              <Check className="w-3.5 h-3.5" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
-                            )}
-                            <span>{copiedKey === `tg-${item.id}` ? 'Tersalin' : 'Salin'}</span>
+                            <MoreVertical className="w-4 h-4" />
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingTgId(item.id);
-                              setEditTgDraft({
-                                semester: item.semester || selectedSmt,
-                                matkul: item.matkul || '',
-                                judul: item.judul || '',
-                                kategori: item.kategori || 'Mentari',
-                                label: item.label || 'Digital/Online',
-                                jenis_kumpul: item.jenis_kumpul || 'mentari',
-                                tanggal_mulai: toLocalInputString(item.tanggal_mulai),
-                                deadline: toLocalInputString(item.deadline),
-                                link_kumpul: item.link_kumpul || '',
-                                deskripsi: item.deskripsi || '',
-                              });
-                            }}
-                            className="badge-warning hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>Edit</span>
-                          </button>
+                          {isMenuOpen && (
+                            <div
+                              role="menu"
+                              className="surface-overlay absolute right-0 mt-1.5 w-40 rounded-2xl p-1.5 z-30 animate-scale-fade"
+                            >
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenTugasMenuId(null);
+                                  handleCopySingleTugas(item);
+                                }}
+                                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                              >
+                                {copiedKey === `tg-${item.id}` ? (
+                                  <Check className="w-3.5 h-3.5 text-[var(--status-success-text)]" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
+                                )}
+                                <span>
+                                  {copiedKey === `tg-${item.id}` ? 'Tersalin' : 'Salin Info'}
+                                </span>
+                              </button>
 
-                          <button
-                            type="button"
-                            onClick={() => handleHapusTugas(item)}
-                            className="badge-danger hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Hapus</span>
-                          </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenTugasMenuId(null);
+                                  setEditingTgId(item.id);
+                                  setEditTgDraft({
+                                    semester: item.semester || selectedSmt,
+                                    matkul: item.matkul || '',
+                                    judul: item.judul || '',
+                                    kategori: item.kategori || 'Mentari',
+                                    label: item.label || 'Digital/Online',
+                                    jenis_kumpul: item.jenis_kumpul || 'mentari',
+                                    tanggal_mulai: toLocalInputString(item.tanggal_mulai),
+                                    deadline: toLocalInputString(item.deadline),
+                                    link_kumpul: item.link_kumpul || '',
+                                    deskripsi: item.deskripsi || '',
+                                  });
+                                }}
+                                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5 text-[var(--status-warning-text)]" />
+                                <span>Edit</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenTugasMenuId(null);
+                                  handleHapusTugas(item);
+                                }}
+                                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Hapus</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     ) : (
-                      <div className="surface-subcard space-y-3 p-3.5 rounded-xl">
+                      <div className="surface-sub space-y-3 p-3.5 rounded-xl">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                           <div className="sm:col-span-2">
                             <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">

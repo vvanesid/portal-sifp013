@@ -17,6 +17,7 @@ import {
   resolvePortalRouteId,
   sanitizeAvatarUrl,
   sanitizePlainText,
+  withTransientRetry,
   writeSecureStorageJson,
 } from '../utils/portalUtils';
 
@@ -499,6 +500,8 @@ export function PortalProvider({
   const fetchSeqRef = useRef(0);
   const tugasSeqRef = useRef(0);
   const randomizerSeqRef = useRef(0);
+  const globalInflightRef = useRef(null);
+  const tugasInflightRef = useRef(null);
   const headCheckInflightRef = useRef(false);
   const broadcastChannelRef = useRef(null);
   const processedRandomizerEventsRef = useRef(new Map());
@@ -539,7 +542,7 @@ export function PortalProvider({
       if (!document.hidden) setNowMs(Date.now());
     };
     const intervalId = window.setInterval(tick, 60000);
-    document.addEventListener('visibilitychange', tick);
+    document.addEventListener('visibilitychange', tick, { passive: true });
     return () => {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', tick);
@@ -701,7 +704,7 @@ export function PortalProvider({
     [isLoggedIn, effectiveEmail, effectiveUserId, persistGlobalSnapshot]
   );
 
-  // Sinkronisasi optimistik mutasi arsip randomizer (INSERT / UPDATE / DELETE) lintas modul, tab & perangkat
+  // Sinkronisasi optimistik mutasi arsip randomizer (INSERT / UPDATE / DELETE)
   const syncLocalRandomizerMutation = useCallback(
     ({ type, record = null, id = '' } = {}) => {
       const eventType = String(type || '').toUpperCase();
@@ -731,14 +734,14 @@ export function PortalProvider({
             })
           ).catch(() => {});
         } catch {
-          // Abaikan jika WebSocket sedang offline; postgres_changes & head-check akan mengejar
+          // Abaikan jika WebSocket sedang offline
         }
       }
     },
     [applyRandomizerEventToState]
   );
 
-  // Sinkronisasi khusus riwayat_randomizer (bisa dibaca akun login maupun Mode Tamu)
+  // Sinkronisasi khusus riwayat_randomizer
   const refreshRandomizerData = useCallback(
     async ({ emitDiff = false } = {}) => {
       if (!isSupabaseConfigured) return latestSnapshotRef.current.randomizerHistory || [];
@@ -746,11 +749,13 @@ export function PortalProvider({
       const seq = ++randomizerSeqRef.current;
 
       try {
-        const { data, error } = await supabase
-          .from('riwayat_randomizer')
-          .select(RANDOMIZER_SELECT_COLUMNS)
-          .order('created_at', { ascending: false })
-          .limit(MAX_RANDOMIZER_HISTORY);
+        const { data, error } = await withTransientRetry(() =>
+          supabase
+            .from('riwayat_randomizer')
+            .select(RANDOMIZER_SELECT_COLUMNS)
+            .order('created_at', { ascending: false })
+            .limit(MAX_RANDOMIZER_HISTORY)
+        );
 
         if (!isMountedRef.current || seq !== randomizerSeqRef.current) {
           return latestSnapshotRef.current.randomizerHistory || [];
@@ -796,216 +801,252 @@ export function PortalProvider({
     [markRandomizerEventProcessed, persistGlobalSnapshot]
   );
 
-  // Sinkronisasi khusus tugas_kuliah (semua sesi) & tugas_mahasiswa (khusus login UUID valid)
+  // Sinkronisasi khusus tugas_kuliah & tugas_mahasiswa (dengan in-flight coalescing & transient retry)
   const refreshTugasData = useCallback(async () => {
     if (!isSupabaseConfigured) return;
+    if (tugasInflightRef.current) return tugasInflightRef.current;
 
     const seq = ++tugasSeqRef.current;
 
-    try {
-      const [tugasOutcome, doneOutcome] = await Promise.all([
-        supabase
-          .from('tugas_kuliah')
-          .select(TUGAS_SELECT_COLUMNS)
-          .order('deadline', { ascending: true }),
-        isLoggedIn && effectiveUserId
-          ? supabase
-              .from('tugas_mahasiswa')
-              .select('done_ids')
-              .eq('user_id', effectiveUserId)
-              .maybeSingle()
-          : Promise.resolve({ data: null, error: null }),
-      ]);
+    const taskPromise = (async () => {
+      try {
+        const [tugasOutcome, doneOutcome] = await Promise.all([
+          withTransientRetry(() =>
+            supabase
+              .from('tugas_kuliah')
+              .select(TUGAS_SELECT_COLUMNS)
+              .order('deadline', { ascending: true })
+          ),
+          isLoggedIn && effectiveUserId
+            ? withTransientRetry(() =>
+                supabase
+                  .from('tugas_mahasiswa')
+                  .select('done_ids')
+                  .eq('user_id', effectiveUserId)
+                  .maybeSingle()
+              )
+            : Promise.resolve({ data: null, error: null }),
+        ]);
 
-      if (!isMountedRef.current || seq !== tugasSeqRef.current) return;
+        if (!isMountedRef.current || seq !== tugasSeqRef.current) return;
 
-      if (!tugasOutcome?.error && Array.isArray(tugasOutcome?.data)) {
-        const nextTugas = normalizeTugasList(tugasOutcome.data);
-        setTugasList(nextTugas);
+        if (!tugasOutcome?.error && Array.isArray(tugasOutcome?.data)) {
+          const nextTugas = normalizeTugasList(tugasOutcome.data);
+          setTugasList(nextTugas);
 
-        const nextSnap = {
-          ...latestSnapshotRef.current,
-          tugasList: nextTugas,
-        };
-        latestSnapshotRef.current = nextSnap;
-        persistGlobalSnapshot(nextSnap, isLoggedIn);
-      }
-
-      if (isLoggedIn && effectiveUserId) {
-        if (!doneOutcome?.error) {
-          const nextDone = Array.isArray(doneOutcome?.data?.done_ids)
-            ? doneOutcome.data.done_ids
-                .map((id) => String(id ?? '').trim())
-                .filter(Boolean)
-            : [];
-          setDbDoneTugasIds(nextDone);
+          const nextSnap = {
+            ...latestSnapshotRef.current,
+            tugasList: nextTugas,
+          };
+          latestSnapshotRef.current = nextSnap;
+          persistGlobalSnapshot(nextSnap, isLoggedIn);
         }
-      } else {
-        setDbDoneTugasIds([]);
+
+        if (isLoggedIn && effectiveUserId) {
+          if (!doneOutcome?.error) {
+            const nextDone = Array.isArray(doneOutcome?.data?.done_ids)
+              ? doneOutcome.data.done_ids
+                  .map((id) => String(id ?? '').trim())
+                  .filter(Boolean)
+              : [];
+            setDbDoneTugasIds(nextDone);
+          }
+        } else {
+          setDbDoneTugasIds([]);
+        }
+      } catch {
+        // Pertahankan cache terakhir saat koneksi bermasalah
+      } finally {
+        if (tugasInflightRef.current === taskPromise) {
+          tugasInflightRef.current = null;
+        }
       }
-    } catch {
-      // Pertahankan cache terakhir saat koneksi bermasalah
-    }
+    })();
+
+    tugasInflightRef.current = taskPromise;
+    return taskPromise;
   }, [isLoggedIn, effectiveUserId, persistGlobalSnapshot]);
 
+  // Sinkronisasi data global (dengan in-flight coalescing & transient retry)
   const refreshGlobalData = useCallback(async () => {
     if (!isSupabaseConfigured) return;
+    if (globalInflightRef.current) return globalInflightRef.current;
 
     const seq = ++fetchSeqRef.current;
 
-    try {
-      const [
-        pengaturanOutcome,
-        matkulOutcome,
-        mhsOutcome,
-        tugasOutcome,
-        doneOutcome,
-        randomizerOutcome,
-      ] = await Promise.all([
-        supabase
-          .from('pengaturan')
-          .select('id, data')
-          .in('id', ['semester_jadwal', 'fitur_kelas']),
-        supabase
-          .from('matkul')
-          .select('id, nama, dosen, semester, modul')
-          .order('nama', { ascending: true }),
-        isLoggedIn
-          ? supabase
-              .from('mahasiswa')
-              .select(MAHASISWA_SELECT_COLUMNS)
+    const globalPromise = (async () => {
+      try {
+        const [
+          pengaturanOutcome,
+          matkulOutcome,
+          mhsOutcome,
+          tugasOutcome,
+          doneOutcome,
+          randomizerOutcome,
+        ] = await Promise.all([
+          withTransientRetry(() =>
+            supabase
+              .from('pengaturan')
+              .select('id, data')
+              .in('id', ['semester_jadwal', 'fitur_kelas'])
+          ),
+          withTransientRetry(() =>
+            supabase
+              .from('matkul')
+              .select('id, nama, dosen, semester, modul')
               .order('nama', { ascending: true })
-          : Promise.resolve({ data: [], error: null }),
-        supabase
-          .from('tugas_kuliah')
-          .select(TUGAS_SELECT_COLUMNS)
-          .order('deadline', { ascending: true }),
-        isLoggedIn && effectiveUserId
-          ? supabase
-              .from('tugas_mahasiswa')
-              .select('done_ids')
-              .eq('user_id', effectiveUserId)
-              .maybeSingle()
-          : Promise.resolve({ data: null, error: null }),
-        supabase
-          .from('riwayat_randomizer')
-          .select(RANDOMIZER_SELECT_COLUMNS)
-          .order('created_at', { ascending: false })
-          .limit(MAX_RANDOMIZER_HISTORY),
-      ]);
+          ),
+          isLoggedIn
+            ? withTransientRetry(() =>
+                supabase
+                  .from('mahasiswa')
+                  .select(MAHASISWA_SELECT_COLUMNS)
+                  .order('nama', { ascending: true })
+              )
+            : Promise.resolve({ data: [], error: null }),
+          withTransientRetry(() =>
+            supabase
+              .from('tugas_kuliah')
+              .select(TUGAS_SELECT_COLUMNS)
+              .order('deadline', { ascending: true })
+          ),
+          isLoggedIn && effectiveUserId
+            ? withTransientRetry(() =>
+                supabase
+                  .from('tugas_mahasiswa')
+                  .select('done_ids')
+                  .eq('user_id', effectiveUserId)
+                  .maybeSingle()
+              )
+            : Promise.resolve({ data: null, error: null }),
+          withTransientRetry(() =>
+            supabase
+              .from('riwayat_randomizer')
+              .select(RANDOMIZER_SELECT_COLUMNS)
+              .order('created_at', { ascending: false })
+              .limit(MAX_RANDOMIZER_HISTORY)
+          ),
+        ]);
 
-      if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
+        if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
 
-      const prevSnap = latestSnapshotRef.current;
+        const prevSnap = latestSnapshotRef.current;
 
-      const pengaturanRows =
-        !pengaturanOutcome?.error && Array.isArray(pengaturanOutcome?.data)
-          ? pengaturanOutcome.data
-          : null;
-      const setRes = pengaturanRows?.find((r) => r?.id === 'semester_jadwal');
-      const fiturRes = pengaturanRows?.find((r) => r?.id === 'fitur_kelas');
+        const pengaturanRows =
+          !pengaturanOutcome?.error && Array.isArray(pengaturanOutcome?.data)
+            ? pengaturanOutcome.data
+            : null;
+        const setRes = pengaturanRows?.find((r) => r?.id === 'semester_jadwal');
+        const fiturRes = pengaturanRows?.find((r) => r?.id === 'fitur_kelas');
 
-      const nextSmtList = pengaturanRows
-        ? sanitizeSemesterList(setRes?.data?.list)
-        : prevSnap.daftarSemester;
-      const nextAktifSmt = pengaturanRows
-        ? Number(setRes?.data?.aktif) || nextSmtList[nextSmtList.length - 1] || 3
-        : prevSnap.aktifSmt;
+        const nextSmtList = pengaturanRows
+          ? sanitizeSemesterList(setRes?.data?.list)
+          : prevSnap.daftarSemester;
+        const nextAktifSmt = pengaturanRows
+          ? Number(setRes?.data?.aktif) || nextSmtList[nextSmtList.length - 1] || 3
+          : prevSnap.aktifSmt;
 
-      const nextMatkul =
-        !matkulOutcome?.error && Array.isArray(matkulOutcome?.data)
-          ? matkulOutcome.data
-          : prevSnap.matkulList;
+        const nextMatkul =
+          !matkulOutcome?.error && Array.isArray(matkulOutcome?.data)
+            ? matkulOutcome.data
+            : prevSnap.matkulList;
 
-      const nextTugas =
-        !tugasOutcome?.error && Array.isArray(tugasOutcome?.data)
-          ? normalizeTugasList(tugasOutcome.data)
-          : prevSnap.tugasList;
+        const nextTugas =
+          !tugasOutcome?.error && Array.isArray(tugasOutcome?.data)
+            ? normalizeTugasList(tugasOutcome.data)
+            : prevSnap.tugasList;
 
-      const hasFreshRandomizer =
-        !randomizerOutcome?.error && Array.isArray(randomizerOutcome?.data);
-      const nextRandomizer = hasFreshRandomizer
-        ? normalizeRandomizerList(randomizerOutcome.data)
-        : prevSnap.randomizerHistory;
-      const randDiff =
-        hasFreshRandomizer && hasLoadedRandomizerRef.current
-          ? detectRandomizerListDiff(prevSnap.randomizerHistory || [], nextRandomizer)
-          : null;
+        const hasFreshRandomizer =
+          !randomizerOutcome?.error && Array.isArray(randomizerOutcome?.data);
+        const nextRandomizer = hasFreshRandomizer
+          ? normalizeRandomizerList(randomizerOutcome.data)
+          : prevSnap.randomizerHistory;
+        const randDiff =
+          hasFreshRandomizer && hasLoadedRandomizerRef.current
+            ? detectRandomizerListDiff(prevSnap.randomizerHistory || [], nextRandomizer)
+            : null;
 
-      let nextMhsList = [];
-      let nextMhsMap = {};
-      if (isLoggedIn) {
-        if (!mhsOutcome?.error && Array.isArray(mhsOutcome?.data)) {
-          nextMhsList = mhsOutcome.data.map(sanitizeMahasiswaRecord).filter(Boolean);
-          nextMhsMap = buildMahasiswaMap(nextMhsList);
+        let nextMhsList = [];
+        let nextMhsMap = {};
+        if (isLoggedIn) {
+          if (!mhsOutcome?.error && Array.isArray(mhsOutcome?.data)) {
+            nextMhsList = mhsOutcome.data.map(sanitizeMahasiswaRecord).filter(Boolean);
+            nextMhsMap = buildMahasiswaMap(nextMhsList);
+          } else {
+            nextMhsList = Array.isArray(prevSnap.mahasiswaList) ? prevSnap.mahasiswaList : [];
+            nextMhsMap = prevSnap.mahasiswaMap;
+          }
+        }
+
+        if (isLoggedIn && effectiveUserId) {
+          if (!doneOutcome?.error) {
+            const nextDone = Array.isArray(doneOutcome?.data?.done_ids)
+              ? doneOutcome.data.done_ids
+                  .map((id) => String(id ?? '').trim())
+                  .filter(Boolean)
+              : [];
+            setDbDoneTugasIds(nextDone);
+          }
         } else {
-          nextMhsList = Array.isArray(prevSnap.mahasiswaList) ? prevSnap.mahasiswaList : [];
-          nextMhsMap = prevSnap.mahasiswaMap;
+          setDbDoneTugasIds([]);
+        }
+
+        const nextFitur = pengaturanRows
+          ? normalizeFiturMap(fiturRes?.data)
+          : prevSnap.fiturKelas;
+
+        const nextSnap = {
+          daftarSemester: nextSmtList,
+          aktifSmt: nextAktifSmt,
+          matkulList: nextMatkul,
+          mahasiswaList: nextMhsList,
+          mahasiswaMap: nextMhsMap,
+          tugasList: nextTugas,
+          randomizerHistory: nextRandomizer,
+          fiturKelas: nextFitur,
+        };
+        latestSnapshotRef.current = nextSnap;
+        if (hasFreshRandomizer) hasLoadedRandomizerRef.current = true;
+
+        setDaftarSemester(nextSmtList);
+        setAktifSmt(nextAktifSmt);
+        setMatkulList(nextMatkul);
+        setMahasiswaList(nextMhsList);
+        setMahasiswaMap(nextMhsMap);
+        setTugasList(nextTugas);
+        setRandomizerHistory(nextRandomizer);
+        setFiturKelas(nextFitur);
+
+        persistGlobalSnapshot(nextSnap, isLoggedIn);
+        writeStandaloneRandomizerCache(nextRandomizer);
+
+        if (randDiff) {
+          const sig = buildRandomizerEventSig(randDiff.type, randDiff.id, randDiff.record);
+          if (markRandomizerEventProcessed(sig)) {
+            emitPortalEvent(PORTAL_EVENTS.RANDOMIZER_UPDATED, {
+              ...randDiff,
+              source: 'sync',
+              ts: Date.now(),
+            });
+          }
+        }
+      } catch {
+        // Pertahankan cache terakhir jika terjadi gangguan jaringan
+      } finally {
+        if (globalInflightRef.current === globalPromise) {
+          globalInflightRef.current = null;
+        }
+        if (isMountedRef.current && seq === fetchSeqRef.current) {
+          setGlobalLoading(false);
         }
       }
+    })();
 
-      if (isLoggedIn && effectiveUserId) {
-        if (!doneOutcome?.error) {
-          const nextDone = Array.isArray(doneOutcome?.data?.done_ids)
-            ? doneOutcome.data.done_ids
-                .map((id) => String(id ?? '').trim())
-                .filter(Boolean)
-            : [];
-          setDbDoneTugasIds(nextDone);
-        }
-      } else {
-        setDbDoneTugasIds([]);
-      }
-
-      const nextFitur = pengaturanRows
-        ? normalizeFiturMap(fiturRes?.data)
-        : prevSnap.fiturKelas;
-
-      const nextSnap = {
-        daftarSemester: nextSmtList,
-        aktifSmt: nextAktifSmt,
-        matkulList: nextMatkul,
-        mahasiswaList: nextMhsList,
-        mahasiswaMap: nextMhsMap,
-        tugasList: nextTugas,
-        randomizerHistory: nextRandomizer,
-        fiturKelas: nextFitur,
-      };
-      latestSnapshotRef.current = nextSnap;
-      if (hasFreshRandomizer) hasLoadedRandomizerRef.current = true;
-
-      setDaftarSemester(nextSmtList);
-      setAktifSmt(nextAktifSmt);
-      setMatkulList(nextMatkul);
-      setMahasiswaList(nextMhsList);
-      setMahasiswaMap(nextMhsMap);
-      setTugasList(nextTugas);
-      setRandomizerHistory(nextRandomizer);
-      setFiturKelas(nextFitur);
-
-      persistGlobalSnapshot(nextSnap, isLoggedIn);
-      writeStandaloneRandomizerCache(nextRandomizer);
-
-      if (randDiff) {
-        const sig = buildRandomizerEventSig(randDiff.type, randDiff.id, randDiff.record);
-        if (markRandomizerEventProcessed(sig)) {
-          emitPortalEvent(PORTAL_EVENTS.RANDOMIZER_UPDATED, {
-            ...randDiff,
-            source: 'sync',
-            ts: Date.now(),
-          });
-        }
-      }
-    } catch {
-      // Pertahankan cache terakhir jika terjadi gangguan jaringan
-    } finally {
-      if (isMountedRef.current && seq === fetchSeqRef.current) {
-        setGlobalLoading(false);
-      }
-    }
+    globalInflightRef.current = globalPromise;
+    return globalPromise;
   }, [isLoggedIn, effectiveUserId, markRandomizerEventProcessed, persistGlobalSnapshot]);
 
-  // Efek 1: Kanal Realtime + Broadcast + Penjaga Head 8 detik (aktif setelah authReady)
+  // Efek 1: Kanal Realtime + Broadcast + Fallback Head-Check (hanya aktif saat WebSocket tidak live)
   useEffect(() => {
     if (!isSupabaseConfigured || !authReady) return undefined;
 
@@ -1122,7 +1163,6 @@ export function PortalProvider({
     const initRealtimeChannels = async () => {
       if (cancelled || !isMountedRef.current) return;
 
-      // Pastikan token JWT sesi login sudah dipasang ke WebSocket sebelum subscribe
       if (isLoggedIn) {
         try {
           const { data } = await supabase.auth.getSession();
@@ -1182,12 +1222,13 @@ export function PortalProvider({
       void initRealtimeChannels();
     }, STRICT_MODE_JOIN_DELAY_MS);
 
-    // Penjaga sinkronisasi head ringan global (berjalan saat tab aktif)
     const checkRandomizerHead = async () => {
       if (
         !isMountedRef.current ||
         cancelled ||
         document.hidden ||
+        dbChannelLive ||
+        broadcastChannelLive ||
         headCheckInflightRef.current
       ) {
         return;
@@ -1240,8 +1281,8 @@ export function PortalProvider({
 
     window.addEventListener('online', handleNetworkOnline);
     window.addEventListener('offline', handleNetworkOffline);
-    window.addEventListener('focus', handleForegroundSync);
-    document.addEventListener('visibilitychange', handleForegroundSync);
+    window.addEventListener('focus', handleForegroundSync, { passive: true });
+    document.addEventListener('visibilitychange', handleForegroundSync, { passive: true });
 
     return () => {
       cancelled = true;
@@ -1443,9 +1484,6 @@ export function PortalProvider({
 
     window.addEventListener('storage', handleStorageSync);
     window.addEventListener('online', debouncedRefresh);
-    window.addEventListener('profil-updated', debouncedRefresh);
-    window.addEventListener('sifp013-roster-updated', debouncedRefresh);
-    window.addEventListener('sifp013-akademik-updated', debouncedRefresh);
     window.addEventListener('tugas-status-changed', handleTaskStatusChanged);
 
     return () => {
@@ -1461,9 +1499,6 @@ export function PortalProvider({
       unsubAkademik();
       window.removeEventListener('storage', handleStorageSync);
       window.removeEventListener('online', debouncedRefresh);
-      window.removeEventListener('profil-updated', debouncedRefresh);
-      window.removeEventListener('sifp013-roster-updated', debouncedRefresh);
-      window.removeEventListener('sifp013-akademik-updated', debouncedRefresh);
       window.removeEventListener('tugas-status-changed', handleTaskStatusChanged);
       if (globalChannel) supabase.removeChannel(globalChannel);
     };
@@ -1480,7 +1515,6 @@ export function PortalProvider({
   const visibleMahasiswaList = isLoggedIn ? mahasiswaList : EMPTY_ARRAY;
   const visibleMahasiswaMap = isLoggedIn ? mahasiswaMap : EMPTY_MAP;
 
-  // Gabungan checklist selesai personal (khusus user login; Mode Tamu selalu read-only kosong)
   const doneTugasIds = useMemo(() => {
     if (!isLoggedIn) return EMPTY_ARRAY;
     const baseLocal =
@@ -1494,7 +1528,6 @@ export function PortalProvider({
     return Array.from(merged);
   }, [isLoggedIn, effectiveEmail, localDoneState, dbDoneTugasIds]);
 
-  // Tugas aktif semester berjalan: belum melewati tenggat & belum selesai
   const { activeTugasList, urgentTugasCount } = useMemo(() => {
     const doneSet = new Set(doneTugasIds);
     const active = [];
@@ -1549,7 +1582,6 @@ export function PortalProvider({
       const safeRoute = resolvePortalRouteId(tabId);
       if (!safeRoute) return;
 
-      // Blokir total pre-fetch Forum (baik chunk maupun data Supabase) pada Mode Tamu
       if (safeRoute === 'forum' && (!authReady || !isLoggedIn)) {
         return;
       }
@@ -1662,7 +1694,7 @@ export function PortalProvider({
           prefetchTimestampsRef.current[safeRoute] = Date.now();
         }
       } catch {
-        // Abaikan jika offline atau gagal pre-fetch agar percobaan berikutnya bisa jalan
+        // Abaikan jika offline atau gagal pre-fetch
       } finally {
         prefetchInflightRef.current.delete(safeRoute);
       }

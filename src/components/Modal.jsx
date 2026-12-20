@@ -50,10 +50,10 @@ function getPayloadTheme(type) {
     };
   }
   return {
-    defaultTitle: 'Informasi',
+    defaultTitle: 'Info',
     accentLine: 'from-[#2563EB] via-[#3B82F6] to-[#38BDF8]',
     iconWrap: 'badge-info',
-    btnClass: 'btn-primary',
+    btnClass: 'btn-primary tactile-btn',
     Icon: Info,
   };
 }
@@ -67,10 +67,12 @@ export default function Modal({
   badge = '',
   icon = null,
   size = 'md',
+  zIndexClass = 'z-50',
   footer = null,
   closeOnBackdrop = true,
   closeOnEsc = true,
   hideCloseButton = false,
+  mobileSheet = false,
   bodyClassName = '',
   children,
 }) {
@@ -113,6 +115,7 @@ export default function Modal({
   const resolvedSubtitle = subtitle || payloadObj?.subtitle || '';
   const resolvedBadge = badge || payloadObj?.badge || '';
   const resolvedSize = payloadObj?.size || size || 'md';
+  const resolvedZIndexClass = payloadObj?.zIndexClass || zIndexClass || 'z-50';
   const resolvedCloseOnBackdrop =
     payloadObj?.closeOnBackdrop !== undefined
       ? Boolean(payloadObj.closeOnBackdrop)
@@ -123,6 +126,10 @@ export default function Modal({
     payloadObj?.hideCloseButton !== undefined
       ? Boolean(payloadObj.hideCloseButton)
       : hideCloseButton;
+  const resolvedMobileSheet =
+    payloadObj?.mobileSheet !== undefined
+      ? Boolean(payloadObj.mobileSheet)
+      : Boolean(mobileSheet);
   const resolvedBodyClassName = bodyClassName || payloadObj?.bodyClassName || '';
   const rawPayloadMessage = payloadObj?.message;
   const rawPayloadCloseText = payloadObj?.closeText;
@@ -189,8 +196,12 @@ export default function Modal({
     }, 30);
 
     const handleKeyDown = (e) => {
-      // Abaikan jika ada ConfirmModal aktif di atas modal ini
-      if (document.querySelector('[data-confirm-modal="true"]')) return;
+      // Abaikan jika ada ConfirmModal atau Avatar Lightbox aktif di atas modal ini
+      if (
+        document.querySelector('[data-confirm-modal="true"], [data-avatar-lightbox="true"]')
+      ) {
+        return;
+      }
 
       // Pastikan hanya modal teratas yang merespons keyboard
       const portalModals = document.querySelectorAll('[data-portal-modal="true"]');
@@ -256,7 +267,7 @@ export default function Modal({
   const accentLineClass =
     payloadTheme?.accentLine || 'from-[#2563EB] via-[#3B82F6] to-[#38BDF8]';
   const iconWrapClass = payloadTheme?.iconWrap || 'badge-info';
-  const defaultBtnClass = payloadTheme?.btnClass || 'btn-primary';
+  const defaultBtnClass = payloadTheme?.btnClass || 'btn-primary tactile-btn';
 
   const resolvedFooter =
     footer !== null && footer !== undefined
@@ -283,9 +294,19 @@ export default function Modal({
     const startedOnBackdrop = pointerDownOnBackdropRef.current;
     pointerDownOnBackdropRef.current = false;
     if (!resolvedCloseOnBackdrop || !startedOnBackdrop || e.target !== e.currentTarget) return;
-    if (document.querySelector('[data-confirm-modal="true"]')) return;
+    if (document.querySelector('[data-confirm-modal="true"], [data-avatar-lightbox="true"]')) {
+      return;
+    }
     onCloseRef.current?.();
   };
+
+  const backdropLayoutClass = resolvedMobileSheet
+    ? 'items-end md:items-center p-0 md:p-5'
+    : 'items-center p-3.5 sm:p-5';
+
+  const dialogShapeClass = resolvedMobileSheet
+    ? 'rounded-t-3xl md:rounded-2xl max-h-[88dvh] md:max-h-[90vh] pb-safe md:pb-0 animate-sheet-up md:animate-card-enter border-b-0 md:border-b'
+    : 'rounded-2xl max-h-[90vh] max-h-[92dvh] animate-card-enter';
 
   return createPortal(
     <div
@@ -297,23 +318,30 @@ export default function Modal({
       data-portal-modal="true"
       onPointerDown={handleBackdropPointerDown}
       onClick={handleBackdropClick}
-      className="fixed inset-0 z-[10000] flex items-center justify-center p-3.5 sm:p-5 bg-[#090E17]/65 backdrop-blur-xs animate-fade-in"
+      className={`fixed inset-0 ${resolvedZIndexClass} flex justify-center portal-modal-backdrop animate-fade-in ${backdropLayoutClass}`}
     >
       <div
         ref={dialogRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className={`liquid-glass-strong relative w-full ${maxWidthClass} max-h-[90vh] max-h-[92dvh] flex flex-col rounded-2xl overflow-hidden animate-card-enter focus:outline-none`}
+        className={`relative w-full ${maxWidthClass} flex flex-col bg-[var(--surface-1)] text-[var(--text-primary)] border border-[var(--border-strong)] shadow-[var(--floating-shadow)] overflow-hidden focus:outline-none ${dialogShapeClass}`}
       >
-        {/* Garis Aksen Semantik Halus */}
+        {/* Garis Aksen Semantik */}
         <div
           aria-hidden="true"
           className={`h-[2.5px] w-full bg-gradient-to-r ${accentLineClass} shrink-0`}
         />
 
-        {/* Header Minimalis */}
+        {/* Indikator Grabber Bottom Sheet (Mobile < md) */}
+        {resolvedMobileSheet && (
+          <div aria-hidden="true" className="md:hidden pt-2.5 flex justify-center shrink-0">
+            <span className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+          </div>
+        )}
+
+        {/* Header Solid */}
         {(safeTitle || !resolvedHideCloseButton) && (
-          <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 shrink-0">
+          <div className="px-5 py-3.5 sm:py-4 border-b border-[var(--border-solid)] flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-3 min-w-0">
               {resolvedIcon && (
                 <div
@@ -352,9 +380,9 @@ export default function Modal({
               <button
                 type="button"
                 onClick={() => onCloseRef.current?.()}
-                title="Tutup (Esc)"
+                title="Tutup"
                 aria-label="Tutup dialog"
-                className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer shrink-0"
+                className="w-9 h-9 rounded-full bg-[var(--surface-2)] hover:bg-[var(--bg-muted)] border border-[var(--border-solid)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-200 active:scale-95 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -380,9 +408,9 @@ export default function Modal({
           ) : null}
         </div>
 
-        {/* Footer */}
+        {/* Footer Solid */}
         {resolvedFooter && (
-          <div className="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/75 flex items-center justify-end gap-2 shrink-0">
+          <div className="px-5 py-3.5 border-t border-[var(--border-solid)] bg-[var(--surface-2)] flex items-center justify-end gap-2 shrink-0">
             {resolvedFooter}
           </div>
         )}

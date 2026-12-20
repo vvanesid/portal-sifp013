@@ -4,23 +4,273 @@ import {
   sanitizeAvatarUrl,
   sanitizePlainText,
 } from './portalUtils';
+import { MODERATOR_EMAIL, isModeratorEmail } from './contributorUtils';
 
 export const MAX_MENTIONS_PER_POST = 10;
 const MAX_HANDLE_LEN = 36;
 const SAFE_EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const MENTION_TOKEN_CHAR_RE = /[a-zA-Z0-9._-]/;
+const MENTION_PREFIX_BOUNDARY_RE = /[\s([{\n]/;
+const ANONYMOUS_LABEL_SET = new Set([
+  'anonim',
+  'mahasiswa anonim',
+  'anonim (anda)',
+  'anonymous',
+]);
+
+function isAnonymousIdentityLabel(rawName) {
+  const clean = String(rawName || '').trim().toLowerCase();
+  return !clean || ANONYMOUS_LABEL_SET.has(clean);
+}
 
 export function buildMentionHandle(rawName) {
   const clean = sanitizePlainText(rawName || '', { maxLen: 100, preserveNewlines: false })
     .toLowerCase()
     .replace(/[^a-z0-9\s._-]/g, '')
     .trim()
-    .replace(/\s+/g, '.');
+    .replace(/\s+/g, '_');
 
   if (!clean) return '';
-  return clean.slice(0, MAX_HANDLE_LEN).replace(/^\.+|\.+$/g, '');
+  return clean.slice(0, MAX_HANDLE_LEN).replace(/^[._-]+|[._-]+$/g, '');
 }
 
-// Normalisasi daftar kandidat mention dengan prinsip minimalisasi data (UU PDP)
+/**
+ * Membangun direktori @mention terikat identitas penuh (user_id / handle unik tanpa spasi).
+ * - Mengecualikan akun eksternal (EXT-) dan entitas anonim.
+ * - Mengikat token @admin secara deterministik ke akun Mod Kelas (@admin_sifp013).
+ * - Menyimpan lookup email di struktur internal terpisah agar UI chip/autocomplete tidak mengekspos email privat.
+ */
+export function buildMentionDirectory(
+  mahasiswaMap = {},
+  { adminEmail = MODERATOR_EMAIL, rolesByEmail = {} } = {}
+) {
+  const candidates = [];
+  const byHandle = new Map();
+  const aliasMap = new Map();
+  const emailByHandle = new Map();
+  const seenHandles = new Set();
+  const seenEmails = new Set();
+
+  const registerAlias = (rawAlias, entry, { overwrite = false } = {}) => {
+    const clean = String(rawAlias || '')
+      .trim()
+      .toLowerCase()
+      .replace(/^@+/, '')
+      .replace(/[^a-z0-9._-]/g, '');
+    if (clean.length < 2) return;
+    if (overwrite || !aliasMap.has(clean)) {
+      aliasMap.set(clean, entry);
+    }
+  };
+
+  const addEntry = ({
+    id,
+    userId = null,
+    email = '',
+    nim = '',
+    nama = '',
+    nickname = '',
+    username = '',
+    avatarUrl = '',
+    role = 'Anggota',
+    isMod = false,
+    preferredHandle = '',
+  }) => {
+    const cleanEmail = normalizeEmail(email);
+    const cleanNim = sanitizePlainText(String(nim || ''), {
+      maxLen: 30,
+      preserveNewlines: false,
+    });
+    if (cleanNim.toUpperCase().startsWith('EXT-')) return;
+
+    const cleanNama = sanitizePlainText(nama || '', {
+      maxLen: 120,
+      preserveNewlines: false,
+    });
+    if (!cleanNama || isAnonymousIdentityLabel(cleanNama)) return;
+    if (cleanEmail && seenEmails.has(cleanEmail)) return;
+
+    const cleanNick = sanitizePlainText(nickname || '', {
+      maxLen: 50,
+      preserveNewlines: false,
+    });
+    const cleanUser = sanitizePlainText(username || '', {
+      maxLen: 50,
+      preserveNewlines: false,
+    });
+
+    let handle = buildMentionHandle(preferredHandle || cleanUser || cleanNick || cleanNama);
+    if (!handle || handle.length < 2) {
+      handle = buildMentionHandle(cleanNama);
+    }
+    if (!handle || handle.length < 2) return;
+
+    if (seenHandles.has(handle)) {
+      const fullHandle = buildMentionHandle(cleanNama);
+      if (fullHandle && fullHandle.length >= 2 && !seenHandles.has(fullHandle)) {
+        handle = fullHandle;
+      } else {
+        const suffix = cleanNim
+          ? cleanNim.slice(-3)
+          : String(userId || candidates.length + 1).slice(0, 4);
+        handle = `${handle.slice(0, MAX_HANDLE_LEN - 5)}_${suffix}`;
+      }
+    }
+    if (seenHandles.has(handle)) return;
+
+    seenHandles.add(handle);
+    if (cleanEmail) seenEmails.add(cleanEmail);
+
+    const displayName = cleanNama;
+    const shortLabel = !isAnonymousIdentityLabel(cleanNick)
+      ? cleanNick
+      : !isAnonymousIdentityLabel(cleanUser)
+      ? cleanUser
+      : cleanNama;
+
+    const subParts = [];
+    if (role && role !== 'Anggota') subParts.push(role);
+    if (cleanNim) subParts.push(cleanNim);
+
+    const uiEntry = {
+      id: String(id || userId || cleanNim || handle),
+      userId: typeof userId === 'string' && userId.trim() ? userId.trim() : null,
+      handle,
+      nama: displayName,
+      label: displayName,
+      shortLabel,
+      nickname: cleanNick,
+      username: cleanUser,
+      nim: cleanNim,
+      role,
+      isMod: Boolean(isMod),
+      subLabel: subParts.join(' • '),
+      avatarUrl: sanitizeAvatarUrl(avatarUrl || '') || null,
+    };
+
+    candidates.push(uiEntry);
+    byHandle.set(handle, uiEntry);
+    if (cleanEmail && SAFE_EMAIL_RE.test(cleanEmail)) {
+      emailByHandle.set(handle, cleanEmail);
+    }
+
+    registerAlias(handle, uiEntry, { overwrite: true });
+    registerAlias(buildMentionHandle(cleanNama), uiEntry);
+    if (cleanUser) registerAlias(buildMentionHandle(cleanUser), uiEntry);
+    if (cleanNick) registerAlias(buildMentionHandle(cleanNick), uiEntry);
+    if (cleanNim) registerAlias(cleanNim, uiEntry);
+
+    const firstToken = (val) =>
+      String(val || '')
+        .trim()
+        .split(/\s+/)[0] || '';
+    registerAlias(firstToken(cleanNick), uiEntry);
+    registerAlias(firstToken(cleanUser), uiEntry);
+    registerAlias(firstToken(cleanNama), uiEntry);
+
+    if (cleanEmail) {
+      registerAlias(cleanEmail.split('@')[0], uiEntry);
+    }
+
+    if (isMod) {
+      registerAlias('admin', uiEntry, { overwrite: true });
+      registerAlias('admin_sifp013', uiEntry, { overwrite: true });
+      registerAlias('mod', uiEntry, { overwrite: true });
+    }
+  };
+
+  // 1. Pastikan entri Mod Kelas / Admin selalu terikat ke handle kanonik @admin_sifp013
+  const cleanAdminEmail = normalizeEmail(adminEmail || MODERATOR_EMAIL);
+  const adminRecord =
+    cleanAdminEmail &&
+    mahasiswaMap &&
+    typeof mahasiswaMap === 'object' &&
+    !Array.isArray(mahasiswaMap)
+      ? mahasiswaMap[cleanAdminEmail] || null
+      : null;
+
+  if (cleanAdminEmail && SAFE_EMAIL_RE.test(cleanAdminEmail)) {
+    addEntry({
+      id: adminRecord?.id || 'mod-admin-sifp013',
+      userId: adminRecord?.userId || null,
+      email: cleanAdminEmail,
+      nim: adminRecord?.nim || '',
+      nama: adminRecord?.nama || 'Admin SIFP013',
+      nickname: adminRecord?.nickname || 'Admin SIFP013',
+      username: 'admin_sifp013',
+      avatarUrl: adminRecord?.avatar_url || '',
+      role: 'Mod Kelas',
+      isMod: true,
+      preferredHandle: 'admin_sifp013',
+    });
+  }
+
+  // 2. Daftarkan seluruh anggota kelas internal dari mahasiswaMap
+  if (mahasiswaMap && typeof mahasiswaMap === 'object' && !Array.isArray(mahasiswaMap)) {
+    const entries = Object.entries(mahasiswaMap).sort((a, b) => {
+      const nameA = String(a[1]?.nama || a[1]?.nickname || '').toLowerCase();
+      const nameB = String(b[1]?.nama || b[1]?.nickname || '').toLowerCase();
+      return nameA.localeCompare(nameB, 'id');
+    });
+
+    entries.forEach(([mapKey, mhs]) => {
+      if (!mhs || typeof mhs !== 'object') return;
+      const cleanEmail = normalizeEmail(mhs.email || mapKey);
+      const isMod = isModeratorEmail(cleanEmail);
+      const roleLabel = isMod
+        ? 'Mod Kelas'
+        : sanitizePlainText(rolesByEmail?.[cleanEmail] || mhs.role || mhs.jabatan || '', {
+            maxLen: 40,
+            preserveNewlines: false,
+          }) || 'Anggota';
+
+      addEntry({
+        id: mhs.id ?? mhs.userId ?? mhs.nim ?? cleanEmail,
+        userId: mhs.userId || null,
+        email: cleanEmail,
+        nim: mhs.nim || '',
+        nama: mhs.nama || mhs.nickname || mhs.username || '',
+        nickname: mhs.nickname || '',
+        username: mhs.username || '',
+        avatarUrl: mhs.avatar_url || '',
+        role: roleLabel,
+        isMod,
+        preferredHandle: isMod ? 'admin_sifp013' : '',
+      });
+    });
+  }
+
+  const resolveToken = (rawToken) => {
+    const clean = String(rawToken || '')
+      .trim()
+      .toLowerCase()
+      .replace(/^@+/, '')
+      .replace(/[^a-z0-9._-]/g, '');
+    if (clean.length < 2) return null;
+    const entry = byHandle.get(clean) || aliasMap.get(clean) || null;
+    if (!entry) return null;
+    return {
+      ...entry,
+      email: emailByHandle.get(entry.handle) || '',
+    };
+  };
+
+  return {
+    candidates,
+    byHandle,
+    aliasMap,
+    emailByHandle,
+    resolveToken,
+  };
+}
+
+export function resolveMentionTarget(rawToken, mentionDirectory) {
+  if (!mentionDirectory || typeof mentionDirectory.resolveToken !== 'function') {
+    return null;
+  }
+  return mentionDirectory.resolveToken(rawToken);
+}
+
 export function normalizeMentionCandidates(members = []) {
   if (!Array.isArray(members)) return [];
   const seenHandles = new Set();
@@ -39,7 +289,7 @@ export function normalizeMentionCandidates(members = []) {
       maxLen: 120,
       preserveNewlines: false,
     });
-    if (!nama) continue;
+    if (!nama || isAnonymousIdentityLabel(nama)) continue;
 
     const preferredAlias = sanitizePlainText(
       row.handle || row.nickname || row.username || '',
@@ -57,7 +307,7 @@ export function normalizeMentionCandidates(members = []) {
         handle = altHandle;
       } else {
         const suffix = nim ? nim.slice(-3) : String(list.length + 1);
-        handle = `${handle.slice(0, MAX_HANDLE_LEN - 4)}.${suffix}`;
+        handle = `${handle.slice(0, MAX_HANDLE_LEN - 4)}_${suffix}`;
       }
     }
     if (seenHandles.has(handle)) continue;
@@ -65,9 +315,15 @@ export function normalizeMentionCandidates(members = []) {
 
     list.push({
       id: String(row.id ?? (nim || handle)),
+      userId: typeof row.userId === 'string' && row.userId.trim() ? row.userId.trim() : null,
       nama,
+      label: nama,
       handle,
       nim,
+      role: sanitizePlainText(row.role || row.jabatan || 'Anggota', {
+        maxLen: 40,
+        preserveNewlines: false,
+      }),
       avatarUrl: sanitizeAvatarUrl(row.avatar_url || row.author_avatar || ''),
     });
   }
@@ -90,7 +346,7 @@ export function getActiveMentionQuery(text, cursorPosition) {
       atIndex = i;
       break;
     }
-    if (!/[a-zA-Z0-9._-]/.test(ch)) {
+    if (!MENTION_TOKEN_CHAR_RE.test(ch)) {
       return null;
     }
     if (pos - i > MAX_HANDLE_LEN) {
@@ -100,12 +356,8 @@ export function getActiveMentionQuery(text, cursorPosition) {
 
   if (atIndex === -1) return null;
 
-  // Pastikan karakter sebelum '@' adalah awal teks, spasi, newline, atau tanda kurung buka
-  if (atIndex > 0) {
-    const prevChar = text[atIndex - 1];
-    if (!/[\s([{\n]/.test(prevChar)) {
-      return null;
-    }
+  if (atIndex > 0 && !MENTION_PREFIX_BOUNDARY_RE.test(text[atIndex - 1])) {
+    return null;
   }
 
   const query = text.slice(atIndex + 1, pos);
@@ -131,14 +383,23 @@ export function filterMentionCandidates(candidates = [], query = '', limit = 6) 
   for (const c of candidates) {
     const h = (c.handle || '').toLowerCase();
     const n = (c.nama || c.label || '').toLowerCase();
+    const nick = (c.nickname || c.shortLabel || '').toLowerCase();
+    const role = (c.role || '').toLowerCase();
     const sub = (c.subLabel || '').toLowerCase();
     const nim = (c.nim || '').toLowerCase();
 
-    if (h.startsWith(q) || n.startsWith(q) || (nim && nim.startsWith(q))) {
+    if (
+      h.startsWith(q) ||
+      n.startsWith(q) ||
+      (nick && nick.startsWith(q)) ||
+      (nim && nim.startsWith(q))
+    ) {
       startsWith.push(c);
     } else if (
       h.includes(q) ||
       n.includes(q) ||
+      (nick && nick.includes(q)) ||
+      (role && role.includes(q)) ||
       (sub && sub.includes(q)) ||
       (nim && nim.includes(q))
     ) {
@@ -210,62 +471,28 @@ export function extractMentions(text, candidates = []) {
   });
 }
 
-function buildHandleEmailLookup(mahasiswaMap) {
-  const lookup = new Map();
-  if (!mahasiswaMap || typeof mahasiswaMap !== 'object' || Array.isArray(mahasiswaMap)) {
-    return lookup;
-  }
-
-  const registerKey = (rawKey, email) => {
-    const clean = String(rawKey || '')
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]/g, '');
-    if (clean.length >= 2 && !lookup.has(clean)) {
-      lookup.set(clean, email);
-    }
-  };
-
-  Object.entries(mahasiswaMap).forEach(([mapKey, mhs]) => {
-    if (!mhs || typeof mhs !== 'object') return;
-    const email = normalizeEmail(mhs.email || mapKey);
-    if (!email || !SAFE_EMAIL_RE.test(email)) return;
-
-    const firstToken = (val) =>
-      String(val || '')
-        .trim()
-        .split(/\s+/)[0] || '';
-
-    registerKey(firstToken(mhs.nickname), email);
-    registerKey(buildMentionHandle(mhs.nickname), email);
-    registerKey(firstToken(mhs.username), email);
-    registerKey(buildMentionHandle(mhs.username), email);
-    registerKey(firstToken(mhs.nama), email);
-    registerKey(buildMentionHandle(mhs.nama), email);
-    if (mhs.nim) {
-      registerKey(String(mhs.nim), email);
-    }
-    registerKey(email.split('@')[0], email);
-  });
-
-  return lookup;
-}
-
 /**
- * Mengekstrak & memetakan @mention (@nama, @nickname, @username, @nim) pada teks
- * menjadi daftar email mahasiswa valid yang terdeduplikasi untuk kolom mentioned_emails (text[]).
+ * Mengekstrak & memetakan @mention menjadi daftar email mahasiswa valid yang terdeduplikasi.
+ * Menerima `mentionDirectory` opsional untuk menghindari rebuild berulang.
  */
-export function resolveMentionedEmails(text, mahasiswaMap = {}, { excludeEmail = '' } = {}) {
+export function resolveMentionedEmails(
+  text,
+  mahasiswaMap = {},
+  { excludeEmail = '', adminEmail = MODERATOR_EMAIL, mentionDirectory = null } = {}
+) {
   const handles = extractMentions(text);
   if (handles.length === 0) return [];
 
-  const handleLookup = buildHandleEmailLookup(mahasiswaMap);
+  const directory =
+    mentionDirectory && typeof mentionDirectory.resolveToken === 'function'
+      ? mentionDirectory
+      : buildMentionDirectory(mahasiswaMap, { adminEmail });
   const cleanExclude = normalizeEmail(excludeEmail);
   const resolved = new Set();
 
   for (let i = 0; i < handles.length; i += 1) {
-    const handle = String(handles[i] || '').toLowerCase();
-    const matchedEmail = handleLookup.get(handle);
+    const target = directory.resolveToken(handles[i]);
+    const matchedEmail = normalizeEmail(target?.email || '');
     if (!matchedEmail || !SAFE_EMAIL_RE.test(matchedEmail)) continue;
     if (cleanExclude && matchedEmail === cleanExclude) continue;
     resolved.add(matchedEmail);
@@ -284,6 +511,7 @@ export async function sendForumNotifications({
   type = 'reply',
   targetEmail = '',
   mahasiswaMap = {},
+  mentionDirectory = null,
   isAnonymous = false,
 } = {}) {
   if (!isSupabaseConfigured || !thread || thread.id === null || thread.id === undefined) {
@@ -303,16 +531,16 @@ export async function sendForumNotifications({
     const effectiveAnonymous = Boolean(isAnonymous || (type === 'post' && thread.is_anonymous));
     const cleanSenderName = effectiveAnonymous
       ? 'Mahasiswa Anonim'
-      : sanitizePlainText(senderName || sessionEmail.split('@')[0] || 'Anggota Kelas', {
+      : sanitizePlainText(senderName || sessionEmail.split('@')[0] || 'Anggota', {
           maxLen: 80,
           preserveNewlines: false,
-        }) || 'Anggota Kelas';
+        }) || 'Anggota';
 
     const cleanThreadTitle =
-      sanitizePlainText(thread.judul || 'Diskusi Forum', {
+      sanitizePlainText(thread.judul || 'Diskusi', {
         maxLen: 140,
         preserveNewlines: false,
-      }) || 'Diskusi Forum';
+      }) || 'Diskusi';
 
     const cleanSnippet = sanitizePlainText(content || '', {
       maxLen: 180,
@@ -341,15 +569,15 @@ export async function sendForumNotifications({
       addRecipient(
         targetEmail,
         'solution',
-        `Jawaban Terpilih: ${cleanThreadTitle}`,
-        `${cleanSenderName} menandai jawabanmu sebagai solusi.`
+        `Solusi: ${cleanThreadTitle}`,
+        `${cleanSenderName} menandai jawabanmu.`
       );
     } else {
       if (type === 'reply') {
         addRecipient(
           thread.author_email,
           'reply',
-          `Balasan baru di "${cleanThreadTitle}"`,
+          `Balasan di "${cleanThreadTitle}"`,
           cleanSnippet
             ? `${cleanSenderName}: ${cleanSnippet}`
             : `${cleanSenderName} membalas diskusimu.`
@@ -358,6 +586,7 @@ export async function sendForumNotifications({
 
       const mentionedEmails = resolveMentionedEmails(content, mahasiswaMap, {
         excludeEmail: sessionEmail,
+        mentionDirectory,
       });
 
       const isPrivatePost = type === 'post' && Boolean(thread.is_mention_only);
@@ -366,11 +595,11 @@ export async function sendForumNotifications({
           matchedEmail,
           'mention',
           isPrivatePost
-            ? `${cleanSenderName} mengirim diskusi khusus untukmu`
+            ? `Diskusi privat dari ${cleanSenderName}`
             : `${cleanSenderName} menyebutmu di "${cleanThreadTitle}"`,
           cleanSnippet ||
             (isPrivatePost
-              ? `Diskusi privat: ${cleanThreadTitle}`
+              ? `Privat: ${cleanThreadTitle}`
               : `${cleanSenderName} menyebutmu di forum.`)
         );
       });

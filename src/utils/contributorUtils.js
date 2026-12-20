@@ -25,7 +25,7 @@ export const SCORE_WEIGHTS = {
   SOLUTION: 15,
 };
 
-// 8 jenjang kontributor progresif (diurutkan dari tertinggi ke terendah untuk lookup cepat)
+// 8 jenjang kontributor progresif 100% Solid (diurutkan dari tertinggi ke terendah untuk lookup cepat)
 export const CONTRIBUTOR_TIERS = [
   {
     id: 'sepuh_forum',
@@ -36,8 +36,8 @@ export const CONTRIBUTOR_TIERS = [
     label: 'Sepuh Forum',
     iconKey: 'crown',
     badgeClass:
-      'bg-[#0A1326] text-[#7DD3FC] border-[#38BDF8]/65 shadow-[0_0_12px_rgba(56,189,248,0.18)] dark:bg-sky-400/20 dark:text-[#7DD3FC] dark:border-[#38BDF8]/60',
-    barClass: 'from-[#0284C7] via-[#38BDF8] to-[#7DD3FC]',
+      'bg-[#0F172A] text-[#7DD3FC] border-[#0284C7] dark:bg-[#0C2538] dark:text-[#7DD3FC] dark:border-[#38BDF8]',
+    barClass: 'from-[#2563EB] via-[#38BDF8] to-[#7DD3FC]',
   },
   {
     id: 'mentor_kelas',
@@ -48,7 +48,7 @@ export const CONTRIBUTOR_TIERS = [
     label: 'Mentor Kelas',
     iconKey: 'graduation',
     badgeClass:
-      'bg-amber-500/15 text-amber-800 border-amber-500/45 dark:bg-amber-400/18 dark:text-amber-300 dark:border-amber-400/45',
+      'bg-[#FEF3C7] text-[#92400E] border-[#F59E0B] dark:bg-[#2C210B] dark:text-[#FCD34D] dark:border-[#92400E]',
     barClass: 'from-amber-500 via-amber-400 to-yellow-300',
   },
   {
@@ -60,8 +60,8 @@ export const CONTRIBUTOR_TIERS = [
     label: 'Suhu Materi',
     iconKey: 'flame',
     badgeClass:
-      'bg-indigo-500/14 text-indigo-800 border-indigo-500/40 dark:bg-indigo-400/18 dark:text-indigo-300 dark:border-indigo-400/45',
-    barClass: 'from-indigo-500 via-sky-500 to-cyan-400',
+      'bg-[#EEF2FF] text-[#3730A3] border-[#A5B4FC] dark:bg-[#1B1F44] dark:text-[#C7D2FE] dark:border-[#4338CA]',
+    barClass: 'from-indigo-500 via-blue-500 to-sky-400',
   },
   {
     id: 'penyumbang_materi',
@@ -72,8 +72,8 @@ export const CONTRIBUTOR_TIERS = [
     label: 'Penyumbang Materi',
     iconKey: 'book',
     badgeClass:
-      'bg-sky-500/15 text-[#0369A1] border-[#38BDF8]/50 dark:bg-sky-400/18 dark:text-[#7DD3FC] dark:border-[#38BDF8]/45',
-    barClass: 'from-[#0284C7] via-[#0EA5E9] to-[#38BDF8]',
+      'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC] dark:bg-[#0C2538] dark:text-[#7DD3FC] dark:border-[#0284C7]',
+    barClass: 'from-[#2563EB] via-[#0EA5E9] to-[#38BDF8]',
   },
   {
     id: 'rekan_diskusi',
@@ -84,7 +84,7 @@ export const CONTRIBUTOR_TIERS = [
     label: 'Rekan Diskusi',
     iconKey: 'message',
     badgeClass:
-      'bg-teal-500/14 text-teal-800 border-teal-500/40 dark:bg-teal-400/16 dark:text-teal-300 dark:border-teal-400/40',
+      'bg-[#CCFBF1] text-[#115E59] border-[#5EEAD4] dark:bg-[#0D2B2A] dark:text-[#5EEAD4] dark:border-[#0F766E]',
     barClass: 'from-teal-500 to-cyan-400',
   },
   {
@@ -96,7 +96,7 @@ export const CONTRIBUTOR_TIERS = [
     label: 'Kontributor Muda',
     iconKey: 'sprout',
     badgeClass:
-      'bg-emerald-500/14 text-emerald-800 border-emerald-500/40 dark:bg-emerald-400/16 dark:text-emerald-300 dark:border-emerald-400/40',
+      'bg-[#D1FAE5] text-[#065F46] border-[#6EE7B7] dark:bg-[#0B2A24] dark:text-[#6EE7B7] dark:border-[#047857]',
     barClass: 'from-emerald-500 to-teal-400',
   },
   {
@@ -108,8 +108,8 @@ export const CONTRIBUTOR_TIERS = [
     label: 'Pengamat Aktif',
     iconKey: 'compass',
     badgeClass:
-      'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD] dark:bg-sky-500/12 dark:text-sky-300 dark:border-sky-400/30',
-    barClass: 'from-sky-500 to-sky-300',
+      'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE] dark:bg-[#132344] dark:text-[#93C5FD] dark:border-[#1D4ED8]',
+    barClass: 'from-[#2563EB] to-[#38BDF8]',
   },
   {
     id: 'warga_baru',
@@ -120,10 +120,36 @@ export const CONTRIBUTOR_TIERS = [
     label: 'Warga Baru',
     iconKey: 'user',
     badgeClass:
-      'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]',
-    barClass: 'from-slate-500 to-sky-400',
+      'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-solid)]',
+    barClass: 'from-slate-500 to-blue-400',
   },
 ];
+
+/**
+ * Selebrasi mikro super ringan (GPU transform only, 0 canvas, 0 rAF loop).
+ * Otomatis nonaktif saat `prefers-reduced-motion: reduce`.
+ */
+export function triggerMicroCelebration(origin = null) {
+  if (typeof window === 'undefined') return;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  if (!origin || typeof origin.animate !== 'function') return;
+
+  try {
+    origin.animate(
+      [
+        { transform: 'scale(1)' },
+        { transform: 'scale(1.06)' },
+        { transform: 'scale(1)' },
+      ],
+      {
+        duration: 220,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      }
+    );
+  } catch {
+    // Abaikan jika browser belum mendukung Web Animations API
+  }
+}
 
 export function isModeratorEmail(email = '') {
   const clean = normalizeEmail(email);
@@ -415,9 +441,6 @@ export function buildContributorLeaderboard(threads = [], replies = [], { limit 
  * - Komentar substantif di thread orang lain (>= 15 karakter): +2p
  * - Upvote / Setuju valid dari user lain (terdeduplikasi): +3p
  * - Jawaban ditandai Terjawab (is_solved): +15p
- *
- * Kontribusi anonim tetap dihitung adil pada `scoreMap` pemilik akun,
- * namun akun yang hanya berkontribusi secara anonim tidak ditampilkan di papan `ranking` publik.
  */
 export function buildContributorMap(threads = [], comments = [], mahasiswaMap = {}) {
   const scoreMap = {};

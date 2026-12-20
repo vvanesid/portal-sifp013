@@ -13,6 +13,7 @@ import { createThrottledFn, sanitizePlainText } from '../utils/portalUtils';
 
 const TOAST_POS_STORAGE_KEY = 'sifp013_alert_toast_pos_v1';
 const DEFAULT_DURATION_MS = 2500;
+const ACTION_DURATION_MS = 4000;
 const ERROR_DURATION_MS = 3200;
 const HOLD_CLEAR_ALL_MS = 420;
 const MAX_VISIBLE_TOASTS = 4;
@@ -90,9 +91,9 @@ function getToastTheme(type) {
     return {
       title: 'Berhasil',
       accentBar: 'bg-gradient-to-r from-[#059669] to-[#34D399]',
-      ringCls: 'ring-1 ring-emerald-500/25 dark:ring-emerald-400/30',
+      borderCls: 'border-[var(--status-success-border)]',
       iconWrap: 'badge-success',
-      titleColor: 'text-[#059669] dark:text-[#34D399]',
+      titleColor: 'text-[var(--status-success-text)]',
       Icon: CheckCircle2,
     };
   }
@@ -100,9 +101,9 @@ function getToastTheme(type) {
     return {
       title: 'Gagal',
       accentBar: 'bg-gradient-to-r from-[#E11D48] to-[#FB7185]',
-      ringCls: 'ring-1 ring-rose-500/25 dark:ring-rose-400/35',
+      borderCls: 'border-[var(--status-danger-border)]',
       iconWrap: 'badge-danger',
-      titleColor: 'text-[#E11D48] dark:text-[#FB7185]',
+      titleColor: 'text-[var(--status-danger-text)]',
       Icon: AlertCircle,
     };
   }
@@ -110,16 +111,16 @@ function getToastTheme(type) {
     return {
       title: 'Perhatian',
       accentBar: 'bg-gradient-to-r from-[#D97706] to-[#FBBF24]',
-      ringCls: 'ring-1 ring-amber-500/30 dark:ring-amber-400/35',
+      borderCls: 'border-[var(--status-warning-border)]',
       iconWrap: 'badge-warning',
-      titleColor: 'text-[#D97706] dark:text-[#FBBF24]',
+      titleColor: 'text-[var(--status-warning-text)]',
       Icon: AlertTriangle,
     };
   }
   return {
     title: 'Info',
     accentBar: 'bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8]',
-    ringCls: 'ring-1 ring-[var(--accent-royal-border)]',
+    borderCls: 'border-[var(--accent-royal-border)]',
     iconWrap: 'badge-royal',
     titleColor: 'text-[var(--accent-royal)]',
     Icon: Info,
@@ -147,12 +148,27 @@ const SingleToastCard = memo(function SingleToastCard({
     () => sanitizePlainText(toast.message || '', { maxLen: 240 }),
     [toast.message]
   );
+  const safeAction = useMemo(() => {
+    if (
+      toast.action &&
+      typeof toast.action === 'object' &&
+      typeof toast.action.onClick === 'function'
+    ) {
+      return {
+        label: sanitizePlainText(toast.action.label || 'Urungkan', { maxLen: 24 }) || 'Urungkan',
+        onClick: toast.action.onClick,
+      };
+    }
+    return null;
+  }, [toast.action]);
 
   const isErrorType = ['error', 'danger'].includes(String(toast.type || '').toLowerCase());
-  const totalDuration = Math.max(
-    1200,
-    Number(toast.duration) || (isErrorType ? ERROR_DURATION_MS : DEFAULT_DURATION_MS)
-  );
+  const fallbackDuration = safeAction
+    ? ACTION_DURATION_MS
+    : isErrorType
+    ? ERROR_DURATION_MS
+    : DEFAULT_DURATION_MS;
+  const totalDuration = Math.max(1200, Number(toast.duration) || fallbackDuration);
 
   const [hovered, setHovered] = useState(false);
   const [exiting, setExiting] = useState(false);
@@ -163,6 +179,7 @@ const SingleToastCard = memo(function SingleToastCard({
   const remainingRef = useRef(totalDuration);
   const lastTickRef = useRef(0);
   const exitingRef = useRef(false);
+  const actionTriggeredRef = useRef(false);
   const holdTimerRef = useRef(null);
   const holdTriggeredRef = useRef(false);
   const dismissTimerRef = useRef(null);
@@ -183,7 +200,7 @@ const SingleToastCard = memo(function SingleToastCard({
       setExiting(true);
       dismissTimerRef.current = window.setTimeout(() => {
         onDismiss?.(toast.id);
-      }, 170);
+      }, 150);
     },
     [clearHoldTimer, onDismiss, toast.id]
   );
@@ -200,23 +217,40 @@ const SingleToastCard = memo(function SingleToastCard({
       } else {
         onDismiss?.(toast.id);
       }
-    }, 170);
+    }, 150);
   }, [clearHoldTimer, onDismiss, onDismissAll, toast.id]);
 
-  // Countdown presisi berbasis requestAnimationFrame dengan clamp dt agar aman saat pindah tab
+  const handleTriggerAction = useCallback(
+    (e) => {
+      e.stopPropagation();
+      if (!safeAction || actionTriggeredRef.current) return;
+      actionTriggeredRef.current = true;
+      try {
+        safeAction.onClick();
+      } finally {
+        triggerDismiss('up');
+      }
+    },
+    [safeAction, triggerDismiss]
+  );
+
+  // Countdown presisi berbasis rAF; berhenti total saat tab tersembunyi (0 CPU idle)
   useEffect(() => {
     const paused = hovered || isInteracting || holdingClose || exiting;
-    lastTickRef.current = performance.now();
-
     if (paused) return undefined;
 
     let rafId = null;
-    const step = (now) => {
-      if (document.visibilityState === 'hidden') {
-        lastTickRef.current = now;
-        rafId = window.requestAnimationFrame(step);
-        return;
+
+    const stopLoop = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
       }
+    };
+
+    const step = (now) => {
+      rafId = null;
+      if (document.hidden) return;
 
       const rawDt = Math.max(0, now - lastTickRef.current);
       const dt = Math.min(rawDt, MAX_FRAME_DELTA_MS);
@@ -235,9 +269,25 @@ const SingleToastCard = memo(function SingleToastCard({
       rafId = window.requestAnimationFrame(step);
     };
 
-    rafId = window.requestAnimationFrame(step);
+    const startLoop = () => {
+      if (document.hidden || rafId !== null) return;
+      lastTickRef.current = performance.now();
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopLoop();
+      } else {
+        startLoop();
+      }
+    };
+
+    startLoop();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
+      stopLoop();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [hovered, isInteracting, holdingClose, exiting, totalDuration, triggerDismiss]);
 
@@ -299,7 +349,7 @@ const SingleToastCard = memo(function SingleToastCard({
         onStartDockDrag(e, (swipeDir) => triggerDismiss(swipeDir || 'right'))
       }
       style={{ touchAction: 'none' }}
-      className={`liquid-glass-strong relative overflow-hidden rounded-2xl text-[var(--text-primary)] ${theme.ringCls} transition-[opacity,transform,background-color,border-color] duration-200 ease-out cursor-grab active:cursor-grabbing ${exitTransformClass}`}
+      className={`surface-overlay relative overflow-hidden rounded-2xl ${theme.borderCls} transition-[opacity,transform] duration-150 ease-out cursor-grab active:cursor-grabbing ${exitTransformClass}`}
     >
       <div className="px-3.5 py-3 flex items-start gap-2.5">
         <div
@@ -315,11 +365,25 @@ const SingleToastCard = memo(function SingleToastCard({
             >
               {safeTitle}
             </span>
-            <GripHorizontal className="w-3.5 h-3.5 text-[var(--text-muted)] opacity-70 shrink-0" />
+            <GripHorizontal className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
           </div>
           <p className="text-xs sm:text-[13px] font-semibold text-[var(--text-primary)] leading-snug mt-0.5 break-words">
             {safeMessage}
           </p>
+
+          {safeAction && (
+            <div className="mt-2">
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={handleTriggerAction}
+                className="badge-royal hover:bg-[var(--accent-royal)] hover:text-white active:scale-95 px-2.5 py-1 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>{safeAction.label}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0 -mr-1 -mt-0.5">
@@ -333,7 +397,7 @@ const SingleToastCard = memo(function SingleToastCard({
               }}
               title="Reset posisi"
               aria-label="Reset posisi notifikasi"
-              className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--accent-royal)] hover:bg-[var(--bg-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer"
+              className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -351,12 +415,12 @@ const SingleToastCard = memo(function SingleToastCard({
                 triggerDismiss('up');
               }
             }}
-            title={totalCount > 1 ? 'Klik tutup • Tahan tutup semua' : 'Tutup'}
+            title={totalCount > 1 ? 'Tutup (tahan: tutup semua)' : 'Tutup'}
             aria-label="Tutup notifikasi"
-            className={`relative w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${
+            className={`relative w-9 h-9 rounded-full border flex items-center justify-center transition-colors duration-150 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${
               holdingClose
-                ? 'bg-[var(--accent-royal)] text-white scale-95 ring-2 ring-[var(--accent-royal-border)]'
-                : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)] active:scale-95 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)] scale-95'
+                : 'bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border-[var(--border-widget)] active:scale-95 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             <X className="w-4 h-4 stroke-[2.5]" />
@@ -365,7 +429,7 @@ const SingleToastCard = memo(function SingleToastCard({
       </div>
 
       {/* Progress Bar Countdown */}
-      <div className="h-[3px] w-full bg-[var(--border-subtle)] overflow-hidden">
+      <div className="h-[3px] w-full bg-[var(--border-solid)] overflow-hidden">
         <div
           ref={progressBarRef}
           style={{ transformOrigin: 'left center', transform: 'scaleX(1)' }}
@@ -407,8 +471,8 @@ export default function AlertToast({ toasts = [], onDismiss, onDismissAll }) {
       setSavedPos((prev) => (prev ? clampToastPos(prev.x, prev.y, 96, nextViewport) : null));
     }, 120);
 
-    window.addEventListener('resize', syncViewport);
-    window.addEventListener('orientationchange', syncViewport);
+    window.addEventListener('resize', syncViewport, { passive: true });
+    window.addEventListener('orientationchange', syncViewport, { passive: true });
     return () => {
       syncViewport.cancel();
       window.removeEventListener('resize', syncViewport);
@@ -534,8 +598,8 @@ export default function AlertToast({ toasts = [], onDismiss, onDismissAll }) {
         top: `${resolvedPos.y}px`,
         width: `${boxWidth}px`,
       }}
-      className={`portal-floating-layer fixed z-[9998] flex flex-col gap-2.5 select-none will-change-transform ${
-        isDragging ? '' : 'transition-[left,top] duration-200 ease-out'
+      className={`portal-floating-layer fixed z-[80] flex flex-col gap-2.5 select-none will-change-transform ${
+        isDragging ? '' : 'transition-[left,top] duration-150 ease-out'
       }`}
     >
       {visibleToasts.map((toast, idx) => (

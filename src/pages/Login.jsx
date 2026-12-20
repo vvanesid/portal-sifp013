@@ -1,9 +1,18 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { isAuthOriginTrusted, isSupabaseConfigured, supabase } from '../lib/supabase';
+import { usePortalData } from '../context/PortalContext';
 import {
   PORTAL_EVENTS,
   emitPortalEvent,
   getSafeAuthRedirectUrl,
+  mapSupabaseError,
   maskEmail,
   normalizeEmail,
   readSecureStorageJson,
@@ -16,19 +25,20 @@ import {
   ArrowLeft,
   ArrowRight,
   BadgeCheck,
+  Check,
   CheckCircle2,
-  Eye,
-  EyeOff,
   Hash,
   KeyRound,
   Loader2,
   Lock,
   LogIn,
   Mail,
+  Moon,
   RefreshCw,
   Send,
   ShieldCheck,
   Sparkles,
+  Sun,
   User,
   UserPlus,
 } from 'lucide-react';
@@ -46,6 +56,8 @@ const MAX_CLAIM_ATTEMPTS = 5;
 const BASE_LOCK_SECONDS = 30;
 const RESET_COOLDOWN_SECONDS = 60;
 const RESEND_OTP_COOLDOWN_SECONDS = 60;
+const SUCCESS_MORPH_DELAY_MS = 480;
+const DEFAULT_CLASS_CAPACITY = 30;
 
 // Tanpa karakter '%' untuk mencegah wildcard pada filter ilike PostgREST
 const SAFE_EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
@@ -75,6 +87,30 @@ const WEAK_PASSWORDS = new Set([
   'sifp013',
   '03sifp013',
 ]);
+
+const STRENGTH_SEGMENT_COLORS = [
+  'bg-[#F43F5E]',
+  'bg-[#F59E0B]',
+  'bg-[#06B6D4]',
+  'bg-[#10B981]',
+];
+
+function getJakartaGreeting() {
+  try {
+    const hourStr = new Intl.DateTimeFormat('id-ID', {
+      hour: '2-digit',
+      hourCycle: 'h23',
+      timeZone: 'Asia/Jakarta',
+    }).format(new Date());
+    const hour = Number(hourStr);
+    if (hour >= 4 && hour < 11) return 'Selamat Pagi';
+    if (hour >= 11 && hour < 15) return 'Selamat Siang';
+    if (hour >= 15 && hour < 19) return 'Selamat Sore';
+    return 'Selamat Malam';
+  } catch {
+    return 'Halo';
+  }
+}
 
 function normalizeText(val) {
   return String(val || '')
@@ -201,7 +237,7 @@ function evaluatePasswordPolicy(pwd, context = {}) {
     minLen: pwd.length >= 8,
     hasLetter: /[A-Za-z]/.test(pwd),
     hasNumber: /\d/.test(pwd),
-    hasSymbolOrUpper: /[A-Z]/.test(pwd) && /[^A-Za-z0-9]/.test(pwd),
+    hasUpperOrSymbol: /[A-Z]/.test(pwd) || /[^A-Za-z0-9]/.test(pwd),
   };
 
   if (!pwd) return null;
@@ -211,14 +247,7 @@ function evaluatePasswordPolicy(pwd, context = {}) {
   const cleanUser = String(context.username || '').trim().toLowerCase();
 
   if (WEAK_PASSWORDS.has(lower)) {
-    return {
-      valid: false,
-      label: 'Terlalu umum',
-      widthCls: 'w-1/3',
-      barCls: 'bg-[#E11D48] dark:bg-[#FB7185]',
-      textCls: 'text-[#E11D48] dark:text-[#FB7185]',
-      checks,
-    };
+    return { valid: false, level: 1, label: 'Terlalu umum', textCls: 'text-[#F43F5E]', checks };
   }
 
   const containsIdentity =
@@ -228,10 +257,9 @@ function evaluatePasswordPolicy(pwd, context = {}) {
   if (containsIdentity) {
     return {
       valid: false,
+      level: 1,
       label: 'Hindari NIM/username',
-      widthCls: 'w-1/3',
-      barCls: 'bg-[#E11D48] dark:bg-[#FB7185]',
-      textCls: 'text-[#E11D48] dark:text-[#FB7185]',
+      textCls: 'text-[#F43F5E]',
       checks,
     };
   }
@@ -240,65 +268,79 @@ function evaluatePasswordPolicy(pwd, context = {}) {
   let score = 0;
   if (checks.minLen) score += 1;
   if (checks.hasLetter && checks.hasNumber) score += 1;
-  if (pwd.length >= 10) score += 1;
-  if (checks.hasSymbolOrUpper) score += 1;
+  if (checks.hasUpperOrSymbol) score += 1;
+  if (pwd.length >= 10 && /[A-Z]/.test(pwd) && /[^A-Za-z0-9]/.test(pwd)) score += 1;
 
   if (!baseValid || score <= 1) {
-    return {
-      valid: false,
-      label: 'Lemah',
-      widthCls: 'w-1/3',
-      barCls: 'bg-[#E11D48] dark:bg-[#FB7185]',
-      textCls: 'text-[#E11D48] dark:text-[#FB7185]',
-      checks,
-    };
+    return { valid: false, level: 1, label: 'Lemah', textCls: 'text-[#F43F5E]', checks };
   }
-  if (score <= 2) {
-    return {
-      valid: true,
-      label: 'Sedang',
-      widthCls: 'w-2/3',
-      barCls: 'bg-[#D97706] dark:bg-[#FBBF24]',
-      textCls: 'text-[#D97706] dark:text-[#FBBF24]',
-      checks,
-    };
+  if (score === 2) {
+    return { valid: true, level: 2, label: 'Cukup', textCls: 'text-[#F59E0B]', checks };
   }
-  return {
-    valid: true,
-    label: 'Kuat',
-    widthCls: 'w-full',
-    barCls: 'bg-[#059669] dark:bg-[#34D399]',
-    textCls: 'text-[#059669] dark:text-[#34D399]',
-    checks,
-  };
+  if (score === 3) {
+    return { valid: true, level: 3, label: 'Bagus', textCls: 'text-[#06B6D4]', checks };
+  }
+  return { valid: true, level: 4, label: 'Sangat Kuat', textCls: 'text-[#10B981]', checks };
 }
 
 function mapSafeAuthError(err, fallbackMsg) {
   const msg = String(err?.message || '').toLowerCase();
   if (msg.includes('already registered') || msg.includes('already exists')) {
-    return 'Email sudah terdaftar. Silakan masuk atau verifikasi email Anda.';
+    return 'Email sudah terdaftar. Masuk atau verifikasi email Anda.';
   }
   if (msg.includes('email not confirmed')) {
-    return 'Email belum diverifikasi. Cek kotak masuk atau kirim ulang kode.';
+    return 'Email belum diverifikasi. Cek kotak masuk atau kirim ulang.';
   }
   if (msg.includes('token has expired') || msg.includes('otp') || msg.includes('invalid token')) {
-    return 'Kode OTP salah atau kedaluwarsa.';
-  }
-  if (msg.includes('rate limit') || msg.includes('too many') || msg.includes('over_email')) {
-    return 'Terlalu banyak permintaan. Coba beberapa saat lagi.';
+    return 'Kode OTP salah atau kedaluwarsa. Klik Kirim ulang untuk kode baru.';
   }
   if (msg.includes('weak password') || msg.includes('password should be')) {
     return 'Kata sandi belum memenuhi syarat keamanan.';
   }
-  if (msg.includes('network') || msg.includes('fetch')) {
-    return 'Koneksi bermasalah. Coba lagi.';
-  }
-  return fallbackMsg;
+  return mapSupabaseError(err, fallbackMsg);
 }
 
-export default function Login({ initialMode = 'login', onModeChange, onLoginSuccess }) {
+function MorphEyeIcon({ visible }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="w-4 h-4"
+      aria-hidden="true"
+    >
+      <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+      <circle cx="12" cy="12" r="3" />
+      <line
+        x1="3"
+        y1="3"
+        x2="21"
+        y2="21"
+        className={`auth-eye-slash ${visible ? '' : 'is-hidden'}`}
+      />
+    </svg>
+  );
+}
+
+export default function Login({
+  initialMode = 'login',
+  theme = 'light',
+  onToggleTheme,
+  onBackHome,
+  onModeChange,
+  onLoginSuccess,
+}) {
+  const portalCtx = usePortalData();
+  const aktifSmt = Number(portalCtx?.aktifSmt) || 3;
+  const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
+  const greeting = useMemo(() => getJakartaGreeting(), []);
+
   const loginIdFieldId = useId();
   const loginPwdFieldId = useId();
+  const resetIdFieldId = useId();
   const claimNimFieldId = useId();
   const claimCodeFieldId = useId();
   const regUserFieldId = useId();
@@ -311,6 +353,8 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
     initialMode === 'register' || initialMode === 'register-eksternal';
 
   const [mode, setMode] = useState(isInitialRegister ? 'register' : 'login');
+  const [panelDir, setPanelDir] = useState('right');
+  const [inlineView, setInlineView] = useState('form'); // 'form' | 'forgot' | 'verify-login'
 
   // State Login & Rate Limit Persisten
   const [identifier, setIdentifier] = useState(() => readRememberedUser());
@@ -323,11 +367,9 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
   const [resetCooldown, setResetCooldown] = useState(0);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [unconfirmedEmail, setUnconfirmedEmail] = useState('');
+  const [resetIdentifier, setResetIdentifier] = useState('');
 
-  // State Wizard Klaim Akun 2 Lapis
-  // step 1: Cek NIM + Kode Aktivasi
-  // step 2: Buat Akun (Username, Email, Sandi)
-  // step 3: Verifikasi OTP / Link Email + RPC claim_mahasiswa_account
+  // State Wizard Klaim Akun 2 Lapis (Daftar)
   const [claimStep, setClaimStep] = useState(1);
   const [claimNim, setClaimNim] = useState('');
   const [claimCode, setClaimCode] = useState('');
@@ -338,23 +380,40 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
-
+  const [showRegConfirm, setShowRegConfirm] = useState(false);
   const [otpToken, setOtpToken] = useState('');
 
+  // Status Request, Morph Tombol & Shake
   const [loading, setLoading] = useState(false);
+  const [submitMorphState, setSubmitMorphState] = useState('idle');
   const [resettingPwd, setResettingPwd] = useState(false);
   const [resendingOtp, setResendingOtp] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [isShaking, setIsShaking] = useState(false);
 
   const submittingRef = useRef(false);
-  const otpInputRef = useRef(null);
   const isMountedRef = useRef(true);
+  const successTimerRef = useRef(null);
+  const shakeTimerRef = useRef(null);
+
+  const loginIdInputRef = useRef(null);
+  const loginPwdInputRef = useRef(null);
+  const resetIdInputRef = useRef(null);
+  const claimNimInputRef = useRef(null);
+  const claimCodeInputRef = useRef(null);
+  const regUserInputRef = useRef(null);
+  const regEmailInputRef = useRef(null);
+  const regPwdInputRef = useRef(null);
+  const regConfirmInputRef = useRef(null);
+  const otpInputRef = useRef(null);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (successTimerRef.current) window.clearTimeout(successTimerRef.current);
+      if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
     };
   }, []);
 
@@ -364,6 +423,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
     } else {
       setMode('login');
     }
+    setInlineView('form');
     setErrorMsg('');
   }, [initialMode]);
 
@@ -388,6 +448,47 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
     }
     return undefined;
   }, [mode, claimStep]);
+
+  const triggerFailureFeedback = useCallback((msg, focusRef = null) => {
+    setErrorMsg(msg);
+    setIsShaking(false);
+    window.requestAnimationFrame(() => {
+      if (isMountedRef.current) setIsShaking(true);
+    });
+    if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
+    shakeTimerRef.current = window.setTimeout(() => {
+      if (isMountedRef.current) setIsShaking(false);
+    }, 360);
+    if (focusRef?.current && typeof focusRef.current.focus === 'function') {
+      window.setTimeout(() => focusRef.current?.focus(), 20);
+    }
+  }, []);
+
+  const completeWithSuccessMorph = useCallback(() => {
+    setSubmitMorphState('success');
+    if (successTimerRef.current) window.clearTimeout(successTimerRef.current);
+    successTimerRef.current = window.setTimeout(() => {
+      if (isMountedRef.current) {
+        onLoginSuccess?.();
+      }
+    }, SUCCESS_MORPH_DELAY_MS);
+  }, [onLoginSuccess]);
+
+  const nimValidation = useMemo(() => {
+    const clean = normalizeNim(claimNim);
+    return {
+      hasInput: clean.length > 0,
+      valid: clean.length >= 8 && clean.length <= 16,
+    };
+  }, [claimNim]);
+
+  const codeValidation = useMemo(() => {
+    const clean = formatActivationCodeInput(claimCode).replace('-', '');
+    return {
+      hasInput: clean.length > 0,
+      valid: clean.length >= 6 && clean.length <= 8,
+    };
+  }, [claimCode]);
 
   const usernameStatus = useMemo(() => {
     const clean = regUsername.trim().toLowerCase();
@@ -428,14 +529,32 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
   }, [regPassword, regConfirmPassword]);
 
   const switchMode = (nextMode) => {
+    if (nextMode === mode && inlineView === 'form') return;
+    setPanelDir(nextMode === 'register' ? 'right' : 'left');
     setMode(nextMode);
+    setInlineView('form');
     setErrorMsg('');
     setUnconfirmedEmail('');
+    setSubmitMorphState('idle');
     if (nextMode === 'register') {
       setSuccessMsg('');
       onModeChange?.('register');
     } else {
       onModeChange?.('login');
+    }
+  };
+
+  const handleBackToBeranda = () => {
+    if (typeof onBackHome === 'function') {
+      onBackHome();
+      return;
+    }
+    if (typeof portalCtx?.navigateToRoute === 'function') {
+      portalCtx.navigateToRoute('beranda');
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.location.hash = '#beranda';
     }
   };
 
@@ -477,20 +596,20 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
     if (resendingOtp || !isSupabaseConfigured) return;
     const targetEmail = normalizeEmail(targetEmailRaw);
     if (!targetEmail || !SAFE_EMAIL_RE.test(targetEmail)) {
-      setErrorMsg('Email tidak valid.');
+      triggerFailureFeedback('Email tidak valid.');
       return;
     }
 
     const safeRedirectUrl = getSafeAuthRedirectUrl('/');
     if (!isAuthOriginTrusted || !safeRedirectUrl) {
-      setErrorMsg('Domain tidak resmi. Pengiriman diblokir.');
+      triggerFailureFeedback('Domain tidak resmi. Pengiriman diblokir.');
       return;
     }
 
     const throttle = readThrottle();
     if (throttle.resendUntil > Date.now()) {
       const rem = Math.ceil((throttle.resendUntil - Date.now()) / 1000);
-      setErrorMsg(`Tunggu ${rem} detik untuk kirim ulang.`);
+      triggerFailureFeedback(`Tunggu ${rem} detik untuk kirim ulang.`);
       return;
     }
 
@@ -505,7 +624,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
 
       if (error) {
         if (isMountedRef.current) {
-          setErrorMsg(mapSafeAuthError(error, 'Gagal mengirim ulang verifikasi.'));
+          triggerFailureFeedback(mapSafeAuthError(error, 'Gagal mengirim ulang verifikasi.'));
         }
         return;
       }
@@ -516,10 +635,10 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
       });
       if (isMountedRef.current) {
         setResendCooldown(RESEND_OTP_COOLDOWN_SECONDS);
-        setSuccessMsg(`Kode verifikasi dikirim ulang ke ${maskEmail(targetEmail)}.`);
+        setSuccessMsg(`Kode dikirim ulang ke ${maskEmail(targetEmail)}.`);
       }
     } catch {
-      if (isMountedRef.current) setErrorMsg('Gagal mengirim ulang verifikasi.');
+      if (isMountedRef.current) triggerFailureFeedback('Gagal mengirim ulang verifikasi.');
     } finally {
       if (isMountedRef.current) setResendingOtp(false);
     }
@@ -528,18 +647,18 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
   // ==================== LOGIN REGULER ====================
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
-    if (submittingRef.current || loading) return;
+    if (submittingRef.current || loading || submitMorphState === 'success') return;
     setErrorMsg('');
     setSuccessMsg('');
     setUnconfirmedEmail('');
 
     if (!isAuthOriginTrusted) {
-      setErrorMsg('Domain tidak resmi. Buka alamat portal resmi untuk masuk.');
+      triggerFailureFeedback('Domain tidak resmi. Buka alamat portal resmi.');
       return;
     }
 
     if (!isSupabaseConfigured) {
-      setErrorMsg('Layanan autentikasi belum terkonfigurasi.');
+      triggerFailureFeedback('Layanan autentikasi belum terkonfigurasi.');
       return;
     }
 
@@ -547,23 +666,32 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
     if (throttle.lockUntil > Date.now()) {
       const rem = Math.ceil((throttle.lockUntil - Date.now()) / 1000);
       setLoginLockSeconds(rem);
-      setErrorMsg(`Tunggu ${rem} detik sebelum mencoba lagi.`);
+      triggerFailureFeedback(`Tunggu ${rem} detik sebelum mencoba lagi.`);
       return;
     }
 
-    if (!identifier.trim() || !password) {
-      setErrorMsg('Isi identitas & kata sandi.');
+    if (!identifier.trim()) {
+      triggerFailureFeedback('Isi username, NIM, atau email.', loginIdInputRef);
+      return;
+    }
+
+    if (!password) {
+      triggerFailureFeedback('Isi kata sandi.', loginPwdInputRef);
       return;
     }
 
     submittingRef.current = true;
     setLoading(true);
+    setSubmitMorphState('loading');
     try {
       const resolvedEmail = await resolveEmailFromIdentifier(identifier);
       if (!resolvedEmail) {
         const nextFails = throttle.fails + 1;
         writeThrottle({ ...throttle, fails: nextFails });
-        if (isMountedRef.current) setErrorMsg('Identitas atau kata sandi salah.');
+        if (isMountedRef.current) {
+          setSubmitMorphState('idle');
+          triggerFailureFeedback('Identitas atau kata sandi salah.', loginPwdInputRef);
+        }
         return;
       }
 
@@ -578,8 +706,10 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
 
         if (msg.includes('email not confirmed')) {
           if (isMountedRef.current) {
+            setSubmitMorphState('idle');
             setUnconfirmedEmail(resolvedEmail);
-            setErrorMsg('Email belum diverifikasi. Cek kotak masuk atau kirim ulang.');
+            setInlineView('verify-login');
+            setErrorMsg('');
           }
           return;
         }
@@ -595,25 +725,25 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
             lockUntil,
           });
           if (isMountedRef.current) {
+            setSubmitMorphState('idle');
             setLoginLockSeconds(lockDuration);
-            setErrorMsg(`Gagal ${MAX_LOGIN_ATTEMPTS}x. Dikunci ${lockDuration} detik.`);
+            triggerFailureFeedback(
+              `Gagal ${MAX_LOGIN_ATTEMPTS}x. Dikunci ${lockDuration} detik.`,
+              loginPwdInputRef
+            );
           }
           return;
         }
 
         writeThrottle({ ...throttle, fails: nextFails });
         if (isMountedRef.current) {
-          setErrorMsg('Identitas atau kata sandi salah.');
+          setSubmitMorphState('idle');
+          triggerFailureFeedback('Identitas atau kata sandi salah.', loginPwdInputRef);
         }
         return;
       }
 
-      writeThrottle({
-        ...throttle,
-        fails: 0,
-        lockCycles: 0,
-        lockUntil: 0,
-      });
+      writeThrottle({ ...throttle, fails: 0, lockCycles: 0, lockUntil: 0 });
       if (isMountedRef.current) setLoginLockSeconds(0);
 
       if (rememberUser) {
@@ -622,52 +752,71 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
         removeStorageKey(REMEMBER_USER_KEY);
       }
 
-      onLoginSuccess?.();
+      completeWithSuccessMorph();
     } catch {
-      if (isMountedRef.current) setErrorMsg('Gagal masuk. Periksa koneksi internet.');
+      if (isMountedRef.current) {
+        setSubmitMorphState('idle');
+        triggerFailureFeedback('Gagal masuk. Periksa koneksi internet.');
+      }
     } finally {
       submittingRef.current = false;
       if (isMountedRef.current) setLoading(false);
     }
   };
 
-  const handleForgotPassword = async () => {
+  // ==================== PEMULIHAN KATA SANDI INLINE ====================
+  const handleOpenForgotPanel = () => {
+    setResetIdentifier(identifier);
+    setErrorMsg('');
+    setSuccessMsg('');
+    setPanelDir('right');
+    setInlineView('forgot');
+    window.setTimeout(() => resetIdInputRef.current?.focus(), 60);
+  };
+
+  const handleForgotPasswordSubmit = async (e) => {
+    e.preventDefault();
     if (submittingRef.current || resettingPwd) return;
     setErrorMsg('');
     setSuccessMsg('');
 
     const safeRedirectUrl = getSafeAuthRedirectUrl('/#reset-password');
     if (!isAuthOriginTrusted || !safeRedirectUrl) {
-      setErrorMsg('Domain tidak resmi. Permintaan reset sandi diblokir.');
+      triggerFailureFeedback('Domain tidak resmi. Permintaan diblokir.');
       return;
     }
 
     if (!isSupabaseConfigured) {
-      setErrorMsg('Layanan autentikasi belum terkonfigurasi.');
+      triggerFailureFeedback('Layanan autentikasi belum terkonfigurasi.');
       return;
     }
 
     const throttle = readThrottle();
-    if (throttle.resetUntil > Date.now()) return;
+    if (throttle.resetUntil > Date.now()) {
+      const rem = Math.ceil((throttle.resetUntil - Date.now()) / 1000);
+      triggerFailureFeedback(`Tunggu ${rem} detik sebelum kirim ulang.`);
+      return;
+    }
 
-    if (!identifier.trim()) {
-      setErrorMsg('Masukkan username, NIM, atau email dulu.');
+    if (!resetIdentifier.trim()) {
+      triggerFailureFeedback('Masukkan username, NIM, atau email.', resetIdInputRef);
       return;
     }
 
     submittingRef.current = true;
     setResettingPwd(true);
     try {
-      const targetEmail = await resolveEmailFromIdentifier(identifier);
+      const targetEmail = await resolveEmailFromIdentifier(resetIdentifier);
+      const neutralNotice = 'Jika akun terdaftar, tautan atur ulang telah dikirim ke email.';
+
       if (!targetEmail || !SAFE_EMAIL_RE.test(targetEmail)) {
-        // Anti-enumeration: jangan konfirmasi apakah akun ada atau tidak
         writeThrottle({
           ...throttle,
           resetUntil: Date.now() + RESET_COOLDOWN_SECONDS * 1000,
         });
         if (isMountedRef.current) {
           setResetCooldown(RESET_COOLDOWN_SECONDS);
-          setSuccessMsg('Jika akun terdaftar, tautan reset telah dikirim ke email.');
+          setSuccessMsg(neutralNotice);
         }
         return;
       }
@@ -677,7 +826,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
       });
       if (error) {
         if (isMountedRef.current) {
-          setErrorMsg(mapSafeAuthError(error, 'Gagal mengirim tautan reset.'));
+          triggerFailureFeedback(mapSafeAuthError(error, 'Gagal mengirim tautan reset.'));
         }
         return;
       }
@@ -688,10 +837,10 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
       });
       if (isMountedRef.current) {
         setResetCooldown(RESET_COOLDOWN_SECONDS);
-        setSuccessMsg(`Tautan reset dikirim ke ${maskEmail(targetEmail)}.`);
+        setSuccessMsg(neutralNotice);
       }
     } catch {
-      if (isMountedRef.current) setErrorMsg('Gagal mengirim tautan reset.');
+      if (isMountedRef.current) triggerFailureFeedback('Gagal mengirim tautan reset.');
     } finally {
       submittingRef.current = false;
       if (isMountedRef.current) setResettingPwd(false);
@@ -706,12 +855,12 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
     setSuccessMsg('');
 
     if (!isAuthOriginTrusted) {
-      setErrorMsg('Domain tidak resmi. Klaim akun dinonaktifkan.');
+      triggerFailureFeedback('Domain tidak resmi. Pendaftaran dinonaktifkan.');
       return;
     }
 
     if (!isSupabaseConfigured) {
-      setErrorMsg('Layanan pendaftaran belum terkonfigurasi.');
+      triggerFailureFeedback('Layanan pendaftaran belum terkonfigurasi.');
       return;
     }
 
@@ -719,15 +868,20 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
     if (throttle.claimLockUntil > Date.now()) {
       const rem = Math.ceil((throttle.claimLockUntil - Date.now()) / 1000);
       setClaimLockSeconds(rem);
-      setErrorMsg(`Terlalu banyak percobaan. Tunggu ${rem} detik.`);
+      triggerFailureFeedback(`Terlalu banyak percobaan. Tunggu ${rem} detik.`);
       return;
     }
 
     const cleanNim = normalizeNim(claimNim);
     const cleanCode = formatActivationCodeInput(claimCode);
 
-    if (cleanNim.length < 6 || cleanCode.replace('-', '').length < 6) {
-      setErrorMsg('Masukkan NIM dan Kode Aktivasi dari pengurus kelas.');
+    if (cleanNim.length < 8) {
+      triggerFailureFeedback('NIM minimal 8 digit angka.', claimNimInputRef);
+      return;
+    }
+
+    if (cleanCode.replace('-', '').length < 6) {
+      triggerFailureFeedback('Masukkan Kode Aktivasi dari pengurus.', claimCodeInputRef);
       return;
     }
 
@@ -741,7 +895,7 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
 
       if (error) {
         if (isMountedRef.current) {
-          setErrorMsg('Gagal memverifikasi kode. Coba lagi.');
+          triggerFailureFeedback(mapSupabaseError(error, 'Gagal memverifikasi kode.'));
         }
         return;
       }
@@ -757,13 +911,16 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
           });
           if (isMountedRef.current) {
             setClaimLockSeconds(lockDuration);
-            setErrorMsg(`Terlalu banyak percobaan gagal. Tunggu ${lockDuration} detik.`);
+            triggerFailureFeedback(
+              `Terlalu banyak percobaan gagal. Tunggu ${lockDuration} detik.`,
+              claimCodeInputRef
+            );
           }
           return;
         }
         writeThrottle({ ...throttle, claimFails: nextFails });
         if (isMountedRef.current) {
-          setErrorMsg('NIM atau Kode Aktivasi tidak valid.');
+          triggerFailureFeedback('NIM atau Kode Aktivasi tidak valid.', claimCodeInputRef);
         }
         return;
       }
@@ -787,17 +944,16 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
           if (suggested) setRegUsername(suggested);
         }
         setClaimStep(2);
-        setSuccessMsg('Identitas roster terverifikasi. Lanjutkan buat akun.');
+        setSuccessMsg('Identitas terverifikasi. Lengkapi data akun.');
       }
     } catch {
-      if (isMountedRef.current) setErrorMsg('Koneksi bermasalah. Coba lagi.');
+      if (isMountedRef.current) triggerFailureFeedback('Koneksi bermasalah. Coba lagi.');
     } finally {
       submittingRef.current = false;
       if (isMountedRef.current) setLoading(false);
     }
   };
 
-  // Eksekusi RPC Lapis 2 (setelah email_confirmed_at terverifikasi)
   const executeClaimRpc = useCallback(async ({ nim, code, username }) => {
     const { data: claimRes, error: claimErr } = await supabase.rpc('claim_mahasiswa_account', {
       p_nim: normalizeNim(nim),
@@ -806,13 +962,13 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
     });
 
     if (claimErr) {
-      return { ok: false, message: 'Gagal menautkan akun. Coba lagi.' };
+      return { ok: false, message: mapSupabaseError(claimErr, 'Gagal menautkan akun.') };
     }
     if (!claimRes?.success) {
       return {
         ok: false,
         code: claimRes?.code || '',
-        message: claimRes?.message || 'Verifikasi klaim akun gagal.',
+        message: claimRes?.message || 'Verifikasi akun gagal.',
       };
     }
     return { ok: true, data: claimRes };
@@ -821,18 +977,18 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
   // ==================== LANGKAH 2: SIGNUP & KIRIM OTP/EMAIL VERIFIKASI ====================
   const handleCreateAccountSubmit = async (e) => {
     e.preventDefault();
-    if (submittingRef.current || loading) return;
+    if (submittingRef.current || loading || submitMorphState === 'success') return;
     setErrorMsg('');
     setSuccessMsg('');
 
     const safeEmailRedirectUrl = getSafeAuthRedirectUrl('/');
     if (!isAuthOriginTrusted || !safeEmailRedirectUrl) {
-      setErrorMsg('Domain tidak resmi. Aktivasi hanya di alamat portal resmi.');
+      triggerFailureFeedback('Domain tidak resmi. Aktivasi diblokir.');
       return;
     }
 
     if (!isSupabaseConfigured || !verifiedStudent) {
-      setErrorMsg('Verifikasi NIM & Kode Aktivasi terlebih dahulu.');
+      triggerFailureFeedback('Verifikasi NIM & Kode Aktivasi dulu.');
       setClaimStep(1);
       return;
     }
@@ -841,27 +997,34 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
     const cleanEmail = normalizeEmail(regEmail);
 
     if (!SAFE_USERNAME_RE.test(cleanUsername) || RESERVED_USERNAMES.has(cleanUsername)) {
-      setErrorMsg('Username 3–25 karakter (a-z, 0-9, . _ -) dan bukan kata terlarang.');
+      triggerFailureFeedback(
+        'Username 3–25 karakter (a-z, 0-9, . _ -) dan bukan kata terlarang.',
+        regUserInputRef
+      );
       return;
     }
 
     if (!SAFE_EMAIL_RE.test(cleanEmail) || cleanEmail === ADMIN_EMAIL) {
-      setErrorMsg('Format email tidak valid.');
+      triggerFailureFeedback('Format email tidak valid.', regEmailInputRef);
       return;
     }
 
     if (!passwordPolicy?.valid) {
-      setErrorMsg('Sandi min. 8 karakter (huruf + angka) dan tidak umum.');
+      triggerFailureFeedback(
+        'Sandi min. 8 karakter (huruf + angka) dan tidak umum.',
+        regPwdInputRef
+      );
       return;
     }
 
     if (regPassword !== regConfirmPassword) {
-      setErrorMsg('Konfirmasi sandi tidak cocok.');
+      triggerFailureFeedback('Konfirmasi sandi tidak cocok.', regConfirmInputRef);
       return;
     }
 
     submittingRef.current = true;
     setLoading(true);
+    setSubmitMorphState('loading');
     try {
       const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
         email: cleanEmail,
@@ -880,12 +1043,12 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
 
       if (signUpError) {
         if (isMountedRef.current) {
-          setErrorMsg(mapSafeAuthError(signUpError, 'Gagal mendaftar. Coba lagi.'));
+          setSubmitMorphState('idle');
+          triggerFailureFeedback(mapSafeAuthError(signUpError, 'Gagal mendaftar. Coba lagi.'));
         }
         return;
       }
 
-      // Jika email sudah langsung terkonfirmasi (mis. auto-confirm di dev), langsung klaim via RPC
       const isImmediatelyConfirmed = Boolean(
         signUpData?.session && signUpData?.user?.email_confirmed_at
       );
@@ -898,16 +1061,18 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
         });
 
         if (!claimed.ok) {
-          if (isMountedRef.current) setErrorMsg(claimed.message);
+          if (isMountedRef.current) {
+            setSubmitMorphState('idle');
+            triggerFailureFeedback(claimed.message);
+          }
           return;
         }
 
         broadcastClaimSuccess();
-        onLoginSuccess?.();
+        completeWithSuccessMorph();
         return;
       }
 
-      // Alur produksi standar: wajib verifikasi OTP / klik tautan email terlebih dahulu
       const throttle = readThrottle();
       writeThrottle({
         ...throttle,
@@ -915,13 +1080,17 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
       });
 
       if (isMountedRef.current) {
+        setSubmitMorphState('idle');
         setResendCooldown(RESEND_OTP_COOLDOWN_SECONDS);
         setOtpToken('');
         setClaimStep(3);
         setSuccessMsg(`Kode verifikasi dikirim ke ${maskEmail(cleanEmail)}.`);
       }
     } catch {
-      if (isMountedRef.current) setErrorMsg('Gagal mendaftar. Periksa koneksi internet.');
+      if (isMountedRef.current) {
+        setSubmitMorphState('idle');
+        triggerFailureFeedback('Gagal mendaftar. Periksa koneksi internet.');
+      }
     } finally {
       submittingRef.current = false;
       if (isMountedRef.current) setLoading(false);
@@ -931,7 +1100,9 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
   // ==================== LANGKAH 3: VERIFIKASI OTP & EKSEKUSI RPC KLAIM ====================
   const handleVerifyOtpAndClaim = async (e) => {
     e.preventDefault();
-    if (submittingRef.current || loading || !verifiedStudent) return;
+    if (submittingRef.current || loading || submitMorphState === 'success' || !verifiedStudent) {
+      return;
+    }
     setErrorMsg('');
     setSuccessMsg('');
 
@@ -940,12 +1111,13 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
     const cleanUsername = regUsername.trim().toLowerCase();
 
     if (cleanOtp.length < 6) {
-      setErrorMsg('Masukkan kode OTP 6–8 digit dari email.');
+      triggerFailureFeedback('Masukkan kode OTP 6–8 digit dari email.', otpInputRef);
       return;
     }
 
     submittingRef.current = true;
     setLoading(true);
+    setSubmitMorphState('loading');
     try {
       const { error: otpErr } = await supabase.auth.verifyOtp({
         email: cleanEmail,
@@ -955,7 +1127,11 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
 
       if (otpErr) {
         if (isMountedRef.current) {
-          setErrorMsg(mapSafeAuthError(otpErr, 'Kode OTP salah atau kedaluwarsa.'));
+          setSubmitMorphState('idle');
+          triggerFailureFeedback(
+            mapSafeAuthError(otpErr, 'Kode OTP salah atau kedaluwarsa.'),
+            otpInputRef
+          );
         }
         return;
       }
@@ -967,23 +1143,30 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
       });
 
       if (!claimed.ok) {
-        if (isMountedRef.current) setErrorMsg(claimed.message);
+        if (isMountedRef.current) {
+          setSubmitMorphState('idle');
+          triggerFailureFeedback(claimed.message);
+        }
         return;
       }
 
       broadcastClaimSuccess();
-      onLoginSuccess?.();
+      completeWithSuccessMorph();
     } catch {
-      if (isMountedRef.current) setErrorMsg('Gagal memverifikasi OTP. Coba lagi.');
+      if (isMountedRef.current) {
+        setSubmitMorphState('idle');
+        triggerFailureFeedback('Gagal memverifikasi OTP. Coba lagi.');
+      }
     } finally {
       submittingRef.current = false;
       if (isMountedRef.current) setLoading(false);
     }
   };
 
-  // Fallback jika user mengklik link verifikasi di email alih-alih mengetik OTP
   const handleCheckEmailLinkConfirmed = async () => {
-    if (submittingRef.current || loading || !verifiedStudent) return;
+    if (submittingRef.current || loading || submitMorphState === 'success' || !verifiedStudent) {
+      return;
+    }
     setErrorMsg('');
     setSuccessMsg('');
 
@@ -1001,10 +1184,10 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
         });
         if (signInErr) {
           if (isMountedRef.current) {
-            setErrorMsg(
+            triggerFailureFeedback(
               mapSafeAuthError(
                 signInErr,
-                'Email belum terkonfirmasi. Klik tautan di email atau masukkan kode OTP.'
+                'Email belum terkonfirmasi. Klik tautan email atau isi OTP.'
               )
             );
           }
@@ -1019,14 +1202,14 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
       });
 
       if (!claimed.ok) {
-        if (isMountedRef.current) setErrorMsg(claimed.message);
+        if (isMountedRef.current) triggerFailureFeedback(claimed.message);
         return;
       }
 
       broadcastClaimSuccess();
-      onLoginSuccess?.();
+      completeWithSuccessMorph();
     } catch {
-      if (isMountedRef.current) setErrorMsg('Gagal memeriksa status verifikasi.');
+      if (isMountedRef.current) triggerFailureFeedback('Gagal memeriksa status verifikasi.');
     } finally {
       submittingRef.current = false;
       if (isMountedRef.current) setLoading(false);
@@ -1042,706 +1225,994 @@ export default function Login({ initialMode = 'login', onModeChange, onLoginSucc
   const isStep2SubmitBlocked =
     !isAuthOriginTrusted ||
     loading ||
+    submitMorphState === 'success' ||
     !verifiedStudent ||
     Boolean(usernameStatus && !usernameStatus.ok) ||
     Boolean(emailStatus && !emailStatus.ok) ||
     !passwordPolicy?.valid ||
     regPassword !== regConfirmPassword;
 
+  const currentHeading =
+    inlineView === 'forgot'
+      ? 'Atur Ulang Sandi'
+      : inlineView === 'verify-login' || (mode === 'register' && claimStep === 3)
+      ? 'Cek Email'
+      : mode === 'login'
+      ? 'Masuk'
+      : 'Daftar';
+
+  const panelAnimCls =
+    panelDir === 'right' ? 'auth-panel-enter-right' : 'auth-panel-enter-left';
+
   return (
-    <div className="max-w-md mx-auto py-6 sm:py-8 animate-fade-in">
-      <div className="surface-card rounded-2xl overflow-hidden">
-        {/* Garis Aksen Atas Semantik */}
-        <div
-          aria-hidden="true"
-          className={`h-[2.5px] w-full bg-gradient-to-r ${
-            mode === 'register'
-              ? 'from-[#059669] via-[#34D399] to-[#38BDF8]'
-              : 'from-[#2563EB] via-[#3B82F6] to-[#38BDF8]'
-          }`}
-        />
+    <div className="max-w-5xl mx-auto py-3 sm:py-6 animate-fade-in">
+      {/* Bar Atas Minimalis */}
+      <div className="flex items-center justify-between gap-3 mb-4">
+        <button
+          type="button"
+          onClick={handleBackToBeranda}
+          className="btn-ghost px-3.5 py-2 text-xs group"
+        >
+          <ArrowLeft className="w-3.5 h-3.5 text-[var(--accent-royal)] group-hover:-translate-x-0.5 transition-transform" />
+          <span>Beranda</span>
+        </button>
 
-        {/* Header Minimalis Adaptif */}
-        <div className="px-6 pt-5 pb-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
-          <div>
-            <span className="badge-info inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full">
-              <ShieldCheck className="w-3 h-3" />
-              <span>03SIFP013 • UNPAM</span>
-            </span>
-            <h2 className="text-xl font-extrabold text-[var(--text-primary)] tracking-tight mt-2">
-              {mode === 'login' ? 'Masuk Portal' : 'Klaim Akun Mahasiswa'}
-            </h2>
-          </div>
-
-          <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
-            {mode === 'login' ? (
-              <LogIn className="w-5 h-5" />
+        {typeof onToggleTheme === 'function' && (
+          <button
+            type="button"
+            onClick={(e) => onToggleTheme(e)}
+            aria-label={theme === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
+            title={theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}
+            className="surface-widget w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--accent-royal)] active:scale-95 transition-colors duration-150 cursor-pointer"
+          >
+            {theme === 'dark' ? (
+              <Sun key="sun" className="w-4 h-4 text-[#FBBF24] theme-icon-morph" />
             ) : (
-              <UserPlus className="w-5 h-5" />
+              <Moon key="moon" className="w-4 h-4 text-[var(--accent-royal)] theme-icon-morph" />
             )}
+          </button>
+        )}
+      </div>
+
+      {/* Wadah Split-Screen Utama */}
+      <div
+        className={`surface-widget rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 lg:min-h-[540px] ${
+          isShaking ? 'auth-shake' : ''
+        }`}
+      >
+        {/* PANEL KIRI — VISUAL BRAND ANCHOR (Statis & Ringan 0-JS) */}
+        <div className="lg:col-span-5 auth-brand-panel p-5 sm:p-6 lg:p-8 flex flex-col justify-between gap-5 lg:gap-8 lg:border-r lg:border-[#25468A]">
+          <div aria-hidden="true" className="auth-brand-dotgrid" />
+
+          <div className="relative z-10 flex items-center justify-between gap-3 lg:block lg:space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-[#0EA5E9] via-[#2563EB] to-[#4F46E5] border border-[#7DD3FC]/40 shadow-lg flex items-center justify-center shrink-0">
+                <span className="font-mono font-extrabold text-base tracking-tight text-white">
+                  SI
+                </span>
+              </div>
+              <div>
+                <p className="font-mono text-xs font-extrabold tracking-wider text-[#38BDF8] tabular-nums">
+                  {kodeKelas}
+                </p>
+                <p className="text-[11px] font-semibold text-[#CBD5E1]">SI UNPAM</p>
+              </div>
+            </div>
+
+            <span className="lg:hidden inline-flex items-center gap-1.5 text-[10.5px] font-bold bg-[#0C2538]/90 text-[#34D399] border border-[#145343] px-2.5 py-1 rounded-full tabular-nums">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
+              <span>{DEFAULT_CLASS_CAPACITY} Mahasiswa</span>
+            </span>
           </div>
+
+          <div className="relative z-10 hidden lg:block">
+            <div className="auth-preview-glass rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-wider text-[#38BDF8] bg-[#0C2538] border border-[#154C73] px-2.5 py-0.5 rounded-full">
+                  <ShieldCheck className="w-3 h-3" />
+                  <span>Portal Kelas</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#34D399] tabular-nums">
+                  <span className="w-2 h-2 rounded-full bg-[#34D399]" />
+                  <span>{DEFAULT_CLASS_CAPACITY} Mahasiswa</span>
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-lg font-extrabold tracking-tight text-white">{greeting}</p>
+                <p className="text-xs text-[#CBD5E1] leading-relaxed">
+                  Jadwal, tugas, dan forum kelas.
+                </p>
+              </div>
+
+              <div className="pt-3 border-t border-white/10 flex items-center justify-between text-[11px] font-semibold text-[#94A3B8]">
+                <span className="font-mono tabular-nums">{kodeKelas} • SI UNPAM</span>
+                <span className="text-[#38BDF8]">Aktif</span>
+              </div>
+            </div>
+          </div>
+
+          <p className="relative z-10 hidden lg:block text-[11px] font-semibold text-[#94A3B8]">
+            Verifikasi 2 lapis • Khusus mahasiswa terdaftar
+          </p>
         </div>
 
-        <div className="p-6 sm:p-7 space-y-5">
-          {/* Tab Masuk / Klaim Akun — Segmented Control */}
-          <div className="segmented-control grid grid-cols-2 w-full" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'login'}
-              onClick={() => switchMode('login')}
-              className={`py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-200 cursor-pointer ${
-                mode === 'login'
-                  ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>Masuk</span>
-            </button>
+        {/* PANEL KANAN — AREA FORMULIR */}
+        <div className="lg:col-span-7 flex flex-col bg-transparent">
+          <div
+            aria-hidden="true"
+            className={`h-[2.5px] w-full bg-gradient-to-r ${
+              mode === 'register'
+                ? 'from-[#059669] via-[#10B981] to-[#38BDF8]'
+                : 'from-[#2563EB] via-[#3B82F6] to-[#38BDF8]'
+            }`}
+          />
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'register'}
-              onClick={() => switchMode('register')}
-              className={`py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-200 cursor-pointer ${
-                mode === 'register'
-                  ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Klaim Akun</span>
-            </button>
-          </div>
+          <div className="p-6 sm:p-8 space-y-5 flex-1 flex flex-col justify-center">
+            <div className="flex items-center justify-between gap-3">
+              <h1 className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] tracking-tight">
+                {currentHeading}
+              </h1>
 
-          {!isAuthOriginTrusted && (
-            <div
-              role="alert"
-              className="p-3 rounded-xl badge-warning text-xs font-bold flex items-center gap-2 animate-fade-in"
-            >
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>Domain tidak resmi. Autentikasi dinonaktifkan demi keamanan.</span>
+              <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
+                {inlineView === 'forgot' ? (
+                  <KeyRound className="w-5 h-5" />
+                ) : inlineView === 'verify-login' || (mode === 'register' && claimStep === 3) ? (
+                  <Mail className="w-5 h-5" />
+                ) : mode === 'login' ? (
+                  <LogIn className="w-5 h-5" />
+                ) : (
+                  <UserPlus className="w-5 h-5" />
+                )}
+              </div>
             </div>
-          )}
 
-          {successMsg && (
-            <div
-              role="status"
-              className="p-3 rounded-xl badge-success text-xs font-bold flex items-center gap-2 animate-fade-in"
-            >
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{successMsg}</span>
-            </div>
-          )}
+            {/* Segmented Control Masuk | Daftar */}
+            {inlineView === 'form' && (
+              <div className="segmented-control grid grid-cols-2 w-full" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'login'}
+                  onClick={() => switchMode('login')}
+                  className={`py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                    mode === 'login'
+                      ? 'bg-[var(--accent-royal)] text-white'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>Masuk</span>
+                </button>
 
-          {errorMsg && (
-            <div
-              role="alert"
-              className="p-3 rounded-xl badge-danger text-xs font-bold space-y-2 animate-fade-in"
-            >
-              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'register'}
+                  onClick={() => switchMode('register')}
+                  className={`py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                    mode === 'register'
+                      ? 'bg-[var(--accent-royal)] text-white'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Daftar</span>
+                </button>
+              </div>
+            )}
+
+            {!isAuthOriginTrusted && (
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="p-3 rounded-xl badge-warning text-xs font-bold flex items-center gap-2 animate-fade-in"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>Domain tidak resmi. Autentikasi dinonaktifkan.</span>
+              </div>
+            )}
+
+            {successMsg && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="p-3 rounded-xl badge-success text-xs font-bold flex items-center gap-2 animate-fade-in"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{successMsg}</span>
+              </div>
+            )}
+
+            {errorMsg && (
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="p-3 rounded-xl badge-danger text-xs font-bold flex items-center gap-2 animate-fade-in"
+              >
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>{errorMsg}</span>
               </div>
-              {unconfirmedEmail && mode === 'login' && (
-                <button
-                  type="button"
-                  disabled={resendingOtp || resendCooldown > 0}
-                  onClick={() => handleResendVerificationEmail(unconfirmedEmail)}
-                  className="text-[11px] font-extrabold underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+            )}
+
+            <div className="py-0.5">
+              {/* PANEL INLINE: ATUR ULANG SANDI */}
+              {inlineView === 'forgot' ? (
+                <form
+                  key="forgot-panel"
+                  onSubmit={handleForgotPasswordSubmit}
+                  className={`space-y-4 ${panelAnimCls}`}
                 >
-                  <RefreshCw className={`w-3 h-3 ${resendingOtp ? 'animate-spin' : ''}`} />
-                  <span>
-                    {resendCooldown > 0
-                      ? `Kirim ulang (${resendCooldown}d)`
-                      : 'Kirim ulang email verifikasi'}
-                  </span>
-                </button>
-              )}
-            </div>
-          )}
-
-          {mode === 'login' ? (
-            <form onSubmit={handleLoginSubmit} className="space-y-4">
-              <div>
-                <label
-                  htmlFor={loginIdFieldId}
-                  className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
-                >
-                  Username / NIM / Email
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id={loginIdFieldId}
-                    type="text"
-                    autoComplete="username"
-                    maxLength={80}
-                    value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="username / NIM / email"
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label
-                    htmlFor={loginPwdFieldId}
-                    className="block text-xs font-bold text-[var(--text-secondary)]"
-                  >
-                    Kata Sandi
-                  </label>
-                  {capsLockOn && (
-                    <span className="badge-warning text-[10px] font-extrabold px-2 py-0.5 rounded-full">
-                      CapsLock
-                    </span>
-                  )}
-                </div>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id={loginPwdFieldId}
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    maxLength={128}
-                    value={password}
-                    onKeyUp={handlePasswordKeyEvent}
-                    onKeyDown={handlePasswordKeyEvent}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Kata sandi"
-                    className="w-full pl-10 pr-10 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer transition-colors duration-200"
-                    aria-label={showPassword ? 'Sembunyikan sandi' : 'Tampilkan sandi'}
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] font-semibold cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={rememberUser}
-                    onChange={(e) => setRememberUser(e.target.checked)}
-                    className="rounded border-[var(--border-strong)] accent-[var(--accent-royal)] focus:ring-[var(--accent-royal)]"
-                  />
-                  <span>Ingat akun</span>
-                </label>
-
-                <button
-                  type="button"
-                  disabled={resettingPwd || resetCooldown > 0 || !isAuthOriginTrusted}
-                  onClick={handleForgotPassword}
-                  className="text-xs font-bold text-[var(--accent-royal)] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                >
-                  <KeyRound className="w-3 h-3" />
-                  <span>
-                    {resettingPwd
-                      ? 'Mengirim...'
-                      : resetCooldown > 0
-                      ? `Tunggu ${resetCooldown}d`
-                      : 'Lupa sandi?'}
-                  </span>
-                </button>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading || loginLockSeconds > 0 || !isAuthOriginTrusted}
-                className="btn-primary w-full py-2.5 px-4 text-xs font-extrabold"
-              >
-                {loading ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <LogIn className="w-4 h-4" />
-                )}
-                <span>
-                  {loginLockSeconds > 0
-                    ? `Terkunci (${loginLockSeconds}d)`
-                    : loading
-                    ? 'Memproses...'
-                    : 'Masuk'}
-                </span>
-              </button>
-
-              <p className="text-center text-xs text-[var(--text-muted)] pt-1">
-                Belum aktivasi akun?{' '}
-                <button
-                  type="button"
-                  onClick={() => switchMode('register')}
-                  className="font-extrabold text-[var(--accent-royal)] hover:underline cursor-pointer"
-                >
-                  Klaim NIM
-                </button>
-              </p>
-            </form>
-          ) : (
-            <div className="space-y-4">
-              {/* Indikator Progres 2 Lapis */}
-              <div className="grid grid-cols-2 gap-2">
-                <div
-                  className={`px-3 py-2 rounded-xl border text-[11px] font-extrabold flex items-center gap-2 transition-colors duration-200 ${
-                    claimStep === 1 ? 'badge-royal' : 'badge-success'
-                  }`}
-                >
-                  <span className="w-5 h-5 rounded-full bg-current/15 inline-flex items-center justify-center text-[10px]">
-                    1
-                  </span>
-                  <span className="truncate">NIM &amp; Kode</span>
-                </div>
-                <div
-                  className={`px-3 py-2 rounded-xl border text-[11px] font-extrabold flex items-center gap-2 transition-colors duration-200 ${
-                    claimStep >= 2
-                      ? 'badge-royal'
-                      : 'bg-[var(--bg-subtle)] border-[var(--border-subtle)] text-[var(--text-muted)]'
-                  }`}
-                >
-                  <span className="w-5 h-5 rounded-full bg-current/15 inline-flex items-center justify-center text-[10px]">
-                    2
-                  </span>
-                  <span className="truncate">
-                    {claimStep === 3 ? 'Verifikasi OTP' : 'Akun & OTP'}
-                  </span>
-                </div>
-              </div>
-
-              {/* LANGKAH 1: VERIFIKASI NIM + KODE AKTIVASI */}
-              {claimStep === 1 && (
-                <form onSubmit={handleVerifyActivationCode} className="space-y-3.5 animate-fade-in">
-                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                    Masukkan NIM dan Kode Aktivasi sekali pakai dari Admin/Sekretaris kelas.
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Masukkan username, NIM, atau email terdaftar.
                   </p>
 
                   <div>
                     <label
-                      htmlFor={claimNimFieldId}
+                      htmlFor={resetIdFieldId}
                       className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
                     >
-                      NIM Mahasiswa
+                      Username / NIM / Email
                     </label>
                     <div className="relative">
-                      <Hash className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
-                        id={claimNimFieldId}
+                        ref={resetIdInputRef}
+                        id={resetIdFieldId}
                         type="text"
-                        inputMode="numeric"
-                        maxLength={16}
-                        value={claimNim}
-                        onChange={(e) => setClaimNim(normalizeNim(e.target.value))}
-                        placeholder="25101170xxxx"
-                        className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm font-mono font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
+                        autoComplete="username"
+                        maxLength={80}
+                        value={resetIdentifier}
+                        onChange={(e) => setResetIdentifier(e.target.value)}
+                        placeholder="username / NIM / email"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={resettingPwd || resetCooldown > 0 || !isAuthOriginTrusted}
+                    className="btn-primary tactile-btn w-full py-2.5 px-4 text-xs font-extrabold tabular-nums"
+                  >
+                    {resettingPwd ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Send className="w-4 h-4" />
+                    )}
+                    <span>
+                      {resettingPwd
+                        ? 'Mengirim...'
+                        : resetCooldown > 0
+                        ? `Kirim ulang (${resetCooldown}d)`
+                        : 'Kirim Tautan'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPanelDir('left');
+                      setInlineView('form');
+                      setErrorMsg('');
+                      setSuccessMsg('');
+                    }}
+                    className="btn-ghost w-full py-2 px-4 text-xs"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Kembali ke Masuk</span>
+                  </button>
+                </form>
+              ) : inlineView === 'verify-login' ? (
+                /* EMAIL BELUM VERIFIKASI */
+                <div key="verify-login-card" className={`space-y-4 ${panelAnimCls}`}>
+                  <div className="auth-clay-card p-5 text-center space-y-3">
+                    <div className="w-12 h-12 clay-icon badge-info flex items-center justify-center mx-auto">
+                      <Mail className="w-6 h-6" />
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-sm font-extrabold text-[var(--text-primary)]">
+                        Verifikasi Email Diperlukan
+                      </p>
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        Buka tautan verifikasi di{' '}
+                        <strong className="text-[var(--text-primary)]">
+                          {maskEmail(unconfirmedEmail)}
+                        </strong>
+                        .
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={resendingOtp || resendCooldown > 0}
+                      onClick={() => handleResendVerificationEmail(unconfirmedEmail)}
+                      className="btn-primary tactile-btn w-full py-2.5 px-4 text-xs font-extrabold tabular-nums"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${resendingOtp ? 'animate-spin' : ''}`} />
+                      <span>
+                        {resendingOtp
+                          ? 'Mengirim...'
+                          : resendCooldown > 0
+                          ? `Kirim ulang (${resendCooldown}d)`
+                          : 'Kirim ulang'}
+                      </span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPanelDir('left');
+                      setInlineView('form');
+                      setErrorMsg('');
+                      setSuccessMsg('');
+                    }}
+                    className="btn-ghost w-full py-2 px-4 text-xs"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Kembali ke Masuk</span>
+                  </button>
+                </div>
+              ) : mode === 'login' ? (
+                /* FORM MASUK */
+                <form
+                  key="login-panel"
+                  onSubmit={handleLoginSubmit}
+                  className={`space-y-4 ${panelAnimCls}`}
+                >
+                  <div>
+                    <label
+                      htmlFor={loginIdFieldId}
+                      className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
+                    >
+                      Username / NIM / Email
+                    </label>
+                    <div className="relative">
+                      <User className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        ref={loginIdInputRef}
+                        id={loginIdFieldId}
+                        type="text"
+                        autoComplete="username"
+                        maxLength={80}
+                        value={identifier}
+                        onChange={(e) => setIdentifier(e.target.value)}
+                        placeholder="username / NIM / email"
+                        className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label
-                      htmlFor={claimCodeFieldId}
-                      className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
-                    >
-                      Kode Aktivasi Unik
-                    </label>
-                    <div className="relative">
-                      <KeyRound className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id={claimCodeFieldId}
-                        type="text"
-                        autoComplete="off"
-                        maxLength={9}
-                        value={claimCode}
-                        onChange={(e) => setClaimCode(formatActivationCodeInput(e.target.value))}
-                        placeholder="XXXX-XXXX"
-                        className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm font-mono font-extrabold tracking-widest uppercase text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
-                      />
+                    <div className="flex items-center justify-between mb-1">
+                      <label
+                        htmlFor={loginPwdFieldId}
+                        className="block text-xs font-bold text-[var(--text-secondary)]"
+                      >
+                        Kata Sandi
+                      </label>
+                      {capsLockOn && (
+                        <span className="badge-warning text-[10px] font-extrabold px-2 py-0.5 rounded-full">
+                          CapsLock
+                        </span>
+                      )}
                     </div>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        ref={loginPwdInputRef}
+                        id={loginPwdFieldId}
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        maxLength={128}
+                        value={password}
+                        onKeyUp={handlePasswordKeyEvent}
+                        onKeyDown={handlePasswordKeyEvent}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Kata sandi"
+                        className="w-full pl-10 pr-11 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer transition-colors duration-150"
+                        aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                      >
+                        <MorphEyeIcon visible={showPassword} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] font-semibold cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={rememberUser}
+                        onChange={(e) => setRememberUser(e.target.checked)}
+                        className="rounded border-[var(--border-strong)] accent-[var(--accent-royal)] focus:ring-[var(--accent-royal)]"
+                      />
+                      <span>Ingat akun</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={!isAuthOriginTrusted}
+                      onClick={handleOpenForgotPanel}
+                      className="text-xs font-bold text-[var(--accent-royal)] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <KeyRound className="w-3 h-3" />
+                      <span>Lupa sandi?</span>
+                    </button>
                   </div>
 
                   <button
                     type="submit"
                     disabled={
                       loading ||
-                      claimLockSeconds > 0 ||
-                      !isAuthOriginTrusted ||
-                      claimNim.length < 6 ||
-                      claimCode.replace('-', '').length < 6
+                      submitMorphState === 'success' ||
+                      loginLockSeconds > 0 ||
+                      !isAuthOriginTrusted
                     }
-                    className="btn-primary w-full py-2.5 px-4 text-xs font-extrabold"
+                    className={`${
+                      submitMorphState === 'success' ? 'btn-success' : 'btn-primary'
+                    } tactile-btn w-full py-2.5 px-4 text-xs font-extrabold tabular-nums`}
                   >
-                    {loading ? (
+                    {submitMorphState === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 animate-scale-fade" />
+                    ) : loading ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
-                      <ArrowRight className="w-4 h-4" />
+                      <LogIn className="w-4 h-4" />
                     )}
                     <span>
-                      {claimLockSeconds > 0
-                        ? `Tunggu (${claimLockSeconds}d)`
+                      {submitMorphState === 'success'
+                        ? 'Berhasil'
+                        : loginLockSeconds > 0
+                        ? `Terkunci (${loginLockSeconds}d)`
                         : loading
-                        ? 'Memeriksa...'
-                        : 'Cek NIM & Lanjutkan'}
+                        ? 'Memproses...'
+                        : 'Masuk'}
                     </span>
                   </button>
                 </form>
-              )}
-
-              {/* LANGKAH 2: BUAT USERNAME, EMAIL & KATA SANDI */}
-              {claimStep === 2 && verifiedStudent && (
-                <form onSubmit={handleCreateAccountSubmit} className="space-y-3.5 animate-fade-in">
-                  {/* Kartu Identitas Terkunci */}
-                  <div className="surface-subcard p-3.5 rounded-xl flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <BadgeCheck className="w-5 h-5 text-[#059669] dark:text-[#34D399] shrink-0" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
-                          {verifiedStudent.nama}
-                        </p>
-                        <span className="badge-indigo inline-block text-[10.5px] font-mono font-bold px-2 py-0.2 rounded-md mt-0.5">
-                          {verifiedStudent.nim}
-                        </span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setClaimStep(1);
-                        setErrorMsg('');
-                        setSuccessMsg('');
-                      }}
-                      className="btn-ghost px-2.5 py-1 text-[11px] shrink-0"
+              ) : (
+                /* FORM DAFTAR (KLAIM AKUN 2 LAPIS) */
+                <div key="register-panel" className={`space-y-4 ${panelAnimCls}`}>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div
+                      className={`px-3 py-2 rounded-xl border text-[11px] font-extrabold flex items-center gap-2 ${
+                        claimStep === 1 ? 'badge-royal' : 'badge-success'
+                      }`}
                     >
-                      <ArrowLeft className="w-3 h-3" />
-                      <span>Ubah</span>
-                    </button>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label
-                        htmlFor={regUserFieldId}
-                        className="block text-xs font-bold text-[var(--text-secondary)]"
-                      >
-                        Username
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const suggested = suggestUsernameFromName(verifiedStudent.nama);
-                          if (suggested) setRegUsername(suggested);
-                        }}
-                        className="text-[10px] font-extrabold text-[var(--accent-royal)] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
-                      >
-                        <Sparkles className="w-2.5 h-2.5" />
-                        <span>Saran</span>
-                      </button>
+                      <span className="w-5 h-5 rounded-full bg-[var(--surface-1)] border border-current inline-flex items-center justify-center text-[10px] tabular-nums">
+                        1
+                      </span>
+                      <span className="truncate">NIM &amp; Kode</span>
                     </div>
-                    <div className="relative">
-                      <User className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id={regUserFieldId}
-                        type="text"
-                        autoComplete="username"
-                        maxLength={25}
-                        value={regUsername}
-                        onChange={(e) => setRegUsername(e.target.value.replace(/\s+/g, ''))}
-                        placeholder="username"
-                        className="w-full pl-10 pr-3 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
-                      />
-                    </div>
-                    {usernameStatus && (
-                      <p
-                        className={`text-[10px] font-bold mt-1 ${
-                          usernameStatus.ok
-                            ? 'text-[#059669] dark:text-[#34D399]'
-                            : 'text-[#E11D48] dark:text-[#FB7185]'
-                        }`}
-                      >
-                        {usernameStatus.text}
-                      </p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor={regEmailFieldId}
-                      className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
+                    <div
+                      className={`px-3 py-2 rounded-xl border text-[11px] font-extrabold flex items-center gap-2 ${
+                        claimStep >= 2
+                          ? 'badge-royal'
+                          : 'bg-[var(--surface-sub)] border-[var(--border-widget)] text-[var(--text-muted)]'
+                      }`}
                     >
-                      Email Aktif (Untuk OTP)
-                    </label>
-                    <div className="relative">
-                      <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id={regEmailFieldId}
-                        type="email"
-                        autoComplete="email"
-                        maxLength={100}
-                        value={regEmail}
-                        onChange={(e) => setRegEmail(e.target.value)}
-                        placeholder="nama@email.com"
-                        className={`w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-200 ${
-                          emailStatus && !emailStatus.ok
-                            ? 'border-[#E11D48] dark:border-[#FB7185] focus:ring-rose-500/30'
-                            : 'border-[var(--border-strong)] focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)]'
-                        }`}
-                      />
+                      <span className="w-5 h-5 rounded-full bg-[var(--surface-1)] border border-current inline-flex items-center justify-center text-[10px] tabular-nums">
+                        2
+                      </span>
+                      <span className="truncate">
+                        {claimStep === 3 ? 'Verifikasi Email' : 'Akun & Sandi'}
+                      </span>
                     </div>
-                    {emailStatus && (
-                      <p
-                        className={`text-[10px] font-bold mt-1 ${
-                          emailStatus.ok
-                            ? 'text-[#059669] dark:text-[#34D399]'
-                            : 'text-[#E11D48] dark:text-[#FB7185]'
-                        }`}
-                      >
-                        {emailStatus.text}
-                      </p>
-                    )}
                   </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label
-                        htmlFor={regPwdFieldId}
-                        className="block text-xs font-bold text-[var(--text-secondary)]"
-                      >
-                        Kata Sandi
-                      </label>
-                      {passwordPolicy && (
-                        <span className={`text-[10px] font-extrabold ${passwordPolicy.textCls}`}>
-                          {passwordPolicy.label}
-                        </span>
-                      )}
-                    </div>
-                    <div className="relative">
-                      <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id={regPwdFieldId}
-                        type={showRegPassword ? 'text' : 'password'}
-                        autoComplete="new-password"
-                        maxLength={128}
-                        value={regPassword}
-                        onChange={(e) => setRegPassword(e.target.value)}
-                        placeholder="Min. 8 karakter (huruf + angka)"
-                        className="w-full pl-10 pr-10 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowRegPassword((prev) => !prev)}
-                        className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer transition-colors duration-200"
-                        aria-label={showRegPassword ? 'Sembunyikan sandi' : 'Tampilkan sandi'}
-                      >
-                        {showRegPassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                    {passwordPolicy && (
-                      <div className="mt-1.5 space-y-1.5">
-                        <div className="w-full h-1 bg-[var(--bg-muted)] rounded-full overflow-hidden">
-                          <div
-                            className={`h-full transition-all duration-300 ${passwordPolicy.widthCls} ${passwordPolicy.barCls}`}
+                  {/* LANGKAH 1: VERIFIKASI NIM + KODE AKTIVASI */}
+                  {claimStep === 1 && (
+                    <form onSubmit={handleVerifyActivationCode} className="space-y-3.5 animate-fade-in">
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        Masukkan NIM dan Kode Aktivasi dari pengurus kelas.
+                      </p>
+
+                      <div>
+                        <label
+                          htmlFor={claimNimFieldId}
+                          className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
+                        >
+                          NIM
+                        </label>
+                        <div className="relative">
+                          <Hash className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            ref={claimNimInputRef}
+                            id={claimNimFieldId}
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            maxLength={16}
+                            value={claimNim}
+                            onChange={(e) => setClaimNim(normalizeNim(e.target.value))}
+                            placeholder="25101170xxxx"
+                            className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm font-mono font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150 tabular-nums"
                           />
                         </div>
-                        <div className="flex flex-wrap gap-1 text-[10px] font-bold">
-                          <span
-                            className={`px-2 py-0.5 rounded-full ${
-                              passwordPolicy.checks.minLen
-                                ? 'badge-success'
-                                : 'bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--text-muted)]'
-                            }`}
-                          >
-                            8+ Karakter
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full ${
-                              passwordPolicy.checks.hasLetter
-                                ? 'badge-success'
-                                : 'bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--text-muted)]'
-                            }`}
-                          >
-                            Huruf
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full ${
-                              passwordPolicy.checks.hasNumber
-                                ? 'badge-success'
-                                : 'bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--text-muted)]'
-                            }`}
-                          >
-                            Angka
-                          </span>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor={claimCodeFieldId}
+                          className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
+                        >
+                          Kode Aktivasi
+                        </label>
+                        <div className="relative">
+                          <KeyRound className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            ref={claimCodeInputRef}
+                            id={claimCodeFieldId}
+                            type="text"
+                            autoComplete="off"
+                            maxLength={9}
+                            value={claimCode}
+                            onChange={(e) => setClaimCode(formatActivationCodeInput(e.target.value))}
+                            placeholder="XXXX-XXXX"
+                            className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm font-mono font-extrabold tracking-widest uppercase text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150 tabular-nums"
+                          />
                         </div>
                       </div>
-                    )}
-                  </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label
-                        htmlFor={regConfirmFieldId}
-                        className="block text-xs font-bold text-[var(--text-secondary)]"
-                      >
-                        Konfirmasi Sandi
-                      </label>
-                      {passwordsMatch !== null && (
-                        <span
-                          className={`text-[10px] font-extrabold ${
-                            passwordsMatch
-                              ? 'text-[#059669] dark:text-[#34D399]'
-                              : 'text-[#E11D48] dark:text-[#FB7185]'
-                          }`}
-                        >
-                          {passwordsMatch ? 'Cocok' : 'Tidak cocok'}
-                        </span>
+                      {(nimValidation.hasInput || codeValidation.hasInput) && (
+                        <div className="flex flex-wrap gap-1.5 text-[10.5px] font-bold">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${
+                              nimValidation.valid
+                                ? 'badge-success'
+                                : 'bg-[var(--surface-sub)] border border-[var(--border-widget)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            <Check className="w-3 h-3" />
+                            <span>NIM 8–16 digit</span>
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${
+                              codeValidation.valid
+                                ? 'badge-success'
+                                : 'bg-[var(--surface-sub)] border border-[var(--border-widget)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            <Check className="w-3 h-3" />
+                            <span>Format Kode</span>
+                          </span>
+                        </div>
                       )}
-                    </div>
-                    <div className="relative">
-                      <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id={regConfirmFieldId}
-                        type={showRegPassword ? 'text' : 'password'}
-                        autoComplete="new-password"
-                        maxLength={128}
-                        value={regConfirmPassword}
-                        onChange={(e) => setRegConfirmPassword(e.target.value)}
-                        placeholder="Ulangi sandi"
-                        className={`w-full pl-10 pr-3.5 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-200 ${
-                          passwordsMatch === false
-                            ? 'border-[#E11D48] dark:border-[#FB7185] focus:ring-rose-500/30'
-                            : 'border-[var(--border-strong)] focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)]'
-                        }`}
-                      />
-                    </div>
-                  </div>
 
-                  <button
-                    type="submit"
-                    disabled={isStep2SubmitBlocked}
-                    className="btn-success w-full py-2.5 px-4 text-xs font-extrabold mt-1"
-                  >
-                    {loading ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Send className="w-4 h-4" />
-                    )}
-                    <span>{loading ? 'Mengirim Verifikasi...' : 'Kirim Kode Verifikasi'}</span>
-                  </button>
-                </form>
-              )}
-
-              {/* LANGKAH 3: VERIFIKASI OTP / LINK EMAIL + EKSEKUSI RPC KLAIM */}
-              {claimStep === 3 && verifiedStudent && (
-                <form onSubmit={handleVerifyOtpAndClaim} className="space-y-4 animate-fade-in">
-                  <div className="surface-subcard p-3.5 rounded-xl space-y-1">
-                    <p className="text-xs font-extrabold text-[var(--text-primary)]">
-                      Verifikasi Email Diperlukan
-                    </p>
-                    <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                      Masukkan kode OTP dari{' '}
-                      <strong className="text-[var(--text-primary)]">
-                        {maskEmail(regEmail)}
-                      </strong>
-                      , atau klik tautan konfirmasi lalu tekan <strong>Cek Status</strong>.
-                    </p>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label
-                        htmlFor={otpFieldId}
-                        className="block text-xs font-bold text-[var(--text-secondary)]"
-                      >
-                        Kode OTP Email
-                      </label>
                       <button
-                        type="button"
-                        disabled={resendingOtp || resendCooldown > 0}
-                        onClick={() => handleResendVerificationEmail(regEmail)}
-                        className="text-[11px] font-extrabold text-[var(--accent-royal)] hover:underline disabled:text-[var(--text-muted)] disabled:cursor-not-allowed cursor-pointer"
+                        type="submit"
+                        disabled={
+                          loading ||
+                          claimLockSeconds > 0 ||
+                          !isAuthOriginTrusted ||
+                          !nimValidation.valid ||
+                          !codeValidation.valid
+                        }
+                        className="btn-primary tactile-btn w-full py-2.5 px-4 text-xs font-extrabold tabular-nums"
                       >
-                        {resendingOtp
-                          ? 'Mengirim...'
-                          : resendCooldown > 0
-                          ? `Kirim ulang (${resendCooldown}d)`
-                          : 'Kirim Ulang'}
+                        {loading ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <ArrowRight className="w-4 h-4" />
+                        )}
+                        <span>
+                          {claimLockSeconds > 0
+                            ? `Tunggu (${claimLockSeconds}d)`
+                            : loading
+                            ? 'Memeriksa...'
+                            : 'Lanjutkan'}
+                        </span>
                       </button>
-                    </div>
-                    <input
-                      ref={otpInputRef}
-                      id={otpFieldId}
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={8}
-                      value={otpToken}
-                      onChange={(e) => setOtpToken(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                      placeholder="123456"
-                      className="w-full px-4 py-2.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
-                    />
-                  </div>
+                    </form>
+                  )}
 
-                  <button
-                    type="submit"
-                    disabled={loading || otpToken.trim().length < 6}
-                    className="btn-success w-full py-2.5 px-4 text-xs font-extrabold"
-                  >
-                    {loading ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="w-4 h-4" />
-                    )}
-                    <span>{loading ? 'Memverifikasi...' : 'Verifikasi & Aktifkan Akun'}</span>
-                  </button>
+                  {/* LANGKAH 2: NAMA RESMI READ-ONLY + USERNAME, EMAIL & SANDI */}
+                  {claimStep === 2 && verifiedStudent && (
+                    <form onSubmit={handleCreateAccountSubmit} className="space-y-3.5 animate-fade-in">
+                      <div className="surface-sub p-3.5 rounded-xl flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <BadgeCheck className="w-5 h-5 text-[var(--status-success-text)] shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+                              {verifiedStudent.nama}
+                            </p>
+                            <span className="badge-indigo inline-block text-[10.5px] font-mono font-bold px-2 py-0.2 rounded-md mt-0.5 tabular-nums">
+                              {verifiedStudent.nim}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClaimStep(1);
+                            setErrorMsg('');
+                            setSuccessMsg('');
+                          }}
+                          className="btn-ghost px-2.5 py-1.5 text-[11px] shrink-0"
+                        >
+                          <ArrowLeft className="w-3 h-3" />
+                          <span>Ubah</span>
+                        </button>
+                      </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={handleCheckEmailLinkConfirmed}
-                      className="btn-ghost flex-1 py-2 px-3 text-xs"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
-                      <span>Cek Status Link Email</span>
-                    </button>
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label
+                            htmlFor={regUserFieldId}
+                            className="block text-xs font-bold text-[var(--text-secondary)]"
+                          >
+                            Username
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const suggested = suggestUsernameFromName(verifiedStudent.nama);
+                              if (suggested) setRegUsername(suggested);
+                            }}
+                            className="text-[10.5px] font-extrabold text-[var(--accent-royal)] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                          >
+                            <Sparkles className="w-2.5 h-2.5" />
+                            <span>Saran</span>
+                          </button>
+                        </div>
+                        <div className="relative">
+                          <User className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            ref={regUserInputRef}
+                            id={regUserFieldId}
+                            type="text"
+                            autoComplete="username"
+                            maxLength={25}
+                            value={regUsername}
+                            onChange={(e) => setRegUsername(e.target.value.replace(/\s+/g, ''))}
+                            placeholder="username"
+                            className="w-full pl-10 pr-3 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                          />
+                        </div>
+                        {usernameStatus && (
+                          <p
+                            className={`text-[10px] font-bold mt-1 ${
+                              usernameStatus.ok
+                                ? 'text-[var(--status-success-text)]'
+                                : 'text-[var(--status-danger-text)]'
+                            }`}
+                          >
+                            {usernameStatus.text}
+                          </p>
+                        )}
+                      </div>
 
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={() => {
-                        setClaimStep(2);
-                        setErrorMsg('');
-                        setSuccessMsg('');
-                      }}
-                      className="btn-ghost py-2 px-3 text-xs"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                      <span>Kembali</span>
-                    </button>
-                  </div>
-                </form>
+                      <div>
+                        <label
+                          htmlFor={regEmailFieldId}
+                          className="block text-xs font-bold text-[var(--text-secondary)] mb-1"
+                        >
+                          Email Aktif
+                        </label>
+                        <div className="relative">
+                          <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            ref={regEmailInputRef}
+                            id={regEmailFieldId}
+                            type="email"
+                            autoComplete="email"
+                            maxLength={100}
+                            value={regEmail}
+                            onChange={(e) => setRegEmail(e.target.value)}
+                            placeholder="nama@email.com"
+                            className={`w-full pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-150 ${
+                              emailStatus && !emailStatus.ok
+                                ? 'border-[var(--status-danger-text)] focus:ring-[var(--status-danger-border)]'
+                                : 'border-[var(--border-strong)] focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)]'
+                            }`}
+                          />
+                        </div>
+                        {emailStatus && (
+                          <p
+                            className={`text-[10px] font-bold mt-1 ${
+                              emailStatus.ok
+                                ? 'text-[var(--status-success-text)]'
+                                : 'text-[var(--status-danger-text)]'
+                            }`}
+                          >
+                            {emailStatus.text}
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label
+                            htmlFor={regPwdFieldId}
+                            className="block text-xs font-bold text-[var(--text-secondary)]"
+                          >
+                            Kata Sandi
+                          </label>
+                          {passwordPolicy && (
+                            <span className={`text-[10px] font-extrabold ${passwordPolicy.textCls}`}>
+                              {passwordPolicy.label}
+                            </span>
+                          )}
+                        </div>
+                        <div className="relative">
+                          <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            ref={regPwdInputRef}
+                            id={regPwdFieldId}
+                            type={showRegPassword ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            maxLength={128}
+                            value={regPassword}
+                            onChange={(e) => setRegPassword(e.target.value)}
+                            placeholder="Min. 8 karakter (huruf + angka)"
+                            className="w-full pl-10 pr-11 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowRegPassword((prev) => !prev)}
+                            className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer transition-colors duration-150"
+                            aria-label={
+                              showRegPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'
+                            }
+                          >
+                            <MorphEyeIcon visible={showRegPassword} />
+                          </button>
+                        </div>
+
+                        {passwordPolicy && (
+                          <div className="mt-2 space-y-2">
+                            <div
+                              className="grid grid-cols-4 gap-1.5"
+                              role="progressbar"
+                              aria-valuenow={passwordPolicy.level}
+                              aria-valuemin={0}
+                              aria-valuemax={4}
+                              aria-label="Kekuatan kata sandi"
+                            >
+                              {STRENGTH_SEGMENT_COLORS.map((colorCls, idx) => (
+                                <span
+                                  key={colorCls}
+                                  className={`h-1.5 rounded-full transition-colors duration-150 ${
+                                    idx < passwordPolicy.level ? colorCls : 'bg-[var(--bg-muted)]'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+
+                            <div className="flex flex-wrap gap-1 text-[10px] font-bold">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${
+                                  passwordPolicy.checks.minLen
+                                    ? 'badge-success'
+                                    : 'bg-[var(--surface-sub)] border border-[var(--border-widget)] text-[var(--text-muted)]'
+                                }`}
+                              >
+                                <Check className="w-2.5 h-2.5" />
+                                <span>8+ Karakter</span>
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${
+                                  passwordPolicy.checks.hasLetter
+                                    ? 'badge-success'
+                                    : 'bg-[var(--surface-sub)] border border-[var(--border-widget)] text-[var(--text-muted)]'
+                                }`}
+                              >
+                                <Check className="w-2.5 h-2.5" />
+                                <span>Huruf</span>
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${
+                                  passwordPolicy.checks.hasNumber
+                                    ? 'badge-success'
+                                    : 'bg-[var(--surface-sub)] border border-[var(--border-widget)] text-[var(--text-muted)]'
+                                }`}
+                              >
+                                <Check className="w-2.5 h-2.5" />
+                                <span>Angka</span>
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${
+                                  passwordPolicy.checks.hasUpperOrSymbol
+                                    ? 'badge-success'
+                                    : 'bg-[var(--surface-sub)] border border-[var(--border-widget)] text-[var(--text-muted)]'
+                                }`}
+                              >
+                                <Check className="w-2.5 h-2.5" />
+                                <span>Kapital / Simbol</span>
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label
+                            htmlFor={regConfirmFieldId}
+                            className="block text-xs font-bold text-[var(--text-secondary)]"
+                          >
+                            Konfirmasi Kata Sandi
+                          </label>
+                          {passwordsMatch !== null && (
+                            <span
+                              className={`text-[10px] font-extrabold ${
+                                passwordsMatch
+                                  ? 'text-[var(--status-success-text)]'
+                                  : 'text-[var(--status-danger-text)]'
+                              }`}
+                            >
+                              {passwordsMatch ? 'Cocok' : 'Tidak cocok'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="relative">
+                          <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            ref={regConfirmInputRef}
+                            id={regConfirmFieldId}
+                            type={showRegConfirm ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            maxLength={128}
+                            value={regConfirmPassword}
+                            onChange={(e) => setRegConfirmPassword(e.target.value)}
+                            placeholder="Ulangi kata sandi"
+                            className={`w-full pl-10 pr-11 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-150 ${
+                              passwordsMatch === false
+                                ? 'border-[var(--status-danger-text)] focus:ring-[var(--status-danger-border)]'
+                                : 'border-[var(--border-strong)] focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)]'
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowRegConfirm((prev) => !prev)}
+                            className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer transition-colors duration-150"
+                            aria-label={
+                              showRegConfirm
+                                ? 'Sembunyikan konfirmasi sandi'
+                                : 'Tampilkan konfirmasi sandi'
+                            }
+                          >
+                            <MorphEyeIcon visible={showRegConfirm} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={isStep2SubmitBlocked}
+                        className="btn-primary tactile-btn w-full py-2.5 px-4 text-xs font-extrabold mt-1"
+                      >
+                        {submitMorphState === 'success' ? (
+                          <CheckCircle2 className="w-4 h-4 animate-scale-fade" />
+                        ) : loading ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Send className="w-4 h-4" />
+                        )}
+                        <span>
+                          {submitMorphState === 'success'
+                            ? 'Berhasil'
+                            : loading
+                            ? 'Mengirim...'
+                            : 'Daftar & Verifikasi'}
+                        </span>
+                      </button>
+                    </form>
+                  )}
+
+                  {/* LANGKAH 3: VERIFIKASI OTP */}
+                  {claimStep === 3 && verifiedStudent && (
+                    <form onSubmit={handleVerifyOtpAndClaim} className="space-y-4 animate-fade-in">
+                      <div className="auth-clay-card p-4 sm:p-5 text-center space-y-2.5">
+                        <div className="w-12 h-12 clay-icon badge-info flex items-center justify-center mx-auto">
+                          <Mail className="w-6 h-6" />
+                        </div>
+                        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                          Masukkan OTP dari{' '}
+                          <strong className="text-[var(--text-primary)]">
+                            {maskEmail(regEmail)}
+                          </strong>
+                          , atau klik tautan email lalu tekan <strong>Cek Status</strong>.
+                        </p>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label
+                            htmlFor={otpFieldId}
+                            className="block text-xs font-bold text-[var(--text-secondary)]"
+                          >
+                            Kode OTP
+                          </label>
+                          <button
+                            type="button"
+                            disabled={resendingOtp || resendCooldown > 0}
+                            onClick={() => handleResendVerificationEmail(regEmail)}
+                            className="text-[11px] font-extrabold text-[var(--accent-royal)] hover:underline disabled:text-[var(--text-muted)] disabled:cursor-not-allowed cursor-pointer tabular-nums"
+                          >
+                            {resendingOtp
+                              ? 'Mengirim...'
+                              : resendCooldown > 0
+                              ? `Kirim ulang (${resendCooldown}d)`
+                              : 'Kirim ulang'}
+                          </button>
+                        </div>
+                        <input
+                          ref={otpInputRef}
+                          id={otpFieldId}
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          maxLength={8}
+                          value={otpToken}
+                          onChange={(e) => setOtpToken(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                          placeholder="123456"
+                          className="w-full px-4 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150 tabular-nums"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={
+                          loading ||
+                          submitMorphState === 'success' ||
+                          otpToken.trim().length < 6
+                        }
+                        className="btn-success tactile-btn w-full py-2.5 px-4 text-xs font-extrabold"
+                      >
+                        {submitMorphState === 'success' ? (
+                          <CheckCircle2 className="w-4 h-4 animate-scale-fade" />
+                        ) : loading ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-4 h-4" />
+                        )}
+                        <span>
+                          {submitMorphState === 'success'
+                            ? 'Akun Aktif'
+                            : loading
+                            ? 'Memverifikasi...'
+                            : 'Verifikasi & Aktifkan'}
+                        </span>
+                      </button>
+
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={handleCheckEmailLinkConfirmed}
+                          className="btn-ghost flex-1 py-2 px-3 text-xs"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
+                          <span>Cek Status</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => {
+                            setClaimStep(2);
+                            setErrorMsg('');
+                            setSuccessMsg('');
+                          }}
+                          className="btn-ghost py-2 px-3 text-xs"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>Kembali</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
               )}
-
-              <p className="text-center text-xs text-[var(--text-muted)] pt-1">
-                Sudah punya akun?{' '}
-                <button
-                  type="button"
-                  onClick={() => switchMode('login')}
-                  className="font-extrabold text-[var(--accent-royal)] hover:underline cursor-pointer"
-                >
-                  Masuk
-                </button>
-              </p>
             </div>
-          )}
+          </div>
         </div>
       </div>
     </div>

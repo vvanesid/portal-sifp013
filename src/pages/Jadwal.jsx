@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { usePortalData } from '../context/PortalContext';
 import {
@@ -11,6 +17,7 @@ import {
   readStorageJson,
   sanitizeHttpUrl,
   sanitizePlainText,
+  withTransientRetry,
   writeStorageJson,
 } from '../utils/portalUtils';
 import {
@@ -21,6 +28,7 @@ import {
   Copy,
   Check,
   CalendarPlus,
+  Image as ImageIcon,
   Wifi,
   Ban,
   ExternalLink,
@@ -155,7 +163,7 @@ function getKelasStatusBadge(statusKelas) {
     default:
       return {
         label: 'Offline',
-        cls: 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)]',
+        cls: 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border border-[var(--border-widget)]',
         icon: null,
       };
   }
@@ -217,13 +225,24 @@ function getJakartaNowParts(timestamp) {
   }
 }
 
-function isClassLiveNow(item, todayName, nowMinutes) {
-  if (!item || item.hari !== todayName || item.status_kelas === 'Diliburkan') return false;
+function formatDurationMinutes(totalMins) {
+  const mins = Math.max(1, Math.round(totalMins));
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m > 0 ? `${h}j ${m}m` : `${h}j`;
+}
+
+function getLiveClassRemaining(item, todayName, nowMinutes) {
+  if (!item || item.hari !== todayName || item.status_kelas === 'Diliburkan') return null;
   const range = parseTimeRange(item.jam);
-  if (!range) return false;
+  if (!range) return null;
   const startMinutes = range.startH * 60 + range.startM;
   const endMinutes = range.endH * 60 + range.endM;
-  return nowMinutes >= startMinutes && nowMinutes < endMinutes;
+  if (nowMinutes >= startMinutes && nowMinutes < endMinutes) {
+    return endMinutes - nowMinutes;
+  }
+  return null;
 }
 
 function formatIcsDateTime(dateObj, hours, minutes) {
@@ -233,6 +252,17 @@ function formatIcsDateTime(dateObj, hours, minutes) {
   const hh = String(hours).padStart(2, '0');
   const mm = String(minutes).padStart(2, '0');
   return `${y}${m}${d}T${hh}${mm}00`;
+}
+
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
 }
 
 export default function Jadwal({ showAlert }) {
@@ -284,7 +314,7 @@ export default function Jadwal({ showAlert }) {
     }
   }, [portalCtx?.daftarSemester, portalCtx?.aktifSmt]);
 
-  // Pembaruan jam berjalan tiap 1 menit agar badge "Berlangsung" & "Berikutnya" tetap akurat
+  // Pembaruan jam berjalan tiap 1 menit (jeda saat tab tersembunyi)
   useEffect(() => {
     const syncClock = () => {
       if (!document.hidden) {
@@ -292,7 +322,7 @@ export default function Jadwal({ showAlert }) {
       }
     };
     const intervalId = window.setInterval(syncClock, 60000);
-    document.addEventListener('visibilitychange', syncClock);
+    document.addEventListener('visibilitychange', syncClock, { passive: true });
     return () => {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', syncClock);
@@ -319,8 +349,12 @@ export default function Jadwal({ showAlert }) {
 
       try {
         const [settingRes, jadwalRes] = await Promise.all([
-          supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
-          supabase.from('jadwal_kuliah').select(JADWAL_SELECT_COLUMNS),
+          withTransientRetry(() =>
+            supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle()
+          ),
+          withTransientRetry(() =>
+            supabase.from('jadwal_kuliah').select(JADWAL_SELECT_COLUMNS)
+          ),
         ]);
 
         if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
@@ -423,8 +457,8 @@ export default function Jadwal({ showAlert }) {
       }
     };
 
-    document.addEventListener('visibilitychange', handleResume);
-    window.addEventListener('pageshow', handleResume);
+    document.addEventListener('visibilitychange', handleResume, { passive: true });
+    window.addEventListener('pageshow', handleResume, { passive: true });
     window.addEventListener('storage', handleStorageSync);
 
     return () => {
@@ -468,15 +502,18 @@ export default function Jadwal({ showAlert }) {
     [jadwalList, selectedSmt, todayName]
   );
 
-  const nextUpcomingTodayId = useMemo(() => {
-    const nextItem = jadwalFiltered.find((item) => {
-      if (item.hari !== todayName || item.status_kelas === 'Diliburkan') return false;
+  const nextUpcomingInfo = useMemo(() => {
+    for (let i = 0; i < jadwalFiltered.length; i += 1) {
+      const item = jadwalFiltered[i];
+      if (item.hari !== todayName || item.status_kelas === 'Diliburkan') continue;
       const range = parseTimeRange(item.jam);
-      if (!range) return false;
+      if (!range) continue;
       const startMinutes = range.startH * 60 + range.startM;
-      return startMinutes > nowMinutes;
-    });
-    return nextItem?.id ?? null;
+      if (startMinutes > nowMinutes) {
+        return { id: item.id, startsInMins: startMinutes - nowMinutes };
+      }
+    }
+    return { id: null, startsInMins: 0 };
   }, [jadwalFiltered, todayName, nowMinutes]);
 
   const groupedByHari = useMemo(
@@ -522,8 +559,143 @@ export default function Jadwal({ showAlert }) {
     if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
     copyTimerRef.current = window.setTimeout(() => {
       if (isMountedRef.current) setCopied(false);
-    }, 2500);
+    }, 2000);
   }, [groupedByHari, selectedSmt, showAlert]);
+
+  const handleExportPng = useCallback(() => {
+    const entries = Object.entries(groupedByHari);
+    if (entries.length === 0) return;
+
+    const kodeKelas = `${String(selectedSmt).padStart(2, '0')}SIFP013`;
+    const width = 1040;
+    const pad = 44;
+    const headerH = 136;
+    const dayHeaderH = 44;
+    const itemH = 66;
+    const dayGap = 22;
+
+    const totalBodyH = entries.reduce(
+      (sum, [, items]) => sum + dayHeaderH + items.length * itemH + dayGap,
+      0
+    );
+    const height = headerH + pad + totalBodyH + 36;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      showAlert?.('Gagal membuat gambar PNG.', 'error');
+      return;
+    }
+
+    ctx.fillStyle = '#050914';
+    ctx.fillRect(0, 0, width, height);
+
+    const hdrGrad = ctx.createLinearGradient(0, 0, width, headerH);
+    hdrGrad.addColorStop(0, '#090E17');
+    hdrGrad.addColorStop(0.55, '#0F172A');
+    hdrGrad.addColorStop(1, '#1E3A8A');
+    ctx.fillStyle = hdrGrad;
+    ctx.fillRect(0, 0, width, headerH);
+
+    const barGrad = ctx.createLinearGradient(0, 0, width, 0);
+    barGrad.addColorStop(0, '#2563EB');
+    barGrad.addColorStop(0.5, '#3B82F6');
+    barGrad.addColorStop(1, '#38BDF8');
+    ctx.fillStyle = barGrad;
+    ctx.fillRect(0, 0, width, 6);
+
+    ctx.fillStyle = '#38BDF8';
+    ctx.font = '800 18px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(`PORTAL ${kodeKelas} • SI UNPAM`, pad, 46);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 32px system-ui, -apple-system, sans-serif';
+    ctx.fillText(
+      onlyToday ? `Jadwal Kuliah • ${todayName}` : `Jadwal Kuliah Semester ${selectedSmt}`,
+      pad,
+      92
+    );
+
+    let curY = headerH + pad;
+    entries.forEach(([hari, items]) => {
+      const boxH = dayHeaderH + items.length * itemH;
+      drawRoundedRect(ctx, pad, curY, width - pad * 2, boxH, 16);
+      ctx.fillStyle = '#0F172A';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = '#16223A';
+      drawRoundedRect(ctx, pad + 1, curY + 1, width - pad * 2 - 2, dayHeaderH - 2, 14);
+      ctx.fill();
+
+      ctx.fillStyle = '#38BDF8';
+      ctx.font = '800 17px system-ui, -apple-system, sans-serif';
+      ctx.fillText(hari.toUpperCase(), pad + 20, curY + 28);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '700 14px system-ui, -apple-system, sans-serif';
+      ctx.fillText(`${items.length} Matkul`, width - pad - 20, curY + 28);
+      ctx.textAlign = 'left';
+
+      items.forEach((it, idx) => {
+        const y = curY + dayHeaderH + idx * itemH;
+        if (idx > 0) {
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+          ctx.beginPath();
+          ctx.moveTo(pad + 16, y);
+          ctx.lineTo(width - pad - 16, y);
+          ctx.stroke();
+        }
+
+        const isCancelled = it.status_kelas === 'Diliburkan';
+        ctx.fillStyle = isCancelled ? '#94A3B8' : '#F8FAFC';
+        ctx.font = '800 17px system-ui, -apple-system, sans-serif';
+        ctx.fillText(String(it.matkul || '').slice(0, 46), pad + 20, y + 28);
+
+        ctx.fillStyle = '#94A3B8';
+        ctx.font = '600 14px system-ui, -apple-system, sans-serif';
+        ctx.fillText(
+          `${it.dosen || 'Belum ditentukan'} • Ruang ${it.ruang || '-'}`,
+          pad + 20,
+          y + 50
+        );
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle =
+          it.status_kelas === 'Diliburkan'
+            ? '#FB7185'
+            : it.status_kelas === 'Online'
+            ? '#38BDF8'
+            : '#93C5FD';
+        ctx.font = '700 15px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillText(
+          `${it.jam || '-'}  [${it.status_kelas || 'Offline'}]`,
+          width - pad - 20,
+          y + 38
+        );
+        ctx.textAlign = 'left';
+      });
+
+      curY += boxH + dayGap;
+    });
+
+    ctx.fillStyle = '#64748B';
+    ctx.font = '600 13px system-ui, -apple-system, sans-serif';
+    ctx.fillText(`Portal ${kodeKelas} • Dicetak dari web`, pad, height - 18);
+
+    const link = document.createElement('a');
+    link.download = `Jadwal-${kodeKelas}-SMT${selectedSmt}.png`;
+    link.href = canvas.toDataURL('image/png');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showAlert?.('PNG jadwal diunduh.', 'sukses');
+  }, [groupedByHari, selectedSmt, onlyToday, todayName, showAlert]);
 
   const handleExportIcs = useCallback(() => {
     if (jadwalFiltered.length === 0) return;
@@ -599,7 +771,7 @@ export default function Jadwal({ showAlert }) {
   }, [jadwalFiltered, selectedSmt, showAlert]);
 
   return (
-    <div className="surface-card rounded-2xl overflow-hidden animate-fade-in">
+    <div className="surface-widget rounded-2xl overflow-hidden animate-fade-in">
       {/* Garis Aksen Atas */}
       <div
         aria-hidden="true"
@@ -613,13 +785,13 @@ export default function Jadwal({ showAlert }) {
             <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
               <Calendar className="w-5 h-5" />
             </div>
-            <div>
+            <div className="flex items-center gap-2">
               <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-primary)] tracking-tight">
-                Jadwal Kuliah
+                Jadwal
               </h2>
-              <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                Ruang, status kelas &amp; ekspor .ics
-              </p>
+              <span className="badge-indigo text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full tabular-nums">
+                SMT {selectedSmt}
+              </span>
             </div>
           </div>
 
@@ -629,8 +801,8 @@ export default function Jadwal({ showAlert }) {
                 type="button"
                 aria-pressed={onlyToday}
                 onClick={() => setOnlyToday((prev) => !prev)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 active:scale-95 inline-flex items-center gap-1.5 cursor-pointer ${
-                  onlyToday ? 'btn-warning' : 'badge-warning hover:opacity-90'
+                className={`px-3 py-2 rounded-xl text-xs font-bold transition-colors duration-150 active:scale-95 inline-flex items-center gap-1.5 cursor-pointer ${
+                  onlyToday ? 'btn-warning' : 'badge-warning'
                 }`}
               >
                 <span className="tabular-nums">Hari Ini ({todayCount})</span>
@@ -641,8 +813,19 @@ export default function Jadwal({ showAlert }) {
               <>
                 <button
                   type="button"
+                  onClick={handleExportPng}
+                  title="Unduh gambar jadwal PNG"
+                  className="btn-ghost px-3 py-2 text-xs"
+                >
+                  <ImageIcon className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                  <span>PNG</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={handleExportIcs}
-                  className="btn-ghost px-3 py-1.5 text-xs"
+                  title="Ekspor kalender .ics"
+                  className="btn-ghost px-3 py-2 text-xs"
                 >
                   <CalendarPlus className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                   <span>.ics</span>
@@ -651,7 +834,7 @@ export default function Jadwal({ showAlert }) {
                 <button
                   type="button"
                   onClick={handleCopyWhatsApp}
-                  className={`${copied ? 'btn-success' : 'btn-primary'} px-3.5 py-1.5 text-xs`}
+                  className={`${copied ? 'btn-success' : 'btn-primary tactile-btn'} px-3.5 py-2 text-xs`}
                 >
                   {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copied ? 'Tersalin' : 'Salin WA'}</span>
@@ -663,21 +846,19 @@ export default function Jadwal({ showAlert }) {
               type="button"
               onClick={() => fetchJadwal(true)}
               disabled={refreshing}
-              aria-label="Muat ulang jadwal"
-              title="Muat ulang jadwal"
-              className="w-9 h-9 rounded-full bg-transparent hover:bg-[var(--bg-muted)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
+              aria-label="Segarkan jadwal"
+              title="Segarkan jadwal"
+              className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw
-                className={`w-4 h-4 ${
-                  refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''
-                }`}
+                className={`w-4 h-4 ${refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''}`}
               />
             </button>
           </div>
         </div>
 
-        {/* Pilih Semester — Segmented Control */}
-        <div className="pb-2 border-b border-[var(--border-subtle)] overflow-x-auto no-scrollbar">
+        {/* Pilih Semester */}
+        <div className="pb-2 border-b border-[var(--border-widget)] overflow-x-auto no-scrollbar">
           <div className="segmented-control" role="group" aria-label="Pilih semester">
             {daftarSemester.map((smt) => {
               const isSelected = Number(selectedSmt) === Number(smt);
@@ -691,9 +872,9 @@ export default function Jadwal({ showAlert }) {
                     setSelectedSmt(smt);
                     setOnlyToday(false);
                   }}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors duration-200 whitespace-nowrap cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors duration-150 whitespace-nowrap cursor-pointer ${
                     isSelected
-                      ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
+                      ? 'bg-[var(--accent-royal)] text-white'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -704,11 +885,15 @@ export default function Jadwal({ showAlert }) {
           </div>
         </div>
 
+        <span className="sr-only" aria-live="polite">
+          {jadwalFiltered.length} jadwal kuliah ditampilkan
+        </span>
+
         {/* Daftar Jadwal */}
         {loading ? (
           <div className="space-y-3" aria-hidden="true">
             {[1, 2, 3].map((n) => (
-              <div key={n} className="surface-subcard rounded-2xl p-4 space-y-3">
+              <div key={n} className="surface-sub rounded-2xl p-4 space-y-3">
                 <div className="h-4 w-28 rounded skeleton-shimmer" />
                 <div className="flex items-center justify-between gap-3">
                   <div className="space-y-2 flex-1">
@@ -721,23 +906,20 @@ export default function Jadwal({ showAlert }) {
             ))}
           </div>
         ) : Object.keys(groupedByHari).length === 0 ? (
-          <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-2">
-            <Calendar className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-70" />
+          <div className="surface-sub p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-3">
+            <div className="w-12 h-12 clay-icon badge-info flex items-center justify-center mx-auto">
+              <Calendar className="w-6 h-6" />
+            </div>
             <h4 className="font-extrabold text-[var(--text-primary)] text-sm">
-              {onlyToday ? `Kosong hari ${todayName}` : `Jadwal Semester ${selectedSmt} kosong`}
+              {onlyToday ? `Kosong hari ${todayName}.` : 'Jadwal kosong.'}
             </h4>
-            <p className="text-[var(--text-muted)] text-xs">
-              {onlyToday
-                ? 'Matikan filter Hari Ini untuk melihat semua jadwal.'
-                : 'Belum ada jadwal perkuliahan.'}
-            </p>
             {onlyToday && (
               <button
                 type="button"
                 onClick={() => setOnlyToday(false)}
-                className="btn-ghost px-3.5 py-1.5 text-xs mt-1"
+                className="btn-ghost px-3.5 py-1.5 text-xs"
               >
-                Tampilkan Semua Hari
+                Semua Hari
               </button>
             )}
           </div>
@@ -748,13 +930,11 @@ export default function Jadwal({ showAlert }) {
               return (
                 <div
                   key={hari}
-                  className={`surface-subcard rounded-2xl overflow-hidden ${
-                    isToday
-                      ? 'ring-1 ring-[var(--accent-royal-border)] border-[var(--accent-royal-border)]'
-                      : ''
+                  className={`surface-sub rounded-2xl overflow-hidden ${
+                    isToday ? 'border-[var(--accent-royal)]' : ''
                   }`}
                 >
-                  <div className="px-4 py-2.5 bg-[var(--bg-subtle)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                  <div className="px-4 py-2.5 bg-[var(--surface-sub)] border-b border-[var(--border-widget)] flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="font-extrabold text-sm tracking-wide text-[var(--text-primary)]">
                         {hari}
@@ -770,24 +950,25 @@ export default function Jadwal({ showAlert }) {
                     )}
                   </div>
 
-                  <div className="bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)]">
+                  <div className="bg-transparent divide-y divide-[var(--border-widget)]">
                     {items.map((item) => {
                       const statusBadge = getKelasStatusBadge(item.status_kelas);
                       const safeLinkCatatan = sanitizeHttpUrl(item.catatan_kelas);
-                      const isLive = isClassLiveNow(item, todayName, nowMinutes);
-                      const isNext = !isLive && item.id === nextUpcomingTodayId;
+                      const liveRemainingMins = getLiveClassRemaining(item, todayName, nowMinutes);
+                      const isLive = liveRemainingMins !== null;
+                      const isNext = !isLive && item.id === nextUpcomingInfo.id;
 
                       return (
                         <div
                           key={item.id}
-                          className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between transition-colors duration-200 gap-3 ${
+                          className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between transition-colors duration-150 gap-3 ${
                             item.status_kelas === 'Diliburkan'
-                              ? 'bg-rose-500/[0.06] dark:bg-rose-500/[0.10]'
+                              ? 'bg-[var(--status-danger-bg)]'
                               : isLive
-                              ? 'bg-emerald-500/[0.06] dark:bg-emerald-500/[0.10] border-l-[3px] border-l-[#059669] dark:border-l-[#34D399]'
+                              ? 'bg-[var(--status-success-bg)] border-l-[3px] border-l-[var(--status-success-text)]'
                               : isNext
-                              ? 'bg-[var(--accent-royal-soft)]/50 border-l-[3px] border-l-[var(--accent-royal)]'
-                              : 'hover:bg-[var(--bg-subtle)]'
+                              ? 'bg-[var(--accent-royal-soft)] border-l-[3px] border-l-[var(--accent-royal)]'
+                              : 'hover:bg-[var(--surface-widget)]'
                           }`}
                         >
                           <div className="space-y-1.5 flex-1 min-w-0">
@@ -802,14 +983,14 @@ export default function Jadwal({ showAlert }) {
                                 {item.matkul}
                               </h4>
                               {isLive && (
-                                <span className="badge-success inline-flex items-center gap-1.5 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-[#059669] dark:bg-[#34D399] animate-pulse" />
-                                  <span>Berlangsung</span>
+                                <span className="badge-success inline-flex items-center gap-1.5 text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-success-text)]" />
+                                  <span>Berlangsung • sisa {formatDurationMinutes(liveRemainingMins)}</span>
                                 </span>
                               )}
                               {isNext && (
-                                <span className="badge-royal inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full">
-                                  Berikutnya
+                                <span className="badge-royal inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums">
+                                  Berikutnya • {formatDurationMinutes(nextUpcomingInfo.startsInMins)} lagi
                                 </span>
                               )}
                             </div>
@@ -838,7 +1019,7 @@ export default function Jadwal({ showAlert }) {
                                     <span>Link Kelas</span>
                                   </a>
                                 ) : (
-                                  <p className="text-xs text-[var(--text-secondary)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2.5 py-1 rounded-lg inline-block">
+                                  <p className="text-xs text-[var(--text-secondary)] bg-[var(--surface-sub)] border border-[var(--border-widget)] px-2.5 py-1 rounded-lg inline-block">
                                     Info: {item.catatan_kelas}
                                   </p>
                                 )}

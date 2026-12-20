@@ -64,9 +64,30 @@ const LEGACY_CATEGORY_MAP = {
   'saran & masukan': 'Saran & Masukan',
 };
 
+const LEGACY_SUBTAG_LABELS = {
+  'tanya tugas': 'Tanya Tugas',
+  'kisi-kisi': 'Kisi-Kisi',
+  'catatan materi': 'Catatan Materi',
+  catatan: 'Catatan',
+  uts: 'UTS',
+  uas: 'UAS',
+};
+
 const MAX_INLINE_RENDER_LEN = 12000;
 const SAFE_IFRAME_SANDBOX =
   'allow-scripts allow-same-origin allow-popups allow-presentation';
+
+// Hoisted RegExp constants (hindari alokasi ulang pada setiap render token teks)
+const INLINE_URL_RE = /(https?:\/\/[^\s<>"')]+)/g;
+const INLINE_CODE_RE = /(`[^`\n]{1,120}`)/g;
+const INLINE_BOLD_RE = /(\*\*[^*\n]{1,120}\*\*)/g;
+const INLINE_STRIKE_RE = /(~~[^~\n]{1,120}~~)/g;
+const INLINE_MENTION_RE = /(@[a-zA-Z0-9_.-]{2,36})/g;
+const EXACT_URL_RE = /^https?:\/\//i;
+const EXACT_CODE_RE = /^`[^`\n]{1,120}`$/;
+const EXACT_BOLD_RE = /^\*\*[^*\n]{1,120}\*\*$/;
+const EXACT_STRIKE_RE = /^~~[^~\n]{1,120}~~$/;
+const EXACT_MENTION_RE = /^@[a-zA-Z0-9_.-]{2,36}$/;
 
 const TRACKING_QUERY_PARAMS = new Set([
   'igsh',
@@ -94,54 +115,49 @@ export const UPLOAD_PLATFORMS = [
     url: 'https://pixeldrain.com/',
     desc: 'Gambar / Video / PDF',
     badgeCls:
-      'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[#38BDF8] hover:text-[#0284C7] dark:hover:text-[#7DD3FC]',
+      'bg-[var(--surface-1)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--accent-royal)] hover:text-[var(--accent-royal)]',
   },
   {
     name: 'Catbox.moe',
     url: 'https://catbox.moe/',
     desc: 'GIF / Media',
     badgeCls:
-      'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[#38BDF8] hover:text-[#0284C7] dark:hover:text-[#7DD3FC]',
+      'bg-[var(--surface-1)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--accent-royal)] hover:text-[var(--accent-royal)]',
   },
   {
     name: 'Google Drive',
     url: 'https://drive.google.com/',
     desc: 'Dokumen / Slide',
     badgeCls:
-      'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[#38BDF8] hover:text-[#0284C7] dark:hover:text-[#7DD3FC]',
+      'bg-[var(--surface-1)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--accent-royal)] hover:text-[var(--accent-royal)]',
   },
   {
     name: 'YouTube',
     url: 'https://www.youtube.com/',
     desc: 'Video / Shorts',
     badgeCls:
-      'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[#38BDF8] hover:text-[#0284C7] dark:hover:text-[#7DD3FC]',
+      'bg-[var(--surface-1)] text-[var(--text-primary)] border-[var(--border-strong)] hover:border-[var(--accent-royal)] hover:text-[var(--accent-royal)]',
   },
   {
     name: 'Giphy',
     url: 'https://giphy.com/',
     desc: 'GIF Reaksi',
-    badgeCls: 'badge-info hover:opacity-90',
+    badgeCls: 'badge-info',
   },
   {
     name: 'Instagram',
     url: 'https://www.instagram.com/',
     desc: 'Post / Reel',
-    badgeCls: 'badge-info hover:opacity-90',
+    badgeCls: 'badge-indigo',
   },
 ];
 
-/**
- * Memetakan nama kategori lama (Kisi-Kisi, Catatan Materi, Tanya Tugas, Diskusi, dll.)
- * ke 6 Kategori Umum baru secara konsisten tanpa error.
- */
 export function normalizeForumCategory(rawKat) {
   const trimmed = String(rawKat || '').trim();
   if (!trimmed) return DEFAULT_FORUM_CATEGORY;
   if (trimmed === 'Semua') return 'Semua';
   if (VALID_GENERAL_CATEGORIES.has(trimmed)) return trimmed;
-  const mapped = LEGACY_CATEGORY_MAP[trimmed.toLowerCase()];
-  return mapped || DEFAULT_FORUM_CATEGORY;
+  return LEGACY_CATEGORY_MAP[trimmed.toLowerCase()] || DEFAULT_FORUM_CATEGORY;
 }
 
 export function getKategoriLabel(kat) {
@@ -178,15 +194,85 @@ export function getKategoriStyle(kat) {
     case 'Berbagi Info':
       return 'badge-info';
     case 'Opini & Cerita':
-      return 'bg-indigo-500/14 text-indigo-700 border-indigo-500/35 dark:bg-indigo-400/18 dark:text-indigo-300 dark:border-indigo-400/40';
+      return 'badge-indigo';
     case 'Hiburan & Santai':
-      return 'bg-fuchsia-500/12 text-fuchsia-700 border-fuchsia-500/35 dark:bg-fuchsia-400/16 dark:text-fuchsia-300 dark:border-fuchsia-400/35';
+      return 'bg-[#FDF4FF] text-[#A21CAF] border-[#F5D0FE] dark:bg-[#2E1035] dark:text-[#F0ABFC] dark:border-[#701A75]';
     case 'Saran & Masukan':
       return 'badge-success';
     case 'Diskusi Umum':
     default:
-      return 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]';
+      return 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-solid)]';
   }
+}
+
+/**
+ * Single Source of Truth lencana kategori & breadcrumb (identik antara Feed & ThreadDetailModal).
+ */
+export function getThreadBadgeSpec(thread) {
+  const rawKat = String(thread?.kategori || '').trim();
+  const normalized = normalizeForumCategory(rawKat);
+  const shortLabel = getKategoriShortLabel(normalized);
+  const legacySubTag = LEGACY_SUBTAG_LABELS[rawKat.toLowerCase()] || '';
+  const rawMatkul = String(thread?.matkul || '').trim();
+  const cleanMatkul =
+    rawMatkul &&
+    rawMatkul.toLowerCase() !== 'umum' &&
+    rawMatkul.toLowerCase() !== shortLabel.toLowerCase()
+      ? rawMatkul
+      : '';
+
+  const subTag = cleanMatkul || legacySubTag;
+  const breadcrumbLabel = subTag ? `${shortLabel} › ${subTag}` : shortLabel;
+  const semesterNum = Number(thread?.semester) || 3;
+
+  return {
+    category: normalized,
+    shortLabel,
+    subTag,
+    breadcrumbLabel,
+    styleCls: getKategoriStyle(normalized),
+    semester: semesterNum,
+    semesterLabel: `SMT ${semesterNum}`,
+  };
+}
+
+export function getThreadCardVisualSpec({
+  thread,
+  hasSolution = false,
+  isModPost = false,
+} = {}) {
+  const isMentionOnly = Boolean(thread?.is_mention_only);
+  const isPinned = Boolean(thread?.is_pinned);
+  const isOfficialMod = Boolean(isModPost && !thread?.is_anonymous);
+  const normalizedKat = normalizeForumCategory(thread?.kategori);
+
+  let cardSurfaceCls = 'hover:border-[var(--accent-royal-border)]';
+  if (isMentionOnly) {
+    cardSurfaceCls = 'forum-card-special-private';
+  } else if (isOfficialMod && isPinned) {
+    cardSurfaceCls = 'forum-card-special-mod';
+  } else if (isOfficialMod) {
+    cardSurfaceCls = 'forum-card-special-mod-soft';
+  } else if (isPinned) {
+    cardSurfaceCls = 'forum-card-special-pinned';
+  }
+
+  let leftAccentCls = '';
+  if (isMentionOnly) {
+    leftAccentCls = 'border-l-[3px] border-l-[var(--accent-indigo)]';
+  } else if (hasSolution) {
+    leftAccentCls = 'border-l-[3px] border-l-[var(--status-success-text)]';
+  } else if (normalizedKat === 'Berbagi Info') {
+    leftAccentCls = 'border-l-[3px] border-l-[var(--accent-cyan)]';
+  } else if (isOfficialMod && isPinned) {
+    leftAccentCls = 'border-l-[3px] border-l-[#E11D48] dark:border-l-[#FB7185]';
+  }
+
+  return {
+    cardSurfaceCls,
+    leftAccentCls,
+    combinedCls: `${cardSurfaceCls} ${leftAccentCls}`.trim(),
+  };
 }
 
 export function getKategoriVisualMeta(kat) {
@@ -195,53 +281,74 @@ export function getKategoriVisualMeta(kat) {
     case 'Tanya Jawab':
       return {
         Icon: HelpCircle,
+        patternCls: 'thumb-pattern-diagonal',
+        gradCls:
+          'from-amber-500/14 via-transparent to-orange-500/8 dark:from-amber-400/16 dark:to-orange-500/10',
         boxCls:
-          'bg-gradient-to-br from-amber-500/20 via-orange-500/15 to-[#0A1326]/15 border-amber-500/35 text-amber-700 dark:text-amber-300',
-        iconBgCls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35',
+          'bg-[var(--status-warning-bg)] border-[var(--status-warning-border)] text-[var(--status-warning-text)]',
+        iconBgCls:
+          'bg-[var(--surface-1)] text-[var(--status-warning-text)] border-[var(--status-warning-border)]',
         shortTag: 'Tanya',
       };
     case 'Berbagi Info':
       return {
         Icon: Megaphone,
+        patternCls: 'thumb-pattern-dots',
+        gradCls:
+          'from-sky-500/16 via-transparent to-cyan-500/8 dark:from-sky-400/18 dark:to-cyan-500/10',
         boxCls:
-          'bg-gradient-to-br from-sky-500/20 via-[#0EA5E9]/15 to-[#0A1326]/20 border-[#38BDF8]/40 text-[#0284C7] dark:text-[#7DD3FC]',
-        iconBgCls: 'bg-sky-500/15 text-[#0284C7] dark:text-[#7DD3FC] border-[#38BDF8]/35',
+          'bg-[var(--status-info-bg)] border-[var(--status-info-border)] text-[var(--status-info-text)]',
+        iconBgCls:
+          'bg-[var(--surface-1)] text-[var(--status-info-text)] border-[var(--status-info-border)]',
         shortTag: 'Info',
       };
     case 'Opini & Cerita':
       return {
         Icon: Feather,
+        patternCls: 'thumb-pattern-wave',
+        gradCls:
+          'from-indigo-500/14 via-transparent to-violet-500/8 dark:from-indigo-400/16 dark:to-violet-500/10',
         boxCls:
-          'bg-gradient-to-br from-indigo-500/20 via-violet-500/15 to-[#0A1326]/20 border-indigo-400/40 text-indigo-700 dark:text-indigo-300',
+          'bg-[var(--accent-indigo-soft)] border-[var(--accent-indigo-border)] text-[var(--accent-indigo)]',
         iconBgCls:
-          'bg-indigo-500/14 text-indigo-700 dark:text-indigo-300 border-indigo-400/35',
+          'bg-[var(--surface-1)] text-[var(--accent-indigo)] border-[var(--accent-indigo-border)]',
         shortTag: 'Opini',
       };
     case 'Hiburan & Santai':
       return {
         Icon: Smile,
+        patternCls: 'thumb-pattern-dots',
+        gradCls:
+          'from-fuchsia-500/14 via-transparent to-pink-500/8 dark:from-fuchsia-400/16 dark:to-pink-500/10',
         boxCls:
-          'bg-gradient-to-br from-fuchsia-500/18 via-pink-500/12 to-[#0A1326]/15 border-fuchsia-400/35 text-fuchsia-700 dark:text-fuchsia-300',
+          'bg-[#FDF4FF] border-[#F5D0FE] text-[#A21CAF] dark:bg-[#2E1035] dark:border-[#701A75] dark:text-[#F0ABFC]',
         iconBgCls:
-          'bg-fuchsia-500/14 text-fuchsia-700 dark:text-fuchsia-300 border-fuchsia-400/35',
+          'bg-[var(--surface-1)] text-[#A21CAF] border-[#F5D0FE] dark:text-[#F0ABFC] dark:border-[#701A75]',
         shortTag: 'Santai',
       };
     case 'Saran & Masukan':
       return {
         Icon: Lightbulb,
+        patternCls: 'thumb-pattern-wave',
+        gradCls:
+          'from-emerald-500/14 via-transparent to-teal-500/8 dark:from-emerald-400/16 dark:to-teal-500/10',
         boxCls:
-          'bg-gradient-to-br from-emerald-500/20 via-teal-500/15 to-[#0A1326]/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300',
+          'bg-[var(--status-success-bg)] border-[var(--status-success-border)] text-[var(--status-success-text)]',
         iconBgCls:
-          'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35',
+          'bg-[var(--surface-1)] text-[var(--status-success-text)] border-[var(--status-success-border)]',
         shortTag: 'Saran',
       };
     case 'Diskusi Umum':
     default:
       return {
         Icon: MessageSquare,
+        patternCls: 'thumb-pattern-dots',
+        gradCls:
+          'from-blue-500/14 via-transparent to-sky-500/8 dark:from-blue-400/16 dark:to-sky-500/10',
         boxCls:
-          'bg-gradient-to-br from-slate-500/18 via-sky-500/12 to-[#0A1326]/20 border-[#38BDF8]/35 text-[#0284C7] dark:text-[#7DD3FC]',
-        iconBgCls: 'bg-sky-500/12 text-[#0284C7] dark:text-[#7DD3FC] border-[#38BDF8]/30',
+          'bg-[var(--accent-royal-soft)] border-[var(--accent-royal-border)] text-[var(--accent-royal)]',
+        iconBgCls:
+          'bg-[var(--surface-1)] text-[var(--accent-royal)] border-[var(--accent-royal-border)]',
         shortTag: 'Umum',
       };
   }
@@ -292,19 +399,19 @@ export function getContributorBadge(points, email = '', isMod = false) {
   };
 }
 
-export function formatTimeShort(dateStr) {
+function formatRelativeTime(dateStr, compact = false) {
   if (!dateStr) return '';
   const date = new Date(dateStr);
   if (Number.isNaN(date.getTime())) return '';
 
   const now = new Date();
   const diffSec = Math.max(0, Math.floor((now.getTime() - date.getTime()) / 1000));
-  if (diffSec < 60) return 'Baru';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}j`;
+  if (diffSec < 60) return compact ? 'Baru' : 'Baru saja';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m${compact ? '' : ' lalu'}`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}j${compact ? '' : ' lalu'}`;
 
   const diffDays = Math.floor(diffSec / 86400);
-  if (diffDays < 7) return `${diffDays}h`;
+  if (diffDays < 7) return `${diffDays}h${compact ? '' : ' lalu'}`;
 
   const sameYear = date.getFullYear() === now.getFullYear();
   return date.toLocaleDateString('id-ID', {
@@ -314,26 +421,12 @@ export function formatTimeShort(dateStr) {
   });
 }
 
+export function formatTimeShort(dateStr) {
+  return formatRelativeTime(dateStr, true);
+}
+
 export function formatTimeAgo(dateStr) {
-  if (!dateStr) return '';
-  const date = new Date(dateStr);
-  if (Number.isNaN(date.getTime())) return '';
-
-  const now = new Date();
-  const diffSec = Math.max(0, Math.floor((now.getTime() - date.getTime()) / 1000));
-  if (diffSec < 60) return 'Baru saja';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m lalu`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}j lalu`;
-
-  const diffDays = Math.floor(diffSec / 86400);
-  if (diffDays < 7) return `${diffDays}h lalu`;
-
-  const sameYear = date.getFullYear() === now.getFullYear();
-  return date.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    ...(sameYear ? {} : { year: 'numeric' }),
-  });
+  return formatRelativeTime(dateStr, false);
 }
 
 export function formatFullTimestamp(dateStr) {
@@ -348,6 +441,26 @@ export function formatFullTimestamp(dateStr) {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+export function extractPlainSnippet(rawText, { maxLen = 180, mentionDirectory = null } = {}) {
+  if (!rawText || typeof rawText !== 'string') return '';
+  let text = rawText
+    .slice(0, 800)
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/\*\*([^*\n]{1,120})\*\*/g, '$1')
+    .replace(/~~([^~\n]{1,120})~~/g, '$1')
+    .replace(/`([^`\n]{1,120})`/g, '$1')
+    .replace(/https?:\/\/[^\s<>"')]+/gi, (url) => extractReadableHost(url));
+
+  if (mentionDirectory && typeof mentionDirectory.resolveToken === 'function') {
+    text = text.replace(/(^|[\s([{])@([a-zA-Z0-9._-]{2,36})/g, (full, pre, handle) => {
+      const target = mentionDirectory.resolveToken(handle);
+      return target?.nama ? `${pre}@${target.nama}` : full;
+    });
+  }
+
+  return text.replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }
 
 export function parseAttachmentLinks(rawValue) {
@@ -404,9 +517,6 @@ function stripInvisibleChars(str) {
   return String(str || '').replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF]/g, '');
 }
 
-/**
- * Membersihkan parameter pelacakan (?igsh=, ?utm_*, ?fbclid=, dll.) dari URL publik.
- */
 export function cleanTrackingParams(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
@@ -435,7 +545,7 @@ export function validateThirdPartyMediaUrl(rawUrl) {
   if (/^(data:|blob:|file:|javascript:|vbscript:)/i.test(trimmed)) {
     return {
       valid: false,
-      error: 'Skema tautan ditolak. Gunakan tautan HTTPS publik.',
+      error: 'Gunakan tautan HTTPS publik.',
     };
   }
 
@@ -443,26 +553,26 @@ export function validateThirdPartyMediaUrl(rawUrl) {
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { valid: false, error: 'Format tautan tidak valid. Awali dengan https://.' };
+    return { valid: false, error: 'Awali tautan dengan https://.' };
   }
 
   if (parsed.protocol !== 'https:') {
-    return { valid: false, error: 'Tautan wajib menggunakan protokol https://.' };
+    return { valid: false, error: 'Tautan wajib https://.' };
   }
 
   if (parsed.username || parsed.password) {
-    return { valid: false, error: 'Tautan berkredensial tidak diizinkan.' };
+    return { valid: false, error: 'Tautan berkredensial ditolak.' };
   }
 
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (BLOCKED_HOST_REGEX.test(host) || host.endsWith('.local') || host.endsWith('.internal')) {
-    return { valid: false, error: 'Host jaringan lokal tidak diizinkan.' };
+    return { valid: false, error: 'Host lokal tidak diizinkan.' };
   }
 
   if (host.endsWith('.supabase.co') && parsed.pathname.includes('/storage')) {
     return {
       valid: false,
-      error: 'Gunakan tautan publik (YouTube, Instagram, Giphy, Pixeldrain, Catbox, Drive).',
+      error: 'Gunakan host eksternal (YouTube, Instagram, Giphy, Drive, Pixeldrain, Catbox).',
     };
   }
 
@@ -560,11 +670,19 @@ function extractGiphyId(parsedUrl) {
     return candidate ? candidate.replace(/\.gif$/i, '') : null;
   }
 
-  if ((host === 'giphy.com' || host === 'www.giphy.com') && segments[0] === 'embed' && segments[1]) {
+  if (
+    (host === 'giphy.com' || host === 'www.giphy.com') &&
+    segments[0] === 'embed' &&
+    segments[1]
+  ) {
     return segments[1];
   }
 
-  if ((host === 'giphy.com' || host === 'www.giphy.com') && segments[0] === 'gifs' && segments[1]) {
+  if (
+    (host === 'giphy.com' || host === 'www.giphy.com') &&
+    segments[0] === 'gifs' &&
+    segments[1]
+  ) {
     const slugPart = segments[1];
     const parts = slugPart.split('-').filter(Boolean);
     return parts.length > 0 ? parts[parts.length - 1] : slugPart;
@@ -586,7 +704,7 @@ export function parseMediaInfo(rawUrl) {
     return null;
   }
 
-  // 1. YouTube (watch, youtu.be, shorts, embed, live) -> youtube-nocookie.com
+  // 1. YouTube -> youtube-nocookie.com
   const ytMatch = url.match(
     /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i
   );
@@ -627,7 +745,7 @@ export function parseMediaInfo(rawUrl) {
     }
   }
 
-  // 3. Giphy (semua format -> render ringan <img> i.giphy.com + fallback embed)
+  // 3. Giphy -> render ringan <img> i.giphy.com + fallback embed
   const giphyId = extractGiphyId(parsed);
   if (giphyId && /^[a-zA-Z0-9_-]{4,64}$/.test(giphyId)) {
     const primaryGif = `https://i.giphy.com/media/${giphyId}/giphy.gif`;
@@ -734,7 +852,7 @@ export function parseMediaInfo(rawUrl) {
     };
   }
 
-  // 7. Tautan Web Umum -> Link Preview Card bersih
+  // 7. Tautan Web Umum
   return {
     type: 'link',
     platformLabel: extractReadableHost(url),
@@ -785,16 +903,17 @@ function getSafeExternalHref(candidateUrl) {
   return checked;
 }
 
-function renderInlineTokens(rawStr, keyPrefix = 'seg', interactiveLinks = true) {
+function renderInlineTokens(
+  rawStr,
+  keyPrefix = 'seg',
+  interactiveLinks = true,
+  mentionDirectory = null,
+  onMentionClick = null
+) {
   const boundedText = String(rawStr || '').slice(0, MAX_INLINE_RENDER_LEN);
-  const urlRegex = /(https?:\/\/[^\s<>"')]+)/g;
-  const codeRegex = /(`[^`\n]{1,120}`)/g;
-  const boldRegex = /(\*\*[^*\n]{1,120}\*\*)/g;
-  const strikeRegex = /(~~[^~\n]{1,120}~~)/g;
-  const mentionRegex = /(@[a-zA-Z0-9_.-]{2,36})/g;
 
-  return boundedText.split(urlRegex).map((seg, idx) => {
-    if (/^https?:\/\//i.test(seg)) {
+  return boundedText.split(INLINE_URL_RE).map((seg, idx) => {
+    if (EXACT_URL_RE.test(seg)) {
       const trailingMatch = seg.match(/[.,!?;:]+$/);
       const trailingPunct = trailingMatch ? trailingMatch[0] : '';
       const rawHref = trailingPunct ? seg.slice(0, -trailingPunct.length) : seg;
@@ -804,7 +923,7 @@ function renderInlineTokens(rawStr, keyPrefix = 'seg', interactiveLinks = true) 
         return (
           <span
             key={`${keyPrefix}-urltxt-${idx}`}
-            className="text-[#0284C7] dark:text-[#7DD3FC] font-semibold underline decoration-[#38BDF8]/70 break-all"
+            className="text-[var(--accent-royal)] font-semibold underline decoration-[var(--accent-royal)] break-all"
           >
             {rawHref}
             {trailingPunct}
@@ -819,44 +938,80 @@ function renderInlineTokens(rawStr, keyPrefix = 'seg', interactiveLinks = true) 
             target="_blank"
             rel="noopener noreferrer nofollow"
             onClick={(e) => e.stopPropagation()}
-            className="inline-flex items-center gap-1 text-[var(--text-primary)] hover:text-[#0284C7] dark:hover:text-[#7DD3FC] bg-[var(--bg-muted)] hover:bg-sky-500/15 border border-[var(--border-subtle)] hover:border-[#38BDF8]/60 px-1.5 py-0.2 rounded-md font-semibold break-all transition mx-0.5 not-italic"
+            className="inline-flex items-center gap-1 text-[var(--text-primary)] hover:text-[var(--accent-royal)] bg-[var(--bg-muted)] hover:bg-[var(--accent-royal-soft)] border border-[var(--border-solid)] hover:border-[var(--accent-royal-border)] px-1.5 py-0.2 rounded-md font-semibold break-all transition-colors duration-150 mx-0.5 not-italic"
           >
             <span>{rawHref}</span>
-            <ExternalLink className="w-3 h-3 shrink-0 inline text-[#0EA5E9] dark:text-[#38BDF8]" />
+            <ExternalLink className="w-3 h-3 shrink-0 inline text-[var(--accent-cyan)]" />
           </a>
           {trailingPunct}
         </span>
       );
     }
 
-    return seg.split(codeRegex).map((codeSeg, cIdx) => {
-      if (/^`[^`\n]{1,120}`$/.test(codeSeg)) {
+    return seg.split(INLINE_CODE_RE).map((codeSeg, cIdx) => {
+      if (EXACT_CODE_RE.test(codeSeg)) {
         return (
           <code
             key={`${keyPrefix}-code-${idx}-${cIdx}`}
-            className="px-1.5 py-0.5 mx-0.5 rounded-md bg-[#0A1326] text-[#7DD3FC] border border-[#38BDF8]/30 font-mono text-[11px] font-semibold not-italic"
+            className="px-1.5 py-0.5 mx-0.5 rounded-md bg-[#0F172A] text-[#38BDF8] border border-[#154C73] font-mono text-[11px] font-semibold not-italic"
           >
             {codeSeg.slice(1, -1)}
           </code>
         );
       }
 
-      return codeSeg.split(boldRegex).map((boldSeg, bIdx) => {
-        const isBold = /^\*\*[^*\n]{1,120}\*\*$/.test(boldSeg);
+      return codeSeg.split(INLINE_BOLD_RE).map((boldSeg, bIdx) => {
+        const isBold = EXACT_BOLD_RE.test(boldSeg);
         const afterBold = isBold ? boldSeg.slice(2, -2) : boldSeg;
 
-        const renderedChildren = afterBold.split(strikeRegex).map((strikeSeg, sIdx) => {
-          const isStrike = /^~~[^~\n]{1,120}~~$/.test(strikeSeg);
+        const renderedChildren = afterBold.split(INLINE_STRIKE_RE).map((strikeSeg, sIdx) => {
+          const isStrike = EXACT_STRIKE_RE.test(strikeSeg);
           const innerText = isStrike ? strikeSeg.slice(2, -2) : strikeSeg;
 
-          const mentionNodes = innerText.split(mentionRegex).map((part, subIdx) => {
-            if (/^@[a-zA-Z0-9_.-]{2,36}$/.test(part)) {
+          const mentionNodes = innerText.split(INLINE_MENTION_RE).map((part, subIdx) => {
+            if (EXACT_MENTION_RE.test(part)) {
+              const resolved =
+                mentionDirectory && typeof mentionDirectory.resolveToken === 'function'
+                  ? mentionDirectory.resolveToken(part)
+                  : null;
+              const chipText = resolved?.nama ? `@${resolved.nama}` : part;
+              const chipKey = `${keyPrefix}-m-${idx}-${cIdx}-${bIdx}-${sIdx}-${subIdx}`;
+
+              if (resolved && interactiveLinks && typeof onMentionClick === 'function') {
+                return (
+                  <button
+                    key={chipKey}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMentionClick({
+                        email: resolved.email || '',
+                        userId: resolved.userId || null,
+                        nim: resolved.nim || '',
+                        nama: resolved.nama,
+                        nickname: resolved.nickname || '',
+                        username: resolved.username || '',
+                        avatar_url: resolved.avatarUrl || '',
+                        jabatan: resolved.role && resolved.role !== 'Anggota' ? resolved.role : '',
+                        isMod: Boolean(resolved.isMod),
+                        isAnonymous: false,
+                      });
+                    }}
+                    title={`Lihat profil ${resolved.nama}`}
+                    aria-label={`Lihat profil ${resolved.nama}`}
+                    className="badge-royal hover:brightness-110 inline-flex items-center font-bold px-1.5 py-0.2 rounded-md mx-0.5 not-italic cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
+                  >
+                    {chipText}
+                  </button>
+                );
+              }
+
               return (
                 <span
-                  key={`${keyPrefix}-m-${idx}-${cIdx}-${bIdx}-${sIdx}-${subIdx}`}
-                  className="badge-info inline-block font-bold px-1.5 py-0.2 rounded-md mx-0.5 not-italic"
+                  key={chipKey}
+                  className="badge-royal inline-block font-bold px-1.5 py-0.2 rounded-md mx-0.5 not-italic"
                 >
-                  {part}
+                  {chipText}
                 </span>
               );
             }
@@ -896,7 +1051,10 @@ function renderInlineTokens(rawStr, keyPrefix = 'seg', interactiveLinks = true) 
   });
 }
 
-export const InlineFormattedSnippet = memo(function InlineFormattedSnippet({ text }) {
+export const InlineFormattedSnippet = memo(function InlineFormattedSnippet({
+  text,
+  mentionDirectory = null,
+}) {
   const cleaned = useMemo(() => {
     if (!text) return '';
     return String(text)
@@ -905,10 +1063,15 @@ export const InlineFormattedSnippet = memo(function InlineFormattedSnippet({ tex
   }, [text]);
 
   if (!cleaned) return null;
-  return <>{renderInlineTokens(cleaned, 'snip', false)}</>;
+  return <>{renderInlineTokens(cleaned, 'snip', false, mentionDirectory, null)}</>;
 });
 
-export const FormattedText = memo(function FormattedText({ text, maxChars = 320 }) {
+export const FormattedText = memo(function FormattedText({
+  text,
+  maxChars = 320,
+  mentionDirectory = null,
+  onMentionClick = null,
+}) {
   const [expanded, setExpanded] = useState(false);
 
   const { blocks, isTooLong } = useMemo(() => {
@@ -954,9 +1117,15 @@ export const FormattedText = memo(function FormattedText({ text, maxChars = 320 
           return (
             <blockquote
               key={`blk-q-${bIdx}`}
-              className="my-1.5 pl-3 pr-2.5 py-2 rounded-r-xl rounded-l-md bg-sky-500/8 dark:bg-sky-400/10 border-l-[3px] border-[#0EA5E9] text-[var(--text-secondary)] text-[12px] sm:text-[13px] italic leading-relaxed"
+              className="my-1.5 pl-3 pr-2.5 py-2 rounded-r-xl rounded-l-md bg-[var(--accent-royal-soft)] border-l-[3px] border-[var(--accent-royal)] text-[var(--text-secondary)] text-[12px] sm:text-[13px] italic leading-relaxed"
             >
-              {renderInlineTokens(block.lines.join('\n'), `q-${bIdx}`, true)}
+              {renderInlineTokens(
+                block.lines.join('\n'),
+                `q-${bIdx}`,
+                true,
+                mentionDirectory,
+                onMentionClick
+              )}
             </blockquote>
           );
         }
@@ -969,7 +1138,13 @@ export const FormattedText = memo(function FormattedText({ text, maxChars = 320 
 
         return (
           <span key={`blk-t-${bIdx}`}>
-            {renderInlineTokens(joinedText, `t-${bIdx}`, true)}
+            {renderInlineTokens(
+              joinedText,
+              `t-${bIdx}`,
+              true,
+              mentionDirectory,
+              onMentionClick
+            )}
           </span>
         );
       })}
@@ -981,7 +1156,7 @@ export const FormattedText = memo(function FormattedText({ text, maxChars = 320 
             e.stopPropagation();
             setExpanded((prev) => !prev);
           }}
-          className="ml-1.5 inline-flex items-center font-bold text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
+          className="ml-1.5 inline-flex items-center font-bold text-[var(--accent-royal)] hover:underline cursor-pointer"
         >
           {expanded ? 'Ringkas' : 'Selengkapnya'}
         </button>
@@ -990,10 +1165,6 @@ export const FormattedText = memo(function FormattedText({ text, maxChars = 320 
   );
 });
 
-/**
- * Thumbnail persegi membulat (rounded-xl) untuk kartu thread horizontal.
- * Menampilkan pratinjau media/embed jika ada, atau visual badge kategori/semester jika teks biasa.
- */
 export const ThreadSquareThumbnail = memo(function ThreadSquareThumbnail({
   rawLinkLampiran,
   kategori = DEFAULT_FORUM_CATEGORY,
@@ -1028,7 +1199,7 @@ export const ThreadSquareThumbnail = memo(function ThreadSquareThumbnail({
     return (
       <div
         title={summaryTitle || info.platformLabel}
-        className={`relative ${sizeCls} overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-muted)] shrink-0`}
+        className={`relative ${sizeCls} overflow-hidden border border-[var(--border-solid)] bg-[var(--bg-muted)] shrink-0`}
       >
         <img
           src={info.thumbUrl}
@@ -1036,23 +1207,23 @@ export const ThreadSquareThumbnail = memo(function ThreadSquareThumbnail({
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+          className="w-full h-full object-cover"
           onError={() => setImgFailed(true)}
         />
         {info.type === 'youtube' && (
-          <div className="absolute inset-0 bg-[#060A14]/40 flex items-center justify-center">
-            <div className="w-7 h-7 rounded-full bg-rose-600/95 text-white flex items-center justify-center shadow-md">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-full bg-[#E11D48] text-white border-2 border-white flex items-center justify-center shadow-md">
               <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
             </div>
           </div>
         )}
         {(info.type === 'gif' || info.type === 'giphy') && extraCount === 0 && (
-          <span className="absolute bottom-1.5 right-1.5 bg-[#0A1326]/90 text-[#7DD3FC] border border-[#38BDF8]/45 text-[9px] font-black px-1.5 py-0.2 rounded">
+          <span className="badge-glass-media absolute bottom-1.5 right-1.5 text-[9px] font-black tracking-wide px-1.5 py-0.2 rounded-md">
             GIF
           </span>
         )}
         {extraCount > 0 && (
-          <span className="absolute bottom-1.5 right-1.5 bg-[#0A1326]/90 text-[#7DD3FC] border border-[#38BDF8]/50 text-[10px] font-black px-1.5 py-0.5 rounded-md shadow tabular-nums">
+          <span className="badge-glass-media absolute bottom-1.5 right-1.5 text-[10px] font-black px-1.5 py-0.5 rounded-md tabular-nums">
             +{extraCount}
           </span>
         )}
@@ -1069,20 +1240,23 @@ export const ThreadSquareThumbnail = memo(function ThreadSquareThumbnail({
     return (
       <div
         title={summaryTitle || info.platformLabel}
-        className={`relative ${sizeCls} border border-[#38BDF8]/30 bg-gradient-to-br from-[#0A1326]/10 via-sky-500/10 to-[var(--bg-muted)] flex flex-col items-center justify-center gap-1 shrink-0 text-center p-2`}
+        className={`relative ${sizeCls} overflow-hidden border border-[var(--accent-royal-border)] bg-[var(--surface-2)] flex flex-col items-center justify-center gap-1 shrink-0 text-center p-2`}
       >
-        {isVideo ? (
-          <Film className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[#0EA5E9] dark:text-[#38BDF8]`} />
-        ) : isGif ? (
-          <Sparkles className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[#0EA5E9] dark:text-[#38BDF8]`} />
-        ) : isSocial ? (
-          <Share2 className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[#0284C7] dark:text-[#7DD3FC]`} />
-        ) : isDoc ? (
-          <FileText className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[#0EA5E9] dark:text-[#7DD3FC]`} />
-        ) : (
-          <Globe className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[#0EA5E9] dark:text-[#38BDF8]`} />
-        )}
-        <span className="text-[10px] font-extrabold text-[var(--text-primary)] leading-tight truncate max-w-full">
+        <span aria-hidden="true" className="thumb-pattern-dots pointer-events-none absolute inset-0" />
+        <span className="relative z-10 inline-flex items-center justify-center">
+          {isVideo ? (
+            <Film className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[var(--accent-royal)]`} />
+          ) : isGif ? (
+            <Sparkles className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[var(--accent-cyan)]`} />
+          ) : isSocial ? (
+            <Share2 className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[var(--accent-indigo)]`} />
+          ) : isDoc ? (
+            <FileText className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[var(--accent-royal)]`} />
+          ) : (
+            <Globe className={`${compact ? 'w-5 h-5' : 'w-6 h-6'} text-[var(--accent-cyan)]`} />
+          )}
+        </span>
+        <span className="relative z-10 text-[10px] font-extrabold text-[var(--text-primary)] leading-tight truncate max-w-full">
           {isVideo
             ? 'Video'
             : isGif
@@ -1094,7 +1268,7 @@ export const ThreadSquareThumbnail = memo(function ThreadSquareThumbnail({
             : info.platformLabel || 'Tautan'}
         </span>
         {extraCount > 0 && (
-          <span className="absolute bottom-1 right-1 bg-[#0A1326]/90 text-[#7DD3FC] border border-[#38BDF8]/50 text-[9.5px] font-black px-1.5 py-0.2 rounded-md tabular-nums">
+          <span className="badge-glass-media absolute bottom-1 right-1 text-[9.5px] font-black px-1.5 py-0.2 rounded-md tabular-nums z-10">
             +{extraCount}
           </span>
         )}
@@ -1108,17 +1282,31 @@ export const ThreadSquareThumbnail = memo(function ThreadSquareThumbnail({
   return (
     <div
       aria-hidden="true"
-      className={`relative ${sizeCls} border ${visual.boxCls} flex flex-col items-center justify-center gap-1 shrink-0 text-center p-2`}
+      className={`relative ${sizeCls} overflow-hidden border ${visual.boxCls} flex flex-col items-center justify-center gap-1 shrink-0 text-center p-2`}
     >
-      <KatIcon className={compact ? 'w-5 h-5' : 'w-6 h-6'} />
-      <span className="text-[10px] font-extrabold tracking-tight leading-none truncate max-w-full">
-        {visual.shortTag}
-      </span>
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${visual.gradCls}`}
+      />
+      <span
+        aria-hidden="true"
+        className={`${visual.patternCls} pointer-events-none absolute inset-0`}
+      />
       {!compact && (
-        <span className="text-[9.5px] font-bold opacity-75 tabular-nums">
+        <span className="absolute top-1.5 right-1.5 z-10 badge-indigo text-[8.5px] font-extrabold px-1.5 py-0.2 rounded-md tabular-nums leading-tight">
           SMT {semester || 3}
         </span>
       )}
+      <span
+        className={`relative z-10 clay-icon border ${visual.iconBgCls} ${
+          compact ? 'w-8 h-8' : 'w-9 h-9 mt-2'
+        } inline-flex items-center justify-center`}
+      >
+        <KatIcon className={compact ? 'w-4 h-4' : 'w-[18px] h-[18px]'} />
+      </span>
+      <span className="relative z-10 text-[10px] font-extrabold tracking-tight leading-none truncate max-w-full">
+        {visual.shortTag}
+      </span>
     </div>
   );
 });
@@ -1194,13 +1382,13 @@ export const MediaEmbed = memo(function MediaEmbed({
     return (
       <div
         onClick={(e) => e.stopPropagation()}
-        className="liquid-glass-subtle rounded-2xl overflow-hidden border border-[var(--border-subtle)]"
+        className="surface-subcard rounded-2xl overflow-hidden"
       >
         {info.thumbUrl ? (
           <button
             type="button"
             onClick={() => setActivated(true)}
-            className="relative w-full aspect-video bg-[#060A14] group overflow-hidden block cursor-pointer"
+            className="relative w-full aspect-video bg-[#090E17] group overflow-hidden block cursor-pointer"
           >
             <img
               src={info.thumbUrl}
@@ -1208,13 +1396,13 @@ export const MediaEmbed = memo(function MediaEmbed({
               loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
-              className="w-full h-full object-cover opacity-85 group-hover:opacity-95 group-hover:scale-[1.01] transition"
+              className="w-full h-full object-cover"
             />
-            <div className="absolute inset-0 bg-[#060A14]/45 flex flex-col items-center justify-center gap-2">
-              <div className="w-11 h-11 rounded-full bg-[#0A1326]/95 border border-[#38BDF8]/70 text-[#7DD3FC] flex items-center justify-center shadow-[0_0_20px_rgba(56,189,248,0.3)] group-hover:scale-105 transition">
-                <Play className="w-5 h-5 fill-[#7DD3FC] ml-0.5" />
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2">
+              <div className="w-12 h-12 rounded-full bg-[#0F172A] border-2 border-[#38BDF8] text-[#38BDF8] flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform duration-150">
+                <Play className="w-5 h-5 fill-[#38BDF8] ml-0.5" />
               </div>
-              <span className="text-[11px] font-bold bg-[#0A1326]/95 text-white px-3 py-1 rounded-full border border-[#38BDF8]/35">
+              <span className="badge-glass-media text-[11px] font-bold px-3 py-1 rounded-full">
                 Putar {info.platformLabel}
               </span>
             </div>
@@ -1247,7 +1435,7 @@ export const MediaEmbed = memo(function MediaEmbed({
               <button
                 type="button"
                 onClick={() => setActivated(true)}
-                className="btn-primary px-3 py-1.5 text-xs"
+                className="btn-primary tactile-btn px-3 py-1.5 text-xs"
               >
                 <Play className="w-3 h-3 fill-current" />
                 <span>Muat</span>
@@ -1270,9 +1458,9 @@ export const MediaEmbed = memo(function MediaEmbed({
 
   return (
     <div onClick={(e) => e.stopPropagation()} className="space-y-2">
-      {/* 1. YouTube (youtube-nocookie.com) */}
+      {/* 1. YouTube */}
       {activeType === 'youtube' && (
-        <div className="relative w-full aspect-video rounded-2xl overflow-hidden border border-[var(--border-subtle)] bg-[#060A14]">
+        <div className="relative w-full aspect-video rounded-2xl overflow-hidden border border-[var(--border-solid)] bg-[#090E17]">
           <iframe
             src={info.embedUrl}
             title={info.platformLabel || 'Pemutar Video YouTube'}
@@ -1286,19 +1474,19 @@ export const MediaEmbed = memo(function MediaEmbed({
         </div>
       )}
 
-      {/* 2. Giphy (Ringan <img> i.giphy.com -> fallback media.giphy.com -> fallback iframe) */}
+      {/* 2. Giphy */}
       {activeType === 'giphy' && giphyStage !== 'link' && (
-        <div className="liquid-glass-subtle rounded-2xl overflow-hidden border border-[var(--border-subtle)]">
-          <div className="px-3 py-1.5 bg-[var(--bg-muted)]/60 border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px]">
+        <div className="surface-subcard rounded-2xl overflow-hidden">
+          <div className="px-3 py-1.5 bg-[var(--bg-muted)] border-b border-[var(--border-solid)] flex items-center justify-between text-[11px]">
             <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+              <Sparkles className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
               <span>Giphy GIF</span>
             </span>
             <a
               href={info.originalUrl}
               target="_blank"
               rel="noopener noreferrer nofollow"
-              className="text-[var(--text-muted)] hover:text-[#0284C7] dark:hover:text-[#7DD3FC] inline-flex items-center gap-1 font-semibold transition-colors"
+              className="text-[var(--text-muted)] hover:text-[var(--accent-royal)] inline-flex items-center gap-1 font-semibold transition-colors duration-150"
             >
               <span>Giphy</span>
               <ExternalLink className="w-3 h-3" />
@@ -1309,7 +1497,7 @@ export const MediaEmbed = memo(function MediaEmbed({
             <iframe
               src={info.fallbackEmbedUrl}
               title="Giphy GIF"
-              className="w-full h-60 bg-[#060A14]"
+              className="w-full h-60 bg-[#090E17]"
               sandbox={SAFE_IFRAME_SANDBOX}
               referrerPolicy="no-referrer"
               loading="lazy"
@@ -1317,33 +1505,36 @@ export const MediaEmbed = memo(function MediaEmbed({
               onError={() => setGiphyStage('link')}
             />
           ) : (
-            <img
-              src={giphyStage === 'primary-img' ? info.embedUrl : info.fallbackGifUrl}
-              alt="Giphy GIF"
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className={`w-full object-contain bg-black/5 dark:bg-black/30 ${
-                compact ? 'max-h-56' : 'max-h-80'
-              }`}
-              onError={() => {
-                if (giphyStage === 'primary-img') {
-                  setGiphyStage('fallback-img');
-                } else {
-                  setGiphyStage('iframe');
-                }
-              }}
-            />
+            <div className="relative bg-[var(--surface-2)]">
+              <img
+                src={giphyStage === 'primary-img' ? info.embedUrl : info.fallbackGifUrl}
+                alt="Giphy GIF"
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                className={`w-full object-contain ${compact ? 'max-h-56' : 'max-h-80'}`}
+                onError={() => {
+                  if (giphyStage === 'primary-img') {
+                    setGiphyStage('fallback-img');
+                  } else {
+                    setGiphyStage('iframe');
+                  }
+                }}
+              />
+              <span className="badge-glass-media pointer-events-none absolute bottom-2 right-2 text-[9.5px] font-black tracking-wide px-1.5 py-0.5 rounded-md">
+                GIF
+              </span>
+            </div>
           )}
         </div>
       )}
 
-      {/* 3. Instagram Embed + Fallback Card Elegan */}
+      {/* 3. Instagram */}
       {activeType === 'social-ig' && (
-        <div className="liquid-glass-subtle rounded-2xl overflow-hidden border border-[var(--border-subtle)]">
-          <div className="px-3.5 py-2 bg-[var(--bg-muted)]/65 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
+        <div className="surface-subcard rounded-2xl overflow-hidden">
+          <div className="px-3.5 py-2 bg-[var(--bg-muted)] border-b border-[var(--border-solid)] flex items-center justify-between gap-2 text-xs">
             <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
-              <Share2 className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+              <Share2 className="w-3.5 h-3.5 text-[var(--accent-indigo)]" />
               <span>{info.platformLabel}</span>
             </span>
             <div className="flex items-center gap-1.5">
@@ -1362,37 +1553,35 @@ export const MediaEmbed = memo(function MediaEmbed({
                 rel="noopener noreferrer nofollow"
                 className="btn-ghost px-2.5 py-1 text-[11px]"
               >
-                <span>Buka di Instagram</span>
+                <span>Buka</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
             </div>
           </div>
 
           {igFallback ? (
-            <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gradient-to-br from-[#0A1326]/90 to-[#060A14] text-white">
+            <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0F172A] text-white">
               <div className="space-y-1 min-w-0">
-                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-wider text-[#7DD3FC]">
+                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-wider text-[#38BDF8]">
                   <Share2 className="w-3 h-3" />
                   <span>{info.platformLabel}</span>
                 </span>
                 <p className="text-xs text-slate-300 truncate max-w-md">{info.originalUrl}</p>
-                <p className="text-[11px] text-slate-400">
-                  Embed disembunyikan atau diblokir peramban.
-                </p>
+                <p className="text-[11px] text-slate-400">Embed disembunyikan.</p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIgFallback(false)}
-                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-slate-200 transition cursor-pointer"
+                  className="btn-hero-solid px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer"
                 >
-                  Muat Embed
+                  Muat
                 </button>
                 <a
                   href={info.originalUrl}
                   target="_blank"
                   rel="noopener noreferrer nofollow"
-                  className="btn-primary px-3.5 py-1.5 text-xs"
+                  className="btn-primary tactile-btn px-3.5 py-1.5 text-xs"
                 >
                   <span>Buka</span>
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -1422,15 +1611,15 @@ export const MediaEmbed = memo(function MediaEmbed({
         </div>
       )}
 
-      {/* 4. Gambar Langsung & GIF Langsung */}
+      {/* 4. Gambar & GIF Langsung */}
       {(activeType === 'image' || activeType === 'gif') && !embedError && (
-        <div className="liquid-glass-subtle rounded-2xl overflow-hidden border border-[var(--border-subtle)]">
-          <div className="px-3 py-1.5 bg-[var(--bg-muted)]/60 border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px]">
+        <div className="surface-subcard rounded-2xl overflow-hidden">
+          <div className="px-3 py-1.5 bg-[var(--bg-muted)] border-b border-[var(--border-solid)] flex items-center justify-between text-[11px]">
             <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
               {activeType === 'gif' ? (
-                <Sparkles className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                <Sparkles className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
               ) : (
-                <ImageIcon className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+                <ImageIcon className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
               )}
               <span>{info.platformLabel || (activeType === 'gif' ? 'GIF' : 'Foto')}</span>
             </span>
@@ -1446,7 +1635,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                     })
                   }
                   title="Perbesar"
-                  className="text-[var(--text-secondary)] hover:text-[#0284C7] dark:hover:text-[#7DD3FC] inline-flex items-center gap-1 font-bold cursor-pointer transition-colors"
+                  className="text-[var(--text-secondary)] hover:text-[var(--accent-royal)] inline-flex items-center gap-1 font-bold cursor-pointer transition-colors duration-150"
                 >
                   <Maximize2 className="w-3 h-3" />
                   <span>Perbesar</span>
@@ -1457,76 +1646,79 @@ export const MediaEmbed = memo(function MediaEmbed({
                 target="_blank"
                 rel="noopener noreferrer nofollow"
                 aria-label="Buka gambar di tab baru"
-                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 font-semibold transition-colors"
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 font-semibold transition-colors duration-150"
               >
                 <ExternalLink className="w-3 h-3" />
               </a>
             </div>
           </div>
 
-          {onOpenLightbox ? (
-            <button
-              type="button"
-              onClick={() =>
-                onOpenLightbox({
-                  url: info.embedUrl,
-                  originalUrl: info.originalUrl,
-                  label: info.platformLabel || 'Lampiran Gambar',
-                })
-              }
-              title="Perbesar"
-              className="block w-full cursor-zoom-in"
-            >
-              <img
-                src={info.embedUrl}
-                alt={activeType === 'gif' ? 'Lampiran GIF' : 'Lampiran gambar'}
-                loading="lazy"
-                decoding="async"
-                referrerPolicy="no-referrer"
-                className={`w-full object-contain bg-black/5 dark:bg-black/30 hover:opacity-95 transition ${
-                  compact ? 'max-h-56' : 'max-h-96'
-                }`}
-                onError={() => {
-                  if (info.type === 'pixeldrain-auto') {
-                    setPdStage('video');
-                  } else {
-                    setEmbedError(true);
-                  }
-                }}
-              />
-            </button>
-          ) : (
-            <a
-              href={info.originalUrl}
-              target="_blank"
-              rel="noopener noreferrer nofollow"
-              title="Buka penuh"
-            >
-              <img
-                src={info.embedUrl}
-                alt={activeType === 'gif' ? 'Lampiran GIF' : 'Lampiran gambar'}
-                loading="lazy"
-                decoding="async"
-                referrerPolicy="no-referrer"
-                className={`w-full object-contain bg-black/5 dark:bg-black/30 hover:opacity-95 transition ${
-                  compact ? 'max-h-56' : 'max-h-96'
-                }`}
-                onError={() => {
-                  if (info.type === 'pixeldrain-auto') {
-                    setPdStage('video');
-                  } else {
-                    setEmbedError(true);
-                  }
-                }}
-              />
-            </a>
-          )}
+          <div className="relative bg-[var(--surface-2)]">
+            {onOpenLightbox ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenLightbox({
+                    url: info.embedUrl,
+                    originalUrl: info.originalUrl,
+                    label: info.platformLabel || 'Lampiran Gambar',
+                  })
+                }
+                title="Perbesar"
+                className="block w-full cursor-zoom-in"
+              >
+                <img
+                  src={info.embedUrl}
+                  alt={activeType === 'gif' ? 'Lampiran GIF' : 'Lampiran gambar'}
+                  loading="lazy"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  className={`w-full object-contain ${compact ? 'max-h-56' : 'max-h-96'}`}
+                  onError={() => {
+                    if (info.type === 'pixeldrain-auto') {
+                      setPdStage('video');
+                    } else {
+                      setEmbedError(true);
+                    }
+                  }}
+                />
+              </button>
+            ) : (
+              <a
+                href={info.originalUrl}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                title="Buka penuh"
+              >
+                <img
+                  src={info.embedUrl}
+                  alt={activeType === 'gif' ? 'Lampiran GIF' : 'Lampiran gambar'}
+                  loading="lazy"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  className={`w-full object-contain ${compact ? 'max-h-56' : 'max-h-96'}`}
+                  onError={() => {
+                    if (info.type === 'pixeldrain-auto') {
+                      setPdStage('video');
+                    } else {
+                      setEmbedError(true);
+                    }
+                  }}
+                />
+              </a>
+            )}
+            {activeType === 'gif' && (
+              <span className="badge-glass-media pointer-events-none absolute bottom-2 right-2 text-[9.5px] font-black tracking-wide px-1.5 py-0.5 rounded-md">
+                GIF
+              </span>
+            )}
+          </div>
         </div>
       )}
 
       {/* 5. Video Langsung */}
       {activeType === 'video' && (
-        <div className="rounded-2xl overflow-hidden border border-[var(--border-subtle)] bg-[#060A14]">
+        <div className="rounded-2xl overflow-hidden border border-[var(--border-solid)] bg-[#090E17]">
           <video
             src={info.embedUrl}
             controls
@@ -1541,10 +1733,10 @@ export const MediaEmbed = memo(function MediaEmbed({
 
       {/* 6. Dokumen (Google Drive / Docs / PDF / Office) */}
       {(activeType === 'gdrive' || activeType === 'pdf' || activeType === 'office') && (
-        <div className="liquid-glass-subtle rounded-2xl overflow-hidden border border-[var(--border-subtle)]">
-          <div className="px-3.5 py-2 bg-[var(--bg-muted)]/65 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs">
+        <div className="surface-subcard rounded-2xl overflow-hidden">
+          <div className="px-3.5 py-2 bg-[var(--bg-muted)] border-b border-[var(--border-solid)] flex items-center justify-between gap-2 text-xs">
             <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
-              <FileText className="w-3.5 h-3.5 text-[#0EA5E9] dark:text-[#38BDF8]" />
+              <FileText className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
               <span>{info.platformLabel || 'Dokumen'}</span>
             </span>
             <div className="flex items-center gap-1.5">
@@ -1579,9 +1771,11 @@ export const MediaEmbed = memo(function MediaEmbed({
         </div>
       )}
 
-      {/* 7. Link Preview Card Bersih (Tautan Umum / Fallback) */}
-      {(activeType === 'link' || embedError || (activeType === 'giphy' && giphyStage === 'link')) && (
-        <div className="liquid-glass-subtle rounded-2xl p-3 border border-[var(--border-subtle)] hover:border-[#38BDF8]/55 transition flex items-center justify-between gap-3">
+      {/* 7. Link Preview Card Bersih */}
+      {(activeType === 'link' ||
+        embedError ||
+        (activeType === 'giphy' && giphyStage === 'link')) && (
+        <div className="surface-subcard rounded-2xl p-3 hover:border-[var(--accent-royal-border)] transition-colors duration-150 flex items-center justify-between gap-3">
           <a
             href={info.originalUrl}
             target="_blank"
@@ -1592,7 +1786,7 @@ export const MediaEmbed = memo(function MediaEmbed({
               <Globe className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[#0284C7] dark:group-hover:text-[#7DD3FC] truncate transition-colors">
+              <p className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] truncate transition-colors duration-150">
                 {info.platformLabel || extractReadableHost(info.originalUrl)}
               </p>
               <p className="text-[11px] text-[var(--text-muted)] truncate">

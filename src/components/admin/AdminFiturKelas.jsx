@@ -16,7 +16,6 @@ import {
   createDebouncedFn,
   emitPortalEvent,
   mergeRandomizerHistoryList,
-  normalizeEmail,
   normalizeRandomizerRecord,
   readStorageJson,
   removeRandomizerHistoryItem,
@@ -30,9 +29,7 @@ import {
   ArrowLeft,
   Award,
   Bell,
-  CalendarClock,
   Check,
-  CheckSquare,
   Copy,
   Edit3,
   ExternalLink,
@@ -40,6 +37,7 @@ import {
   Layers,
   Loader2,
   Megaphone,
+  MoreVertical,
   Plus,
   Power,
   Radio,
@@ -54,13 +52,10 @@ import {
 
 const FITUR_CACHE_KEY = 'sifp013_admin_fitur_kelas_cache_v3';
 const LEGACY_FITUR_CACHE_KEY = 'sifp013_admin_fitur_kelas_cache_v2';
-const AKADEMIK_EVENT_NAME = PORTAL_EVENTS.AKADEMIK_UPDATED || 'sifp013-akademik-updated';
 const RANDOMIZER_EVENT_NAME =
   PORTAL_EVENTS.RANDOMIZER_UPDATED || 'sifp013-randomizer-updated';
 const STRICT_MODE_JOIN_DELAY_MS = 60;
 
-const TUGAS_COLUMNS =
-  'id, semester, matkul, judul, deskripsi, deadline, link_kumpul, created_at, kategori, label, tanggal_mulai, jenis_kumpul';
 const RANDOMIZER_COLUMNS = 'id, judul, groups, created_at';
 
 const PRIORITAS_OPTIONS = [
@@ -72,28 +67,28 @@ const PRIORITAS_OPTIONS = [
 const DEFAULT_MODULE_FLAGS = [
   {
     key: 'modul_forum',
-    label: 'Forum Diskusi Kelas',
-    description: 'Ruang diskusi, embed materi & berbagi catatan kuliah.',
+    label: 'Forum Diskusi',
+    description: 'Diskusi, embed materi & catatan kelas.',
   },
   {
     key: 'modul_kegiatan',
-    label: 'Agenda Kegiatan & Makrab',
-    description: 'Informasi kegiatan kelas, makrab, konsumsi & panitia.',
+    label: 'Kegiatan & Makrab',
+    description: 'Agenda kelas, makrab, konsumsi & panitia.',
   },
   {
     key: 'modul_seminar',
-    label: 'Banner Seminar & Workshop',
-    description: 'Widget agenda seminar & webinar di Beranda.',
+    label: 'Seminar & Workshop',
+    description: 'Widget agenda seminar di Beranda.',
   },
   {
     key: 'modul_randomizer',
-    label: 'Acak Kelompok (Randomizer)',
-    description: 'Pembagian kelompok CSPRNG & siaran arsip real-time.',
+    label: 'Acak Kelompok',
+    description: 'Pembagian kelompok CSPRNG & arsip live.',
   },
   {
     key: 'verifikasi_nim_eksternal',
-    label: 'Akses Tamu / Eksternal',
-    description: 'Izinkan pengunjung mode tamu melihat halaman publik portal.',
+    label: 'Akses Tamu',
+    description: 'Izinkan tamu melihat halaman publik.',
   },
 ];
 
@@ -107,39 +102,11 @@ const JABATAN_PENGURUS_OPTIONS = [
   'Koordinator Acara',
 ];
 
-const KATEGORI_TUGAS_OPTIONS = [
-  'Mentari',
-  'Mandiri',
-  'Individu',
-  'Kelompok',
-  'Quiz',
-  'Forum',
-  'Praktikum',
-  'UTS',
-  'UAS',
-];
-
-const LABEL_TUGAS_OPTIONS = [
-  'Digital/Online',
-  'Paper/Tertulis',
-  'Presentasi',
-  'Proyek/Kode',
-  'Video/Demo',
-];
-
-const JENIS_KUMPUL_OPTIONS = [
-  { id: 'mentari', label: 'MENTARI' },
-  { id: 'link', label: 'Tautan Kustom' },
-  { id: 'kelas', label: 'Di Kelas / Offline' },
-];
-
 const MAX_JUDUL_LEN = 140;
 const MAX_RANDOMIZER_JUDUL_LEN = 120;
 const MAX_ISI_LEN = 500;
 const MAX_NAMA_LEN = 120;
 const MAX_JABATAN_LEN = 80;
-const MAX_MATKUL_LEN = 120;
-const MAX_DESK_LEN = 450;
 
 function sanitizeSingle(val, maxLen = 140) {
   return sanitizePlainText(val, { maxLen, preserveNewlines: false });
@@ -160,23 +127,6 @@ function formatSafeDbError(err, fallbackMsg) {
   return fallbackMsg;
 }
 
-function toLocalInputString(dateInput) {
-  if (!dateInput) return '';
-  const dateObj = dateInput instanceof Date ? dateInput : new Date(dateInput);
-  if (Number.isNaN(dateObj.getTime())) return '';
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${dateObj.getFullYear()}-${pad(dateObj.getMonth() + 1)}-${pad(dateObj.getDate())}T${pad(
-    dateObj.getHours()
-  )}:${pad(dateObj.getMinutes())}`;
-}
-
-function getDeadlineOffset(days) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  d.setHours(23, 59, 0, 0);
-  return toLocalInputString(d);
-}
-
 function formatWibShort(isoString) {
   if (!isoString) return '-';
   const dt = new Date(isoString);
@@ -191,37 +141,6 @@ function formatWibShort(isoString) {
       timeZone: 'Asia/Jakarta',
     }).format(dt) + ' WIB'
   );
-}
-
-function getDeadlineMeta(item, nowMs = Date.now()) {
-  const deadlineMs = new Date(item?.deadline || 0).getTime();
-  if (!Number.isFinite(deadlineMs) || deadlineMs <= 0) {
-    return {
-      key: 'active',
-      label: 'Aktif',
-      badgeCls: 'badge-royal',
-    };
-  }
-  const diffMs = deadlineMs - nowMs;
-  if (diffMs < 0) {
-    return {
-      key: 'overdue',
-      label: 'Lewat',
-      badgeCls: 'badge-danger',
-    };
-  }
-  if (diffMs <= 24 * 60 * 60 * 1000) {
-    return {
-      key: 'urgent',
-      label: '< 24 Jam',
-      badgeCls: 'badge-warning',
-    };
-  }
-  return {
-    key: 'active',
-    label: 'Aktif',
-    badgeCls: 'badge-success',
-  };
 }
 
 function normalizePengumumanItems(rawData) {
@@ -315,8 +234,6 @@ function readFiturCache() {
       pengumumanList: Array.isArray(parsed.pengumumanList) ? parsed.pengumumanList : [],
       fiturMap: normalizeFiturFlags(parsed.fiturMap),
       pengurusList: Array.isArray(parsed.pengurusList) ? parsed.pengurusList : [],
-      tugasList: Array.isArray(parsed.tugasList) ? parsed.tugasList : [],
-      matkulList: Array.isArray(parsed.matkulList) ? parsed.matkulList : [],
       mahasiswaList: Array.isArray(parsed.mahasiswaList) ? parsed.mahasiswaList : [],
     };
   }
@@ -327,44 +244,14 @@ function writeFiturCache(payload) {
   writeStorageJson(FITUR_CACHE_KEY, payload);
 }
 
-async function verifyTugasAccess(isAdminProp, userRolesProp) {
-  if (!isSupabaseConfigured) return false;
-  const adminCheck = await verifyAuthorizedAdmin(supabase);
-  if (adminCheck.authorized) return true;
-  if (isAdminProp) return false;
-
-  try {
-    const { data, error } = await supabase.auth.getUser();
-    const userEmail = normalizeEmail(data?.user?.email || '');
-    if (error || !userEmail) return false;
-
-    const hasLocalSekretaris =
-      Array.isArray(userRolesProp) &&
-      userRolesProp.some((r) => String(r?.role || '').toLowerCase() === 'sekretaris');
-    if (!hasLocalSekretaris) return false;
-
-    const { data: roleRow } = await supabase
-      .from('user_roles')
-      .select('id')
-      .ilike('user_email', userEmail)
-      .eq('role', 'sekretaris')
-      .maybeSingle();
-    return Boolean(roleRow?.id);
-  } catch {
-    return false;
-  }
-}
-
 export default function AdminFiturKelas({
   initialView = 'fitur',
   isAdmin = false,
-  userRoles = [],
   onBack,
   showAlert,
   showConfirm,
 }) {
   const portalCtx = usePortalData();
-  const rawDaftarSemester = portalCtx?.daftarSemester;
   const ctxRandomizerHistory = portalCtx?.randomizerHistory;
   const ctxRandomizerStatus = portalCtx?.randomizerRealtimeStatus;
   const ctxRefreshRandomizerData = portalCtx?.refreshRandomizerData;
@@ -372,44 +259,14 @@ export default function AdminFiturKelas({
   const ctxSetActiveTab = portalCtx?.setActiveTab;
   const hasPortalRandomizerSync = Array.isArray(ctxRandomizerHistory);
 
-  const daftarSemester = useMemo(() => {
-    const list = Array.isArray(rawDaftarSemester)
-      ? rawDaftarSemester
-          .map(Number)
-          .filter((n) => Number.isInteger(n) && n >= 1 && n <= 14)
-      : [1, 2, 3];
-    return list.length > 0 ? list : [1, 2, 3];
-  }, [rawDaftarSemester]);
-  const aktifSmt = Number(portalCtx?.aktifSmt) || daftarSemester[daftarSemester.length - 1] || 3;
+  const aktifSmt = Number(portalCtx?.aktifSmt) || 3;
   const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
 
-  const availableTabs = useMemo(() => {
-    if (isAdmin) {
-      return [
-        { id: 'fitur', label: 'Fitur & Pengumuman', icon: Sliders },
-        { id: 'pengurus', label: 'Pengurus Kelas', icon: Award },
-        { id: 'tugas', label: 'Tugas & Deadline', icon: CheckSquare },
-      ];
-    }
-    return [{ id: 'tugas', label: 'Tugas & Deadline', icon: CheckSquare }];
-  }, [isAdmin]);
-
-  const safeInitialTab = useMemo(() => {
-    return availableTabs.some((t) => t.id === initialView)
-      ? initialView
-      : availableTabs[0].id;
-  }, [availableTabs, initialView]);
-
   const [initialCache] = useState(() => readFiturCache());
-  const [defaultDeadline] = useState(() => getDeadlineOffset(3));
-
-  const [activeTab, setActiveTab] = useState(safeInitialTab);
-  const [pickedSmt, setPickedSmt] = useState(null);
-  const selectedSmt =
-    pickedSmt !== null && daftarSemester.includes(pickedSmt) ? pickedSmt : aktifSmt;
-
+  const [activeTab, setActiveTab] = useState(() =>
+    initialView === 'pengurus' ? 'pengurus' : 'fitur'
+  );
   const [loading, setLoading] = useState(() => !initialCache && isSupabaseConfigured);
-  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Data State
   const [fiturMap, setFiturMap] = useState(
@@ -419,18 +276,17 @@ export default function AdminFiturKelas({
     () => initialCache?.pengumumanList || []
   );
   const [pengurusList, setPengurusList] = useState(() => initialCache?.pengurusList || []);
-  const [tugasList, setTugasList] = useState(() => initialCache?.tugasList || []);
-  const [matkulList, setMatkulList] = useState(() => initialCache?.matkulList || []);
   const [mahasiswaList, setMahasiswaList] = useState(() => initialCache?.mahasiswaList || []);
   const [standaloneRandomizerList, setStandaloneRandomizerList] = useState([]);
 
-  // Form Pengumuman
+  // Form Pengumuman & Menu Konteks ⋮
   const [judul, setJudul] = useState('');
   const [prioritas, setPrioritas] = useState('Penting');
   const [isi, setIsi] = useState('');
   const [linkTautan, setLinkTautan] = useState('');
   const [editingAnnId, setEditingAnnId] = useState(null);
   const [editAnnDraft, setEditAnnDraft] = useState(null);
+  const [openAnnMenuId, setOpenAnnMenuId] = useState(null);
 
   // Manajemen Arsip Acak Kelompok (Real-Time)
   const [randomizerSearch, setRandomizerSearch] = useState('');
@@ -445,21 +301,6 @@ export default function AdminFiturKelas({
   const [pgNama, setPgNama] = useState('');
   const [editingPgId, setEditingPgId] = useState(null);
   const [editPgDraft, setEditPgDraft] = useState(null);
-
-  // Form Tugas Kuliah
-  const [tgMatkul, setTgMatkul] = useState('');
-  const [tgJudul, setTgJudul] = useState('');
-  const [tgKategori, setTgKategori] = useState('Mentari');
-  const [tgLabel, setTgLabel] = useState('Digital/Online');
-  const [tgJenisKumpul, setTgJenisKumpul] = useState('mentari');
-  const [tgMulai, setTgMulai] = useState('');
-  const [tgDeadline, setTgDeadline] = useState(defaultDeadline);
-  const [tgLink, setTgLink] = useState('');
-  const [tgDeskripsi, setTgDeskripsi] = useState('');
-  const [tgSearch, setTgSearch] = useState('');
-  const deferredTgSearch = useDeferredValue(tgSearch);
-  const [editingTgId, setEditingTgId] = useState(null);
-  const [editTgDraft, setEditTgDraft] = useState(null);
 
   // Busy & Copy States
   const [saving, setSaving] = useState(false);
@@ -484,18 +325,25 @@ export default function AdminFiturKelas({
     };
   }, []);
 
-  // Pembaruan jam lokal tiap 60 detik untuk status tenggat tugas (< 24 Jam / Lewat)
   useEffect(() => {
-    const tick = () => {
-      if (!document.hidden) setNowMs(Date.now());
+    if (!openAnnMenuId) return undefined;
+    const handleOutside = (e) => {
+      if (!e.target.closest?.('[data-ann-menu-root="true"]')) {
+        setOpenAnnMenuId(null);
+      }
     };
-    const intervalId = window.setInterval(tick, 60000);
-    document.addEventListener('visibilitychange', tick);
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setOpenAnnMenuId(null);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside, { passive: true });
+    window.addEventListener('keydown', handleEsc);
     return () => {
-      window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', tick);
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
     };
-  }, []);
+  }, [openAnnMenuId]);
 
   const fetchAll = useCallback(async () => {
     if (!isSupabaseConfigured) return;
@@ -503,16 +351,11 @@ export default function AdminFiturKelas({
     const seq = ++fetchSeqRef.current;
 
     try {
-      const [pengaturanRes, tugasRes, matkulRes, mhsRes, randRes] = await Promise.all([
+      const [pengaturanRes, mhsRes, randRes] = await Promise.all([
         supabase
           .from('pengaturan')
           .select('id, data')
           .in('id', ['fitur_kelas', 'pengumuman_kelas', 'pengurus_kelas']),
-        supabase
-          .from('tugas_kuliah')
-          .select(TUGAS_COLUMNS)
-          .order('deadline', { ascending: true }),
-        supabase.from('matkul').select('id, nama, semester').order('nama', { ascending: true }),
         supabase.from('mahasiswa').select('id, nim, nama').order('nama', { ascending: true }),
         !hasPortalRandomizerSync
           ? supabase
@@ -534,8 +377,6 @@ export default function AdminFiturKelas({
       const nextFiturMap = normalizeFiturFlags(fiturRow);
       const nextPengumuman = normalizePengumumanItems(annRow);
       const nextPengurus = normalizePengurusItems(pengurusRow);
-      const nextTugas = !tugasRes.error && Array.isArray(tugasRes.data) ? tugasRes.data : null;
-      const nextMatkul = !matkulRes.error && Array.isArray(matkulRes.data) ? matkulRes.data : null;
       const nextMhs = !mhsRes.error && Array.isArray(mhsRes.data) ? mhsRes.data : null;
 
       if (!pengaturanRes.error) {
@@ -543,8 +384,6 @@ export default function AdminFiturKelas({
         setPengumumanList(nextPengumuman);
         setPengurusList(nextPengurus);
       }
-      if (nextTugas) setTugasList(nextTugas);
-      if (nextMatkul) setMatkulList(nextMatkul);
       if (nextMhs) setMahasiswaList(nextMhs);
       if (!hasPortalRandomizerSync && !randRes.error && Array.isArray(randRes.data)) {
         setStandaloneRandomizerList(
@@ -552,13 +391,11 @@ export default function AdminFiturKelas({
         );
       }
 
-      if (!pengaturanRes.error && nextTugas && nextMatkul) {
+      if (!pengaturanRes.error) {
         writeFiturCache({
           fiturMap: nextFiturMap,
           pengumumanList: nextPengumuman,
           pengurusList: nextPengurus,
-          tugasList: nextTugas,
-          matkulList: nextMatkul,
           mahasiswaList: nextMhs || [],
         });
       }
@@ -589,11 +426,6 @@ export default function AdminFiturKelas({
               'postgres_changes',
               { event: '*', schema: 'public', table: 'pengaturan' },
               debouncedFetch
-            )
-            .on(
-              'postgres_changes',
-              { event: '*', schema: 'public', table: 'tugas_kuliah' },
-              debouncedFetch
             );
 
           if (!hasPortalRandomizerSync) {
@@ -615,8 +447,6 @@ export default function AdminFiturKelas({
           setFiturMap(synced.fiturMap);
           setPengumumanList(synced.pengumumanList);
           setPengurusList(synced.pengurusList);
-          setTugasList(synced.tugasList);
-          setMatkulList(synced.matkulList);
           setMahasiswaList(synced.mahasiswaList);
         }
       }
@@ -1022,7 +852,6 @@ export default function AdminFiturKelas({
 
     await fetchAll();
     emitPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED);
-    window.dispatchEvent(new Event('sifp013-roster-updated'));
     showAlert?.(successMsg, 'sukses');
     return true;
   };
@@ -1100,310 +929,67 @@ export default function AdminFiturKelas({
     );
   };
 
-  // ==================== CRUD TUGAS KULIAH (public.tugas_kuliah) ====================
-  const handleTambahTugas = async (e) => {
-    e.preventDefault();
-    if (savingRef.current || !isSupabaseConfigured) return;
-
-    const cleanMatkul = sanitizeSingle(tgMatkul, MAX_MATKUL_LEN);
-    const cleanJudul = sanitizeSingle(tgJudul, MAX_JUDUL_LEN);
-    if (!cleanMatkul || !cleanJudul || !tgDeadline) {
-      showAlert?.('Mata kuliah, judul, dan deadline wajib diisi.', 'error');
-      return;
-    }
-
-    const deadlineObj = new Date(tgDeadline);
-    if (Number.isNaN(deadlineObj.getTime())) {
-      showAlert?.('Format deadline tidak valid.', 'error');
-      return;
-    }
-
-    let mulaiIso = null;
-    if (tgMulai) {
-      const startObj = new Date(tgMulai);
-      if (Number.isNaN(startObj.getTime())) {
-        showAlert?.('Format tanggal mulai tidak valid.', 'error');
-        return;
-      }
-      mulaiIso = startObj.toISOString();
-    }
-
-    const rawLink = tgLink.trim();
-    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink) : null;
-    if (rawLink && !safeUrl) {
-      showAlert?.('Link harus diawali http:// atau https://.', 'error');
-      return;
-    }
-
-    savingRef.current = true;
-    setSaving(true);
-    try {
-      const allowed = await verifyTugasAccess(isAdmin, userRoles);
-      if (!allowed) {
-        showAlert?.('Akses ditolak. Khusus Admin atau Sekretaris.', 'error');
-        return;
-      }
-
-      const { data: insertedRows, error } = await supabase
-        .from('tugas_kuliah')
-        .insert([
-          {
-            semester: Number(selectedSmt) || aktifSmt,
-            matkul: cleanMatkul,
-            judul: cleanJudul,
-            deskripsi: sanitizeMulti(tgDeskripsi, MAX_DESK_LEN) || null,
-            deadline: deadlineObj.toISOString(),
-            link_kumpul: safeUrl,
-            kategori: KATEGORI_TUGAS_OPTIONS.includes(tgKategori) ? tgKategori : 'Mentari',
-            label: sanitizeSingle(tgLabel, 40) || 'Digital/Online',
-            tanggal_mulai: mulaiIso,
-            jenis_kumpul: tgJenisKumpul || 'mentari',
-          },
-        ])
-        .select('id');
-
-      if (error || !insertedRows || insertedRows.length === 0) {
-        throw error || new Error('42501');
-      }
-
-      if (isMountedRef.current) {
-        setTgJudul('');
-        setTgLink('');
-        setTgDeskripsi('');
-        setTgMulai('');
-      }
-      await fetchAll();
-      emitPortalEvent(PORTAL_EVENTS.TUGAS_UPDATED);
-      emitPortalEvent(AKADEMIK_EVENT_NAME, { domain: 'tugas' });
-      window.dispatchEvent(new Event('sifp013-akademik-updated'));
-      showAlert?.('Tugas diterbitkan.', 'sukses');
-    } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal menerbitkan tugas.'), 'error');
-    } finally {
-      savingRef.current = false;
-      if (isMountedRef.current) setSaving(false);
-    }
-  };
-
-  const handleSimpanEditTugas = async (id) => {
-    if (savingEditRef.current || !editTgDraft || !isSupabaseConfigured) return;
-
-    const cleanMatkul = sanitizeSingle(editTgDraft.matkul, MAX_MATKUL_LEN);
-    const cleanJudul = sanitizeSingle(editTgDraft.judul, MAX_JUDUL_LEN);
-    if (!cleanMatkul || !cleanJudul || !editTgDraft.deadline) {
-      showAlert?.('Mata kuliah, judul, dan deadline wajib diisi.', 'error');
-      return;
-    }
-
-    const deadlineObj = new Date(editTgDraft.deadline);
-    if (Number.isNaN(deadlineObj.getTime())) {
-      showAlert?.('Format deadline tidak valid.', 'error');
-      return;
-    }
-
-    const rawLink = String(editTgDraft.link_kumpul || '').trim();
-    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink) : null;
-    if (rawLink && !safeUrl) {
-      showAlert?.('Link harus diawali http:// atau https://.', 'error');
-      return;
-    }
-
-    savingEditRef.current = true;
-    setSavingEdit(true);
-    try {
-      const allowed = await verifyTugasAccess(isAdmin, userRoles);
-      if (!allowed) {
-        showAlert?.('Akses ditolak.', 'error');
-        return;
-      }
-
-      const { data: updatedRows, error } = await supabase
-        .from('tugas_kuliah')
-        .update({
-          semester: Number(editTgDraft.semester) || selectedSmt,
-          matkul: cleanMatkul,
-          judul: cleanJudul,
-          deskripsi: sanitizeMulti(editTgDraft.deskripsi, MAX_DESK_LEN) || null,
-          deadline: deadlineObj.toISOString(),
-          link_kumpul: safeUrl,
-          kategori: KATEGORI_TUGAS_OPTIONS.includes(editTgDraft.kategori)
-            ? editTgDraft.kategori
-            : 'Mentari',
-          label: sanitizeSingle(editTgDraft.label, 40) || 'Digital/Online',
-          jenis_kumpul: editTgDraft.jenis_kumpul || 'mentari',
-        })
-        .eq('id', id)
-        .select('id');
-
-      if (error || !updatedRows || updatedRows.length === 0) {
-        throw error || new Error('42501');
-      }
-
-      if (isMountedRef.current) {
-        setEditingTgId(null);
-        setEditTgDraft(null);
-      }
-      await fetchAll();
-      emitPortalEvent(PORTAL_EVENTS.TUGAS_UPDATED);
-      emitPortalEvent(AKADEMIK_EVENT_NAME, { domain: 'tugas' });
-      window.dispatchEvent(new Event('sifp013-akademik-updated'));
-      showAlert?.('Tugas diperbarui.', 'sukses');
-    } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal memperbarui tugas.'), 'error');
-    } finally {
-      savingEditRef.current = false;
-      if (isMountedRef.current) setSavingEdit(false);
-    }
-  };
-
-  const handleHapusTugas = (item) => {
-    showConfirm?.(
-      `Hapus tugas "${item.judul}" (${item.matkul})?`,
-      async () => {
-        try {
-          const allowed = await verifyTugasAccess(isAdmin, userRoles);
-          if (!allowed) {
-            showAlert?.('Akses ditolak.', 'error');
-            return;
-          }
-          const { data: deletedRows, error } = await supabase
-            .from('tugas_kuliah')
-            .delete()
-            .eq('id', item.id)
-            .select('id');
-          if (error || !deletedRows || deletedRows.length === 0) {
-            throw error || new Error('42501');
-          }
-          await fetchAll();
-          emitPortalEvent(PORTAL_EVENTS.TUGAS_UPDATED);
-          emitPortalEvent(AKADEMIK_EVENT_NAME, { domain: 'tugas' });
-          window.dispatchEvent(new Event('sifp013-akademik-updated'));
-          showAlert?.('Tugas dihapus.', 'sukses');
-        } catch (err) {
-          showAlert?.(formatSafeDbError(err, 'Gagal menghapus tugas.'), 'error');
-        }
-      },
-      {
-        title: 'Hapus Tugas?',
-        variant: 'danger',
-        targetLabel: `${item.matkul} — ${item.judul}`,
-        confirmText: 'Hapus',
-        requireAck: false,
-      }
-    );
-  };
-
-  const semesterMatkulOptions = useMemo(
-    () =>
-      matkulList
-        .filter((m) => Number(m.semester || aktifSmt) === Number(selectedSmt))
-        .sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id')),
-    [matkulList, selectedSmt, aktifSmt]
-  );
-
-  const filteredTugasList = useMemo(() => {
-    const q = deferredTgSearch.trim().toLowerCase();
-    return tugasList
-      .filter((t) => Number(t.semester || aktifSmt) === Number(selectedSmt))
-      .filter((t) => {
-        if (!q) return true;
-        return (
-          String(t.matkul || '').toLowerCase().includes(q) ||
-          String(t.judul || '').toLowerCase().includes(q) ||
-          String(t.kategori || '').toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => {
-        const tA = new Date(a.deadline || 0).getTime() || Number.POSITIVE_INFINITY;
-        const tB = new Date(b.deadline || 0).getTime() || Number.POSITIVE_INFINITY;
-        return tA - tB;
-      });
-  }, [tugasList, selectedSmt, aktifSmt, deferredTgSearch]);
-
   const inputCls =
-    'w-full px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200';
+    'w-full px-3.5 py-2 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150';
   const editInputCls =
-    'w-full px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200';
+    'w-full px-3 py-1.5 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150';
+
+  if (!isAdmin) return null;
 
   return (
     <div className="animate-fade-in space-y-5">
       {/* Top Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-subtle)]">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onBack}
-            className="btn-ghost px-3.5 py-2 text-xs group"
-          >
-            <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
-            <span>Menu Admin</span>
-          </button>
+      <div className="flex flex-wrap items-center gap-2 pb-3.5 border-b border-[var(--border-widget)]">
+        <button
+          type="button"
+          onClick={onBack}
+          className="btn-ghost px-3.5 py-2 text-xs group"
+        >
+          <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
+          <span>Kembali</span>
+        </button>
 
-          {availableTabs.length > 1 && (
-            <div className="segmented-control" role="tablist">
-              {availableTabs.map((tab) => {
-                const IconComp = tab.icon;
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-200 cursor-pointer ${
-                      active
-                        ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <IconComp className="w-3.5 h-3.5" />
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {activeTab === 'tugas' && (
-          <div className="segmented-control w-fit" role="group" aria-label="Pilih semester">
-            {daftarSemester.map((smt) => (
+        <div className="segmented-control" role="tablist">
+          {[
+            { id: 'fitur', label: 'Fitur', icon: Sliders },
+            { id: 'pengurus', label: 'Pengurus', icon: Award },
+          ].map((tab) => {
+            const IconComp = tab.icon;
+            const active = activeTab === tab.id;
+            return (
               <button
-                key={smt}
+                key={tab.id}
                 type="button"
-                aria-pressed={Number(selectedSmt) === Number(smt)}
-                onClick={() => setPickedSmt(smt)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-extrabold transition-colors duration-200 cursor-pointer ${
-                  Number(selectedSmt) === Number(smt)
-                    ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setOpenAnnMenuId(null);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                  active
+                    ? 'bg-[var(--accent-royal)] text-white'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                SMT {smt}
+                <IconComp className="w-3.5 h-3.5" />
+                <span>{tab.label}</span>
               </button>
-            ))}
-          </div>
-        )}
+            );
+          })}
+        </div>
       </div>
 
       {/* ==================== TAB 1: FITUR, PENGUMUMAN & ARSIP RANDOMIZER ==================== */}
-      {activeTab === 'fitur' && isAdmin && (
+      {activeTab === 'fitur' && (
         <div className="space-y-6">
           {/* Sakelar Modul Portal */}
-          <section className="surface-subcard p-5 rounded-2xl space-y-3.5">
+          <section className="surface-sub p-5 rounded-2xl space-y-3.5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
                 <Sliders className="w-5 h-5" />
               </div>
-              <div>
-                <h3 className="text-base font-extrabold text-[var(--text-primary)]">
-                  Kontrol Fitur Portal
-                </h3>
-                <p className="text-xs text-[var(--text-muted)]">
-                  Atur modul aktif secara real-time.
-                </p>
-              </div>
+              <h3 className="text-base font-extrabold text-[var(--text-primary)]">Fitur Portal</h3>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1413,14 +999,20 @@ export default function AdminFiturKelas({
                 return (
                   <div
                     key={mod.key}
-                    className={`surface-card p-4 rounded-xl transition-all duration-200 flex items-start justify-between gap-3 ${
-                      aktif ? '' : 'opacity-70'
+                    className={`p-4 rounded-xl border transition-colors duration-150 flex items-start justify-between gap-3 ${
+                      aktif
+                        ? 'surface-widget'
+                        : 'bg-[var(--bg-muted)] border-[var(--border-widget)]'
                     }`}
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-2">
                         <Layers className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-                        <h4 className="font-extrabold text-xs sm:text-sm text-[var(--text-primary)]">
+                        <h4
+                          className={`font-extrabold text-xs sm:text-sm ${
+                            aktif ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
+                          }`}
+                        >
                           {mod.label}
                         </h4>
                       </div>
@@ -1434,8 +1026,8 @@ export default function AdminFiturKelas({
                       aria-pressed={aktif}
                       disabled={isBusy}
                       onClick={() => handleToggleModule(mod)}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 transition-all duration-200 active:scale-95 cursor-pointer disabled:opacity-60 ${
-                        aktif ? 'badge-success hover:opacity-90' : 'btn-ghost'
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-60 ${
+                        aktif ? 'badge-success' : 'btn-ghost'
                       }`}
                     >
                       {isBusy ? (
@@ -1452,32 +1044,27 @@ export default function AdminFiturKelas({
           </section>
 
           {/* Arsip Acak Kelompok (Real-Time Sync) */}
-          <section className="surface-subcard p-5 rounded-2xl space-y-3.5">
+          <section className="surface-sub p-5 rounded-2xl space-y-3.5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
                   <History className="w-5 h-5" />
                 </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-base font-extrabold text-[var(--text-primary)] tabular-nums">
-                      Arsip Acak Kelompok ({randomizerHistoryList.length})
-                    </h3>
-                    {randomizerStatus === 'live' ? (
-                      <span className="badge-success inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
-                        <Radio className="w-3 h-3" />
-                        <span>Live</span>
-                      </span>
-                    ) : (
-                      <span className="badge-warning inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
-                        <WifiOff className="w-3 h-3" />
-                        <span>{randomizerStatus === 'offline' ? 'Offline' : 'Sinkron...'}</span>
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-[var(--text-muted)]">
-                    Edit atau hapus arsip langsung tersiarkan ke semua pengguna.
-                  </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-extrabold text-[var(--text-primary)] tabular-nums">
+                    Arsip Randomizer ({randomizerHistoryList.length})
+                  </h3>
+                  {randomizerStatus === 'live' ? (
+                    <span className="badge-success inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
+                      <Radio className="w-3 h-3" />
+                      <span>Live</span>
+                    </span>
+                  ) : (
+                    <span className="badge-warning inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
+                      <WifiOff className="w-3 h-3" />
+                      <span>{randomizerStatus === 'offline' ? 'Offline' : 'Sinkron...'}</span>
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -1486,10 +1073,10 @@ export default function AdminFiturKelas({
                   <button
                     type="button"
                     onClick={() => ctxSetActiveTab('randomizer')}
-                    className="btn-primary px-3 py-1.5 text-xs font-extrabold"
+                    className="btn-primary tactile-btn px-3 py-1.5 text-xs font-extrabold"
                   >
                     <Shuffle className="w-3.5 h-3.5" />
-                    <span>Buka Randomizer</span>
+                    <span>Randomizer</span>
                   </button>
                 )}
 
@@ -1497,12 +1084,12 @@ export default function AdminFiturKelas({
                   type="button"
                   disabled={refreshingRand}
                   onClick={handleRefreshRandomizer}
-                  aria-label="Muat ulang arsip acak kelompok"
-                  title="Muat ulang arsip"
-                  className="w-8 h-8 rounded-full bg-transparent hover:bg-[var(--bg-muted)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
+                  aria-label="Segarkan arsip acak kelompok"
+                  title="Segarkan"
+                  className="w-9 h-9 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw
-                    className={`w-3.5 h-3.5 ${
+                    className={`w-4 h-4 ${
                       refreshingRand ? 'animate-spin text-[var(--accent-royal)]' : ''
                     }`}
                   />
@@ -1520,14 +1107,14 @@ export default function AdminFiturKelas({
                   aria-label="Cari arsip acak kelompok"
                   onChange={(e) => setRandomizerSearch(e.target.value)}
                   placeholder="Cari judul atau anggota..."
-                  className="w-full pl-8 pr-8 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/25 focus:border-[var(--accent-royal)] transition-colors duration-200"
+                  className="w-full pl-8 pr-8 py-1.5 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                 />
                 {randomizerSearch && (
                   <button
                     type="button"
                     onClick={() => setRandomizerSearch('')}
                     aria-label="Hapus pencarian arsip kelompok"
-                    className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-200 cursor-pointer"
+                    className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 transition-colors duration-150 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1536,13 +1123,11 @@ export default function AdminFiturKelas({
             )}
 
             {filteredRandomizerList.length === 0 ? (
-              <div className="surface-card p-6 border-dashed border-[var(--border-strong)] rounded-xl text-center text-xs font-semibold text-[var(--text-muted)]">
-                {randomizerHistoryList.length === 0
-                  ? 'Belum ada arsip tersimpan.'
-                  : 'Arsip tidak ditemukan.'}
+              <div className="surface-widget p-6 border-dashed border-[var(--border-strong)] rounded-xl text-center text-xs font-semibold text-[var(--text-muted)]">
+                {randomizerHistoryList.length === 0 ? 'Belum ada arsip.' : 'Arsip tidak ditemukan.'}
               </div>
             ) : (
-              <div className="surface-card divide-y divide-[var(--border-subtle)] rounded-xl overflow-hidden">
+              <div className="surface-widget divide-y divide-[var(--border-widget)] rounded-xl overflow-hidden">
                 {filteredRandomizerList.map((item) => {
                   const isEditing = editingRandId === item.id;
                   const isBusy = busyRandId === item.id;
@@ -1550,7 +1135,7 @@ export default function AdminFiturKelas({
                   return (
                     <div
                       key={item.id}
-                      className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-[var(--bg-subtle)] transition-colors duration-200"
+                      className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-[var(--surface-sub)] transition-colors duration-150"
                     >
                       <div className="min-w-0 flex-1">
                         {isEditing ? (
@@ -1570,14 +1155,14 @@ export default function AdminFiturKelas({
                                   setEditRandTitle('');
                                 }
                               }}
-                              className="flex-1 px-2.5 py-1 bg-[var(--bg-surface)] border border-[var(--accent-royal)] rounded-lg text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/25"
+                              className="flex-1 px-2.5 py-1.5 bg-[var(--surface-1)] border border-[var(--accent-royal)] rounded-lg text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)]"
                             />
                             <button
                               type="button"
                               disabled={isBusy}
                               onClick={() => handleSimpanEditRandomizer(item)}
                               aria-label="Simpan judul arsip"
-                              className="btn-success w-7 h-7 p-0"
+                              className="btn-success w-8 h-8 p-0"
                             >
                               {isBusy ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1592,7 +1177,7 @@ export default function AdminFiturKelas({
                                 setEditRandTitle('');
                               }}
                               aria-label="Batal edit judul"
-                              className="btn-ghost w-7 h-7 p-0"
+                              className="btn-ghost w-8 h-8 p-0"
                             >
                               <X className="w-3.5 h-3.5" />
                             </button>
@@ -1617,10 +1202,11 @@ export default function AdminFiturKelas({
                               setEditingRandId(item.id);
                               setEditRandTitle(item.judul || '');
                             }}
-                            className="badge-warning hover:opacity-90 active:scale-95 text-xs font-bold px-2.5 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            title="Edit judul arsip"
+                            aria-label={`Edit ${item.judul}`}
+                            className="badge-warning active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer disabled:opacity-50"
                           >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>Edit</span>
+                            <Edit3 className="w-4 h-4" />
                           </button>
                         )}
 
@@ -1628,14 +1214,15 @@ export default function AdminFiturKelas({
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleHapusRandomizer(item)}
-                          className="badge-danger hover:opacity-90 active:scale-95 text-xs font-bold px-2.5 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          title="Hapus arsip"
+                          aria-label={`Hapus ${item.judul}`}
+                          className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer disabled:opacity-50"
                         >
                           {isBusy ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <Loader2 className="w-4 h-4 animate-spin" />
                           ) : (
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-4 h-4" />
                           )}
-                          <span>Hapus</span>
                         </button>
                       </div>
                     </div>
@@ -1648,10 +1235,10 @@ export default function AdminFiturKelas({
           {/* Form Pengumuman Kelas */}
           <form
             onSubmit={handleTambahPengumuman}
-            className="surface-subcard p-5 rounded-2xl space-y-3.5"
+            className="surface-sub p-5 rounded-2xl space-y-3.5"
           >
             <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
-              Terbitkan Pengumuman {kodeKelas}
+              Pengumuman Baru ({kodeKelas})
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1702,7 +1289,7 @@ export default function AdminFiturKelas({
 
               <div className="sm:col-span-3">
                 <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Tautan Lampiran (Opsional)
+                  Tautan Lampiran
                 </label>
                 <input
                   type="url"
@@ -1717,7 +1304,7 @@ export default function AdminFiturKelas({
             <button
               type="submit"
               disabled={saving}
-              className="btn-success px-5 py-2.5 text-xs font-extrabold"
+              className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -1728,20 +1315,15 @@ export default function AdminFiturKelas({
             </button>
           </form>
 
-          {/* Arsip Pengumuman */}
+          {/* Arsip Pengumuman — Menu Overlay ⋮ */}
           <section>
             <div className="flex items-center gap-3 mb-4">
               <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
                 <Megaphone className="w-5 h-5" />
               </div>
-              <div>
-                <h3 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tabular-nums">
-                  Arsip Pengumuman ({pengumumanList.length})
-                </h3>
-                <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                  Pengumuman aktif teratas tampil di banner Beranda.
-                </p>
-              </div>
+              <h3 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tabular-nums">
+                Arsip Pengumuman ({pengumumanList.length})
+              </h3>
             </div>
 
             {loading ? (
@@ -1751,28 +1333,30 @@ export default function AdminFiturKelas({
                 ))}
               </div>
             ) : pengumumanList.length === 0 ? (
-              <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+              <div className="surface-sub p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
                 Belum ada pengumuman.
               </div>
             ) : (
               <div className="space-y-3">
-                {pengumumanList.map((item, idx) => {
+                {pengumumanList.map((item) => {
                   const isEditing = editingAnnId === item.id && editAnnDraft;
                   const prioMeta =
                     PRIORITAS_OPTIONS.find((p) => p.id === (item.prioritas || 'Info')) ||
                     PRIORITAS_OPTIONS[2];
                   const safeUrl = sanitizeHttpUrl(item.link_tautan);
+                  const isMenuOpen = openAnnMenuId === item.id;
 
                   return (
                     <div
                       key={item.id}
-                      style={{ animationDelay: `${Math.min(idx, 8) * 30}ms` }}
-                      className={`animate-card-enter surface-card p-4 rounded-2xl transition-all duration-200 ${
-                        item.aktif ? 'hover:border-[var(--accent-royal-border)]' : 'opacity-65'
+                      className={`p-4 rounded-2xl border transition-colors duration-150 ${
+                        item.aktif
+                          ? 'surface-widget hover:border-[var(--accent-royal-border)]'
+                          : 'bg-[var(--bg-muted)] border-[var(--border-widget)]'
                       }`}
                     >
                       {!isEditing ? (
-                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0 space-y-1.5 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span
@@ -1784,7 +1368,7 @@ export default function AdminFiturKelas({
                                 className={`text-[10.5px] font-bold px-2.5 py-0.5 rounded-full ${
                                   item.aktif
                                     ? 'badge-success'
-                                    : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
+                                    : 'bg-[var(--surface-1)] text-[var(--text-muted)] border border-[var(--border-widget)]'
                                 }`}
                               >
                                 {item.aktif ? 'Tayang' : 'Disembunyikan'}
@@ -1801,7 +1385,13 @@ export default function AdminFiturKelas({
                               )}
                             </div>
 
-                            <h4 className="font-extrabold text-[var(--text-primary)] text-sm">
+                            <h4
+                              className={`font-extrabold text-sm ${
+                                item.aktif
+                                  ? 'text-[var(--text-primary)]'
+                                  : 'text-[var(--text-muted)]'
+                              }`}
+                            >
                               {item.judul}
                             </h4>
                             <p className="text-xs text-[var(--text-secondary)] whitespace-pre-line">
@@ -1821,74 +1411,107 @@ export default function AdminFiturKelas({
                             )}
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-1.5 self-start shrink-0">
+                          <div data-ann-menu-root="true" className="relative shrink-0">
                             <button
                               type="button"
-                              disabled={busyPengumumanId === item.id}
-                              onClick={() => handleTogglePengumumanAktif(item)}
-                              className="btn-ghost text-xs px-2.5 py-1.5"
+                              aria-expanded={isMenuOpen}
+                              aria-haspopup="menu"
+                              aria-label={`Opsi pengumuman ${item.judul}`}
+                              title="Opsi"
+                              onClick={() =>
+                                setOpenAnnMenuId((prev) => (prev === item.id ? null : item.id))
+                              }
+                              className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
                             >
-                              {busyPengumumanId === item.id ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Bell className="w-3.5 h-3.5" />
-                              )}
-                              <span>{item.aktif ? 'Sembunyikan' : 'Tayangkan'}</span>
+                              <MoreVertical className="w-4 h-4" />
                             </button>
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const lines = [
-                                  `*[PENGUMUMAN ${kodeKelas} — ${(item.prioritas || 'INFO').toUpperCase()}]*`,
-                                  `*${item.judul}*`,
-                                  '',
-                                  item.isi,
-                                  safeUrl ? `\nTautan: ${safeUrl}` : null,
-                                ].filter(Boolean);
-                                handleCopyText(item.id, lines.join('\n'), 'Pengumuman disalin.');
-                              }}
-                              className={`${
-                                copiedId === item.id ? 'btn-success' : 'btn-ghost'
-                              } text-xs px-2.5 py-1.5`}
-                            >
-                              {copiedId === item.id ? (
-                                <Check className="w-3.5 h-3.5" />
-                              ) : (
-                                <Copy className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
-                              )}
-                              <span>{copiedId === item.id ? 'Tersalin' : 'Salin'}</span>
-                            </button>
+                            {isMenuOpen && (
+                              <div
+                                role="menu"
+                                className="surface-overlay absolute right-0 mt-1.5 w-44 rounded-2xl p-1.5 z-30 animate-scale-fade"
+                              >
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  disabled={busyPengumumanId === item.id}
+                                  onClick={() => {
+                                    setOpenAnnMenuId(null);
+                                    handleTogglePengumumanAktif(item);
+                                  }}
+                                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer disabled:opacity-50"
+                                >
+                                  {busyPengumumanId === item.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-royal)]" />
+                                  ) : (
+                                    <Bell className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                                  )}
+                                  <span>{item.aktif ? 'Sembunyikan' : 'Tayangkan'}</span>
+                                </button>
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingAnnId(item.id);
-                                setEditAnnDraft({
-                                  judul: item.judul || '',
-                                  prioritas: item.prioritas || 'Info',
-                                  isi: item.isi || '',
-                                  link_tautan: item.link_tautan || '',
-                                });
-                              }}
-                              className="badge-warning hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                              <span>Edit</span>
-                            </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenAnnMenuId(null);
+                                    const lines = [
+                                      `*[PENGUMUMAN ${kodeKelas} — ${(
+                                        item.prioritas || 'INFO'
+                                      ).toUpperCase()}]*`,
+                                      `*${item.judul}*`,
+                                      '',
+                                      item.isi,
+                                      safeUrl ? `\nTautan: ${safeUrl}` : null,
+                                    ].filter(Boolean);
+                                    handleCopyText(item.id, lines.join('\n'), 'Pengumuman disalin.');
+                                  }}
+                                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                                >
+                                  {copiedId === item.id ? (
+                                    <Check className="w-3.5 h-3.5 text-[var(--status-success-text)]" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
+                                  )}
+                                  <span>{copiedId === item.id ? 'Tersalin' : 'Salin WA'}</span>
+                                </button>
 
-                            <button
-                              type="button"
-                              onClick={() => handleHapusPengumuman(item)}
-                              className="badge-danger hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>Hapus</span>
-                            </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenAnnMenuId(null);
+                                    setEditingAnnId(item.id);
+                                    setEditAnnDraft({
+                                      judul: item.judul || '',
+                                      prioritas: item.prioritas || 'Info',
+                                      isi: item.isi || '',
+                                      link_tautan: item.link_tautan || '',
+                                    });
+                                  }}
+                                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5 text-[var(--status-warning-text)]" />
+                                  <span>Edit</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenAnnMenuId(null);
+                                    handleHapusPengumuman(item);
+                                  }}
+                                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Hapus</span>
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
                       ) : (
-                        <div className="surface-subcard space-y-3 p-3.5 rounded-xl">
+                        <div className="surface-sub space-y-3 p-3.5 rounded-xl">
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <div className="sm:col-span-2">
                               <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
@@ -1989,14 +1612,14 @@ export default function AdminFiturKelas({
       )}
 
       {/* ==================== TAB 2: PENGURUS KELAS ==================== */}
-      {activeTab === 'pengurus' && isAdmin && (
+      {activeTab === 'pengurus' && (
         <div className="space-y-5">
           <form
             onSubmit={handleTambahPengurus}
-            className="surface-subcard p-5 rounded-2xl space-y-3.5"
+            className="surface-sub p-5 rounded-2xl space-y-3.5"
           >
             <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
-              Tambah Pengurus Kelas {kodeKelas}
+              Tambah Pengurus ({kodeKelas})
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2034,14 +1657,14 @@ export default function AdminFiturKelas({
             <button
               type="submit"
               disabled={saving}
-              className="btn-success px-5 py-2.5 text-xs font-extrabold"
+              className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <Plus className="w-4 h-4" />
               )}
-              <span>{saving ? 'Menyimpan...' : 'Tambah Pengurus'}</span>
+              <span>{saving ? 'Menyimpan...' : 'Tambah'}</span>
             </button>
           </form>
 
@@ -2067,7 +1690,7 @@ export default function AdminFiturKelas({
                   handleCopyText('pengurus-all', text, 'Struktur pengurus disalin.');
                 }}
                 className={`${
-                  copiedId === 'pengurus-all' ? 'btn-success' : 'btn-primary'
+                  copiedId === 'pengurus-all' ? 'btn-success' : 'btn-primary tactile-btn'
                 } px-3.5 py-1.5 text-xs`}
               >
                 {copiedId === 'pengurus-all' ? (
@@ -2075,24 +1698,23 @@ export default function AdminFiturKelas({
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
-                <span>{copiedId === 'pengurus-all' ? 'Tersalin' : 'Salin Daftar'}</span>
+                <span>{copiedId === 'pengurus-all' ? 'Tersalin' : 'Salin'}</span>
               </button>
             )}
           </div>
 
           {pengurusList.length === 0 ? (
-            <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
-              Belum ada data pengurus.
+            <div className="surface-sub p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+              Belum ada pengurus.
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {pengurusList.map((item, idx) => {
+              {pengurusList.map((item) => {
                 const isEditing = editingPgId === item.id && editPgDraft;
                 return (
                   <div
                     key={item.id}
-                    style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className="animate-card-enter surface-card p-4 rounded-2xl hover:border-[var(--accent-royal-border)] transition-colors duration-200"
+                    className="surface-widget p-4 rounded-2xl hover:border-[var(--accent-royal-border)] transition-colors duration-150"
                   >
                     {!isEditing ? (
                       <div className="flex items-center justify-between gap-3">
@@ -2112,18 +1734,20 @@ export default function AdminFiturKelas({
                               setEditingPgId(item.id);
                               setEditPgDraft({ jabatan: item.jabatan, nama: item.nama });
                             }}
-                            aria-label="Edit pengurus"
-                            className="badge-warning hover:opacity-90 active:scale-95 w-8 h-8 rounded-xl flex items-center justify-center transition-all duration-200 cursor-pointer"
+                            title="Edit pengurus"
+                            aria-label={`Edit ${item.nama}`}
+                            className="badge-warning active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer"
                           >
-                            <Edit3 className="w-3.5 h-3.5" />
+                            <Edit3 className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
                             onClick={() => handleHapusPengurus(item)}
-                            aria-label="Hapus pengurus"
-                            className="badge-danger hover:opacity-90 active:scale-95 w-8 h-8 rounded-xl flex items-center justify-center transition-all duration-200 cursor-pointer"
+                            title="Hapus pengurus"
+                            aria-label={`Hapus ${item.nama}`}
+                            className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       </div>
@@ -2184,455 +1808,6 @@ export default function AdminFiturKelas({
         </div>
       )}
 
-      {/* ==================== TAB 3: TUGAS & DEADLINE ==================== */}
-      {activeTab === 'tugas' && (
-        <div className="space-y-5">
-          <form
-            onSubmit={handleTambahTugas}
-            className="surface-subcard p-5 rounded-2xl space-y-3.5"
-          >
-            <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
-              Tambah Tugas Kuliah (SMT {selectedSmt})
-            </h3>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Mata Kuliah *
-                </label>
-                <input
-                  type="text"
-                  list="admin-fitur-matkul-list"
-                  maxLength={MAX_MATKUL_LEN}
-                  value={tgMatkul}
-                  onChange={(e) => setTgMatkul(e.target.value)}
-                  placeholder="Pilih atau ketik mata kuliah"
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Kategori
-                </label>
-                <select
-                  value={tgKategori}
-                  onChange={(e) => setTgKategori(e.target.value)}
-                  className={`${inputCls} font-bold`}
-                >
-                  {KATEGORI_TUGAS_OPTIONS.map((k) => (
-                    <option key={k} value={k}>
-                      {k}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Bentuk
-                </label>
-                <select
-                  value={tgLabel}
-                  onChange={(e) => setTgLabel(e.target.value)}
-                  className={`${inputCls} font-bold`}
-                >
-                  {LABEL_TUGAS_OPTIONS.map((l) => (
-                    <option key={l} value={l}>
-                      {l}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Judul Tugas *
-                </label>
-                <input
-                  type="text"
-                  maxLength={MAX_JUDUL_LEN}
-                  value={tgJudul}
-                  onChange={(e) => setTgJudul(e.target.value)}
-                  placeholder="Pertemuan 6 — Studi Kasus"
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <label className="block text-[11px] font-bold text-[var(--text-secondary)]">
-                    Deadline *
-                  </label>
-                  <div className="flex items-center gap-1">
-                    {[
-                      { label: '+1h', days: 1 },
-                      { label: '+3h', days: 3 },
-                      { label: '+7h', days: 7 },
-                    ].map((preset) => (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        onClick={() => setTgDeadline(getDeadlineOffset(preset.days))}
-                        className="badge-royal hover:opacity-90 text-[10px] font-extrabold px-1.5 py-0.5 rounded-md cursor-pointer transition-colors duration-200"
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <input
-                  type="datetime-local"
-                  value={tgDeadline}
-                  onChange={(e) => setTgDeadline(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Pengumpulan
-                </label>
-                <select
-                  value={tgJenisKumpul}
-                  onChange={(e) => setTgJenisKumpul(e.target.value)}
-                  className={`${inputCls} font-bold`}
-                >
-                  {JENIS_KUMPUL_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Mulai (Opsional)
-                </label>
-                <input
-                  type="datetime-local"
-                  value={tgMulai}
-                  onChange={(e) => setTgMulai(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-
-              <div className="sm:col-span-3">
-                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Link Kumpul (Opsional)
-                </label>
-                <input
-                  type="url"
-                  value={tgLink}
-                  onChange={(e) => setTgLink(e.target.value)}
-                  placeholder="https://mentari.unpam.ac.id/..."
-                  className={inputCls}
-                />
-              </div>
-
-              <div className="sm:col-span-2 lg:col-span-4">
-                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Catatan (Opsional)
-                </label>
-                <input
-                  type="text"
-                  maxLength={MAX_DESK_LEN}
-                  value={tgDeskripsi}
-                  onChange={(e) => setTgDeskripsi(e.target.value)}
-                  placeholder="Format file, ketentuan kelompok, dll."
-                  className={inputCls}
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={saving}
-              className="btn-success px-5 py-2.5 text-xs font-extrabold"
-            >
-              {saving ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Plus className="w-4 h-4" />
-              )}
-              <span>{saving ? 'Menyimpan...' : 'Publikasikan Tugas'}</span>
-            </button>
-          </form>
-
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <h3 className="text-base font-extrabold text-[var(--text-primary)] tabular-nums">
-              Daftar Tugas SMT {selectedSmt} ({filteredTugasList.length})
-            </h3>
-            <div className="relative w-full sm:w-56">
-              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                maxLength={80}
-                value={tgSearch}
-                aria-label="Cari tugas kuliah"
-                onChange={(e) => setTgSearch(e.target.value)}
-                placeholder="Cari tugas / matkul..."
-                className="w-full pl-8 pr-8 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
-              />
-              {tgSearch && (
-                <button
-                  type="button"
-                  onClick={() => setTgSearch('')}
-                  aria-label="Hapus pencarian"
-                  className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-200 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {loading ? (
-            <div className="space-y-2.5" aria-hidden="true">
-              {[1, 2].map((n) => (
-                <div key={n} className="h-24 rounded-2xl skeleton-shimmer" />
-              ))}
-            </div>
-          ) : filteredTugasList.length === 0 ? (
-            <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
-              Belum ada tugas pada Semester {selectedSmt}.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {filteredTugasList.map((item, idx) => {
-                const isEditing = editingTgId === item.id && editTgDraft;
-                const meta = getDeadlineMeta(item, nowMs);
-                const dObj = new Date(item.deadline);
-                const safeUrl = sanitizeHttpUrl(item.link_kumpul);
-
-                return (
-                  <div
-                    key={item.id}
-                    style={{ animationDelay: `${Math.min(idx, 8) * 25}ms` }}
-                    className={`animate-card-enter surface-card p-4 rounded-2xl transition-colors duration-200 ${
-                      meta.key === 'urgent'
-                        ? 'border-amber-500/45 bg-amber-500/[0.06] dark:bg-amber-500/[0.10]'
-                        : 'hover:border-[var(--accent-royal-border)]'
-                    }`}
-                  >
-                    {!isEditing ? (
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="min-w-0 space-y-1 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="badge-indigo text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
-                              {item.kategori || 'Mentari'}
-                            </span>
-                            <span
-                              className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full ${meta.badgeCls}`}
-                            >
-                              {meta.label}
-                            </span>
-                          </div>
-                          <p className="text-[11px] font-extrabold uppercase tracking-wide text-[var(--accent-cyan)]">
-                            {item.matkul}
-                          </p>
-                          <h4 className="font-extrabold text-sm text-[var(--text-primary)]">
-                            {item.judul}
-                          </h4>
-                          {item.deskripsi && (
-                            <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
-                              {item.deskripsi}
-                            </p>
-                          )}
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-muted)]">
-                            {!Number.isNaN(dObj.getTime()) && (
-                              <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)] tabular-nums">
-                                <CalendarClock className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                                <span>
-                                  {dObj.toLocaleDateString('id-ID', {
-                                    weekday: 'short',
-                                    day: 'numeric',
-                                    month: 'short',
-                                  })}{' '}
-                                  •{' '}
-                                  {dObj.toLocaleTimeString('id-ID', {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                  })}{' '}
-                                  WIB
-                                </span>
-                              </span>
-                            )}
-                            {safeUrl && (
-                              <a
-                                href={safeUrl}
-                                target="_blank"
-                                rel="noopener noreferrer nofollow"
-                                className="text-[var(--accent-royal)] hover:underline font-bold inline-flex items-center gap-1"
-                              >
-                                <ExternalLink className="w-3 h-3" />
-                                <span>Link Kumpul</span>
-                              </a>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 self-start sm:self-center shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingTgId(item.id);
-                              setEditTgDraft({
-                                semester: item.semester || selectedSmt,
-                                matkul: item.matkul || '',
-                                judul: item.judul || '',
-                                kategori: item.kategori || 'Mentari',
-                                label: item.label || 'Digital/Online',
-                                jenis_kumpul: item.jenis_kumpul || 'mentari',
-                                deadline: toLocalInputString(item.deadline),
-                                link_kumpul: item.link_kumpul || '',
-                                deskripsi: item.deskripsi || '',
-                              });
-                            }}
-                            className="badge-warning hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                            <span>Edit</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleHapusTugas(item)}
-                            className="badge-danger hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Hapus</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="surface-subcard space-y-3 p-3.5 rounded-xl">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                          <div className="sm:col-span-2">
-                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
-                              Mata Kuliah
-                            </label>
-                            <input
-                              type="text"
-                              maxLength={MAX_MATKUL_LEN}
-                              value={editTgDraft.matkul}
-                              onChange={(e) =>
-                                setEditTgDraft((p) => ({ ...p, matkul: e.target.value }))
-                              }
-                              className={`${editInputCls} font-bold`}
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
-                              Kategori
-                            </label>
-                            <select
-                              value={editTgDraft.kategori}
-                              onChange={(e) =>
-                                setEditTgDraft((p) => ({ ...p, kategori: e.target.value }))
-                              }
-                              className={`${editInputCls} font-bold`}
-                            >
-                              {KATEGORI_TUGAS_OPTIONS.map((k) => (
-                                <option key={k} value={k}>
-                                  {k}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
-                              Deadline
-                            </label>
-                            <input
-                              type="datetime-local"
-                              value={editTgDraft.deadline}
-                              onChange={(e) =>
-                                setEditTgDraft((p) => ({ ...p, deadline: e.target.value }))
-                              }
-                              className={editInputCls}
-                            />
-                          </div>
-                          <div className="sm:col-span-2">
-                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
-                              Judul
-                            </label>
-                            <input
-                              type="text"
-                              maxLength={MAX_JUDUL_LEN}
-                              value={editTgDraft.judul}
-                              onChange={(e) =>
-                                setEditTgDraft((p) => ({ ...p, judul: e.target.value }))
-                              }
-                              className={`${editInputCls} font-bold`}
-                            />
-                          </div>
-                          <div className="sm:col-span-2">
-                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
-                              Link Kumpul
-                            </label>
-                            <input
-                              type="url"
-                              value={editTgDraft.link_kumpul}
-                              onChange={(e) =>
-                                setEditTgDraft((p) => ({ ...p, link_kumpul: e.target.value }))
-                              }
-                              className={editInputCls}
-                            />
-                          </div>
-                          <div className="sm:col-span-2 lg:col-span-4">
-                            <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
-                              Catatan
-                            </label>
-                            <input
-                              type="text"
-                              maxLength={MAX_DESK_LEN}
-                              value={editTgDraft.deskripsi}
-                              onChange={(e) =>
-                                setEditTgDraft((p) => ({ ...p, deskripsi: e.target.value }))
-                              }
-                              className={editInputCls}
-                            />
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={savingEdit}
-                            onClick={() => handleSimpanEditTugas(item.id)}
-                            className="btn-success text-xs px-3.5 py-1.5"
-                          >
-                            {savingEdit ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Check className="w-3.5 h-3.5" />
-                            )}
-                            <span>{savingEdit ? 'Menyimpan...' : 'Simpan'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingTgId(null);
-                              setEditTgDraft(null);
-                            }}
-                            className="btn-ghost text-xs px-3.5 py-1.5"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                            <span>Batal</span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
       <datalist id="admin-fitur-jabatan-list">
         {JABATAN_PENGURUS_OPTIONS.map((j) => (
           <option key={j} value={j} />
@@ -2642,12 +1817,6 @@ export default function AdminFiturKelas({
       <datalist id="admin-fitur-mhs-list">
         {mahasiswaList.map((m) => (
           <option key={m.id || m.nim} value={m.nama} />
-        ))}
-      </datalist>
-
-      <datalist id="admin-fitur-matkul-list">
-        {semesterMatkulOptions.map((m) => (
-          <option key={m.id} value={m.nama} />
         ))}
       </datalist>
     </div>

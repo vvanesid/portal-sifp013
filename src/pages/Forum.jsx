@@ -16,6 +16,8 @@ import SafeAvatar from '../components/SafeAvatar';
 import ContributorBadge from '../components/ContributorBadge';
 import ForumLeaderboardBar from '../components/ForumLeaderboardBar';
 import ForumHotWidget from '../components/ForumHotWidget';
+import UserProfileCardModal from '../components/UserProfileCardModal';
+import HoverMiniProfile from '../components/HoverMiniProfile';
 import {
   PORTAL_EVENTS,
   copyToClipboard,
@@ -34,9 +36,17 @@ import {
   writeSecureStorageJson,
   writeStorageJson,
 } from '../utils/portalUtils';
-import { buildContributorMap } from '../utils/contributorUtils';
 import {
+  MODERATOR_EMAIL,
+  buildContributorMap,
+  isModeratorEmail,
+  triggerMicroCelebration,
+} from '../utils/contributorUtils';
+import {
+  buildMentionDirectory,
+  filterMentionCandidates,
   getActiveMentionQuery,
+  insertMentionAtCursor,
   resolveMentionedEmails,
   sendForumNotifications,
 } from '../utils/mentionHelper';
@@ -48,13 +58,16 @@ import {
   MediaGallery,
   ThreadSquareThumbnail,
   UPLOAD_PLATFORMS,
+  extractPlainSnippet,
   formatFullTimestamp,
   formatTimeAgo,
+  formatTimeShort,
   getInitials,
   getKategoriLabel,
   getKategoriShortLabel,
-  getKategoriStyle,
   getKategoriVisualMeta,
+  getThreadBadgeSpec,
+  getThreadCardVisualSpec,
   normalizeAgreeEmails,
   normalizeForumCategory,
   parseMediaInfo,
@@ -79,6 +92,7 @@ import {
   Eye,
   EyeOff,
   Filter,
+  Flag,
   Flame,
   HelpCircle,
   Link2,
@@ -86,6 +100,7 @@ import {
   Lock,
   LogIn,
   MessageSquare,
+  MoreVertical,
   Paperclip,
   Pin,
   Plus,
@@ -112,6 +127,7 @@ const BOOKMARKS_STORAGE_KEY = 'sifp013_forum_bookmarks_v1';
 const SOLUTIONS_STORAGE_KEY = 'sifp013_forum_solutions_v1';
 const REACTIONS_STORAGE_KEY = 'sifp013_forum_reactions_v1';
 const LAST_VISIT_STORAGE_KEY = 'sifp013_forum_last_visit_v1';
+const HAPTIC_PREF_KEY = 'sifp013_haptic_enabled';
 const STRICT_MODE_JOIN_DELAY_MS = 60;
 const AKADEMIK_EVENT_NAME = PORTAL_EVENTS.AKADEMIK_UPDATED || 'sifp013-akademik-updated';
 
@@ -168,6 +184,19 @@ const QUICK_POST_TEMPLATES = [
   },
 ];
 
+function triggerSafeHaptic(duration = 10) {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+  if (typeof navigator.vibrate !== 'function') return;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  try {
+    const saved = window.localStorage.getItem(HAPTIC_PREF_KEY);
+    if (saved === 'false') return;
+    navigator.vibrate(duration);
+  } catch {
+    // Abaikan jika browser membatasi akses vibrate/storage
+  }
+}
+
 function sanitizeForumInput(rawVal, maxLen, preserveNewlines = true) {
   return sanitizePlainText(rawVal, { maxLen, preserveNewlines });
 }
@@ -177,6 +206,33 @@ function sanitizeThreadParam(rawParam) {
   const clean = sanitizePlainText(rawParam, { maxLen: 64, preserveNewlines: false });
   if (!clean || !/^[a-zA-Z0-9_-]+$/.test(clean)) return null;
   return clean;
+}
+
+function readThreadParamFromUrl() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const searchParam = new URLSearchParams(window.location.search).get('thread');
+    const cleanSearch = sanitizeThreadParam(searchParam);
+    if (cleanSearch) return cleanSearch;
+
+    const rawHash = window.location.hash || '';
+    const qIdx = rawHash.indexOf('?');
+    if (qIdx !== -1) {
+      const hashParam = new URLSearchParams(rawHash.slice(qIdx + 1)).get('thread');
+      return sanitizeThreadParam(hashParam);
+    }
+  } catch {
+    // Abaikan jika URL API dibatasi
+  }
+  return null;
+}
+
+function buildValidatedThreadDeepLink(threadId) {
+  const safeId = sanitizeThreadParam(String(threadId || ''));
+  if (!safeId || typeof window === 'undefined') return '';
+  return `${window.location.origin}${window.location.pathname}#forum?thread=${encodeURIComponent(
+    safeId
+  )}`;
 }
 
 function normalizeEmailArray(rawArr) {
@@ -208,6 +264,8 @@ function sanitizeMahasiswaMapSnapshot(rawMap) {
     const cleanEmail = normalizeEmail(m.email || key);
     if (!cleanEmail) return;
     cleanMap[cleanEmail] = {
+      id: m.id ?? null,
+      userId: typeof m.userId === 'string' ? m.userId.trim() : null,
       email: cleanEmail,
       nim: sanitizeForumInput(m.nim || '', 30, false),
       nama: sanitizeForumInput(m.nama || '', 120, false),
@@ -334,14 +392,14 @@ const AgendaKelasCard = memo(function AgendaKelasCard({
   );
 
   return (
-    <section className="surface-card rounded-2xl overflow-hidden animate-fade-in">
-      <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+    <section className="surface-widget rounded-2xl overflow-hidden animate-fade-in">
+      <div className="px-4 py-3 border-b border-[var(--border-widget)] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
             <Calendar className="w-3.5 h-3.5" />
           </div>
           <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
-            Agenda Kelas
+            Agenda
           </h3>
           {urgentTugasCount > 0 && (
             <span className="badge-danger text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full tabular-nums shrink-0">
@@ -354,31 +412,22 @@ const AgendaKelasCard = memo(function AgendaKelasCard({
           <button
             type="button"
             onClick={onOpenTugas}
-            className="group inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-extrabold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-200 cursor-pointer shrink-0"
+            className="group inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-extrabold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0"
           >
-            <span>Lihat semua</span>
+            <span>Semua</span>
             <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
           </button>
         )}
       </div>
 
       {upcomingTasks.length === 0 ? (
-        <div className="px-4 py-4 flex items-center justify-between gap-2">
+        <div className="px-4 py-4">
           <span className="text-xs font-semibold text-[var(--text-muted)]">
             Tidak ada tenggat aktif.
           </span>
-          {onOpenTugas && (
-            <button
-              type="button"
-              onClick={onOpenTugas}
-              className="btn-ghost px-2.5 py-1 text-[11px] font-bold"
-            >
-              Buka Tugas
-            </button>
-          )}
         </div>
       ) : (
-        <div className="divide-y divide-[var(--border-subtle)]">
+        <div className="divide-y divide-[var(--border-widget)]">
           {upcomingTasks.map((task) => {
             const box = formatDeadlineBox(task.deadline);
             return (
@@ -386,9 +435,9 @@ const AgendaKelasCard = memo(function AgendaKelasCard({
                 key={task.id}
                 type="button"
                 onClick={onOpenTugas}
-                className="group w-full px-3.5 py-2.5 flex items-center gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors duration-200 cursor-pointer"
+                className="group w-full px-3.5 py-2.5 flex items-center gap-3 text-left bg-transparent hover:bg-[var(--surface-sub)] transition-colors duration-150 cursor-pointer"
               >
-                <div className="w-11 h-11 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-strong)] flex flex-col items-center justify-center shrink-0">
+                <div className="w-11 h-11 rounded-xl bg-[var(--surface-sub)] border border-[var(--border-widget)] flex flex-col items-center justify-center shrink-0">
                   <span className="text-[9px] font-extrabold tracking-wider text-[var(--accent-indigo)] leading-none">
                     {box.month}
                   </span>
@@ -398,7 +447,7 @@ const AgendaKelasCard = memo(function AgendaKelasCard({
                 </div>
 
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] truncate leading-snug transition-colors duration-200">
+                  <p className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] truncate leading-snug transition-colors duration-150">
                     {task.judul}
                   </p>
                   <div className="mt-1 flex items-center gap-1.5 min-w-0">
@@ -427,27 +476,27 @@ function ForumStreamSkeleton() {
       {[1, 2, 3, 4].map((idx) => (
         <div
           key={idx}
-          className="surface-card rounded-2xl p-3.5 sm:p-4 flex items-start gap-3.5"
+          className="forum-card-elevated rounded-2xl p-3.5 sm:p-4 flex items-start gap-3.5"
         >
           <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-xl skeleton-shimmer shrink-0" />
           <div className="flex-1 min-w-0 space-y-2.5">
             <div className="flex items-start justify-between gap-2">
               <div className="h-4 w-4/5 rounded skeleton-shimmer" />
-              <div className="w-6 h-6 rounded-full skeleton-shimmer shrink-0" />
+              <div className="w-7 h-7 rounded-full skeleton-shimmer shrink-0" />
             </div>
+            <div className="h-3 w-11/12 rounded skeleton-shimmer" />
             <div className="flex items-center gap-1.5">
-              <div className="h-4 w-16 rounded-full skeleton-shimmer" />
+              <div className="h-4 w-20 rounded-full skeleton-shimmer" />
               <div className="h-4 w-12 rounded-full skeleton-shimmer" />
-              <div className="h-4 w-24 rounded-full skeleton-shimmer" />
             </div>
-            <div className="pt-2 flex items-center justify-between gap-2">
+            <div className="pt-1 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <div className="w-6 h-6 rounded-full skeleton-shimmer" />
                 <div className="h-3 w-24 rounded skeleton-shimmer" />
               </div>
               <div className="flex items-center gap-2">
-                <div className="h-6 w-16 rounded-full skeleton-shimmer" />
-                <div className="h-6 w-14 rounded-full skeleton-shimmer" />
+                <div className="h-6 w-12 rounded-full skeleton-shimmer" />
+                <div className="h-6 w-12 rounded-full skeleton-shimmer" />
               </div>
             </div>
           </div>
@@ -463,18 +512,83 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
   isUpvoted,
   upvoteCount,
   replyCount,
+  recentResponders,
+  latestReplyAt,
   isBookmarked,
   hasSolution,
   isNewSinceVisit,
   isAdmin,
+  isOwner,
+  mentionDirectory,
   onOpen,
   onToggleUpvote,
   onToggleBookmark,
   onShare,
+  onOpenInNewTab,
+  onReport,
   onDelete,
+  onOpenProfile,
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const handleOutside = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside, { passive: true });
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [menuOpen]);
+
   const isAnonymous = Boolean(thread.is_anonymous);
   const isMentionOnly = Boolean(thread.is_mention_only);
+  const isModPost = !isAnonymous && isModeratorEmail(thread.author_email);
+  const canManage = Boolean(isAdmin || isOwner);
+  const canOpenAuthorProfile = Boolean(
+    typeof onOpenProfile === 'function' && (!isAnonymous || isAdmin)
+  );
+
+  const badgeSpec = useMemo(() => getThreadBadgeSpec(thread), [thread]);
+  const cardVisual = useMemo(
+    () => getThreadCardVisualSpec({ thread, hasSolution, isModPost }),
+    [thread, hasSolution, isModPost]
+  );
+  const contentSnippet = useMemo(
+    () => extractPlainSnippet(thread.konten, { maxLen: 180, mentionDirectory }),
+    [thread.konten, mentionDirectory]
+  );
+
+  const handleOpenAuthorProfile = (e) => {
+    if (!canOpenAuthorProfile) return;
+    e.stopPropagation();
+    onOpenProfile({
+      email: isAnonymous && !isAdmin ? '' : normalizeEmail(thread.author_email),
+      nama: authorInfo.realName || authorInfo.displayName,
+      displayName: authorInfo.displayName,
+      avatar_url: isAnonymous && !isAdmin ? '' : authorInfo.avatarUrl || '',
+      isAnonymous,
+    });
+  };
+
+  const supportLabel =
+    upvoteCount === 0 ? 'Belum ada dukungan' : `${upvoteCount} dukungan`;
+  const supportAriaLabel = isUpvoted
+    ? `Batalkan dukungan (${supportLabel})`
+    : `Beri dukungan (${supportLabel})`;
+  const replyLabel =
+    replyCount === 0 ? 'Belum ada komentar' : `${replyCount} komentar`;
 
   return (
     <article
@@ -488,13 +602,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
           onOpen(thread);
         }
       }}
-      className={`group surface-card rounded-2xl p-3.5 sm:p-4 flex items-start gap-3 sm:gap-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xs cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${
-        thread.is_pinned
-          ? 'border-[var(--accent-royal-border)] bg-[var(--accent-royal-soft)]/45 hover:bg-[var(--accent-royal-soft)]/70'
-          : isMentionOnly
-          ? 'border-[var(--accent-indigo-border)] bg-[var(--accent-indigo-soft)]/40 hover:bg-[var(--accent-indigo-soft)]/65'
-          : 'hover:border-[var(--accent-royal-border)]'
-      }`}
+      className={`group forum-card-elevated rounded-2xl p-3.5 sm:p-4 flex items-start gap-3 sm:gap-4 hover:-translate-y-0.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${cardVisual.combinedCls}`}
     >
       {/* Sisi Kiri: Thumbnail Persegi Membulat */}
       <div className="hidden sm:block shrink-0">
@@ -514,12 +622,12 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
         />
       </div>
 
-      {/* Sisi Kanan: Judul + Bookmark/Terjawab, Pill Tag, Penulis + Statistik */}
+      {/* Sisi Kanan */}
       <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
-        {/* Baris Atas: Judul + Aksi Pojok Kanan */}
+        {/* Baris Atas: Judul + Cuplikan Isi + Status + Simpan + Menu ⋮ */}
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 space-y-1">
-            <h3 className="text-[14px] sm:text-[15.5px] font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-200 line-clamp-2 leading-snug">
+            <h3 className="text-[14px] sm:text-[15.5px] font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-150 line-clamp-2 leading-snug">
               {thread.is_pinned && (
                 <Pin
                   title="Disematkan"
@@ -529,11 +637,17 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
               {thread.is_locked && (
                 <Lock
                   title="Dikunci"
-                  className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5 text-[#D97706] dark:text-[#FBBF24]"
+                  className="w-3.5 h-3.5 inline-block mr-1 -mt-0.5 text-[var(--status-warning-text)]"
                 />
               )}
               {thread.judul}
             </h3>
+
+            {contentSnippet && (
+              <p className="text-xs text-[var(--text-secondary)] line-clamp-1 sm:line-clamp-2 leading-relaxed">
+                {contentSnippet}
+              </p>
+            )}
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
@@ -547,43 +661,128 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
               </span>
             )}
 
-            {/* Avatar Penulis Ringkas di Pojok Kanan Atas (Mobile Compact) */}
-            <div className="sm:hidden" title={authorInfo.displayName}>
-              {isAnonymous ? (
-                <span className="w-6 h-6 rounded-full bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)] inline-flex items-center justify-center">
-                  <EyeOff className="w-3 h-3" />
-                </span>
-              ) : (
-                <SafeAvatar
-                  src={authorInfo.avatarUrl}
-                  alt={authorInfo.displayName}
-                  className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-                  fallback={
-                    <span className="w-6 h-6 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-[9px] font-extrabold inline-flex items-center justify-center">
-                      {getInitials(authorInfo.displayName)}
-                    </span>
-                  }
-                />
-              )}
-            </div>
-
             <button
               type="button"
               aria-pressed={isBookmarked}
               onClick={(e) => onToggleBookmark(e, thread.id)}
-              aria-label={isBookmarked ? 'Hapus dari tersimpan' : 'Simpan diskusi'}
-              className={`p-1.5 rounded-full transition-colors duration-200 active:scale-95 cursor-pointer ${
+              title={isBookmarked ? 'Hapus dari koleksi' : 'Simpan ke koleksi'}
+              aria-label={isBookmarked ? 'Hapus dari koleksi tersimpan' : 'Simpan ke koleksi'}
+              className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer ${
                 isBookmarked
                   ? 'text-[var(--accent-royal)] bg-[var(--accent-royal-soft)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]'
               }`}
             >
-              <Bookmark className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
+              <Bookmark
+                className={`w-3.5 h-3.5 ${
+                  isBookmarked ? 'fill-current animate-bookmark-pop' : ''
+                }`}
+              />
             </button>
+
+            <div ref={menuRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={menuOpen}
+                aria-haspopup="menu"
+                aria-label="Opsi diskusi"
+                title="Opsi"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenuOpen((prev) => !prev);
+                }}
+                className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+              >
+                <MoreVertical className="w-3.5 h-3.5" />
+              </button>
+
+              {menuOpen && (
+                <div
+                  role="menu"
+                  onClick={(e) => e.stopPropagation()}
+                  className="surface-overlay absolute right-0 mt-1 w-44 rounded-2xl p-1.5 z-30 animate-scale-fade"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={(e) => {
+                      setMenuOpen(false);
+                      onShare(e, thread);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
+                    <span>Salin Tautan</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMenuOpen(false);
+                      onOpenInNewTab(thread);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                    <span>Buka di Tab Baru</span>
+                  </button>
+
+                  {!isOwner && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMenuOpen(false);
+                        onReport(thread);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-warning-text)] hover:bg-[var(--status-warning-bg)] text-left transition-colors duration-150 cursor-pointer"
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      <span>Laporkan</span>
+                    </button>
+                  )}
+
+                  {canManage && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMenuOpen(false);
+                        onOpen(thread);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5 text-[var(--status-warning-text)]" />
+                      <span>Edit</span>
+                    </button>
+                  )}
+
+                  {canManage && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMenuOpen(false);
+                        onDelete(thread);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Baris Tengah: Deretan Pill Tag Ringkas (Privasi, Kategori, SMT, Matkul) */}
+        {/* Baris Tengah: Single Source of Truth Breadcrumb Kategori + Chip SMT */}
         <div className="flex flex-wrap items-center gap-1.5">
           {isMentionOnly && (
             <span
@@ -596,22 +795,14 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
           )}
 
           <span
-            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getKategoriStyle(
-              thread.kategori
-            )}`}
+            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border truncate max-w-[200px] sm:max-w-[260px] ${badgeSpec.styleCls}`}
           >
-            {getKategoriShortLabel(thread.kategori)}
+            {badgeSpec.breadcrumbLabel}
           </span>
 
           <span className="badge-indigo text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums">
-            SMT {thread.semester || 3}
+            {badgeSpec.semesterLabel}
           </span>
-
-          {thread.matkul && thread.matkul !== 'Umum' && (
-            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)] truncate max-w-[160px] sm:max-w-[200px]">
-              {thread.matkul}
-            </span>
-          )}
 
           {isNewSinceVisit && (
             <span className="badge-royal text-[9.5px] font-extrabold uppercase tracking-wider px-1.5 py-0.2 rounded-full">
@@ -620,39 +811,72 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
           )}
         </div>
 
-        {/* Baris Bawah: Profil Penulis (Kiri) + Statistik Ringkas (Kanan) */}
+        {/* Baris Bawah: Profil Penulis (Kiri + HoverMiniProfile) + Indikator Diskusi Aktif & Statistik (Kanan) */}
         <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
-          {/* Penulis & Waktu Relatif */}
           <div className="flex items-center gap-1.5 min-w-0">
-            <div className="hidden sm:block shrink-0">
-              {isAnonymous ? (
-                <span className="w-6 h-6 rounded-full bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)] inline-flex items-center justify-center">
-                  <EyeOff className="w-3.5 h-3.5" />
-                </span>
+            <HoverMiniProfile
+              displayName={authorInfo.displayName}
+              avatarUrl={authorInfo.avatarUrl || ''}
+              points={authorInfo.points}
+              threadsCount={authorInfo.threadsCount || 0}
+              repliesCount={authorInfo.repliesCount || 0}
+              solvedCount={authorInfo.solvedCount || 0}
+              email={isAnonymous && !isAdmin ? '' : thread.author_email}
+              isAnonymous={isAnonymous}
+              isAdminViewer={isAdmin}
+              className="min-w-0"
+            >
+              {canOpenAuthorProfile ? (
+                <button
+                  type="button"
+                  onClick={handleOpenAuthorProfile}
+                  aria-label={`Lihat profil ${authorInfo.displayName}`}
+                  className="inline-flex items-center gap-1.5 min-w-0 rounded-full hover:text-[var(--accent-royal)] transition-colors duration-150 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
+                >
+                  <span className="shrink-0">
+                    {isAnonymous ? (
+                      <span className="w-6 h-6 rounded-full bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)] inline-flex items-center justify-center">
+                        <EyeOff className="w-3 h-3" />
+                      </span>
+                    ) : (
+                      <SafeAvatar
+                        src={authorInfo.avatarUrl}
+                        alt={authorInfo.displayName}
+                        className="w-6 h-6 rounded-full object-cover border border-[var(--border-solid)] bg-[var(--surface-1)]"
+                        fallback={
+                          <span className="w-6 h-6 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] text-[9px] font-extrabold inline-flex items-center justify-center">
+                            {getInitials(authorInfo.displayName)}
+                          </span>
+                        }
+                      />
+                    )}
+                  </span>
+                  <span className="text-[11.5px] font-extrabold text-[var(--text-primary)] hover:text-[var(--accent-royal)] hover:underline truncate max-w-[125px] sm:max-w-[155px]">
+                    {authorInfo.displayName}
+                  </span>
+                </button>
               ) : (
-                <SafeAvatar
-                  src={authorInfo.avatarUrl}
-                  alt={authorInfo.displayName}
-                  className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-                  fallback={
-                    <span className="w-6 h-6 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-[9px] font-extrabold inline-flex items-center justify-center">
-                      {getInitials(authorInfo.displayName)}
-                    </span>
-                  }
-                />
+                <div className="inline-flex items-center gap-1.5 min-w-0">
+                  <span className="w-6 h-6 rounded-full bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)] inline-flex items-center justify-center shrink-0">
+                    <EyeOff className="w-3 h-3" />
+                  </span>
+                  <span className="text-[11.5px] font-extrabold text-[var(--text-primary)] truncate max-w-[125px] sm:max-w-[155px]">
+                    {authorInfo.displayName}
+                  </span>
+                </div>
               )}
-            </div>
-            <span className="text-[11.5px] font-extrabold text-[var(--text-primary)] truncate max-w-[125px] sm:max-w-[155px]">
-              {authorInfo.displayName}
-            </span>
+            </HoverMiniProfile>
+
             {isAnonymous && isAdmin && authorInfo.realName && (
-              <span
+              <button
+                type="button"
+                onClick={handleOpenAuthorProfile}
                 title={`Identitas asli (Moderasi Admin): ${authorInfo.realName}`}
-                className="badge-danger inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full shrink-0"
+                className="badge-danger inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full shrink-0 cursor-pointer"
               >
                 <ShieldCheck className="w-2.5 h-2.5" />
                 <span className="truncate max-w-[95px]">{authorInfo.realName}</span>
-              </span>
+              </button>
             )}
             {!isAnonymous && (
               <div className="hidden sm:inline-flex">
@@ -671,22 +895,67 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
             </span>
           </div>
 
-          {/* Statistik & Aksi Cepat */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {replyCount > 0 && recentResponders.length > 0 && (
+              <div
+                title={
+                  latestReplyAt
+                    ? `Balasan terakhir ${formatTimeAgo(latestReplyAt)}`
+                    : replyLabel
+                }
+                className="hidden sm:inline-flex items-center gap-1.5 pr-1"
+              >
+                <div className="flex items-center -space-x-1.5">
+                  {recentResponders.map((resp, rIdx) =>
+                    resp.isAnonymous ? (
+                      <span
+                        key={`anon-${rIdx}`}
+                        title="Mahasiswa Anonim"
+                        className="w-5 h-5 rounded-full bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--surface-1)] ring-1 ring-[var(--border-strong)] inline-flex items-center justify-center shrink-0"
+                      >
+                        <EyeOff className="w-2.5 h-2.5" />
+                      </span>
+                    ) : (
+                      <SafeAvatar
+                        key={resp.key}
+                        src={resp.avatarUrl}
+                        alt={resp.displayName}
+                        className="w-5 h-5 rounded-full object-cover border border-[var(--surface-1)] ring-1 ring-[var(--border-solid)] bg-[var(--surface-1)] shrink-0"
+                        fallback={
+                          <span className="w-5 h-5 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[var(--surface-1)] ring-1 ring-[#25468A] text-[8px] font-extrabold inline-flex items-center justify-center shrink-0">
+                            {getInitials(resp.displayName)}
+                          </span>
+                        }
+                      />
+                    )
+                  )}
+                </div>
+                {latestReplyAt && (
+                  <span className="text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
+                    balasan {formatTimeShort(latestReplyAt)}
+                  </span>
+                )}
+              </div>
+            )}
+
             <button
               type="button"
               aria-pressed={isUpvoted}
               onClick={(e) => onToggleUpvote(e, thread)}
-              aria-label="Upvote diskusi"
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition-colors duration-200 active:scale-95 cursor-pointer tabular-nums ${
+              title={supportLabel}
+              aria-label={supportAriaLabel}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer tabular-nums ${
                 isUpvoted
-                  ? 'bg-[var(--accent-royal)] text-white border-transparent shadow-2xs'
-                  : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)]'
+                  ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)]'
+                  : 'bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-widget)]'
               }`}
             >
-              <ArrowBigUp className={`w-3.5 h-3.5 ${isUpvoted ? 'fill-current' : ''}`} />
-              <span>{upvoteCount}</span>
-              <span className="hidden xl:inline font-bold">Upvotes</span>
+              <ArrowBigUp
+                className={`w-3.5 h-3.5 ${isUpvoted ? 'fill-current animate-upvote-pop' : ''}`}
+              />
+              <span key={upvoteCount} className="animate-odometer-up">
+                {upvoteCount}
+              </span>
             </button>
 
             <button
@@ -695,36 +964,13 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
                 e.stopPropagation();
                 onOpen(thread);
               }}
-              aria-label="Lihat komentar"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-200 active:scale-95 cursor-pointer tabular-nums"
+              title={replyLabel}
+              aria-label={`Lihat balasan (${replyLabel})`}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 active:scale-95 cursor-pointer tabular-nums"
             >
               <MessageSquare className="w-3.5 h-3.5" />
               <span>{replyCount}</span>
-              <span className="hidden xl:inline">Komentar</span>
             </button>
-
-            <button
-              type="button"
-              onClick={(e) => onShare(e, thread)}
-              aria-label="Salin link diskusi"
-              className="hidden sm:inline-flex p-1.5 rounded-full text-[var(--text-muted)] hover:text-[var(--accent-royal)] hover:bg-[var(--bg-muted)] transition-colors duration-200 active:scale-95 cursor-pointer"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-            </button>
-
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDelete(thread);
-                }}
-                aria-label="Hapus thread"
-                className="p-1.5 rounded-full text-[var(--text-muted)] hover:text-[#E11D48] dark:hover:text-[#FB7185] hover:bg-rose-500/12 transition-colors duration-200 active:scale-95 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            )}
           </div>
         </div>
       </div>
@@ -762,6 +1008,7 @@ export default function Forum({
   const [currentUserName, setCurrentUserName] = useState('');
   const [loading, setLoading] = useState(() => !isGuest && !initialCache && isSupabaseConfigured);
   const [refreshing, setRefreshing] = useState(false);
+  const [spinRefreshOnce, setSpinRefreshOnce] = useState(false);
   const [votingThreadId, setVotingThreadId] = useState(null);
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_THREAD_LIMIT);
   const [bookmarkedIds, setBookmarkedIds] = useState(() => readBookmarks());
@@ -769,6 +1016,8 @@ export default function Forum({
   const [reactionsMap, setReactionsMap] = useState(() => readJsonMap(REACTIONS_STORAGE_KEY, {}));
   const [lightboxMedia, setLightboxMedia] = useState(null);
   const [localAgrees, setLocalAgrees] = useState(() => readJsonMap(LOCAL_AGREES_KEY, {}));
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [profileModalTarget, setProfileModalTarget] = useState(null);
 
   // Mode Feed, Filter, Sort & Search
   const [filterKategori, setFilterKategori] = useState('Semua');
@@ -806,7 +1055,7 @@ export default function Forum({
   }, [initialDraft]);
 
   const [composerExpanded, setComposerExpanded] = useState(false);
-  const [composerTab, setComposerTab] = useState('write'); // 'write' | 'preview'
+  const [composerTab, setComposerTab] = useState('write');
   const [showUploadHelper, setShowUploadHelper] = useState(false);
   const [newKategori, setNewKategori] = useState(() =>
     initialDraft?.kategori
@@ -833,12 +1082,7 @@ export default function Forum({
   // Modal Detail Thread & Preservasi Scroll
   const [activeThreadId, setActiveThreadId] = useState(() => {
     if (isGuest) return null;
-    try {
-      const param = new URLSearchParams(window.location.search).get('thread');
-      return sanitizeThreadParam(param);
-    } catch {
-      return null;
-    }
+    return readThreadParamFromUrl();
   });
 
   const isMountedRef = useRef(true);
@@ -849,6 +1093,7 @@ export default function Forum({
   const newKontenRef = useRef(null);
   const linkInputRef = useRef(null);
   const searchInputRef = useRef(null);
+  const spinTimerRef = useRef(null);
   const lastFetchRef = useRef(0);
   const lastPostAtRef = useRef(0);
   const lastCommentAtRef = useRef(0);
@@ -861,8 +1106,18 @@ export default function Forum({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!mobileFilterOpen) return undefined;
+    const onEsc = (e) => {
+      if (e.key === 'Escape') setMobileFilterOpen(false);
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [mobileFilterOpen]);
 
   // Bersihkan seluruh state & cache forum segera bila Mode Tamu
   useEffect(() => {
@@ -873,10 +1128,27 @@ export default function Forum({
       setOnlyMyThreads(false);
       setOnlyMentionedMe(false);
       setComposerExpanded(false);
+      setMobileFilterOpen(false);
+      setProfileModalTarget(null);
       setActiveThreadId(null);
       setLoading(false);
       removeStorageKey(FORUM_CACHE_KEY);
     }
+  }, [isGuest]);
+
+  // Dengarkan perintah "Buat Diskusi Baru" dari CommandPalette (App.jsx)
+  useEffect(() => {
+    if (isGuest) return undefined;
+    const handleOpenComposerEvent = () => {
+      setComposerExpanded(true);
+      window.setTimeout(() => {
+        newJudulRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        newJudulRef.current?.focus();
+      }, 60);
+    };
+    window.addEventListener('sifp013-forum-open-composer', handleOpenComposerEvent);
+    return () =>
+      window.removeEventListener('sifp013-forum-open-composer', handleOpenComposerEvent);
   }, [isGuest]);
 
   // Debounce input pencarian untuk rendering mulus
@@ -891,20 +1163,27 @@ export default function Forum({
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  // Ekstraksi real-time email mahasiswa yang di-tag (@nama / @nickname / @nim)
+  // Direktori @mention terikat identitas penuh (user_id / handle unik)
+  const mentionDirectory = useMemo(
+    () => buildMentionDirectory(mahasiswaMap),
+    [mahasiswaMap]
+  );
+
+  // Ekstraksi real-time email mahasiswa yang di-tag (memakai ulang mentionDirectory)
   const resolvedMentionEmails = useMemo(
     () =>
       resolveMentionedEmails(`${newJudul}\n${newKonten}`, mahasiswaMap, {
         excludeEmail: normalizedUserEmail,
+        mentionDirectory,
       }),
-    [newJudul, newKonten, mahasiswaMap, normalizedUserEmail]
+    [newJudul, newKonten, mahasiswaMap, normalizedUserEmail, mentionDirectory]
   );
 
   const resolvedMentionLabels = useMemo(
     () =>
       resolvedMentionEmails.map((em) => {
         const mhs = mahasiswaMap[em];
-        return mhs?.nickname || mhs?.username || mhs?.nama || em.split('@')[0];
+        return mhs?.nama || mhs?.nickname || mhs?.username || em.split('@')[0];
       }),
     [resolvedMentionEmails, mahasiswaMap]
   );
@@ -916,6 +1195,11 @@ export default function Forum({
       isAnonymousPost ||
       isMentionOnlyPost
   );
+
+  const mobileAcademicFilterCount =
+    (filterSemester !== 'Semua' ? 1 : 0) +
+    (filterMatkul !== 'Semua' ? 1 : 0) +
+    (onlyUnanswered ? 1 : 0);
 
   // Validasi URL real-time untuk input lampiran
   const linkInputValidation = useMemo(() => {
@@ -975,15 +1259,21 @@ export default function Forum({
     [notifyAlert]
   );
 
+  const handleOpenProfile = useCallback((target) => {
+    if (!target || typeof target !== 'object') return;
+    setProfileModalTarget(target);
+  }, []);
+
+  const handleCloseProfile = useCallback(() => {
+    setProfileModalTarget(null);
+  }, []);
+
   const syncThreadUrlParam = useCallback((threadId) => {
     try {
       const url = new URL(window.location.href);
       const safeId = threadId ? sanitizeThreadParam(String(threadId)) : null;
-      if (safeId) {
-        url.searchParams.set('thread', safeId);
-      } else {
-        url.searchParams.delete('thread');
-      }
+      url.searchParams.delete('thread');
+      url.hash = safeId ? `forum?thread=${encodeURIComponent(safeId)}` : 'forum';
       window.history.replaceState({}, '', url.toString());
     } catch {
       // Abaikan jika history API dibatasi
@@ -1067,13 +1357,15 @@ export default function Forum({
     }, 30);
   }, []);
 
-  // Pintasan keyboard global: '/' untuk cari, 'n' untuk buka composer
+  // Pintasan keyboard global (diam-diam aktif): '/' untuk cari, 'n' untuk buka composer
   useEffect(() => {
     if (isGuest) return undefined;
     const handleGlobalShortcuts = (e) => {
       if (
         activeThreadId ||
+        profileModalTarget ||
         lightboxMedia ||
+        mobileFilterOpen ||
         document.querySelector('[data-confirm-modal="true"], [data-portal-modal="true"]')
       ) {
         return;
@@ -1099,7 +1391,14 @@ export default function Forum({
 
     window.addEventListener('keydown', handleGlobalShortcuts);
     return () => window.removeEventListener('keydown', handleGlobalShortcuts);
-  }, [isGuest, activeThreadId, lightboxMedia, openExpandableSearch]);
+  }, [
+    isGuest,
+    activeThreadId,
+    profileModalTarget,
+    lightboxMedia,
+    mobileFilterOpen,
+    openExpandableSearch,
+  ]);
 
   // Isolasi akses berlapis di UI: thread is_mention_only hanya tampil bagi author, mentioned_emails, dan Admin
   const visibleThreads = useMemo(() => {
@@ -1152,48 +1451,10 @@ export default function Forum({
     return counts;
   }, [visibleThreads]);
 
-  const mentionCandidates = useMemo(() => {
-    const list = [];
-    const seen = new Set();
-
-    Object.values(mahasiswaMap).forEach((mhs) => {
-      const rawHandle = (mhs.nickname || mhs.username || mhs.nama || '')
-        .trim()
-        .split(/\s+/)[0]
-        .replace(/[^a-zA-Z0-9_.-]/g, '');
-      if (!rawHandle || rawHandle.length < 2) return;
-      const lowerKey = rawHandle.toLowerCase();
-      if (seen.has(lowerKey)) return;
-      seen.add(lowerKey);
-
-      const subParts = [];
-      if (mhs.nama && (mhs.nickname || mhs.username)) subParts.push(mhs.nama);
-      if (mhs.nim && !String(mhs.nim).toUpperCase().startsWith('EXT-')) subParts.push(mhs.nim);
-
-      list.push({
-        handle: rawHandle,
-        label: mhs.nickname || mhs.username || mhs.nama || rawHandle,
-        subLabel: subParts.join(' • '),
-        avatarUrl: sanitizeAvatarUrl(mhs.avatar_url) || null,
-      });
-    });
-
-    return list;
-  }, [mahasiswaMap]);
-
   const filteredMentions = useMemo(() => {
     if (!mentionState) return [];
-    const q = mentionState.query.toLowerCase();
-    return mentionCandidates
-      .filter(
-        (cand) =>
-          !q ||
-          cand.handle.toLowerCase().includes(q) ||
-          cand.label.toLowerCase().includes(q) ||
-          cand.subLabel.toLowerCase().includes(q)
-      )
-      .slice(0, 6);
-  }, [mentionState, mentionCandidates]);
+    return filterMentionCandidates(mentionDirectory.candidates, mentionState.query, 6);
+  }, [mentionState, mentionDirectory]);
 
   const topCommentIdByThread = useMemo(() => {
     const winners = {};
@@ -1267,7 +1528,6 @@ export default function Forum({
     };
   }, [normalizedUserEmail, mahasiswaMap, currentUserName]);
 
-  // Mode Feed Aktif (untuk navigasi sidebar kiri & segmented tabs mobile)
   const activeFeedMode = useMemo(() => {
     if (onlyMentionedMe) return 'untuk_saya';
     if (onlyBookmarked) return 'tersimpan';
@@ -1300,28 +1560,64 @@ export default function Forum({
     navigateToRoute?.('tugas');
   }, [navigateToRoute]);
 
+  const persistBookmarksList = useCallback(
+    (nextList) => {
+      writeStorageJson(BOOKMARKS_STORAGE_KEY, nextList);
+      if (!isGuest && isSupabaseConfigured) {
+        supabase.auth
+          .updateUser({ data: { forum_bookmarks: nextList.slice(0, 100) } })
+          .catch(() => {});
+      }
+    },
+    [isGuest]
+  );
+
   const handleToggleBookmark = useCallback(
     (e, threadId) => {
       e?.stopPropagation();
+      triggerSafeHaptic(10);
       const targetStr = String(threadId);
+      let wasSaved = false;
+
       setBookmarkedIds((prev) => {
-        const exists = prev.includes(targetStr);
-        const next = exists ? prev.filter((id) => id !== targetStr) : [targetStr, ...prev];
-        writeStorageJson(BOOKMARKS_STORAGE_KEY, next);
-        if (!isGuest && isSupabaseConfigured) {
-          supabase.auth
-            .updateUser({ data: { forum_bookmarks: next.slice(0, 100) } })
-            .catch(() => {});
-        }
-        notifyAlert(
-          exists ? 'Dihapus dari tersimpan.' : 'Diskusi disimpan.',
-          exists ? 'info' : 'sukses',
-          { duration: 2200 }
-        );
+        wasSaved = prev.includes(targetStr);
+        const next = wasSaved ? prev.filter((id) => id !== targetStr) : [targetStr, ...prev];
+        persistBookmarksList(next);
         return next;
       });
+
+      if (wasSaved) {
+        notifyAlert('Dihapus dari koleksi.', 'info', {
+          duration: 3200,
+          action: {
+            label: 'Urungkan',
+            onClick: () => {
+              setBookmarkedIds((curr) => {
+                if (curr.includes(targetStr)) return curr;
+                const restored = [targetStr, ...curr];
+                persistBookmarksList(restored);
+                return restored;
+              });
+            },
+          },
+        });
+      } else {
+        notifyAlert('Tersimpan ke koleksi.', 'sukses', {
+          duration: 3400,
+          action: {
+            label: 'Urungkan',
+            onClick: () => {
+              setBookmarkedIds((curr) => {
+                const reverted = curr.filter((id) => id !== targetStr);
+                persistBookmarksList(reverted);
+                return reverted;
+              });
+            },
+          },
+        });
+      }
     },
-    [isGuest, notifyAlert]
+    [persistBookmarksList, notifyAlert]
   );
 
   const handleToggleReaction = useCallback(
@@ -1481,24 +1777,29 @@ export default function Forum({
           action: 'solution',
         });
 
-        if (nextSol && targetThread) {
-          const solvedComment = comments.find((c) => String(c.id) === cid);
-          if (solvedComment?.author_email) {
-            sendForumNotifications({
-              senderEmail: normalizedUserEmail,
-              senderName: currentUserName || normalizedUserEmail.split('@')[0] || 'Pembuat Thread',
-              thread: targetThread,
-              content: solvedComment.konten || 'Jawaban ditandai sebagai solusi.',
-              type: 'solution',
-              targetEmail: solvedComment.author_email,
-              mahasiswaMap,
-              isAnonymous: Boolean(targetThread.is_anonymous),
-            }).catch(() => {});
+        if (nextSol) {
+          triggerMicroCelebration();
+          if (targetThread) {
+            const solvedComment = comments.find((c) => String(c.id) === cid);
+            if (solvedComment?.author_email) {
+              sendForumNotifications({
+                senderEmail: normalizedUserEmail,
+                senderName:
+                  currentUserName || normalizedUserEmail.split('@')[0] || 'Pembuat Thread',
+                thread: targetThread,
+                content: solvedComment.konten || 'Jawaban ditandai sebagai solusi.',
+                type: 'solution',
+                targetEmail: solvedComment.author_email,
+                mahasiswaMap,
+                mentionDirectory,
+                isAnonymous: Boolean(targetThread.is_anonymous),
+              }).catch(() => {});
+            }
           }
         }
 
         notifyAlert(
-          nextSol ? 'Ditandai sebagai jawaban terpilih.' : 'Tanda solusi dilepas.',
+          nextSol ? 'Ditandai sebagai solusi.' : 'Tanda solusi dilepas.',
           nextSol ? 'sukses' : 'info',
           { duration: 2400 }
         );
@@ -1536,6 +1837,7 @@ export default function Forum({
       comments,
       currentUserName,
       mahasiswaMap,
+      mentionDirectory,
       notifyAlert,
     ]
   );
@@ -1543,17 +1845,86 @@ export default function Forum({
   const handleShareThreadInfo = useCallback(
     async (e, thread) => {
       e?.stopPropagation();
-      const deepUrl = `${window.location.origin}${window.location.pathname}?thread=${encodeURIComponent(
-        String(thread.id)
-      )}`;
+      const deepUrl = buildValidatedThreadDeepLink(thread?.id);
+      if (!deepUrl) {
+        notifyAlert('Tautan diskusi tidak valid.', 'error');
+        return;
+      }
       const ok = await copyToClipboard(deepUrl);
       if (ok) {
-        notifyAlert('Link disalin.', 'sukses', { duration: 2200 });
+        notifyAlert('Tautan tersalin.', 'sukses', { duration: 2000 });
       } else {
-        notifyAlert('Gagal menyalin link.', 'error');
+        notifyAlert('Gagal menyalin tautan.', 'error');
       }
     },
     [notifyAlert]
+  );
+
+  const handleOpenThreadInNewTab = useCallback(
+    (thread) => {
+      const deepUrl = buildValidatedThreadDeepLink(thread?.id);
+      if (!deepUrl) {
+        notifyAlert('Tautan diskusi tidak valid.', 'error');
+        return;
+      }
+      window.open(deepUrl, '_blank', 'noopener,noreferrer');
+    },
+    [notifyAlert]
+  );
+
+  // Laporan diskusi dikirim ke portal_notifications moderator (tanpa menembak tabel fiktif forum_reports)
+  const handleReportThread = useCallback(
+    (thread) => {
+      if (isGuest || !normalizedUserEmail || !thread?.id) return;
+      const runReport = async () => {
+        if (!isSupabaseConfigured || !MODERATOR_EMAIL) {
+          notifyAlert('Laporan dicatat.', 'info');
+          return;
+        }
+        try {
+          const reporterName =
+            sanitizeForumInput(currentUserName || normalizedUserEmail.split('@')[0], 60, false) ||
+            'Anggota';
+          const { error } = await supabase.from('portal_notifications').insert([
+            {
+              category: 'forum',
+              type: 'report',
+              recipient_email: MODERATOR_EMAIL,
+              sender_email: normalizedUserEmail,
+              sender_name: reporterName,
+              title: sanitizeForumInput(`Laporan: ${thread.judul}`, 140, false),
+              message: `${reporterName} melaporkan diskusi untuk ditinjau moderator.`,
+              target_tab: 'forum',
+              target_id: String(thread.id),
+              is_read: false,
+              read_by: [],
+            },
+          ]);
+          if (error) throw error;
+          notifyAlert('Laporan dikirim ke moderator.', 'sukses');
+        } catch {
+          notifyAlert('Gagal mengirim laporan.', 'error');
+        }
+      };
+
+      if (typeof showConfirm === 'function') {
+        showConfirm(
+          'Laporkan diskusi ini kepada moderator kelas?',
+          runReport,
+          {
+            title: 'Laporkan Diskusi?',
+            variant: 'warning',
+            targetLabel: thread.judul,
+            confirmText: 'Laporkan',
+            impactNote: null,
+            requireAck: false,
+          }
+        );
+      } else {
+        runReport();
+      }
+    },
+    [isGuest, normalizedUserEmail, currentUserName, showConfirm, notifyAlert]
   );
 
   const evaluateMentionTrigger = useCallback((textVal, cursorPos) => {
@@ -1573,12 +1944,11 @@ export default function Forum({
   const handleSelectMention = useCallback(
     (candidate) => {
       if (!mentionState || !candidate) return;
-      const before = newKonten.slice(0, mentionState.startIndex);
-      const after = newKonten.slice(mentionState.endIndex);
-      const inserted = `@${candidate.handle} `;
-      const nextText = `${before}${inserted}${after}`;
-      const nextCursor = before.length + inserted.length;
-
+      const { nextText, nextCursor } = insertMentionAtCursor(
+        newKonten,
+        mentionState.endIndex,
+        candidate
+      );
       setNewKonten(nextText);
       setMentionState(null);
 
@@ -1650,7 +2020,7 @@ export default function Forum({
     if (!hasDraft) return;
     if (typeof showConfirm === 'function') {
       showConfirm(
-        'Kosongkan isi draft diskusi?',
+        'Hapus draft diskusi?',
         () => {
           handleClearDraft();
           notifyAlert('Draft dihapus.', 'info', { duration: 2000 });
@@ -1712,7 +2082,6 @@ export default function Forum({
     }
   };
 
-  // Tutup modal + pulihkan posisi gulir feed sebelumnya
   const closeThreadModal = useCallback(() => {
     setActiveThreadId(null);
     syncThreadUrlParam(null);
@@ -1727,7 +2096,6 @@ export default function Forum({
 
   const fetchForumData = useCallback(
     async (isManual = false) => {
-      // Blokir total semua kueri Supabase untuk Mode Tamu
       if (isGuest || !normalizedUserEmail || !isSupabaseConfigured) {
         if (isMountedRef.current) {
           setLoading(false);
@@ -1739,6 +2107,11 @@ export default function Forum({
       if (isManual) {
         if (!refreshRateLimiterRef.current.tryAcquire()) return;
         setRefreshing(true);
+        setSpinRefreshOnce(true);
+        if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
+        spinTimerRef.current = window.setTimeout(() => {
+          if (isMountedRef.current) setSpinRefreshOnce(false);
+        }, 440);
         hydratedThreadIdsRef.current.clear();
       }
 
@@ -1748,7 +2121,9 @@ export default function Forum({
       try {
         const [mhsAllRes, authRes, setSmtRes, matkulRes, threadRes, commentRes] =
           await Promise.all([
-            supabase.from('mahasiswa').select('nim, nama, nickname, username, email, avatar_url'),
+            supabase
+              .from('mahasiswa')
+              .select('id, userId, nim, nama, nickname, username, email, avatar_url'),
             supabase.auth.getUser(),
             supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
             supabase.from('matkul').select('id, nama, semester').order('nama', { ascending: true }),
@@ -1770,6 +2145,8 @@ export default function Forum({
             const cleanEmail = normalizeEmail(m.email);
             if (cleanEmail) {
               mapByEmail[cleanEmail] = {
+                id: m.id ?? null,
+                userId: typeof m.userId === 'string' ? m.userId.trim() : null,
                 email: cleanEmail,
                 nim: sanitizeForumInput(m.nim || '', 30, false),
                 nama: sanitizeForumInput(m.nama || '', 120, false),
@@ -1982,8 +2359,6 @@ export default function Forum({
 
     document.addEventListener('visibilitychange', handleResume);
     window.addEventListener('pageshow', handleResume);
-    window.addEventListener('profil-updated', debouncedMetaRefresh);
-    window.addEventListener('sifp013-roster-updated', debouncedMetaRefresh);
 
     return () => {
       cancelled = true;
@@ -1994,8 +2369,6 @@ export default function Forum({
       unsubAkademikEvent();
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('pageshow', handleResume);
-      window.removeEventListener('profil-updated', debouncedMetaRefresh);
-      window.removeEventListener('sifp013-roster-updated', debouncedMetaRefresh);
       if (channel) {
         supabase.removeChannel(channel);
       }
@@ -2052,10 +2425,11 @@ export default function Forum({
       if (mentioned.includes(normalizedUserEmail)) return true;
       const tagged = resolveMentionedEmails(`${t.judul || ''}\n${t.konten || ''}`, mahasiswaMap, {
         excludeEmail: t.author_email,
+        mentionDirectory,
       });
       return tagged.includes(normalizedUserEmail);
     }).length;
-  }, [isGuest, normalizedUserEmail, visibleThreads, mahasiswaMap]);
+  }, [isGuest, normalizedUserEmail, visibleThreads, mahasiswaMap, mentionDirectory]);
 
   const activeSavedCount = useMemo(() => {
     if (bookmarkedIds.length === 0) return 0;
@@ -2073,17 +2447,93 @@ export default function Forum({
     return scoreMap[authorFilter]?.name || authorFilter;
   }, [authorFilter, scoreMap]);
 
-  const hasActiveFilters = Boolean(
-    filterKategori !== 'Semua' ||
-      filterSemester !== 'Semua' ||
-      filterMatkul !== 'Semua' ||
-      onlyMyThreads ||
-      onlyMentionedMe ||
-      onlyBookmarked ||
-      onlyUnanswered ||
-      authorFilter ||
-      searchQuery.trim()
-  );
+  const activeFilterPills = useMemo(() => {
+    const pills = [];
+    if (filterKategori !== 'Semua') {
+      pills.push({
+        id: 'kat',
+        label: getKategoriShortLabel(filterKategori),
+        onClear: () => setFilterKategori('Semua'),
+      });
+    }
+    if (filterSemester !== 'Semua') {
+      pills.push({
+        id: 'smt',
+        label: `SMT ${filterSemester}`,
+        onClear: () => {
+          setFilterSemester('Semua');
+          setFilterMatkul('Semua');
+        },
+      });
+    }
+    if (filterMatkul !== 'Semua') {
+      pills.push({
+        id: 'mk',
+        label: filterMatkul,
+        onClear: () => setFilterMatkul('Semua'),
+      });
+    }
+    if (authorFilter) {
+      pills.push({
+        id: 'author',
+        label: selectedAuthorLabel,
+        onClear: () => setAuthorFilter(''),
+      });
+    }
+    if (onlyMentionedMe) {
+      pills.push({
+        id: 'tag',
+        label: 'Untuk Saya',
+        onClear: () => setOnlyMentionedMe(false),
+      });
+    }
+    if (onlyBookmarked) {
+      pills.push({
+        id: 'saved',
+        label: 'Tersimpan',
+        onClear: () => setOnlyBookmarked(false),
+      });
+    }
+    if (onlyUnanswered) {
+      pills.push({
+        id: 'unanswered',
+        label: 'Belum Dijawab',
+        onClear: () => setOnlyUnanswered(false),
+      });
+    }
+    if (onlyMyThreads) {
+      pills.push({
+        id: 'mine',
+        label: 'Diskusi Saya',
+        onClear: () => setOnlyMyThreads(false),
+      });
+    }
+    if (searchQuery.trim()) {
+      pills.push({
+        id: 'search',
+        label: `"${searchQuery.trim().slice(0, 24)}"`,
+        onClear: () => {
+          setSearchQuery('');
+          setDebouncedSearch('');
+          setSearchExpanded(false);
+        },
+      });
+    }
+    return pills;
+  }, [
+    filterKategori,
+    filterSemester,
+    filterMatkul,
+    authorFilter,
+    selectedAuthorLabel,
+    onlyMentionedMe,
+    onlyBookmarked,
+    onlyUnanswered,
+    onlyMyThreads,
+    searchQuery,
+  ]);
+
+  const hasActiveFilters = activeFilterPills.length > 0;
 
   const handleResetAllFilters = useCallback(() => {
     setFilterKategori('Semua');
@@ -2097,6 +2547,7 @@ export default function Forum({
     setSearchQuery('');
     setDebouncedSearch('');
     setSearchExpanded(false);
+    setMobileFilterOpen(false);
     setSortBy('terbaru');
   }, []);
 
@@ -2121,24 +2572,76 @@ export default function Forum({
           realName: isAdmin ? realDisplayName : '',
           avatarUrl: null,
           points: 0,
+          threadsCount: 0,
+          repliesCount: 0,
+          solvedCount: 0,
           isAnonymous: true,
           isSelf,
         };
       }
 
       const avatarUrl = sanitizeAvatarUrl(mhs?.avatar_url) || null;
-      const points = key ? scoreMap[key]?.points || 0 : 0;
+      const statsEntry = key ? scoreMap[key] : null;
       return {
         displayName: realDisplayName,
         realName: realDisplayName,
         avatarUrl,
-        points,
+        points: statsEntry?.points || 0,
+        threadsCount: statsEntry?.threadsCount || 0,
+        repliesCount: statsEntry?.repliesCount || 0,
+        solvedCount: statsEntry?.solvedCount || 0,
         isAnonymous: false,
         isSelf,
       };
     },
     [mahasiswaMap, scoreMap, normalizedUserEmail, isAdmin]
   );
+
+  const recentActivityByThreadId = useMemo(() => {
+    const map = new Map();
+    commentsByThreadId.forEach((list, tid) => {
+      if (!Array.isArray(list) || list.length === 0) return;
+      const desc = [...list].sort(
+        (a, b) =>
+          (new Date(b.created_at || 0).getTime() || 0) -
+          (new Date(a.created_at || 0).getTime() || 0)
+      );
+      const latestReplyAt = desc[0]?.created_at || null;
+      const responders = [];
+      const seenKeys = new Set();
+
+      for (let i = 0; i < desc.length && responders.length < 3; i += 1) {
+        const c = desc[i];
+        const isAnon = Boolean(c.is_anonymous);
+        if (isAnon) {
+          if (!seenKeys.has('anon')) {
+            seenKeys.add('anon');
+            responders.push({
+              key: `anon-${c.id}`,
+              isAnonymous: true,
+              displayName: 'Mahasiswa Anonim',
+              avatarUrl: null,
+            });
+          }
+          continue;
+        }
+        const em = normalizeEmail(c.author_email);
+        const dedupeKey = em || String(c.author_name || c.id).toLowerCase();
+        if (seenKeys.has(dedupeKey)) continue;
+        seenKeys.add(dedupeKey);
+        const prof = resolveAuthorProfile(em, c.author_name, { isAnonymous: false });
+        responders.push({
+          key: dedupeKey,
+          isAnonymous: false,
+          displayName: prof.displayName,
+          avatarUrl: prof.avatarUrl,
+        });
+      }
+
+      map.set(tid, { responders, latestReplyAt });
+    });
+    return map;
+  }, [commentsByThreadId, resolveAuthorProfile]);
 
   const handleExpandComposer = () => {
     if (isGuest) {
@@ -2168,7 +2671,7 @@ export default function Forum({
     const targetMentionEmails = resolveMentionedEmails(
       `${cleanJudul}\n${cleanKonten}`,
       mahasiswaMap,
-      { excludeEmail: normalizedUserEmail }
+      { excludeEmail: normalizedUserEmail, mentionDirectory }
     );
 
     if (isMentionOnlyPost && targetMentionEmails.length === 0) {
@@ -2262,6 +2765,7 @@ export default function Forum({
           content: `${cleanJudul}\n${cleanKonten}`,
           type: 'post',
           mahasiswaMap,
+          mentionDirectory,
           isAnonymous: Boolean(isAnonymousPost),
         }).catch(() => {});
       }
@@ -2319,7 +2823,7 @@ export default function Forum({
       const updatedMentions = resolveMentionedEmails(
         `${cleanJudul}\n${cleanKonten}`,
         mahasiswaMap,
-        { excludeEmail: authorEmail || normalizedUserEmail }
+        { excludeEmail: authorEmail || normalizedUserEmail, mentionDirectory }
       );
 
       if (targetThread.is_mention_only && updatedMentions.length === 0) {
@@ -2372,20 +2876,21 @@ export default function Forum({
         return false;
       }
     },
-    [isGuest, threads, normalizedUserEmail, isAdmin, mahasiswaMap, notifyAlert]
+    [isGuest, threads, normalizedUserEmail, isAdmin, mahasiswaMap, mentionDirectory, notifyAlert]
   );
 
   const handleToggleUpvote = useCallback(
     async (e, thread) => {
       e?.stopPropagation();
       if (isGuest || !normalizedUserEmail) {
-        requireLogin?.('forum', 'Masuk untuk memberi upvote.');
+        requireLogin?.('forum', 'Masuk untuk memberi dukungan.');
         return;
       }
       if (!isSupabaseConfigured) return;
 
       const tid = String(thread.id);
       if (upvotingIdsRef.current.has(tid)) return;
+      triggerSafeHaptic(10);
       upvotingIdsRef.current.add(tid);
 
       const currentUpvotes = Array.isArray(thread.upvotes) ? thread.upvotes : [];
@@ -2518,7 +3023,6 @@ export default function Forum({
     [isAdmin, isGuest, normalizedUserEmail, notifyAlert]
   );
 
-  // Hapus atomik langsung pada public.forum_threads (ON DELETE CASCADE otomatis menghapus balasan)
   const executeDeleteThread = useCallback(
     async (targetThread) => {
       if (!targetThread || isGuest || !normalizedUserEmail || !isSupabaseConfigured) return;
@@ -2854,6 +3358,7 @@ export default function Forum({
           content: cleanText,
           type: 'reply',
           mahasiswaMap,
+          mentionDirectory,
           isAnonymous: Boolean(isAnonymousReply),
         }).catch(() => {});
 
@@ -2866,7 +3371,15 @@ export default function Forum({
         return false;
       }
     },
-    [isGuest, normalizedUserEmail, isAdmin, currentUserName, mahasiswaMap, notifyAlert]
+    [
+      isGuest,
+      normalizedUserEmail,
+      isAdmin,
+      currentUserName,
+      mahasiswaMap,
+      mentionDirectory,
+      notifyAlert,
+    ]
   );
 
   const executeDeleteComment = useCallback(
@@ -2959,7 +3472,7 @@ export default function Forum({
             const tagged = resolveMentionedEmails(
               `${t.judul || ''}\n${t.konten || ''}`,
               mahasiswaMap,
-              { excludeEmail: t.author_email }
+              { excludeEmail: t.author_email, mentionDirectory }
             );
             if (!normalizedUserEmail || !tagged.includes(normalizedUserEmail)) {
               return false;
@@ -2974,7 +3487,6 @@ export default function Forum({
           if (count > 0) return false;
         }
         if (authorFilter) {
-          // Jangan bocorkan thread anonim ke filter kontributor publik untuk non-admin
           if (t.is_anonymous && !isAdmin) return false;
           const cleanTarget = authorFilter.replace(/^email:/, '');
           const tAuthorKey =
@@ -3031,6 +3543,7 @@ export default function Forum({
     isGuest,
     normalizedUserEmail,
     mahasiswaMap,
+    mentionDirectory,
     onlyBookmarked,
     bookmarkedIds,
     onlyUnanswered,
@@ -3056,6 +3569,13 @@ export default function Forum({
     if (!activeThreadId) return -1;
     return filteredThreads.findIndex((t) => String(t.id) === String(activeThreadId));
   }, [filteredThreads, activeThreadId]);
+
+  const prevThreadTitle =
+    activeThreadIndex > 0 ? filteredThreads[activeThreadIndex - 1]?.judul || '' : '';
+  const nextThreadTitle =
+    activeThreadIndex !== -1 && activeThreadIndex < filteredThreads.length - 1
+      ? filteredThreads[activeThreadIndex + 1]?.judul || ''
+      : '';
 
   const activeThread = useMemo(() => {
     if (!activeThreadId) return null;
@@ -3095,6 +3615,7 @@ export default function Forum({
     [lightboxMedia]
   );
 
+  // Lightbox Media Lampiran (z-[70])
   const lightboxPopup =
     lightboxMedia &&
     typeof document !== 'undefined' &&
@@ -3105,7 +3626,7 @@ export default function Forum({
         aria-label={lightboxMedia.label || 'Pratinjau Media'}
         data-forum-lightbox="true"
         onClick={() => setLightboxMedia(null)}
-        className="fixed inset-0 z-[10002] bg-[#090E17]/90 backdrop-blur-sm flex flex-col items-center justify-center p-3 sm:p-6 animate-fade-in"
+        className="fixed inset-0 z-[70] portal-modal-backdrop flex flex-col items-center justify-center p-3 sm:p-6 animate-fade-in"
       >
         <div
           onClick={(e) => e.stopPropagation()}
@@ -3120,7 +3641,7 @@ export default function Forum({
                 href={safeLightboxOriginalHref}
                 target="_blank"
                 rel="noopener noreferrer nofollow"
-                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold inline-flex items-center gap-1.5 transition-colors duration-200"
+                className="btn-hero-solid px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
               >
                 <ExternalLink className="w-3.5 h-3.5 text-[#38BDF8]" />
                 <span>Buka Asli</span>
@@ -3129,10 +3650,10 @@ export default function Forum({
             <button
               type="button"
               onClick={() => setLightboxMedia(null)}
-              className="btn-primary px-3 py-1.5 text-xs"
+              aria-label="Tutup pratinjau media"
+              className="btn-hero-solid w-9 h-9 rounded-full flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" />
-              <span>Tutup</span>
             </button>
           </div>
         </div>
@@ -3142,8 +3663,123 @@ export default function Forum({
           src={lightboxMedia.url}
           alt={lightboxMedia.label}
           referrerPolicy="no-referrer"
-          className="max-h-[80vh] max-w-full object-contain rounded-2xl border border-[#38BDF8]/25 shadow-2xl bg-black/40"
+          className="max-h-[80vh] max-w-full object-contain rounded-2xl border border-[#25468A] bg-[#090E17] shadow-[var(--floating-shadow)]"
         />
+      </div>,
+      document.body
+    );
+
+  // Bottom Sheet Filter Akademik Mobile (< lg) — z-50 + surface-overlay 96%
+  const mobileFilterSheet =
+    mobileFilterOpen &&
+    typeof document !== 'undefined' &&
+    createPortal(
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Filter Forum"
+        data-portal-modal="true"
+        onClick={() => setMobileFilterOpen(false)}
+        className="fixed inset-0 z-50 portal-modal-backdrop flex items-end justify-center lg:hidden animate-fade-in"
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="surface-overlay w-full max-w-lg rounded-t-3xl p-5 pb-7 space-y-4 animate-sheet-up"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-widget)]">
+            <div className="flex items-center gap-2">
+              <Filter className="w-4 h-4 text-[var(--accent-cyan)]" />
+              <h3 className="text-sm font-extrabold text-[var(--text-primary)]">Filter</h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileFilterOpen(false)}
+              aria-label="Tutup filter"
+              className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+                Semester
+              </label>
+              <select
+                value={filterSemester}
+                aria-label="Filter semester mobile"
+                onChange={(e) => {
+                  setFilterSemester(e.target.value);
+                  setFilterMatkul('Semua');
+                }}
+                className="w-full px-3.5 py-2.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)]"
+              >
+                <option value="Semua">Semua Semester</option>
+                {daftarSemester.map((smt) => (
+                  <option key={smt} value={smt}>
+                    Semester {smt}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+                Mata Kuliah
+              </label>
+              <select
+                value={filterMatkul}
+                aria-label="Filter mata kuliah mobile"
+                onChange={(e) => setFilterMatkul(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-xs font-semibold text-[var(--text-primary)]"
+              >
+                <option value="Semua">Semua Mata Kuliah</option>
+                <option value="Umum">Umum</option>
+                {matkulFilterOptions.map((nama) => (
+                  <option key={nama} value={nama}>
+                    {nama}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              aria-pressed={onlyUnanswered}
+              onClick={() =>
+                handleSelectFeedMode(onlyUnanswered ? 'terbaru' : 'belum_dijawab')
+              }
+              className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-bold border flex items-center justify-between transition-colors duration-150 cursor-pointer tabular-nums ${
+                onlyUnanswered
+                  ? 'badge-warning'
+                  : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border-[var(--border-widget)]'
+              }`}
+            >
+              <span>Belum Dijawab</span>
+              {unansweredCount > 0 && <span>{unansweredCount}</span>}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 pt-2">
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetAllFilters}
+                className="btn-ghost px-4 py-2.5 text-xs"
+              >
+                Reset
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setMobileFilterOpen(false)}
+              className="btn-primary tactile-btn flex-1 py-2.5 text-xs font-extrabold"
+            >
+              Terapkan
+            </button>
+          </div>
+        </div>
       </div>,
       document.body
     );
@@ -3161,7 +3797,7 @@ export default function Forum({
       {
         id: 'populer',
         label: 'Populer',
-        sub: 'Upvote tertinggi',
+        sub: 'Dukungan tertinggi',
         Icon: Flame,
         iconCls: 'badge-warning',
         badge: null,
@@ -3169,7 +3805,7 @@ export default function Forum({
       {
         id: 'untuk_saya',
         label: 'Untuk Saya',
-        sub: 'Tag & diskusi privat',
+        sub: 'Tag & privat',
         Icon: AtSign,
         iconCls: 'badge-indigo',
         badge: mentionedMeCount > 0 ? mentionedMeCount : null,
@@ -3185,7 +3821,7 @@ export default function Forum({
       {
         id: 'tersimpan',
         label: 'Tersimpan',
-        sub: 'Diskusi pilihanmu',
+        sub: 'Koleksi pilihanmu',
         Icon: Bookmark,
         iconCls: 'badge-royal',
         badge: activeSavedCount > 0 ? activeSavedCount : null,
@@ -3211,31 +3847,31 @@ export default function Forum({
   if (isGuest) {
     return (
       <div className="max-w-lg mx-auto my-8 sm:my-12 animate-fade-in">
-        <div className="surface-card rounded-3xl overflow-hidden text-center">
+        <div className="surface-widget rounded-3xl overflow-hidden text-center">
           <div
             aria-hidden="true"
             className="h-[3px] w-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8]"
           />
           <div className="p-6 sm:p-8 space-y-4">
-            <div className="w-14 h-14 rounded-2xl badge-royal flex items-center justify-center mx-auto">
-              <Lock className="w-7 h-7" />
+            <div className="w-14 h-14 clay-icon badge-royal flex items-center justify-center mx-auto">
+              <Lock className="w-6 h-6" />
             </div>
             <div className="space-y-1.5">
               <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-primary)]">
-                Forum Khusus Anggota
+                Forum Terkunci
               </h2>
-              <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-                Masuk untuk melihat dan ikut berdiskusi bersama anggota kelas.
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                Masuk untuk membuka forum.
               </p>
             </div>
             <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
-                onClick={() => requireLogin?.('forum', 'Masuk untuk mengakses forum diskusi.')}
-                className="btn-primary px-5 py-2.5 text-xs sm:text-sm rounded-full active:scale-95"
+                onClick={() => requireLogin?.('forum', 'Masuk untuk mengakses forum.')}
+                className="btn-primary tactile-btn px-5 py-2.5 text-xs sm:text-sm rounded-full"
               >
                 <LogIn className="w-4 h-4" />
-                <span>Masuk untuk Akses Forum</span>
+                <span>Masuk</span>
               </button>
               {navigateToRoute && (
                 <button
@@ -3243,7 +3879,7 @@ export default function Forum({
                   onClick={() => navigateToRoute('beranda')}
                   className="btn-ghost px-4 py-2.5 text-xs sm:text-sm rounded-full"
                 >
-                  <span>Kembali ke Beranda</span>
+                  <span>Beranda</span>
                 </button>
               )}
             </div>
@@ -3257,14 +3893,11 @@ export default function Forum({
     <div className="max-w-[1380px] mx-auto animate-fade-in">
       {/* GRID 3-KOLOM DESKTOP (3 : 6 : 3) & 1-KOLOM ADAPTIF MOBILE */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* ============================================================
-            KOLOM KIRI (~22% / 3 cols, Sticky Desktop)
-        ============================================================ */}
+        {/* KOLOM KIRI (~22% / 3 cols, Sticky Desktop) */}
         <aside className="hidden lg:block lg:col-span-3 lg:sticky lg:top-20 space-y-4">
-          {/* 1. Kartu Mode Feed */}
           <nav
             aria-label="Mode feed forum"
-            className="surface-card rounded-2xl p-3 space-y-1"
+            className="surface-widget rounded-2xl p-3 space-y-1"
           >
             {feedModeItems.map((item) => {
               const active = activeFeedMode === item.id;
@@ -3275,10 +3908,10 @@ export default function Forum({
                   type="button"
                   aria-pressed={active}
                   onClick={() => handleSelectFeedMode(item.id)}
-                  className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition-all duration-200 active:scale-[0.98] cursor-pointer ${
+                  className={`w-full pl-3 pr-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
                     active
-                      ? 'bg-[var(--accent-royal-soft)] text-[var(--accent-royal)] ring-1 ring-[var(--accent-royal-border)]'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                      ? 'forum-nav-active bg-[var(--accent-royal-soft)] text-[var(--accent-royal)] border border-[var(--accent-royal-border)]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--surface-sub)] hover:text-[var(--text-primary)] border border-transparent'
                   }`}
                 >
                   <span
@@ -3308,11 +3941,10 @@ export default function Forum({
             })}
           </nav>
 
-          {/* 2. Kartu Kategori Umum */}
-          <section className="surface-card rounded-2xl p-3.5 space-y-2.5">
+          <section className="surface-widget rounded-2xl p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2 px-1">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
-                Kategori Umum
+                Kategori
               </h3>
               {filterKategori !== 'Semua' && (
                 <button
@@ -3331,6 +3963,7 @@ export default function Forum({
                 const visual = getKategoriVisualMeta(kat);
                 const KatIcon = visual.Icon;
                 const count = categoryCounts[kat] || 0;
+                const isEmptyCategory = count === 0 && !active;
 
                 return (
                   <button
@@ -3338,14 +3971,16 @@ export default function Forum({
                     type="button"
                     aria-pressed={active}
                     onClick={() => setFilterKategori(active ? 'Semua' : kat)}
-                    className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition-all duration-200 active:scale-[0.98] cursor-pointer ${
+                    className={`group w-full pl-3 pr-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
                       active
-                        ? 'bg-[var(--accent-royal-soft)] ring-1 ring-[var(--accent-royal-border)]'
-                        : 'hover:bg-[var(--bg-subtle)]'
+                        ? 'forum-nav-active bg-[var(--accent-royal-soft)] border border-[var(--accent-royal-border)]'
+                        : isEmptyCategory
+                        ? 'opacity-55 hover:opacity-100 hover:bg-[var(--surface-sub)] border border-transparent'
+                        : 'hover:bg-[var(--surface-sub)] border border-transparent'
                     }`}
                   >
                     <span
-                      className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${visual.iconBgCls}`}
+                      className={`clay-icon w-8 h-8 border flex items-center justify-center shrink-0 group-hover:scale-105 ${visual.iconBgCls}`}
                     >
                       <KatIcon className="w-4 h-4" />
                     </span>
@@ -3357,9 +3992,11 @@ export default function Forum({
                       >
                         {getKategoriLabel(kat)}
                       </p>
-                      <p className="text-[10.5px] text-[var(--text-muted)] tabular-nums mt-0.5">
-                        {count} diskusi aktif
-                      </p>
+                      {count > 0 && (
+                        <p className="text-[10.5px] text-[var(--text-muted)] tabular-nums mt-0.5">
+                          {count} diskusi
+                        </p>
+                      )}
                     </div>
                   </button>
                 );
@@ -3367,20 +4004,19 @@ export default function Forum({
             </div>
           </section>
 
-          {/* 3. Kartu Filter Semester & Mata Kuliah */}
-          <section className="surface-card rounded-2xl p-3.5 space-y-2.5">
+          <section className="surface-widget rounded-2xl p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2 px-1">
               <div className="flex items-center gap-1.5">
                 <Filter className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
-                  Filter Akademik
+                  Filter
                 </h3>
               </div>
               {hasActiveFilters && (
                 <button
                   type="button"
                   onClick={handleResetAllFilters}
-                  className="text-[10.5px] font-bold text-[#E11D48] dark:text-[#FB7185] hover:underline cursor-pointer"
+                  className="text-[10.5px] font-bold text-[var(--status-danger-text)] hover:underline cursor-pointer"
                 >
                   Reset
                 </button>
@@ -3395,7 +4031,7 @@ export default function Forum({
                   setFilterSemester(e.target.value);
                   setFilterMatkul('Semua');
                 }}
-                className="w-full px-3 py-2 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-xl text-xs font-bold text-[var(--text-primary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
+                className="w-full px-3 py-2 bg-[var(--surface-sub)] border border-[var(--border-widget)] rounded-xl text-xs font-bold text-[var(--text-primary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
               >
                 <option value="Semua">Semua Semester</option>
                 {daftarSemester.map((smt) => (
@@ -3409,9 +4045,9 @@ export default function Forum({
                 value={filterMatkul}
                 aria-label="Filter mata kuliah"
                 onChange={(e) => setFilterMatkul(e.target.value)}
-                className="w-full px-3 py-2 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-xl text-xs font-semibold text-[var(--text-secondary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
+                className="w-full px-3 py-2 bg-[var(--surface-sub)] border border-[var(--border-widget)] rounded-xl text-xs font-semibold text-[var(--text-secondary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
               >
-                <option value="Semua">Semua Mata Kuliah</option>
+                <option value="Semua">Semua Matkul</option>
                 <option value="Umum">Umum</option>
                 {matkulFilterOptions.map((nama) => (
                   <option key={nama} value={nama}>
@@ -3423,25 +4059,22 @@ export default function Forum({
           </section>
         </aside>
 
-        {/* ============================================================
-            KOLOM TENGAH (~52% / 6 cols — Area Feed Utama)
-        ============================================================ */}
-        <main className="lg:col-span-6 min-w-0 space-y-4">
-          {/* NAVIGASI MOBILE (< lg): Segmented Tab Bar + Horizontal Kategori + Filter */}
-          <section className="lg:hidden surface-card rounded-2xl overflow-hidden">
+        {/* KOLOM TENGAH (~52% / 6 cols — Area Feed Utama) */}
+        <main className="lg:col-span-6 min-w-0 space-y-3.5">
+          {/* NAVIGASI MOBILE (< lg) */}
+          <section className="lg:hidden surface-widget rounded-2xl overflow-hidden">
             <div
               aria-hidden="true"
               className="h-[2.5px] w-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8]"
             />
             <div className="p-3.5 space-y-2.5">
-              {/* Segmented Tab Bar Mobile */}
               <div className="segmented-control grid grid-cols-4 w-full" role="tablist">
                 {[
                   { id: 'terbaru', label: 'Terbaru', Icon: Clock },
                   { id: 'populer', label: 'Populer', Icon: Flame },
                   {
                     id: 'untuk_saya',
-                    label: mentionedMeCount > 0 ? `Tag (${mentionedMeCount})` : 'Untuk Saya',
+                    label: mentionedMeCount > 0 ? `Tag (${mentionedMeCount})` : 'Tag',
                     Icon: AtSign,
                   },
                   {
@@ -3459,9 +4092,9 @@ export default function Forum({
                       role="tab"
                       aria-selected={active}
                       onClick={() => handleSelectFeedMode(tab.id)}
-                      className={`px-1.5 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-200 cursor-pointer ${
+                      className={`px-1.5 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
                         active
-                          ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
+                          ? 'bg-[var(--accent-royal)] text-white'
                           : 'text-[var(--text-secondary)]'
                       }`}
                     >
@@ -3472,132 +4105,95 @@ export default function Forum({
                 })}
               </div>
 
-              {/* Strip Kategori Umum Horizontal Halus (.scroll-fade-x) */}
-              <div className="scroll-fade-x flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-                {KATEGORI_FORUM.map((kat) => (
+              <div className="flex items-center gap-2">
+                <div className="flex-1 min-w-0 scroll-fade-x flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                  {KATEGORI_FORUM.map((kat) => {
+                    const isActive = filterKategori === kat;
+                    const isEmpty =
+                      kat !== 'Semua' && (categoryCounts[kat] || 0) === 0 && !isActive;
+                    return (
+                      <button
+                        key={kat}
+                        type="button"
+                        aria-pressed={isActive}
+                        onClick={() => setFilterKategori(kat)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors duration-150 active:scale-95 cursor-pointer shrink-0 ${
+                          isActive
+                            ? 'bg-[var(--accent-royal)] text-white border border-[var(--accent-royal)]'
+                            : isEmpty
+                            ? 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border border-[var(--border-widget)] opacity-55 hover:opacity-100'
+                            : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border border-[var(--border-widget)]'
+                        }`}
+                      >
+                        {getKategoriShortLabel(kat)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
-                    key={kat}
                     type="button"
-                    aria-pressed={filterKategori === kat}
-                    onClick={() => setFilterKategori(kat)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors duration-200 active:scale-95 cursor-pointer shrink-0 ${
-                      filterKategori === kat
-                        ? 'bg-[var(--accent-royal)] text-white'
-                        : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
+                    aria-expanded={mobileFilterOpen}
+                    onClick={() => setMobileFilterOpen(true)}
+                    className={`h-9 px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
+                      mobileAcademicFilterCount > 0
+                        ? 'badge-royal'
+                        : 'bg-[var(--surface-sub)] border-[var(--border-widget)] text-[var(--text-secondary)]'
                     }`}
                   >
-                    {getKategoriShortLabel(kat)}
+                    <Filter className="w-3.5 h-3.5" />
+                    <span>Filter</span>
+                    {mobileAcademicFilterCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-[var(--accent-royal)] text-white text-[9.5px] font-black tabular-nums">
+                        {mobileAcademicFilterCount}
+                      </span>
+                    )}
                   </button>
-                ))}
 
-                <button
-                  type="button"
-                  aria-pressed={onlyUnanswered}
-                  onClick={() =>
-                    handleSelectFeedMode(onlyUnanswered ? 'terbaru' : 'belum_dijawab')
-                  }
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors duration-200 cursor-pointer shrink-0 tabular-nums ${
-                    onlyUnanswered
-                      ? 'badge-warning'
-                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
-                  }`}
-                >
-                  Belum Dijawab{unansweredCount > 0 ? ` (${unansweredCount})` : ''}
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    onClick={openExpandableSearch}
+                    aria-label="Cari diskusi"
+                    className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                  </button>
 
-              {/* Filter Semester & Matkul Mobile */}
-              <div className="flex items-center gap-1.5">
-                <select
-                  value={filterSemester}
-                  aria-label="Filter semester mobile"
-                  onChange={(e) => {
-                    setFilterSemester(e.target.value);
-                    setFilterMatkul('Semua');
-                  }}
-                  className="px-2.5 py-1.5 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-xl text-[11px] font-bold text-[var(--text-primary)]"
-                >
-                  <option value="Semua">Semua SMT</option>
-                  {daftarSemester.map((smt) => (
-                    <option key={smt} value={smt}>
-                      SMT {smt}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  value={filterMatkul}
-                  aria-label="Filter matkul mobile"
-                  onChange={(e) => setFilterMatkul(e.target.value)}
-                  className="flex-1 min-w-0 px-2.5 py-1.5 bg-[var(--bg-subtle)] border border-[var(--border-subtle)] rounded-xl text-[11px] font-semibold text-[var(--text-secondary)]"
-                >
-                  <option value="Semua">Semua Matkul</option>
-                  <option value="Umum">Umum</option>
-                  {matkulFilterOptions.map((nama) => (
-                    <option key={nama} value={nama}>
-                      {nama}
-                    </option>
-                  ))}
-                </select>
-
-                <button
-                  type="button"
-                  onClick={openExpandableSearch}
-                  aria-label="Cari diskusi"
-                  className="w-8 h-8 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-200 active:scale-95 shrink-0 cursor-pointer"
-                >
-                  <Search className="w-3.5 h-3.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => fetchForumData(true)}
-                  disabled={refreshing}
-                  aria-label="Segarkan"
-                  className="w-8 h-8 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-200 active:scale-95 disabled:opacity-50 shrink-0 cursor-pointer"
-                >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${
-                      refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''
-                    }`}
-                  />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => fetchForumData(true)}
+                    disabled={refreshing}
+                    aria-label="Segarkan forum"
+                    className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        refreshing
+                          ? 'animate-spin text-[var(--accent-royal)]'
+                          : spinRefreshOnce
+                          ? 'animate-spin-once text-[var(--accent-royal)]'
+                          : ''
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
             </div>
           </section>
 
-          {/* BAR PENCARIAN & HEADER RINGKAS FEED */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+          {/* HEADER STRIP TIPIS (z-20) */}
+          <div className="forum-header-strip hidden lg:flex items-center justify-between gap-2 px-3.5 py-2 rounded-2xl relative z-20">
             <div className="flex items-center gap-2 min-w-0">
-              <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tracking-tight">
-                Forum Diskusi
+              <h2 className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] tracking-tight">
+                Forum
               </h2>
-              {authorFilter && (
-                <span className="badge-royal inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold">
-                  <span className="truncate max-w-[120px]">{selectedAuthorLabel}</span>
-                  <button
-                    type="button"
-                    onClick={() => setAuthorFilter('')}
-                    aria-label="Hapus filter kontributor"
-                    className="cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              )}
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={handleResetAllFilters}
-                  className="badge-danger hover:opacity-90 px-2.5 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-200 cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Reset Filter</span>
-                </button>
-              )}
+              <span className="badge-indigo text-[10.5px] font-extrabold px-2 py-0.2 rounded-full tabular-nums">
+                {filteredThreads.length}
+              </span>
             </div>
 
-            <div className="hidden lg:flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5">
               {searchExpanded || searchQuery ? (
                 <div className="relative w-56 animate-fade-in">
                   <Search className="w-3.5 h-3.5 text-[var(--accent-cyan)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -3620,7 +4216,7 @@ export default function Forum({
                       if (!searchQuery.trim()) setSearchExpanded(false);
                     }}
                     placeholder="Cari topik, matkul..."
-                    className="w-full pl-8 pr-7 py-1.5 bg-[var(--bg-surface)] border border-[var(--accent-royal-border)] rounded-full text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
+                    className="w-full pl-8 pr-8 py-1.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--accent-royal-border)] rounded-full text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                   />
                   <button
                     type="button"
@@ -3631,7 +4227,7 @@ export default function Forum({
                       setSearchExpanded(false);
                     }}
                     aria-label="Tutup pencarian"
-                    className="w-5 h-5 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                    className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -3641,8 +4237,8 @@ export default function Forum({
                   type="button"
                   onClick={openExpandableSearch}
                   aria-label="Cari diskusi"
-                  title="Cari (/)"
-                  className="w-8 h-8 rounded-full bg-transparent hover:bg-[var(--bg-muted)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer"
+                  title="Cari diskusi"
+                  className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
                 >
                   <Search className="w-3.5 h-3.5" />
                 </button>
@@ -3653,12 +4249,16 @@ export default function Forum({
                 onClick={() => fetchForumData(true)}
                 disabled={refreshing}
                 aria-label="Segarkan forum"
-                title="Segarkan"
-                className="w-8 h-8 rounded-full bg-transparent hover:bg-[var(--bg-muted)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-all duration-200 active:scale-95 disabled:opacity-50 cursor-pointer"
+                title="Segarkan forum"
+                className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${
-                    refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''
+                    refreshing
+                      ? 'animate-spin text-[var(--accent-royal)]'
+                      : spinRefreshOnce
+                      ? 'animate-spin-once text-[var(--accent-royal)]'
+                      : ''
                   }`}
                 />
               </button>
@@ -3685,7 +4285,7 @@ export default function Forum({
                   }
                 }}
                 placeholder="Cari judul, isi, atau matkul..."
-                className="w-full pl-9 pr-9 py-2 bg-[var(--bg-surface)] border border-[var(--accent-royal-border)] rounded-2xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
+                className="w-full pl-9 pr-9 py-2 bg-[var(--surface-widget)] border border-[var(--accent-royal-border)] rounded-2xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
               />
               <button
                 type="button"
@@ -3695,7 +4295,7 @@ export default function Forum({
                   setSearchExpanded(false);
                 }}
                 aria-label="Tutup pencarian"
-                className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -3703,7 +4303,7 @@ export default function Forum({
           )}
 
           {/* INLINE COMPOSER BAR */}
-          <section className="surface-card rounded-2xl overflow-hidden transition-all duration-200">
+          <section className="surface-widget rounded-2xl overflow-hidden">
             {!composerExpanded ? (
               <div
                 role="button"
@@ -3715,24 +4315,24 @@ export default function Forum({
                     handleExpandComposer();
                   }
                 }}
-                className="w-full px-3.5 sm:px-4 py-3 flex items-center gap-3 text-left hover:bg-[var(--bg-subtle)] transition-colors duration-200 cursor-pointer"
+                className="w-full px-3.5 sm:px-4 py-3 flex items-center gap-3 text-left hover:bg-[var(--surface-sub)] transition-colors duration-150 cursor-pointer"
               >
                 <SafeAvatar
                   src={myProfile.avatarUrl}
                   alt={myProfile.displayName}
-                  className="w-9 h-9 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
+                  className="w-9 h-9 rounded-full object-cover border border-[var(--border-solid)] shrink-0 bg-[var(--surface-1)]"
                   fallback={
-                    <span className="w-9 h-9 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-xs font-extrabold inline-flex items-center justify-center shrink-0">
+                    <span className="w-9 h-9 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] text-xs font-extrabold inline-flex items-center justify-center shrink-0">
                       {getInitials(myProfile.displayName)}
                     </span>
                   }
                 />
-                <div className="flex-1 min-w-0 px-3.5 py-2 rounded-full bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-xs sm:text-[13px] text-[var(--text-muted)] font-medium truncate">
+                <div className="flex-1 min-w-0 px-3.5 py-2 rounded-full bg-[var(--surface-sub)] border border-[var(--border-widget)] text-xs sm:text-[13px] text-[var(--text-muted)] font-medium truncate">
                   {hasDraft
                     ? `Lanjutkan draft: ${newJudul.trim() || 'Diskusi baru...'}`
-                    : 'Mulai diskusi, tanya jawab, atau berbagi info...'}
+                    : 'Mulai diskusi...'}
                 </div>
-                <span className="btn-primary px-3.5 py-2 text-xs rounded-full shrink-0 active:scale-95">
+                <span className="btn-primary tactile-btn px-3.5 py-2 text-xs rounded-full shrink-0">
                   {hasDraft ? 'Lanjut' : 'Buat Post'}
                 </span>
               </div>
@@ -3741,8 +4341,7 @@ export default function Forum({
                 onSubmit={handleCreateThread}
                 className="p-4 sm:p-5 space-y-3.5 animate-fade-in"
               >
-                {/* Header Composer */}
-                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-subtle)]">
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-widget)]">
                   <div className="flex items-center gap-2.5 min-w-0">
                     {isAnonymousPost ? (
                       <span className="w-8 h-8 rounded-full bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)] inline-flex items-center justify-center shrink-0">
@@ -3752,9 +4351,9 @@ export default function Forum({
                       <SafeAvatar
                         src={myProfile.avatarUrl}
                         alt={myProfile.displayName}
-                        className="w-8 h-8 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
+                        className="w-8 h-8 rounded-full object-cover border border-[var(--border-solid)] shrink-0 bg-[var(--surface-1)]"
                         fallback={
-                          <span className="w-8 h-8 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-[11px] font-extrabold inline-flex items-center justify-center shrink-0">
+                          <span className="w-8 h-8 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] text-[11px] font-extrabold inline-flex items-center justify-center shrink-0">
                             {getInitials(myProfile.displayName)}
                           </span>
                         }
@@ -3777,7 +4376,7 @@ export default function Forum({
                       <button
                         type="button"
                         onClick={handleRequestClearDraft}
-                        className="badge-warning hover:opacity-90 px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-200 cursor-pointer"
+                        className="badge-warning px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer"
                       >
                         <RotateCcw className="w-3 h-3" />
                         <span>Reset</span>
@@ -3790,28 +4389,27 @@ export default function Forum({
                         setMentionState(null);
                       }}
                       aria-label="Tutup composer"
-                      className="w-8 h-8 rounded-full bg-transparent hover:bg-[var(--bg-muted)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-200 active:scale-95 cursor-pointer"
+                      className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
 
-                {/* Sakelar Mode Anonim & Khusus Mention */}
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     role="switch"
                     aria-checked={isAnonymousPost}
                     onClick={() => setIsAnonymousPost((prev) => !prev)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
                       isAnonymousPost
-                        ? 'bg-[#0F172A] text-[#38BDF8] border-[#38BDF8]/65 dark:bg-sky-500/20 dark:text-[#38BDF8]'
-                        : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                        ? 'bg-[#0C2538] text-[#38BDF8] border-[#154C73]'
+                        : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     <EyeOff className="w-3.5 h-3.5" />
-                    <span>Posting Anonim</span>
+                    <span>Anonim</span>
                     <span
                       className={`ml-0.5 text-[10px] px-1.5 py-0.2 rounded-full ${
                         isAnonymousPost
@@ -3828,10 +4426,10 @@ export default function Forum({
                     role="switch"
                     aria-checked={isMentionOnlyPost}
                     onClick={() => setIsMentionOnlyPost((prev) => !prev)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition-all duration-200 active:scale-95 cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
                       isMentionOnlyPost
-                        ? 'bg-[#4F46E5] text-white border-[#4F46E5] dark:bg-indigo-500/25 dark:text-[#A5B4FC] dark:border-[#818CF8]/60'
-                        : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                        ? 'bg-[#4F46E5] text-white border-[#4F46E5] dark:bg-[#1B1F44] dark:text-[#A5B4FC] dark:border-[#4338CA]'
+                        : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     <Lock className="w-3.5 h-3.5" />
@@ -3848,7 +4446,6 @@ export default function Forum({
                   </button>
                 </div>
 
-                {/* Banner Status Khusus Mention */}
                 {isMentionOnlyPost && (
                   <div
                     className={`p-2.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 animate-fade-in ${
@@ -3859,11 +4456,11 @@ export default function Forum({
                       <AtSign className="w-3.5 h-3.5 shrink-0" />
                       {resolvedMentionEmails.length > 0 ? (
                         <span className="truncate font-semibold">
-                          Hanya terlihat untuk: <b>{resolvedMentionLabels.join(', ')}</b>
+                          Khusus untuk: <b>{resolvedMentionLabels.join(', ')}</b>
                         </span>
                       ) : (
                         <span className="font-bold">
-                          Wajib tag minimal 1 mahasiswa (@nama atau @nim) di isi diskusi.
+                          Wajib tag minimal 1 mahasiswa (@nama atau @nim).
                         </span>
                       )}
                     </div>
@@ -3872,18 +4469,17 @@ export default function Forum({
                       onClick={() => handleInsertSnippet('@', '', '')}
                       className="btn-ghost px-2 py-0.5 text-[11px] font-extrabold shrink-0"
                     >
-                      + Tag Mahasiswa
+                      + Tag
                     </button>
                   </div>
                 )}
 
-                {/* Pemilih Kategori Umum, Semester, Matkul & Template */}
                 <div className="flex flex-wrap items-center gap-2">
                   <select
                     value={newKategori}
                     onChange={(e) => setNewKategori(e.target.value)}
                     aria-label="Kategori diskusi"
-                    className="px-2.5 py-1.5 bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
+                    className="px-2.5 py-1.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                   >
                     {kategoriNavItems.map((k) => (
                       <option key={k} value={k}>
@@ -3896,7 +4492,7 @@ export default function Forum({
                     value={newSemester}
                     onChange={(e) => handleChangeNewSemester(e.target.value)}
                     aria-label="Semester diskusi"
-                    className="px-2.5 py-1.5 bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
+                    className="px-2.5 py-1.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                   >
                     {daftarSemester.map((smt) => (
                       <option key={smt} value={smt}>
@@ -3909,7 +4505,7 @@ export default function Forum({
                     value={newMatkul}
                     onChange={(e) => setNewMatkul(e.target.value)}
                     aria-label="Mata kuliah diskusi"
-                    className="px-2.5 py-1.5 bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-xl text-xs font-medium text-[var(--text-primary)] max-w-[180px] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
+                    className="px-2.5 py-1.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-xs font-medium text-[var(--text-primary)] max-w-[180px] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                   >
                     <option value="Umum">Umum</option>
                     {matkulFormOptions.map((m) => (
@@ -3933,7 +4529,6 @@ export default function Forum({
                   </div>
                 </div>
 
-                {/* Judul */}
                 <div className="relative">
                   <input
                     ref={newJudulRef}
@@ -3942,21 +4537,21 @@ export default function Forum({
                     value={newJudul}
                     aria-label="Judul diskusi"
                     onChange={(e) => setNewJudul(e.target.value)}
-                    placeholder="Judul diskusi atau topik..."
-                    className="w-full px-3.5 py-2.5 pr-16 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
+                    placeholder="Judul diskusi..."
+                    className="w-full px-3.5 py-2.5 pr-16 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                   />
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
                     {newJudul.length}/{MAX_JUDUL_LENGTH}
                   </span>
                 </div>
 
-                {/* Toolbar Format + Switch Tulis/Pratinjau */}
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1">
                       <button
                         type="button"
                         onClick={() => handleInsertSnippet('**', '**', 'teks')}
+                        aria-label="Teks tebal"
                         className="btn-ghost px-2 py-1 text-[11px]"
                       >
                         <Bold className="w-3 h-3" />
@@ -3964,6 +4559,7 @@ export default function Forum({
                       <button
                         type="button"
                         onClick={() => handleInsertSnippet('`', '`', 'kode')}
+                        aria-label="Teks kode"
                         className="btn-ghost px-2 py-1 text-[11px]"
                       >
                         <Code className="w-3 h-3" />
@@ -3971,6 +4567,7 @@ export default function Forum({
                       <button
                         type="button"
                         onClick={() => handleInsertSnippet('\n> ', '', 'kutipan')}
+                        aria-label="Kutipan"
                         className="btn-ghost px-2 py-1 text-[11px]"
                       >
                         <Quote className="w-3 h-3" />
@@ -3985,14 +4582,20 @@ export default function Forum({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <div className="segmented-control p-0.5 rounded-lg">
+                      <div className="segmented-control p-0.5 rounded-lg grid grid-cols-2 relative">
+                        <span
+                          aria-hidden="true"
+                          className={`absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-[var(--accent-royal)] transition-transform duration-150 pointer-events-none ${
+                            composerTab === 'preview' ? 'translate-x-full' : 'translate-x-0'
+                          }`}
+                        />
                         <button
                           type="button"
                           aria-pressed={composerTab === 'write'}
                           onClick={() => setComposerTab('write')}
-                          className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold transition-colors duration-200 cursor-pointer ${
+                          className={`relative z-10 px-2.5 py-0.5 rounded-md text-[10.5px] font-extrabold transition-colors duration-150 cursor-pointer ${
                             composerTab === 'write'
-                              ? 'bg-[var(--accent-royal)] text-white'
+                              ? 'text-white'
                               : 'text-[var(--text-secondary)]'
                           }`}
                         >
@@ -4002,9 +4605,9 @@ export default function Forum({
                           type="button"
                           aria-pressed={composerTab === 'preview'}
                           onClick={() => setComposerTab('preview')}
-                          className={`px-2 py-0.5 rounded-md text-[10.5px] font-extrabold inline-flex items-center gap-1 transition-colors duration-200 cursor-pointer ${
+                          className={`relative z-10 px-2.5 py-0.5 rounded-md text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
                             composerTab === 'preview'
-                              ? 'bg-[var(--accent-royal)] text-white'
+                              ? 'text-white'
                               : 'text-[var(--text-secondary)]'
                           }`}
                         >
@@ -4019,9 +4622,12 @@ export default function Forum({
                   </div>
 
                   {composerTab === 'preview' ? (
-                    <div className="w-full min-h-[88px] p-3.5 bg-[var(--bg-subtle)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-secondary)] leading-relaxed whitespace-pre-line">
+                    <div className="w-full min-h-[88px] p-3.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-secondary)] leading-relaxed whitespace-pre-line animate-fade-in">
                       {newKonten.trim() ? (
-                        <InlineFormattedSnippet text={newKonten} />
+                        <InlineFormattedSnippet
+                          text={newKonten}
+                          mentionDirectory={mentionDirectory}
+                        />
                       ) : (
                         <span className="text-xs text-[var(--text-muted)]">Belum ada teks.</span>
                       )}
@@ -4091,48 +4697,68 @@ export default function Forum({
                             handleCreateThread(e);
                           }
                         }}
-                        placeholder="Tulis detail diskusi atau bagikan informasi... (@mention)"
-                        className="w-full p-3.5 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
+                        placeholder="Tulis detail diskusi... (@mention)"
+                        className={`w-full p-3.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-150 ${
+                          isAnonymousPost
+                            ? 'border-[#6366F1] ring-1 ring-[#6366F1]/35 focus:ring-[#6366F1]/45 focus:border-[#6366F1]'
+                            : 'border-[var(--border-strong)] focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)]'
+                        }`}
                       />
 
                       {mentionState && filteredMentions.length > 0 && (
-                        <div className="liquid-glass-strong mt-1.5 rounded-xl overflow-hidden z-20 animate-fade-in">
-                          <div className="px-3 py-1.5 bg-[var(--bg-subtle)] border-b border-[var(--border-subtle)] flex items-center justify-between text-[10px] font-bold text-[var(--text-muted)]">
-                            <span>Mention</span>
-                            <span>↑↓ • Enter</span>
+                        <div className="surface-overlay mt-1.5 rounded-xl overflow-hidden z-30 animate-scale-fade">
+                          <div className="px-3 py-1.5 bg-[var(--surface-sub)] border-b border-[var(--border-widget)] text-[10px] font-bold text-[var(--text-muted)]">
+                            Pilih Anggota
                           </div>
-                          <div className="max-h-44 overflow-y-auto divide-y divide-[var(--border-subtle)]">
+                          <div
+                            role="listbox"
+                            aria-label="Daftar saran mention"
+                            className="max-h-44 overflow-y-auto divide-y divide-[var(--border-widget)]"
+                          >
                             {filteredMentions.map((cand, idx) => {
                               const active = idx === mentionActiveIdx;
                               return (
                                 <button
                                   key={cand.handle}
                                   type="button"
+                                  role="option"
+                                  aria-selected={active}
                                   onMouseDown={(e) => {
                                     e.preventDefault();
                                     handleSelectMention(cand);
                                   }}
-                                  className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors duration-200 cursor-pointer ${
+                                  className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors duration-150 cursor-pointer ${
                                     active
                                       ? 'bg-[var(--accent-royal-soft)]'
-                                      : 'hover:bg-[var(--bg-subtle)]'
+                                      : 'hover:bg-[var(--surface-sub)]'
                                   }`}
                                 >
                                   <div className="flex items-center gap-2 min-w-0">
                                     <SafeAvatar
                                       src={cand.avatarUrl}
-                                      alt={cand.label}
-                                      className="w-6 h-6 rounded-full object-cover border border-[var(--border-subtle)] shrink-0 bg-[var(--bg-surface)]"
+                                      alt={cand.nama || cand.label}
+                                      className="w-6 h-6 rounded-full object-cover border border-[var(--border-solid)] shrink-0 bg-[var(--surface-1)]"
                                       fallback={
-                                        <span className="w-6 h-6 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#38BDF8]/35 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
-                                          {getInitials(cand.label)}
+                                        <span className="w-6 h-6 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
+                                          {getInitials(cand.nama || cand.label)}
                                         </span>
                                       }
                                     />
                                     <div className="min-w-0">
-                                      <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
-                                        {cand.label}
-                                      </p>
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+                                          {cand.nama || cand.label}
+                                        </p>
+                                        {cand.role && cand.role !== 'Anggota' && (
+                                          <span
+                                            className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded-full shrink-0 ${
+                                              cand.isMod ? 'badge-danger' : 'badge-indigo'
+                                            }`}
+                                          >
+                                            {cand.role}
+                                          </span>
+                                        )}
+                                      </div>
                                       {cand.subLabel && (
                                         <p className="text-[10px] text-[var(--text-muted)] truncate">
                                           {cand.subLabel}
@@ -4154,9 +4780,9 @@ export default function Forum({
                 </div>
 
                 {/* Lampiran Link (Maks. 4) */}
-                <div className="surface-subcard p-3 rounded-xl space-y-2.5">
+                <div className="surface-sub p-3 rounded-xl space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                    <span className="text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 tabular-nums">
                       <Paperclip className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                       <span>
                         Lampiran ({newLinks.length}/{MAX_ATTACHMENTS})
@@ -4180,10 +4806,10 @@ export default function Forum({
                           href={plat.url}
                           target="_blank"
                           rel="noopener noreferrer nofollow"
-                          className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-bold inline-flex items-center gap-1 transition ${plat.badgeCls}`}
+                          className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-bold inline-flex items-center gap-1 transition-colors ${plat.badgeCls}`}
                         >
                           <span>{plat.name}</span>
-                          <ExternalLink className="w-2.5 h-2.5 opacity-75" />
+                          <ExternalLink className="w-2.5 h-2.5" />
                         </a>
                       ))}
                     </div>
@@ -4210,11 +4836,11 @@ export default function Forum({
                                 setLinkInput('');
                               }
                             }}
-                            placeholder="Tempel link HTTPS (Instagram, Giphy, YouTube, Drive)..."
-                            className={`w-full pl-8 pr-24 py-2 bg-[var(--bg-surface)] border rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-200 ${
+                            placeholder="Tempel link HTTPS (YouTube, Instagram, Giphy, Drive)..."
+                            className={`w-full pl-8 pr-24 py-2 bg-[var(--surface-1)] border rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-150 ${
                               !linkInputValidation.empty && !linkInputValidation.valid
-                                ? 'border-[#E11D48] dark:border-[#FB7185] focus:ring-rose-500/30'
-                                : 'border-[var(--border-strong)] focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)]'
+                                ? 'border-[var(--status-danger-text)] focus:ring-[var(--status-danger-border)]'
+                                : 'border-[var(--border-strong)] focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)]'
                             }`}
                           />
                           {linkInputValidation.info && (
@@ -4228,16 +4854,16 @@ export default function Forum({
                           type="button"
                           disabled={linkInputValidation.empty || !linkInputValidation.valid}
                           onClick={handleCommitLinkInput}
-                          className="btn-primary px-3 py-2 text-xs shrink-0 disabled:opacity-45"
+                          className="btn-ghost px-3 py-2 text-xs shrink-0 disabled:opacity-45"
                         >
                           {editingLinkIdx !== null ? (
                             <>
-                              <Check className="w-3.5 h-3.5" />
+                              <Check className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                               <span>Simpan</span>
                             </>
                           ) : (
                             <>
-                              <Plus className="w-3.5 h-3.5" />
+                              <Plus className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                               <span>Tambah</span>
                             </>
                           )}
@@ -4259,7 +4885,7 @@ export default function Forum({
                       </div>
 
                       {!linkInputValidation.empty && !linkInputValidation.valid && (
-                        <p className="text-[11px] font-semibold text-[#E11D48] dark:text-[#FB7185] inline-flex items-center gap-1">
+                        <p className="text-[11px] font-semibold text-[var(--status-danger-text)] inline-flex items-center gap-1">
                           <AlertCircle className="w-3 h-3 shrink-0" />
                           <span>{linkInputValidation.error}</span>
                         </p>
@@ -4279,7 +4905,7 @@ export default function Forum({
                               className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs ${
                                 isEditingThis
                                   ? 'bg-[var(--accent-royal-soft)] border-[var(--accent-royal-border)]'
-                                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
+                                  : 'bg-[var(--surface-1)] border-[var(--border-solid)]'
                               }`}
                             >
                               <div className="flex items-center gap-2 min-w-0">
@@ -4295,7 +4921,7 @@ export default function Forum({
                                   type="button"
                                   onClick={() => handleStartEditLink(idx)}
                                   aria-label="Edit lampiran"
-                                  className="p-1 rounded-full text-[var(--text-muted)] hover:text-[#D97706] dark:hover:text-[#FBBF24] hover:bg-amber-500/12 transition-colors duration-200 cursor-pointer"
+                                  className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--status-warning-text)] hover:bg-[var(--status-warning-bg)] transition-colors duration-150 cursor-pointer"
                                 >
                                   <Edit3 className="w-3.5 h-3.5" />
                                 </button>
@@ -4303,7 +4929,7 @@ export default function Forum({
                                   type="button"
                                   onClick={() => handleRemoveLink(idx)}
                                   aria-label="Hapus lampiran"
-                                  className="p-1 rounded-full text-[var(--text-muted)] hover:text-[#E11D48] dark:hover:text-[#FB7185] hover:bg-rose-500/12 transition-colors duration-200 cursor-pointer"
+                                  className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] transition-colors duration-150 cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -4322,7 +4948,7 @@ export default function Forum({
                   )}
                 </div>
 
-                {/* Tombol Posting */}
+                {/* Tombol Posting Utama */}
                 <div className="flex items-center justify-end pt-0.5">
                   <button
                     type="submit"
@@ -4332,7 +4958,7 @@ export default function Forum({
                       !newKonten.trim() ||
                       (isMentionOnlyPost && resolvedMentionEmails.length === 0)
                     }
-                    className="btn-primary px-5 py-2 text-xs rounded-full active:scale-95"
+                    className="btn-primary tactile-btn px-5 py-2 text-xs rounded-full"
                   >
                     {submitting ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -4346,19 +4972,54 @@ export default function Forum({
             )}
           </section>
 
+          {/* DERETAN PILL FILTER AKTIF */}
+          {activeFilterPills.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 px-0.5 animate-fade-in">
+              {activeFilterPills.map((pill) => (
+                <span
+                  key={pill.id}
+                  className="badge-royal inline-flex items-center gap-1 pl-2.5 pr-1.5 py-0.5 rounded-full text-[11px] font-bold"
+                >
+                  <span className="truncate max-w-[160px]">{pill.label}</span>
+                  <button
+                    type="button"
+                    onClick={pill.onClear}
+                    aria-label={`Hapus filter ${pill.label}`}
+                    className="w-4 h-4 rounded-full hover:bg-[var(--surface-1)] flex items-center justify-center cursor-pointer transition-colors duration-150"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+
+              {activeFilterPills.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={handleResetAllFilters}
+                  className="text-[11px] font-extrabold text-[var(--status-danger-text)] hover:underline px-1.5 py-0.5 cursor-pointer"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          )}
+
           {/* DAFTAR KARTU THREAD HORIZONTAL */}
           {loading ? (
             <ForumStreamSkeleton />
           ) : filteredThreads.length === 0 ? (
-            <div className="surface-card rounded-2xl p-10 text-center border-dashed space-y-3">
+            <div className="surface-widget rounded-2xl p-10 text-center border-dashed space-y-3 animate-fade-in">
+              <div className="w-12 h-12 clay-icon badge-info flex items-center justify-center mx-auto">
+                <MessageSquare className="w-6 h-6" />
+              </div>
               <p className="text-xs font-semibold text-[var(--text-muted)]">
-                {hasActiveFilters ? 'Belum ada diskusi yang cocok.' : 'Belum ada diskusi.'}
+                {hasActiveFilters ? 'Belum ada diskusi cocok.' : 'Belum ada diskusi.'}
               </p>
               {hasActiveFilters && (
                 <button
                   type="button"
                   onClick={handleResetAllFilters}
-                  className="btn-primary px-4 py-1.5 text-xs rounded-full"
+                  className="btn-primary tactile-btn px-4 py-1.5 text-xs rounded-full"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reset Filter</span>
@@ -4368,15 +5029,17 @@ export default function Forum({
           ) : (
             <div className="space-y-3">
               {displayedThreads.map((thread) => {
+                const tidStr = String(thread.id);
                 const upvoteList = Array.isArray(thread.upvotes) ? thread.upvotes : [];
                 const isUpvoted =
                   !isGuest && upvoteList.some((em) => normalizeEmail(em) === normalizedUserEmail);
-                const isBookmarked = bookmarkedIds.includes(String(thread.id));
-                const threadComments = commentsByThreadId.get(String(thread.id)) || [];
+                const isBookmarked = bookmarkedIds.includes(tidStr);
+                const threadComments = commentsByThreadId.get(tidStr) || [];
+                const recentActivity = recentActivityByThreadId.get(tidStr);
                 const hasSolution = Boolean(
                   thread.solution_comment_id ||
-                    solutionsMap[String(thread.id)] ||
-                    topCommentIdByThread[String(thread.id)]
+                    solutionsMap[tidStr] ||
+                    topCommentIdByThread[tidStr]
                 );
                 const createdMs = new Date(thread.created_at).getTime();
                 const isNewSinceVisit =
@@ -4387,6 +5050,10 @@ export default function Forum({
                 const authorInfo = resolveAuthorProfile(thread.author_email, thread.author_name, {
                   isAnonymous: Boolean(thread.is_anonymous),
                 });
+                const isOwner =
+                  !isGuest &&
+                  Boolean(normalizedUserEmail) &&
+                  normalizeEmail(thread.author_email) === normalizedUserEmail;
 
                 return (
                   <ThreadHorizontalCard
@@ -4396,22 +5063,29 @@ export default function Forum({
                     isUpvoted={isUpvoted}
                     upvoteCount={upvoteList.length}
                     replyCount={threadComments.length}
+                    recentResponders={recentActivity?.responders || EMPTY_ARRAY}
+                    latestReplyAt={recentActivity?.latestReplyAt || null}
                     isBookmarked={isBookmarked}
                     hasSolution={hasSolution}
                     isNewSinceVisit={isNewSinceVisit}
                     isAdmin={isAdmin}
+                    isOwner={isOwner}
+                    mentionDirectory={mentionDirectory}
                     onOpen={handleOpenThreadModal}
                     onToggleUpvote={handleToggleUpvote}
                     onToggleBookmark={handleToggleBookmark}
                     onShare={handleShareThreadInfo}
+                    onOpenInNewTab={handleOpenThreadInNewTab}
+                    onReport={handleReportThread}
                     onDelete={handleRequestDeleteThread}
+                    onOpenProfile={handleOpenProfile}
                   />
                 );
               })}
 
               {hasMoreThreads && (
                 <div className="flex flex-col items-center gap-2 pt-2">
-                  <span className="text-[11px] font-semibold text-[var(--text-muted)] tabular-nums">
+                  <span className="text-[11px] font-semibold text-[var(--canvas-muted)] tabular-nums">
                     {displayedThreads.length} / {filteredThreads.length} diskusi
                   </span>
                   <button
@@ -4434,7 +5108,7 @@ export default function Forum({
             </div>
           )}
 
-          {/* WIDGET TUMPUKAN BAWAH MOBILE (< lg): Agenda Kelas + Diskusi Hangat + Klasemen */}
+          {/* WIDGET TUMPUKAN BAWAH MOBILE (< lg) */}
           <div className="lg:hidden space-y-4 pt-2">
             <AgendaKelasCard
               activeTugasList={activeTugasList}
@@ -4451,7 +5125,7 @@ export default function Forum({
               externalMahasiswaMap={mahasiswaMap}
               onOpenThread={handleOpenThreadById}
               onViewAll={handleViewAllHot}
-              viewAllLabel="Lihat semua"
+              viewAllLabel="Semua"
             />
 
             <ForumLeaderboardBar
@@ -4461,15 +5135,14 @@ export default function Forum({
               ranking={ranking}
               selectedAuthor={authorFilter}
               onSelectAuthor={setAuthorFilter}
+              onOpenProfile={handleOpenProfile}
               variant="sidebar"
               maxItems={5}
             />
           </div>
         </main>
 
-        {/* ============================================================
-            KOLOM KANAN (~26% / 3 cols, Sticky Desktop)
-        ============================================================ */}
+        {/* KOLOM KANAN (~26% / 3 cols, Sticky Desktop) */}
         <aside className="hidden lg:block lg:col-span-3 lg:sticky lg:top-20 space-y-4">
           <AgendaKelasCard
             activeTugasList={activeTugasList}
@@ -4486,7 +5159,7 @@ export default function Forum({
             externalMahasiswaMap={mahasiswaMap}
             onOpenThread={handleOpenThreadById}
             onViewAll={handleViewAllHot}
-            viewAllLabel="Lihat semua"
+            viewAllLabel="Semua"
           />
 
           <ForumLeaderboardBar
@@ -4496,6 +5169,7 @@ export default function Forum({
             ranking={ranking}
             selectedAuthor={authorFilter}
             onSelectAuthor={setAuthorFilter}
+            onOpenProfile={handleOpenProfile}
             variant="sidebar"
             maxItems={5}
           />
@@ -4519,10 +5193,13 @@ export default function Forum({
             reactionsMap={activeThreadReactions}
             localAgrees={localAgrees}
             votingThreadId={votingThreadId}
-            mentionCandidates={mentionCandidates}
+            mentionCandidates={mentionDirectory.candidates}
+            mentionDirectory={mentionDirectory}
             resolveAuthorProfile={resolveAuthorProfile}
             hasPrevThread={activeThreadIndex > 0}
             hasNextThread={activeThreadIndex !== -1 && activeThreadIndex < filteredThreads.length - 1}
+            prevThreadTitle={prevThreadTitle}
+            nextThreadTitle={nextThreadTitle}
             onPrevThread={() => handleNavigateThread(-1)}
             onNextThread={() => handleNavigateThread(1)}
             onClose={closeThreadModal}
@@ -4540,6 +5217,7 @@ export default function Forum({
             onToggleAgree={handleToggleAgree}
             onToggleSolution={handleToggleSolution}
             onOpenLightbox={setLightboxMedia}
+            onOpenProfile={handleOpenProfile}
             requireLogin={requireLogin}
             notifyAlert={notifyAlert}
             triggerAutoToast={triggerAutoToast}
@@ -4547,6 +5225,18 @@ export default function Forum({
         </Suspense>
       )}
 
+      {/* Kartu Profil Anggota Terpusat */}
+      <UserProfileCardModal
+        isOpen={Boolean(profileModalTarget)}
+        onClose={handleCloseProfile}
+        profile={profileModalTarget}
+        scoreMap={scoreMap}
+        currentUserEmail={normalizedUserEmail}
+        isCurrentUserAdmin={isAdmin}
+        isGuest={isGuest}
+      />
+
+      {mobileFilterSheet}
       {lightboxPopup}
     </div>
   );

@@ -190,7 +190,7 @@ export default function AdminMahasiswa({
   const [mahasiswaList, setMahasiswaList] = useState(
     () => initialCache?.mahasiswaList || []
   );
-  // Map in-memory (tidak disimpan ke localStorage) untuk kode_aktivasi & verified_at per mahasiswa_id
+  // Map in-memory (tidak disimpan ke localStorage) untuk kode_aktivasi & verified_at
   const [activationMap, setActivationMap] = useState({});
   const [daftarSemester, setDaftarSemester] = useState(
     () =>
@@ -205,7 +205,7 @@ export default function AdminMahasiswa({
   const [loading, setLoading] = useState(() => !initialCache && isSupabaseConfigured);
 
   // Filter & Pencarian
-  const [accountFilter, setAccountFilter] = useState('all'); // 'all' | 'active' | 'unclaimed'
+  const [accountFilter, setAccountFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearch = useDeferredValue(searchQuery);
   const [copiedDirectory, setCopiedDirectory] = useState(false);
@@ -257,7 +257,6 @@ export default function AdminMahasiswa({
     removeStorageKey(ROSTER_CACHE_KEY);
     removeStorageKey(ANGGOTA_CACHE_KEY);
     emitPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED);
-    window.dispatchEvent(new Event('sifp013-roster-updated'));
   }, []);
 
   const fetchAll = useCallback(async () => {
@@ -394,7 +393,7 @@ export default function AdminMahasiswa({
     };
   }, [fetchAll]);
 
-  // ==================== KODE AKTIVASI UNIK (ADMIN / SEKRETARIS) ====================
+  // ==================== KODE AKTIVASI UNIK ====================
   const handleGenerateActivationCode = async (item) => {
     if (!canManageRoster || !item?.id || generatingCodeId === item.id || !isSupabaseConfigured) {
       return;
@@ -512,7 +511,6 @@ export default function AdminMahasiswa({
         throw error || new Error('42501');
       }
 
-      // Otomatis terbitkan Kode Aktivasi sekali pakai untuk mahasiswa baru
       await supabase
         .rpc('admin_generate_activation_code', { p_mahasiswa_id: nextId })
         .catch(() => {});
@@ -769,7 +767,6 @@ export default function AdminMahasiswa({
       await fetchAll();
       emitPortalEvent(PORTAL_EVENTS.JADWAL_UPDATED);
       emitPortalEvent(AKADEMIK_EVENT_NAME, { domain: 'semester', aktifSmt: safeAktif });
-      window.dispatchEvent(new Event('sifp013-akademik-updated'));
       showAlert?.(successMsg, 'sukses');
     } catch (err) {
       showAlert?.(formatSafeDbError(err, 'Gagal menyimpan pengaturan semester.'), 'error');
@@ -858,7 +855,7 @@ export default function AdminMahasiswa({
     const title = `*Direktori Mahasiswa ${kodeKelas} (${filteredList.length} Orang)*`;
     const lines =
       filteredList.length === 0
-        ? ['Belum ada data mahasiswa.']
+        ? ['Belum ada mahasiswa.']
         : filteredList.map((m, idx) => `${m.no ?? idx + 1}. ${m.nama} (${m.nim || '-'})`);
 
     const ok = await copyToClipboard([title, '', ...lines].join('\n'));
@@ -876,25 +873,25 @@ export default function AdminMahasiswa({
   }, [kodeKelas, filteredList, showAlert]);
 
   const inputCls =
-    'w-full px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200';
+    'w-full px-3.5 py-2 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150';
   const editInputCls =
-    'w-full px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200';
+    'w-full px-3 py-1.5 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150';
 
   const navTabs = isAdmin
     ? [
-        { id: 'mhs', label: 'Data Mahasiswa', icon: Users },
-        { id: 'akun', label: 'Verifikasi & Kode', icon: KeyRound },
+        { id: 'mhs', label: 'Mahasiswa', icon: Users },
+        { id: 'akun', label: 'Akun & Kode', icon: KeyRound },
         { id: 'settings', label: 'Semester', icon: Settings },
       ]
     : [
-        { id: 'mhs', label: 'Data Mahasiswa', icon: Users },
-        { id: 'akun', label: 'Verifikasi & Kode', icon: KeyRound },
+        { id: 'mhs', label: 'Mahasiswa', icon: Users },
+        { id: 'akun', label: 'Akun & Kode', icon: KeyRound },
       ];
 
   return (
     <div className="animate-fade-in space-y-5">
       {/* Top Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-subtle)]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-widget)]">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -902,7 +899,7 @@ export default function AdminMahasiswa({
             className="btn-ghost px-3.5 py-2 text-xs group"
           >
             <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
-            <span>Menu Admin</span>
+            <span>Kembali</span>
           </button>
 
           <div className="segmented-control" role="tablist">
@@ -916,9 +913,9 @@ export default function AdminMahasiswa({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-200 cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                     active
-                      ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
+                      ? 'bg-[var(--accent-royal)] text-white'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -930,7 +927,7 @@ export default function AdminMahasiswa({
           </div>
         </div>
 
-        <span className="badge-info text-xs font-extrabold px-3 py-1 rounded-full w-fit">
+        <span className="badge-info text-xs font-extrabold px-3 py-1 rounded-full w-fit tabular-nums">
           {kodeKelas} • SMT {aktifSmt}
         </span>
       </div>
@@ -941,10 +938,10 @@ export default function AdminMahasiswa({
           {activeTab === 'mhs' && canManageRoster && (
             <form
               onSubmit={handleTambah}
-              className="surface-subcard p-5 rounded-2xl space-y-3.5"
+              className="surface-sub p-5 rounded-2xl space-y-3.5"
             >
               <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
-                Tambah Mahasiswa {kodeKelas}
+                Tambah Mahasiswa ({kodeKelas})
               </h3>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
@@ -965,7 +962,7 @@ export default function AdminMahasiswa({
 
                 <div>
                   <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                    NIM Mahasiswa *
+                    NIM *
                   </label>
                   <input
                     type="text"
@@ -973,7 +970,7 @@ export default function AdminMahasiswa({
                     value={nim}
                     onChange={(e) => setNim(normalizeNim(e.target.value))}
                     placeholder="25101170xxxx"
-                    className={`${inputCls} font-mono`}
+                    className={`${inputCls} font-mono tabular-nums`}
                   />
                 </div>
 
@@ -993,7 +990,7 @@ export default function AdminMahasiswa({
 
                 <div>
                   <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                    Nickname (Opsional)
+                    Nickname
                   </label>
                   <input
                     type="text"
@@ -1009,14 +1006,14 @@ export default function AdminMahasiswa({
               <button
                 type="submit"
                 disabled={saving}
-                className="btn-success px-5 py-2.5 text-xs font-extrabold"
+                className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
               >
                 {saving ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <Plus className="w-4 h-4" />
                 )}
-                <span>{saving ? 'Menyimpan...' : 'Simpan & Buat Kode'}</span>
+                <span>{saving ? 'Menyimpan...' : 'Simpan'}</span>
               </button>
             </form>
           )}
@@ -1033,14 +1030,14 @@ export default function AdminMahasiswa({
               <div>
                 <h3 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tabular-nums">
                   {activeTab === 'akun'
-                    ? `Verifikasi & Kode Aktivasi (${filteredList.length})`
-                    : `Direktori ${kodeKelas} (${filteredList.length})`}
+                    ? `Akun & Kode (${filteredList.length})`
+                    : `Mahasiswa (${filteredList.length})`}
                 </h3>
-                <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                  {activeTab === 'akun'
-                    ? 'Bagikan kode aktivasi secara privat ke mahasiswa terkait.'
-                    : 'Master data anggota, status verifikasi & kode klaim.'}
-                </p>
+                {activeTab === 'akun' && (
+                  <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                    Bagikan kode secara privat.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1049,22 +1046,22 @@ export default function AdminMahasiswa({
                 <div className="segmented-control" role="group" aria-label="Filter status akun">
                   {[
                     { id: 'all', label: 'Semua', count: counts.all },
-                    { id: 'active', label: 'Terverifikasi', count: counts.active },
-                    { id: 'unclaimed', label: 'Belum Klaim', count: counts.unclaimed },
+                    { id: 'active', label: 'Aktif', count: counts.active },
+                    { id: 'unclaimed', label: 'Belum', count: counts.unclaimed },
                   ].map((tab) => (
                     <button
                       key={tab.id}
                       type="button"
                       aria-pressed={accountFilter === tab.id}
                       onClick={() => setAccountFilter(tab.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-200 cursor-pointer tabular-nums ${
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer tabular-nums ${
                         accountFilter === tab.id
-                          ? 'bg-[var(--accent-royal)] text-white shadow-2xs'
+                          ? 'bg-[var(--accent-royal)] text-white'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       <span>{tab.label}</span>
-                      <span className="text-[10px] opacity-80">({tab.count})</span>
+                      {tab.count > 0 && <span className="text-[10px]">({tab.count})</span>}
                     </button>
                   ))}
                 </div>
@@ -1078,14 +1075,14 @@ export default function AdminMahasiswa({
                     aria-label="Cari mahasiswa berdasarkan NIM, nama, username, atau email"
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Cari NIM / nama / email..."
-                    className="w-full pl-8 pr-8 py-2 bg-[var(--bg-subtle)] focus:bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
+                    className="w-full pl-8 pr-8 py-2 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
                       aria-label="Hapus pencarian"
-                      className="w-6 h-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-200 cursor-pointer"
+                      className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 transition-colors duration-150 cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1096,7 +1093,7 @@ export default function AdminMahasiswa({
                   type="button"
                   onClick={handleCopyDirectory}
                   className={`${
-                    copiedDirectory ? 'btn-success' : 'btn-primary'
+                    copiedDirectory ? 'btn-success' : 'btn-primary tactile-btn'
                   } text-xs px-3.5 py-2`}
                 >
                   {copiedDirectory ? (
@@ -1107,7 +1104,7 @@ export default function AdminMahasiswa({
                   ) : (
                     <>
                       <Copy className="w-3.5 h-3.5" />
-                      <span>Salin Daftar</span>
+                      <span>Salin</span>
                     </>
                   )}
                 </button>
@@ -1122,8 +1119,8 @@ export default function AdminMahasiswa({
               ))}
             </div>
           ) : filteredList.length === 0 ? (
-            <div className="surface-subcard p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
-              {mahasiswaList.length === 0 ? 'Belum ada data mahasiswa.' : 'Data tidak ditemukan.'}
+            <div className="surface-sub p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
+              {mahasiswaList.length === 0 ? 'Belum ada mahasiswa.' : 'Data tidak ditemukan.'}
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -1139,8 +1136,7 @@ export default function AdminMahasiswa({
                 return (
                   <div
                     key={item.id}
-                    style={{ animationDelay: `${Math.min(idx, 10) * 20}ms` }}
-                    className="animate-card-enter surface-card p-3.5 rounded-2xl hover:border-[var(--accent-royal-border)] transition-colors duration-200"
+                    className="surface-widget p-3.5 rounded-2xl hover:border-[var(--accent-royal-border)] transition-colors duration-150"
                   >
                     {!isEditing ? (
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1171,7 +1167,7 @@ export default function AdminMahasiswa({
                                 }`}
                               >
                                 {hasAccount && <CheckCircle2 className="w-3 h-3" />}
-                                <span>{hasAccount ? 'Terverifikasi' : 'Belum Klaim'}</span>
+                                <span>{hasAccount ? 'Aktif' : 'Belum Klaim'}</span>
                               </span>
                             </div>
 
@@ -1187,7 +1183,7 @@ export default function AdminMahasiswa({
                                 </span>
                               )}
                               {!hasAccount && activeCode && (
-                                <span className="badge-royal inline-flex items-center gap-1 px-2 py-0.5 rounded-lg font-mono text-[11px] font-extrabold">
+                                <span className="badge-royal inline-flex items-center gap-1 px-2 py-0.5 rounded-lg font-mono text-[11px] font-extrabold tabular-nums">
                                   <KeyRound className="w-3 h-3" />
                                   <span>{activeCode}</span>
                                 </span>
@@ -1205,7 +1201,7 @@ export default function AdminMahasiswa({
                                     type="button"
                                     disabled={isBusy}
                                     onClick={() => handleSendPasswordReset(item)}
-                                    className="badge-warning hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                    className="badge-warning active:scale-95 text-xs font-bold px-3 py-2 rounded-xl transition-transform duration-150 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                   >
                                     {isBusy ? (
                                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1219,7 +1215,7 @@ export default function AdminMahasiswa({
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => handleUnlinkAkun(item)}
-                                  className="badge-danger hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                  className="badge-danger active:scale-95 text-xs font-bold px-3 py-2 rounded-xl transition-transform duration-150 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                 >
                                   {isBusy ? (
                                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1237,7 +1233,7 @@ export default function AdminMahasiswa({
                                     onClick={() => handleCopyActivationCode(item, activeCode)}
                                     className={`${
                                       isCodeCopied ? 'badge-success' : 'badge-royal'
-                                    } hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer`}
+                                    } active:scale-95 text-xs font-bold px-3 py-2 rounded-xl transition-transform duration-150 inline-flex items-center gap-1 cursor-pointer`}
                                   >
                                     {isCodeCopied ? (
                                       <Check className="w-3.5 h-3.5" />
@@ -1252,7 +1248,7 @@ export default function AdminMahasiswa({
                                   type="button"
                                   disabled={isGenerating}
                                   onClick={() => handleGenerateActivationCode(item)}
-                                  className="badge-warning hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                  className="badge-warning active:scale-95 text-xs font-bold px-3 py-2 rounded-xl transition-transform duration-150 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                 >
                                   {isGenerating ? (
                                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1274,7 +1270,7 @@ export default function AdminMahasiswa({
                                   title="Salin NIM & Kode Aktivasi"
                                   className={`${
                                     isCodeCopied ? 'badge-success' : 'badge-royal'
-                                  } hover:opacity-90 active:scale-95 text-xs font-bold px-2.5 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer`}
+                                  } active:scale-95 text-xs font-bold px-2.5 h-9 rounded-xl transition-transform duration-150 inline-flex items-center gap-1 cursor-pointer`}
                                 >
                                   {isCodeCopied ? (
                                     <Check className="w-3.5 h-3.5" />
@@ -1290,7 +1286,7 @@ export default function AdminMahasiswa({
                                   type="button"
                                   disabled={isGenerating}
                                   onClick={() => handleGenerateActivationCode(item)}
-                                  className="badge-royal hover:opacity-90 active:scale-95 text-xs font-bold px-2.5 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                  className="badge-royal active:scale-95 text-xs font-bold px-2.5 h-9 rounded-xl transition-transform duration-150 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                 >
                                   {isGenerating ? (
                                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1305,10 +1301,11 @@ export default function AdminMahasiswa({
                                 <button
                                   type="button"
                                   onClick={() => startEdit(item)}
-                                  className="badge-warning hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
+                                  title="Edit mahasiswa"
+                                  aria-label={`Edit ${item.nama}`}
+                                  className="badge-warning active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer"
                                 >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                  <span>Edit</span>
+                                  <Edit3 className="w-4 h-4" />
                                 </button>
                               )}
 
@@ -1316,10 +1313,11 @@ export default function AdminMahasiswa({
                                 <button
                                   type="button"
                                   onClick={() => handleHapus(item)}
-                                  className="badge-danger hover:opacity-90 active:scale-95 text-xs font-bold px-3 py-1.5 rounded-xl transition-all duration-200 inline-flex items-center gap-1 cursor-pointer"
+                                  title="Hapus mahasiswa"
+                                  aria-label={`Hapus ${item.nama}`}
+                                  className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Hapus</span>
+                                  <Trash2 className="w-4 h-4" />
                                 </button>
                               )}
                             </>
@@ -1327,7 +1325,7 @@ export default function AdminMahasiswa({
                         </div>
                       </div>
                     ) : (
-                      <div className="surface-subcard space-y-3 p-3.5 rounded-xl">
+                      <div className="surface-sub space-y-3 p-3.5 rounded-xl">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
                           <div>
                             <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
@@ -1359,7 +1357,7 @@ export default function AdminMahasiswa({
                                   nim: normalizeNim(e.target.value),
                                 }))
                               }
-                              className={`${editInputCls} font-mono font-bold`}
+                              className={`${editInputCls} font-mono font-bold tabular-nums`}
                             />
                           </div>
 
@@ -1466,14 +1464,14 @@ export default function AdminMahasiswa({
       {/* ==================== TAB 3: PENGATURAN SEMESTER ==================== */}
       {activeTab === 'settings' && isAdmin && (
         <div className="space-y-5">
-          <div className="surface-subcard p-5 rounded-2xl space-y-4">
+          <div className="surface-sub p-5 rounded-2xl space-y-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
                 <Settings className="w-5 h-5" />
               </div>
               <div>
                 <h3 className="text-base font-extrabold text-[var(--text-primary)]">
-                  Semester Aktif ({kodeKelas})
+                  Semester ({kodeKelas})
                 </h3>
                 <p className="text-xs text-[var(--text-muted)]">
                   Menentukan kode kelas, jadwal, tugas &amp; matkul default.
@@ -1487,10 +1485,10 @@ export default function AdminMahasiswa({
                 return (
                   <div
                     key={smt}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border transition-colors duration-200 ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border transition-colors duration-150 ${
                       isActive
-                        ? 'bg-[var(--accent-royal)] text-white border-transparent shadow-2xs'
-                        : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:border-[var(--accent-royal-border)]'
+                        ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)]'
+                        : 'bg-[var(--surface-1)] text-[var(--text-primary)] border-[var(--border-widget)] hover:border-[var(--accent-royal-border)]'
                     }`}
                   >
                     <button
@@ -1503,7 +1501,7 @@ export default function AdminMahasiswa({
                           `Semester aktif diubah ke Semester ${smt}.`
                         )
                       }
-                      className="text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-default"
+                      className="text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-default tabular-nums"
                     >
                       {isActive && <CheckCircle2 className="w-3.5 h-3.5" />}
                       <span>Semester {smt}</span>
@@ -1515,7 +1513,7 @@ export default function AdminMahasiswa({
                         disabled={savingSettings}
                         onClick={() => handleRemoveSemester(smt)}
                         aria-label={`Hapus Semester ${smt}`}
-                        className="w-5 h-5 rounded-full hover:bg-rose-500/15 text-[var(--text-muted)] hover:text-[#E11D48] dark:hover:text-[#FB7185] flex items-center justify-center transition-colors duration-200 cursor-pointer"
+                        className="w-6 h-6 rounded-full hover:bg-[var(--status-danger-bg)] text-[var(--text-muted)] hover:text-[var(--status-danger-text)] flex items-center justify-center transition-colors duration-150 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -1534,12 +1532,12 @@ export default function AdminMahasiswa({
                 aria-label="Nomor semester baru"
                 onChange={(e) => setNewSemesterInput(e.target.value)}
                 placeholder="Tambah SMT (1–14)"
-                className="w-44 px-3.5 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal)]/30 focus:border-[var(--accent-royal)] transition-colors duration-200"
+                className="w-44 px-3.5 py-2 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
               />
               <button
                 type="submit"
                 disabled={savingSettings || !newSemesterInput}
-                className="btn-success px-4 py-2 text-xs font-extrabold"
+                className="btn-success tactile-btn px-4 py-2 text-xs font-extrabold"
               >
                 {savingSettings ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />

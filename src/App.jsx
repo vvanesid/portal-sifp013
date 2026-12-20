@@ -18,8 +18,10 @@ import {
   PORTAL_ROUTE_CONFIG,
   PORTAL_ROUTE_TITLES,
   clearActiveSessionRoute,
+  clearPendingForumThreadId,
   clearPendingPostLoginRoute,
   clearPortalSensitiveStorage,
+  consumePendingForumThreadId,
   consumePendingPostLoginRoute,
   createDebouncedFn,
   createThrottledFn,
@@ -34,11 +36,14 @@ import {
   resolvePortalRouteId,
   sanitizeAvatarUrl,
   sanitizePlainText,
+  sanitizeThreadIdParam,
   saveActiveSessionRoute,
+  savePendingForumThreadId,
   savePendingPostLoginRoute,
   verifyAuthorizedAdmin,
   writeSecureStorageJson,
 } from './utils/portalUtils';
+import AmbientBackground from './components/AmbientBackground';
 import Navbar from './components/Navbar';
 import Beranda from './pages/Beranda';
 import Login from './pages/Login';
@@ -72,6 +77,7 @@ import {
   CornerDownLeft,
   Sun,
   Moon,
+  PenSquare,
 } from 'lucide-react';
 
 const Jadwal = lazy(() => import('./pages/Jadwal'));
@@ -87,10 +93,13 @@ const AdminPanel = lazy(() => import('./pages/AdminPanel'));
 const ADMIN_EMAIL = normalizeEmail(
   import.meta.env.VITE_ADMIN_EMAIL || 'admin@sifp013.com'
 );
+const AUTH_STORAGE_KEY = 'sifp013-supabase-auth';
 const THEME_STORAGE_KEY = 'portal_theme_v1';
 const PROFILE_CACHE_KEY = 'sifp013_profil_mhs_v1';
 const AUTH_META_CACHE_KEY = 'sifp013_auth_meta_v1';
 const GLOBAL_CACHE_KEY = 'sifp013_portal_global_v2';
+const PENDING_QUICK_MODAL_KEY = 'sifp013_pending_quick_modal';
+const FORUM_CACHE_KEY_V3 = 'sifp013_forum_cache_v3';
 const FORUM_CACHE_KEYS = [
   'sifp013_forum_cache_v3',
   'sifp013_forum_cache_v2',
@@ -98,9 +107,11 @@ const FORUM_CACHE_KEYS = [
   'sifp013_forum_hot_cache_v3',
   'sifp013_forum_hot_cache_v2',
 ];
-const IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 menit
-const IDLE_WARNING_MS = 28 * 60 * 1000; // Peringatan di menit ke-28
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const IDLE_WARNING_MS = 28 * 60 * 1000;
+const SCROLL_RING_CIRCUMFERENCE = 2 * Math.PI * 18;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const READING_BAR_ROUTES = new Set(['beranda', 'forum', 'kegiatan', 'tugas', 'jadwal']);
 
 const EMPTY_ADMIN_ACCESS = {
   loading: false,
@@ -141,7 +152,7 @@ function applyThemeToDocument(theme) {
   root.setAttribute('data-theme', theme);
   root.style.colorScheme = theme;
 
-  const metaColor = isDark ? '#090E17' : '#F1F5F9';
+  const metaColor = isDark ? '#050914' : '#E8F0FA';
   const metas = document.querySelectorAll('meta[name="theme-color"]');
   metas.forEach((meta) => {
     if (!meta.hasAttribute('media')) {
@@ -161,6 +172,21 @@ function readCachedFiturFlags() {
     }
   });
   return clean;
+}
+
+function readCachedForumThreadsForPalette() {
+  const raw = readSecureStorageJson(FORUM_CACHE_KEY_V3, null);
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.threads)) return [];
+  return raw.threads
+    .filter((t) => t && typeof t === 'object' && !t.is_mention_only && t.id && t.judul)
+    .slice(0, 40)
+    .map((t) => ({
+      id: String(t.id),
+      judul: sanitizePlainText(t.judul, { maxLen: 120 }),
+      kategori: sanitizePlainText(t.kategori || 'Diskusi', { maxLen: 36 }),
+      matkul: sanitizePlainText(t.matkul || '', { maxLen: 80 }),
+    }))
+    .filter((t) => Boolean(t.judul));
 }
 
 function sanitizeCachedProfile(raw) {
@@ -190,15 +216,15 @@ function sanitizeCachedAuthMeta(raw) {
   };
 }
 
-function RouteVerifyingFallback({ label = 'Memverifikasi akses...' }) {
+function RouteVerifyingFallback({ label = 'Memverifikasi...' }) {
   return (
     <>
-      <div className="fixed top-0 inset-x-0 h-[3px] z-[9999] overflow-hidden bg-[#0F172A]/20 pointer-events-none">
-        <div className="h-full w-2/3 bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8] animate-route-progress rounded-r-full shadow-[0_0_10px_rgba(59,130,246,0.65)]" />
+      <div className="fixed top-0 inset-x-0 h-[3px] z-[80] overflow-hidden bg-[var(--border-widget)] pointer-events-none">
+        <div className="h-full w-2/3 bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8] animate-route-progress rounded-r-full" />
       </div>
       <div className="flex items-center justify-center py-20 animate-fade-in">
-        <div className="surface-card px-6 py-4 rounded-2xl text-sm font-bold text-[var(--text-primary)] flex items-center gap-3">
-          <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-royal)] shadow-[0_0_8px_rgba(59,130,246,0.75)] animate-pulse" />
+        <div className="surface-widget px-6 py-4 rounded-2xl text-sm font-bold text-[var(--text-primary)] flex items-center gap-3">
+          <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-royal)] animate-pulse" />
           <span>{label}</span>
         </div>
       </div>
@@ -209,20 +235,20 @@ function RouteVerifyingFallback({ label = 'Memverifikasi akses...' }) {
 function TabFallback() {
   return (
     <>
-      <div className="fixed top-0 inset-x-0 h-[3px] z-[9999] overflow-hidden bg-[#0F172A]/20 pointer-events-none">
-        <div className="h-full w-2/3 bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8] animate-route-progress rounded-r-full shadow-[0_0_10px_rgba(59,130,246,0.65)]" />
+      <div className="fixed top-0 inset-x-0 h-[3px] z-[80] overflow-hidden bg-[var(--border-widget)] pointer-events-none">
+        <div className="h-full w-2/3 bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8] animate-route-progress rounded-r-full" />
       </div>
       <div className="space-y-4 animate-fade-in" aria-hidden="true">
-        <div className="surface-card rounded-2xl p-5 sm:p-6 space-y-3">
+        <div className="surface-widget rounded-2xl p-5 sm:p-6 space-y-3">
           <div className="h-5 w-44 rounded-lg skeleton-shimmer" />
           <div className="h-3.5 w-72 max-w-full rounded skeleton-shimmer" />
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="surface-card rounded-2xl p-5 space-y-3">
+          <div className="surface-widget rounded-2xl p-5 space-y-3">
             <div className="h-4 w-36 rounded skeleton-shimmer" />
             <div className="h-14 w-full rounded-xl skeleton-shimmer" />
           </div>
-          <div className="surface-card rounded-2xl p-5 space-y-3">
+          <div className="surface-widget rounded-2xl p-5 space-y-3">
             <div className="h-4 w-36 rounded skeleton-shimmer" />
             <div className="h-14 w-full rounded-xl skeleton-shimmer" />
           </div>
@@ -251,26 +277,29 @@ class PortalErrorBoundary extends Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="surface-card rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
+        <div
+          role="alert"
+          className="surface-widget rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in"
+        >
           <div className="w-12 h-12 rounded-2xl badge-danger flex items-center justify-center mx-auto">
             <AlertTriangle className="w-6 h-6" />
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
               Halaman Gagal Dimuat
             </h2>
-            <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-              Muat ulang halaman atau kembali ke Beranda.
+            <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+              Coba muat ulang bagian ini atau kembali ke Beranda.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
             <button
               type="button"
-              onClick={() => window.location.reload()}
-              className="btn-primary px-4 py-2 text-xs"
+              onClick={() => this.setState({ hasError: false })}
+              className="btn-primary tactile-btn px-4 py-2 text-xs"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Muat Ulang</span>
+              <span>Muat Ulang Bagian Ini</span>
             </button>
             <button
               type="button"
@@ -301,62 +330,83 @@ function CommandPalette({
   isGuest,
   forumEnabled = true,
   theme = 'light',
+  matkulList = [],
   onToggleTheme,
   onSelectTab,
+  onOpenJadwalQuick,
+  onOpenThread,
+  onCreateForumPost,
   onLogout,
   prefetchTab,
 }) {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const dialogRef = useRef(null);
   const inputRef = useRef(null);
   const listRef = useRef(null);
   const previousFocusRef = useRef(null);
 
-  const items = useMemo(() => {
+  const cachedThreads = useMemo(() => {
+    if (!isOpen || isGuest || (!forumEnabled && !isSuperAdmin)) return [];
+    return readCachedForumThreadsForPalette();
+  }, [isOpen, isGuest, forumEnabled, isSuperAdmin]);
+
+  const baseItems = useMemo(() => {
     const list = [
       {
         id: 'nav-beranda',
         group: 'Navigasi',
         title: 'Beranda',
-        subtitle: 'Jadwal, tugas & pengumuman kelas',
+        subtitle: 'Jadwal, tugas & pengumuman',
         keywords: 'home dashboard jadwal tugas pengumuman online',
         icon: Home,
         tabId: 'beranda',
         action: () => onSelectTab('beranda'),
       },
+      {
+        id: 'act-open-jadwal',
+        group: 'Perintah',
+        title: 'Jadwal',
+        subtitle: 'Jadwal & ruang kuliah',
+        keywords: 'jadwal kuliah hari ini besok ruang dosen senin selasa rabu kamis jumat sabtu',
+        icon: Calendar,
+        tabId: isSuperAdmin ? 'jadwal' : 'beranda',
+        action: () => (isSuperAdmin ? onSelectTab('jadwal') : onOpenJadwalQuick?.()),
+      },
     ];
 
-    // Hanya tampilkan menu Forum pada Command Palette untuk akun terautentikasi
     if (!isGuest && (forumEnabled || isSuperAdmin)) {
-      list.push({
-        id: 'nav-forum',
-        group: 'Navigasi',
-        title: 'Forum Diskusi',
-        subtitle: 'Diskusi umum, tanya jawab & berbagi info',
-        keywords: 'diskusi tanya jawab thread komentar chat anonim mention',
-        icon: MessageSquare,
-        tabId: 'forum',
-        action: () => onSelectTab('forum'),
-      });
+      list.push(
+        {
+          id: 'nav-forum',
+          group: 'Navigasi',
+          title: 'Forum',
+          subtitle: 'Diskusi kelas',
+          keywords: 'diskusi tanya jawab thread komentar chat anonim mention',
+          icon: MessageSquare,
+          tabId: 'forum',
+          action: () => onSelectTab('forum'),
+        },
+        {
+          id: 'act-new-post',
+          group: 'Perintah',
+          title: 'Post Baru',
+          subtitle: 'Tulis diskusi di Forum',
+          keywords: 'buat post baru tulis diskusi tanya forum',
+          icon: PenSquare,
+          tabId: 'forum',
+          action: () => onCreateForumPost?.(),
+        }
+      );
     }
 
     if (isSuperAdmin) {
       list.push(
         {
-          id: 'nav-jadwal',
-          group: 'Kelola',
-          title: 'Jadwal Kuliah',
-          subtitle: 'Jadwal, ruang & status kelas',
-          keywords: 'senin selasa rabu kamis jumat sabtu ruang dosen',
-          icon: Calendar,
-          tabId: 'jadwal',
-          action: () => onSelectTab('jadwal'),
-        },
-        {
           id: 'nav-tugas',
           group: 'Kelola',
-          title: 'Daftar Tugas',
-          subtitle: 'Tugas & tenggat kumpul',
+          title: 'Tugas',
+          subtitle: 'Daftar & tenggat tugas',
           keywords: 'deadline mentari kumpul tugas pertemuan',
           icon: CheckSquare,
           tabId: 'tugas',
@@ -366,7 +416,7 @@ function CommandPalette({
           id: 'nav-matkul',
           group: 'Kelola',
           title: 'Mata Kuliah',
-          subtitle: 'Daftar matkul, modul & dosen',
+          subtitle: 'Matkul, modul & dosen',
           keywords: 'sks kurikulum semester dosen pengampu modul',
           icon: BookOpen,
           tabId: 'matkul',
@@ -375,8 +425,8 @@ function CommandPalette({
         {
           id: 'nav-anggota',
           group: 'Kelola',
-          title: 'Data Mahasiswa',
-          subtitle: 'Direktori NIM & anggota kelas',
+          title: 'Mahasiswa',
+          subtitle: 'Direktori NIM & anggota',
           keywords: 'nim anggota mahasiswa direktori',
           icon: Users,
           tabId: 'anggota',
@@ -386,7 +436,7 @@ function CommandPalette({
           id: 'nav-randomizer',
           group: 'Kelola',
           title: 'Acak Kelompok',
-          subtitle: 'Pembagian kelompok otomatis',
+          subtitle: 'Pembagian kelompok',
           keywords: 'randomizer bagi kelompok tim presentasi',
           icon: Dices,
           tabId: 'randomizer',
@@ -395,8 +445,8 @@ function CommandPalette({
         {
           id: 'nav-kegiatan',
           group: 'Kelola',
-          title: 'Kegiatan & Event',
-          subtitle: 'Agenda & logistik kegiatan kelas',
+          title: 'Kegiatan',
+          subtitle: 'Agenda & event kelas',
           keywords: 'makrab event agenda acara',
           icon: Tent,
           tabId: 'kegiatan',
@@ -409,8 +459,8 @@ function CommandPalette({
       list.push({
         id: 'nav-admin-panel',
         group: 'Pengelola',
-        title: isSuperAdmin ? 'Admin Panel' : adminLabel || 'Panel Pengurus',
-        subtitle: 'Pengaturan kelas, peran & event',
+        title: isSuperAdmin ? 'Panel Admin' : adminLabel || 'Panel Pengurus',
+        subtitle: 'Pengaturan kelas & peran',
         keywords: 'admin pengurus panitia bendahara sekretaris role pengaturan',
         icon: ShieldCheck,
         tabId: 'admin-panel',
@@ -423,8 +473,8 @@ function CommandPalette({
         {
           id: 'nav-login',
           group: 'Akun',
-          title: 'Masuk Akun',
-          subtitle: 'Login untuk akses forum & fitur anggota',
+          title: 'Masuk',
+          subtitle: 'Akses anggota kelas',
           keywords: 'login sign in masuk forum',
           icon: LogIn,
           action: () => onSelectTab('login'),
@@ -432,8 +482,8 @@ function CommandPalette({
         {
           id: 'nav-register',
           group: 'Akun',
-          title: 'Daftar Mahasiswa',
-          subtitle: 'Aktivasi akun dengan NIM & email',
+          title: 'Daftar',
+          subtitle: 'Aktivasi NIM & email',
           keywords: 'register daftar sign up nim',
           icon: UserPlus,
           action: () => onSelectTab('register'),
@@ -443,8 +493,8 @@ function CommandPalette({
       list.push({
         id: 'nav-profil',
         group: 'Akun',
-        title: 'Profil Saya',
-        subtitle: 'Nickname, foto & keamanan akun',
+        title: 'Profil',
+        subtitle: 'Nickname, foto & keamanan',
         keywords: 'akun avatar foto nickname password',
         icon: UserCircle2,
         tabId: 'profil',
@@ -455,9 +505,9 @@ function CommandPalette({
     list.push(
       {
         id: 'act-theme',
-        group: 'Tampilan',
+        group: 'Perintah',
         title: theme === 'dark' ? 'Mode Terang' : 'Mode Gelap',
-        subtitle: 'Ubah tema antarmuka portal',
+        subtitle: 'Ubah tema portal',
         keywords: 'dark light tema gelap terang theme mode',
         icon: theme === 'dark' ? Sun : Moon,
         action: () => onToggleTheme?.(),
@@ -466,7 +516,7 @@ function CommandPalette({
         id: 'ext-mentari',
         group: 'Kampus',
         title: 'Mentari UNPAM',
-        subtitle: 'LMS, presensi & kumpul tugas',
+        subtitle: 'LMS & tugas kuliah',
         keywords: 'lms elearning kuliah online mentari unpam',
         icon: BookOpen,
         isExternal: true,
@@ -476,20 +526,11 @@ function CommandPalette({
         id: 'ext-myunpam',
         group: 'Kampus',
         title: 'MyUNPAM',
-        subtitle: 'KRS, KHS & nilai akademik',
+        subtitle: 'SIAKAD, KRS & KHS',
         keywords: 'siakad krs khs nilai akademik myunpam',
         icon: GraduationCap,
         isExternal: true,
         action: () => window.open('https://my.unpam.ac.id/', '_blank', 'noopener,noreferrer'),
-      },
-      {
-        id: 'act-top',
-        group: 'Aksi',
-        title: 'Ke Atas',
-        subtitle: 'Gulir ke bagian atas halaman',
-        keywords: 'scroll top atas',
-        icon: ArrowUp,
-        action: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
       }
     );
 
@@ -498,7 +539,7 @@ function CommandPalette({
         id: 'act-logout',
         group: 'Akun',
         title: 'Keluar',
-        subtitle: 'Akhiri sesi login',
+        subtitle: 'Akhiri sesi',
         keywords: 'logout keluar sign out',
         icon: LogOut,
         isDanger: true,
@@ -516,20 +557,69 @@ function CommandPalette({
     theme,
     onToggleTheme,
     onSelectTab,
+    onOpenJadwalQuick,
+    onCreateForumPost,
     onLogout,
   ]);
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
+    if (!q) return baseItems;
+
+    const matchedBase = baseItems.filter(
       (item) =>
         item.title.toLowerCase().includes(q) ||
         item.subtitle.toLowerCase().includes(q) ||
         item.group.toLowerCase().includes(q) ||
         item.keywords.toLowerCase().includes(q)
     );
-  }, [items, query]);
+
+    const matchedMatkul = (Array.isArray(matkulList) ? matkulList : [])
+      .filter((m) => {
+        const nama = String(m?.nama || '').toLowerCase();
+        const dosen = String(m?.dosen || '').toLowerCase();
+        return nama.includes(q) || dosen.includes(q);
+      })
+      .slice(0, 4)
+      .map((m) => ({
+        id: `mk-${m.id}`,
+        group: 'Mata Kuliah',
+        title: sanitizePlainText(m.nama || 'Mata Kuliah', { maxLen: 100 }),
+        subtitle: sanitizePlainText(m.dosen || `Semester ${m.semester || ''}`, { maxLen: 100 }),
+        icon: BookOpen,
+        tabId: isSuperAdmin ? 'matkul' : 'beranda',
+        action: () => (isSuperAdmin ? onSelectTab('matkul') : onOpenJadwalQuick?.()),
+      }));
+
+    const matchedThreads = cachedThreads
+      .filter(
+        (t) =>
+          t.judul.toLowerCase().includes(q) ||
+          t.kategori.toLowerCase().includes(q) ||
+          t.matkul.toLowerCase().includes(q)
+      )
+      .slice(0, 4)
+      .map((t) => ({
+        id: `thr-${t.id}`,
+        group: 'Diskusi',
+        title: t.judul,
+        subtitle: t.matkul ? `${t.kategori} • ${t.matkul}` : t.kategori,
+        icon: MessageSquare,
+        tabId: 'forum',
+        action: () => onOpenThread?.(t.id),
+      }));
+
+    return [...matchedBase, ...matchedMatkul, ...matchedThreads];
+  }, [
+    baseItems,
+    matkulList,
+    cachedThreads,
+    query,
+    isSuperAdmin,
+    onSelectTab,
+    onOpenJadwalQuick,
+    onOpenThread,
+  ]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -565,6 +655,7 @@ function CommandPalette({
     }
   }, [filteredItems, selectedIndex, prefetchTab]);
 
+  // Focus Trap & Navigasi Keyboard CommandPalette
   useEffect(() => {
     if (!isOpen) return undefined;
 
@@ -575,6 +666,25 @@ function CommandPalette({
         onClose();
         return;
       }
+
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll(
+          'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusables.length > 0) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+        return;
+      }
+
       if (filteredItems.length === 0) return;
 
       if (e.key === 'ArrowDown') {
@@ -603,20 +713,22 @@ function CommandPalette({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Navigasi Cepat"
+      aria-label="Pencarian Cepat Portal"
+      data-portal-modal="true"
       onClick={onClose}
-      className="fixed inset-0 z-[9999] bg-[#090E17]/65 backdrop-blur-xs flex items-start justify-center pt-[10vh] sm:pt-[13vh] p-3 sm:p-5 animate-fade-in"
+      className="fixed inset-0 z-50 portal-modal-backdrop flex items-start justify-center pt-[10vh] sm:pt-[13vh] p-3 sm:p-5 animate-fade-in"
     >
       <div
+        ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
-        className="liquid-glass-strong w-full max-w-xl rounded-2xl overflow-hidden flex flex-col animate-card-enter"
+        className="surface-overlay w-full max-w-xl rounded-2xl overflow-hidden flex flex-col animate-card-enter"
       >
         <div
           aria-hidden="true"
           className="h-[2.5px] w-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8] shrink-0"
         />
 
-        <div className="px-4 py-3.5 border-b border-[var(--border-subtle)] flex items-center gap-3">
+        <div className="px-4 py-3.5 border-b border-[var(--border-widget)] flex items-center gap-2.5">
           <Search className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
           <input
             ref={inputRef}
@@ -624,41 +736,46 @@ function CommandPalette({
             maxLength={80}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari halaman, jadwal, atau aksi..."
-            aria-label="Cari halaman atau aksi"
+            placeholder="Cari..."
+            aria-label="Cari di portal"
             className="w-full bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-xs sm:text-sm font-medium focus:outline-none"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery('')}
-              className="text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] px-2 py-0.5 rounded-lg bg-[var(--bg-muted)] cursor-pointer transition-colors duration-200"
+              title="Kosongkan"
+              aria-label="Kosongkan pencarian"
+              className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-150 cursor-pointer shrink-0"
             >
-              Reset
+              <RotateCcw className="w-3.5 h-3.5" />
             </button>
           )}
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup pencarian"
-            className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-200 cursor-pointer shrink-0"
+            className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-150 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
+        <span className="sr-only" aria-live="polite">
+          {filteredItems.length} hasil ditemukan
+        </span>
+
         <div
           ref={listRef}
           role="listbox"
-          aria-label="Hasil pencarian"
-          className="max-h-[54vh] overflow-y-auto overscroll-contain p-2 space-y-1"
+          aria-label="Daftar hasil pencarian"
+          className="max-h-[56vh] overflow-y-auto overscroll-contain p-2 space-y-1"
         >
           {filteredItems.length === 0 ? (
-            <div className="py-10 px-4 text-center space-y-1">
-              <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)]">
-                Tidak ditemukan untuk &ldquo;{query}&rdquo;
+            <div className="py-10 px-4 text-center">
+              <p className="text-xs sm:text-sm font-bold text-[var(--text-muted)]">
+                Hasil tidak ditemukan.
               </p>
-              <p className="text-xs text-[var(--text-muted)]">Gunakan kata kunci lain.</p>
             </div>
           ) : (
             filteredItems.map((item, idx) => {
@@ -679,17 +796,17 @@ function CommandPalette({
                     onClose();
                     item.action();
                   }}
-                  className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 transition-all duration-200 cursor-pointer ${
+                  className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 border transition-colors duration-150 cursor-pointer ${
                     isSelected
                       ? item.isDanger
-                        ? 'bg-rose-500/14 text-[#E11D48] dark:text-[#FB7185] ring-1 ring-rose-500/40'
-                        : 'bg-[var(--accent-royal-soft)] text-[var(--accent-royal)] ring-1 ring-[var(--accent-royal-border)]'
-                      : 'text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                        ? 'badge-danger'
+                        : 'bg-[var(--accent-royal-soft)] text-[var(--accent-royal)] border-[var(--accent-royal-border)]'
+                      : 'border-transparent text-[var(--text-primary)] hover:bg-[var(--surface-sub)]'
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors duration-200 ${
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors duration-150 ${
                         item.isDanger
                           ? 'badge-danger'
                           : isSelected
@@ -704,7 +821,7 @@ function CommandPalette({
                         <span className="font-bold text-xs sm:text-sm truncate">
                           {item.title}
                         </span>
-                        <span className="badge-indigo text-[10px] font-bold px-1.5 py-0.2 rounded-md">
+                        <span className="badge-indigo text-[10px] font-bold px-1.5 py-0.2 rounded-md shrink-0">
                           {item.group}
                         </span>
                       </div>
@@ -725,30 +842,6 @@ function CommandPalette({
               );
             })
           )}
-        </div>
-
-        <div className="px-4 py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-          <div className="flex items-center gap-3">
-            <span>
-              <kbd className="px-1.5 py-0.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded font-mono text-[10px] text-[var(--text-primary)]">
-                ↑↓
-              </kbd>{' '}
-              Pilih
-            </span>
-            <span>
-              <kbd className="px-1.5 py-0.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded font-mono text-[10px] text-[var(--text-primary)]">
-                Enter
-              </kbd>{' '}
-              Buka
-            </span>
-            <span>
-              <kbd className="px-1.5 py-0.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded font-mono text-[10px] text-[var(--text-primary)]">
-                Esc
-              </kbd>{' '}
-              Tutup
-            </span>
-          </div>
-          <span className="font-extrabold text-[var(--accent-cyan)]">SIFP013</span>
         </div>
       </div>
     </div>,
@@ -790,11 +883,15 @@ function AppShell({
   handleLogout,
   onProfileUpdated,
 }) {
-  const { aktifSmt = 3, prefetchTab, isFiturAktif } = usePortalData() || {};
+  const { aktifSmt = 3, matkulList = [], prefetchTab, isFiturAktif } = usePortalData() || {};
   const [commandOpen, setCommandOpen] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const initialTabRef = useRef(activeTab);
   const [hasSwitchedTab, setHasSwitchedTab] = useState(false);
+
+  // Refs untuk Reading Progress Bar & Circular Scroll Ring (0 React re-render saat scroll)
+  const readingBarRef = useRef(null);
+  const scrollRingRef = useRef(null);
 
   useEffect(() => {
     if (activeTab !== initialTabRef.current) {
@@ -818,7 +915,7 @@ function AppShell({
     }
   }, [authReady, activeTab, externalRegEnabled, goRoute, showAlert]);
 
-  // Idle Session Timeout (30 menit) untuk keamanan akun terautentikasi
+  // Idle Session Timeout (30 menit) dengan peringatan halus & opsi "Lanjutkan Sesi"
   useEffect(() => {
     if (!authReady || isGuest) return undefined;
 
@@ -830,7 +927,16 @@ function AppShell({
       if (logoutTimer) clearTimeout(logoutTimer);
 
       warningTimer = setTimeout(() => {
-        showAlert('Sesi berakhir 2 menit lagi.', 'warning');
+        showAlert('Sesi berakhir 2 menit lagi.', 'warning', {
+          duration: 15000,
+          action: {
+            label: 'Lanjutkan Sesi',
+            onClick: () => {
+              resetTimers();
+              showAlert('Sesi diperpanjang.', 'sukses');
+            },
+          },
+        });
       }, IDLE_WARNING_MS);
 
       logoutTimer = setTimeout(() => {
@@ -852,14 +958,14 @@ function AppShell({
     };
   }, [authReady, isGuest, handleLogout, showAlert]);
 
-  // Sinkronisasi judul tab browser dinamis
+  // Judul tab browser dinamis
   useEffect(() => {
-    const pageLabel = PORTAL_ROUTE_TITLES[activeTab] || 'Portal Kelas';
+    const pageLabel = PORTAL_ROUTE_TITLES[activeTab] || 'Portal';
     const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
-    document.title = `${pageLabel} • Portal ${kodeKelas}`;
+    document.title = `${pageLabel} • ${kodeKelas}`;
   }, [activeTab, aktifSmt]);
 
-  // Pintasan keyboard global Ctrl+K / Cmd+K untuk Navigasi Cepat
+  // Pintasan keyboard global Ctrl+K / Cmd+K (diam-diam aktif di background)
   useEffect(() => {
     const handleGlobalShortcut = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -872,48 +978,129 @@ function AppShell({
     return () => window.removeEventListener('keydown', handleGlobalShortcut);
   }, [confirmModal.isOpen, infoModal]);
 
-  // Pantau posisi scroll untuk tombol Scroll-to-Top
+  // Reading Progress Bar (2px) & Circular Scroll-to-Top Ring via rAF (0 React re-render)
   useEffect(() => {
-    const handleScroll = createThrottledFn(() => {
-      setShowScrollTop(window.scrollY > 420);
-    }, 120);
-    handleScroll();
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => {
-      handleScroll.cancel();
-      window.removeEventListener('scroll', handleScroll);
+    let rafId = null;
+    let lastShown = false;
+
+    const updateScrollMetrics = () => {
+      rafId = null;
+      const scrollTop = window.scrollY || 0;
+      const docHeight = Math.max(
+        1,
+        (document.documentElement?.scrollHeight || 0) - window.innerHeight
+      );
+      const ratio = Math.min(1, Math.max(0, scrollTop / docHeight));
+
+      if (readingBarRef.current) {
+        readingBarRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
+        readingBarRef.current.style.opacity = scrollTop > 24 ? '1' : '0';
+      }
+
+      if (scrollRingRef.current) {
+        const offset = SCROLL_RING_CIRCUMFERENCE * (1 - ratio);
+        scrollRingRef.current.style.strokeDashoffset = `${offset.toFixed(2)}`;
+      }
+
+      const shouldShow = scrollTop > 420;
+      if (shouldShow !== lastShown) {
+        lastShown = shouldShow;
+        setShowScrollTop(shouldShow);
+      }
     };
-  }, []);
+
+    const handleScroll = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(updateScrollMetrics);
+      }
+    };
+
+    updateScrollMetrics();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('resize', handleScroll, { passive: true });
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('resize', handleScroll);
+    };
+  }, [activeTab]);
 
   const handleRequireLogin = useCallback(
-    (sourceRoute, reason) => {
+    (sourceRoute, reason, threadId = null) => {
       const targetRoute = resolvePortalRouteId(sourceRoute);
       if (targetRoute && targetRoute !== 'beranda') {
         savePendingPostLoginRoute(targetRoute);
+      }
+      const pendingThread = sanitizeThreadIdParam(
+        threadId || (targetRoute === 'forum' ? selectedForumThreadId : null)
+      );
+      if (pendingThread) {
+        savePendingForumThreadId(pendingThread);
       }
       if (reason) {
         showAlert(reason, 'info');
       }
       goRoute('login', { silent: true });
     },
-    [showAlert, goRoute]
+    [selectedForumThreadId, showAlert, goRoute]
   );
 
   const handleOpenThreadFromHome = useCallback(
     (threadId) => {
+      const safeId = sanitizeThreadIdParam(String(threadId || ''));
       if (isGuest) {
-        handleRequireLogin('forum', 'Masuk untuk membuka forum diskusi.');
+        handleRequireLogin('forum', 'Masuk untuk membuka forum.', safeId);
         return;
       }
       if (!forumEnabled && !isSuperAdmin) {
         showAlert('Forum sedang nonaktif.', 'warning');
         return;
       }
-      setSelectedForumThreadId(threadId);
+      if (safeId) setSelectedForumThreadId(safeId);
       goRoute('forum');
     },
-    [isGuest, handleRequireLogin, forumEnabled, isSuperAdmin, showAlert, setSelectedForumThreadId, goRoute]
+    [
+      isGuest,
+      handleRequireLogin,
+      forumEnabled,
+      isSuperAdmin,
+      showAlert,
+      setSelectedForumThreadId,
+      goRoute,
+    ]
   );
+
+  const handleOpenJadwalQuick = useCallback(() => {
+    if (isSuperAdmin) {
+      goRoute('jadwal');
+      return;
+    }
+    const detail = { type: 'jadwal', hari: 'Semua', ts: Date.now() };
+    try {
+      sessionStorage.setItem(PENDING_QUICK_MODAL_KEY, JSON.stringify(detail));
+    } catch {
+      // Abaikan jika sessionStorage dibatasi
+    }
+    goRoute('beranda');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('sifp013-open-quick-modal', { detail }));
+    }
+  }, [goRoute, isSuperAdmin]);
+
+  const handleCreateForumPost = useCallback(() => {
+    if (isGuest) {
+      handleRequireLogin('forum', 'Masuk untuk membuat diskusi.');
+      return;
+    }
+    if (!forumEnabled && !isSuperAdmin) {
+      showAlert('Forum sedang nonaktif.', 'warning');
+      return;
+    }
+    goRoute('forum');
+    window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('sifp013-forum-open-composer'));
+    }, 120);
+  }, [isGuest, handleRequireLogin, forumEnabled, isSuperAdmin, showAlert, goRoute]);
 
   const renderBeranda = () => (
     <Beranda
@@ -943,7 +1130,7 @@ function AppShell({
       adminAccess.loading &&
       (routeCfg.access === 'admin-access' || routeCfg.access === 'super-admin')
     ) {
-      return <RouteVerifyingFallback label="Memverifikasi hak akses..." />;
+      return <RouteVerifyingFallback label="Memverifikasi akses..." />;
     }
 
     switch (activeTab) {
@@ -953,17 +1140,27 @@ function AppShell({
       case 'register':
       case 'register-eksternal':
         if (!isGuest) {
-          return <RouteVerifyingFallback label="Mengalihkan ke Beranda..." />;
+          return <RouteVerifyingFallback label="Mengalihkan..." />;
         }
         return (
           <Login
             initialMode={
               activeTab === 'register-eksternal' && !externalRegEnabled ? 'login' : activeTab
             }
+            theme={theme}
+            onToggleTheme={onToggleTheme}
+            onBackHome={() => goRoute('beranda')}
             onModeChange={(nextMode) => goRoute(nextMode, { replace: true, silent: true })}
             onLoginSuccess={() => {
               const pendingTarget = consumePendingPostLoginRoute();
-              goRoute(pendingTarget || 'beranda', { replace: true, silent: true });
+              const pendingThread = consumePendingForumThreadId();
+              if (pendingThread) {
+                setSelectedForumThreadId(pendingThread);
+              }
+              goRoute(pendingTarget || (pendingThread ? 'forum' : 'beranda'), {
+                replace: true,
+                silent: true,
+              });
               showAlert('Berhasil masuk.', 'sukses');
             }}
           />
@@ -1023,29 +1220,28 @@ function AppShell({
           renderBeranda()
         );
       case 'forum':
-        // Gerbang Wajib Login untuk Mode Tamu (tidak ada kueri forum sebelum terautentikasi)
         if (isGuest) {
           return (
-            <div className="surface-card rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
+            <div className="surface-widget rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
               <div className="w-12 h-12 rounded-2xl badge-royal flex items-center justify-center mx-auto">
                 <Lock className="w-6 h-6" />
               </div>
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
-                  Forum Khusus Anggota
+                  Forum Terkunci
                 </h2>
-                <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-                  Masuk untuk melihat dan ikut berdiskusi bersama anggota kelas.
+                <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                  Masuk untuk mengakses forum kelas.
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={() => handleRequireLogin('forum')}
-                  className="btn-primary px-4 py-2 text-xs rounded-full"
+                  className="btn-primary tactile-btn px-4 py-2 text-xs rounded-full"
                 >
                   <LogIn className="w-3.5 h-3.5" />
-                  <span>Masuk untuk Akses Forum</span>
+                  <span>Masuk</span>
                 </button>
                 <button
                   type="button"
@@ -1061,11 +1257,11 @@ function AppShell({
         }
         if (!forumEnabled && !isSuperAdmin) {
           return (
-            <div className="surface-card rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
+            <div className="surface-widget rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in">
               <div className="w-12 h-12 rounded-2xl badge-warning flex items-center justify-center mx-auto">
                 <Lock className="w-6 h-6" />
               </div>
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
                   Forum Nonaktif
                 </h2>
@@ -1076,7 +1272,7 @@ function AppShell({
               <button
                 type="button"
                 onClick={() => goRoute('beranda')}
-                className="btn-primary px-4 py-2 text-xs"
+                className="btn-primary tactile-btn px-4 py-2 text-xs"
               >
                 <Home className="w-3.5 h-3.5" />
                 <span>Beranda</span>
@@ -1099,7 +1295,7 @@ function AppShell({
         );
       case 'profil':
         if (isGuest) {
-          return <RouteVerifyingFallback label="Mengalihkan ke halaman masuk..." />;
+          return <RouteVerifyingFallback label="Mengalihkan..." />;
         }
         return (
           <Suspense fallback={<TabFallback />}>
@@ -1119,7 +1315,7 @@ function AppShell({
           return renderBeranda();
         }
         if (!serverAdminVerified) {
-          return <RouteVerifyingFallback label="Memverifikasi izin pengelola..." />;
+          return <RouteVerifyingFallback label="Memverifikasi izin..." />;
         }
         return (
           <Suspense fallback={<TabFallback />}>
@@ -1140,6 +1336,11 @@ function AppShell({
   };
 
   const canAccessForum = !isGuest && (forumEnabled || isSuperAdmin);
+  const isAuthPage = ['login', 'register', 'register-eksternal'].includes(activeTab);
+  const showReadingBar = READING_BAR_ROUTES.has(activeTab);
+
+  // Morphing Mobile Dock (Non-Admin) vs Legacy Docked Bottom Nav (Admin / Pengurus)
+  const useFloatingMobileDock = !hasAdminAccess;
 
   const bottomNavItems = isSuperAdmin
     ? [
@@ -1159,11 +1360,14 @@ function AppShell({
     : isGuest
     ? [
         { id: 'beranda', label: 'Beranda', icon: Home },
+        { id: 'forum', label: 'Forum', icon: Lock, locked: true },
+        { id: 'search', label: 'Cari', icon: Search, isSearch: true },
         { id: 'login', label: 'Masuk', icon: LogIn },
       ]
     : [
         { id: 'beranda', label: 'Beranda', icon: Home },
         ...(canAccessForum ? [{ id: 'forum', label: 'Forum', icon: MessageSquare }] : []),
+        { id: 'search', label: 'Cari', icon: Search, isSearch: true },
         { id: 'profil', label: 'Profil', icon: UserCircle2 },
       ];
 
@@ -1176,78 +1380,138 @@ function AppShell({
       ? 'grid-cols-3'
       : 'grid-cols-2';
 
+  const pageTransitionKey = isAuthPage ? 'auth' : activeTab;
+
   return (
-    <div className="portal-shell pb-16 md:pb-0">
-      {!isOnline && (
+    <div className="portal-shell pb-24 md:pb-0">
+      {/* Tautan Aksesibilitas Skip-to-Content (muncul saat fokus keyboard) */}
+      <a href="#main-content" className="skip-to-content">
+        Lewati ke konten utama
+      </a>
+
+      {/* Lapisan Latar Beranimasi Global (fixed inset-0 z-0) */}
+      <AmbientBackground />
+
+      {/* Reading Progress Bar Independen 2px (fixed top-0 z-[35]) */}
+      {showReadingBar && (
         <div
-          role="status"
-          className="badge-warning border-x-0 border-t-0 text-xs font-bold px-4 py-2 text-center flex items-center justify-center gap-2 sticky top-0 z-50 animate-fade-in"
+          aria-hidden="true"
+          className="fixed top-0 inset-x-0 h-[2px] z-[35] pointer-events-none overflow-hidden"
         >
-          <WifiOff className="w-4 h-4 shrink-0" />
-          <span>Offline — menampilkan data tersimpan.</span>
+          <div
+            ref={readingBarRef}
+            style={{ transform: 'scaleX(0)', opacity: 0 }}
+            className="reading-progress-fill transition-opacity duration-200"
+          />
         </div>
       )}
 
-      {isOnline && showBackOnlineBanner && (
-        <div
-          role="status"
-          className="badge-success border-x-0 border-t-0 text-xs font-bold px-4 py-2 text-center flex items-center justify-center gap-2 sticky top-0 z-50 animate-fade-in"
-        >
-          <Wifi className="w-4 h-4 shrink-0" />
-          <span>Kembali online.</span>
-        </div>
-      )}
-
-      <Navbar
-        activeTab={activeTab}
-        setActiveTab={goRoute}
-        navigateToRoute={goRoute}
-        theme={theme}
-        onToggleTheme={onToggleTheme}
-        userEmail={userEmail}
-        userId={userId}
-        isAdmin={isSuperAdmin}
-        profilMhs={profilMhs}
-        authMeta={authMeta}
-        hasAdminAccess={hasAdminAccess}
-        onOpenLogin={() => goRoute('login')}
-        onLogout={handleLogout}
-        onOpenThread={handleOpenThreadFromHome}
-        onOpenCommandPalette={() => setCommandOpen(true)}
-      />
-
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-7">
-        <PortalErrorBoundary resetKey={activeTab} onGoHome={() => goRoute('beranda')}>
-          <div key={activeTab} className={hasSwitchedTab ? 'animate-fade-in' : undefined}>
-            {renderContent()}
+      {/* Lapisan Konten Utama (relative z-10) */}
+      <div className="portal-content-layer">
+        {/* Slim Offline / Online Banner (z-[28]) */}
+        {!isOnline && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="badge-warning border-x-0 border-t-0 text-xs font-bold px-4 py-1.5 text-center flex items-center justify-center gap-2 sticky top-0 z-[28] animate-fade-in"
+          >
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <span>Offline • Data tersimpan</span>
           </div>
-        </PortalErrorBoundary>
-      </main>
+        )}
 
-      {/* Tombol Kembali ke Atas */}
-      {showScrollTop && (
-        <button
-          type="button"
-          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          aria-label="Kembali ke atas"
-          title="Ke atas"
-          className="portal-floating-layer liquid-glass-strong fixed left-4 sm:left-6 bottom-20 md:bottom-7 z-30 w-10 h-10 rounded-full text-[var(--accent-royal)] hover:-translate-y-0.5 active:scale-95 flex items-center justify-center transition-all duration-200 cursor-pointer animate-fade-in"
-        >
-          <ArrowUp className="w-4 h-4" />
-        </button>
-      )}
-
-      <footer className="portal-footer-surface py-6 mt-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-          <div className="text-center sm:text-left">
-            <p className="font-extrabold text-[var(--text-primary)] dark:text-white text-sm tracking-wide">
-              PORTAL {String(aktifSmt).padStart(2, '0')}SIFP013
-            </p>
-            <p className="text-[var(--text-muted)] dark:text-[#94A3B8] mt-0.5">
-              Sistem Informasi • Universitas Pamulang
-            </p>
+        {isOnline && showBackOnlineBanner && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="badge-success border-x-0 border-t-0 text-xs font-bold px-4 py-1.5 text-center flex items-center justify-center gap-2 sticky top-0 z-[28] animate-fade-in"
+          >
+            <Wifi className="w-3.5 h-3.5 shrink-0" />
+            <span>Kembali online</span>
           </div>
-          <div className="text-center sm:text-right">
+        )}
+
+        <Navbar
+          activeTab={activeTab}
+          setActiveTab={goRoute}
+          navigateToRoute={goRoute}
+          theme={theme}
+          onToggleTheme={onToggleTheme}
+          userEmail={userEmail}
+          userId={userId}
+          isAdmin={isSuperAdmin}
+          profilMhs={profilMhs}
+          authMeta={authMeta}
+          hasAdminAccess={hasAdminAccess}
+          onOpenLogin={() => goRoute('login')}
+          onLogout={handleLogout}
+          onOpenThread={handleOpenThreadFromHome}
+          onOpenCommandPalette={() => setCommandOpen(true)}
+        />
+
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-7 focus:outline-none"
+        >
+          <PortalErrorBoundary resetKey={pageTransitionKey} onGoHome={() => goRoute('beranda')}>
+            <div
+              key={pageTransitionKey}
+              className={hasSwitchedTab ? 'portal-page-transition' : undefined}
+            >
+              {renderContent()}
+            </div>
+          </PortalErrorBoundary>
+        </main>
+
+        {/* Circular Scroll-to-Top (Kiri Bawah z-[36] — Bebas Tabrakan dengan FAB Beranda & Mobile Dock) */}
+        {!isAuthPage && showScrollTop && (
+          <button
+            type="button"
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            aria-label="Kembali ke atas"
+            title="Ke atas"
+            className="portal-floating-layer fab-adaptive fixed left-4 sm:left-6 bottom-24 md:bottom-7 z-[36] w-10 h-10 rounded-full hover:-translate-y-0.5 active:scale-95 flex items-center justify-center transition-transform duration-150 cursor-pointer animate-scale-fade"
+          >
+            <svg
+              viewBox="0 0 40 40"
+              className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
+              aria-hidden="true"
+            >
+              <circle
+                cx="20"
+                cy="20"
+                r="18"
+                fill="none"
+                stroke="currentColor"
+                strokeOpacity="0.16"
+                strokeWidth="2.2"
+              />
+              <circle
+                ref={scrollRingRef}
+                cx="20"
+                cy="20"
+                r="18"
+                fill="none"
+                stroke="var(--accent-royal)"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeDasharray={SCROLL_RING_CIRCUMFERENCE}
+                strokeDashoffset={SCROLL_RING_CIRCUMFERENCE}
+              />
+            </svg>
+            <ArrowUp className="w-4 h-4 relative z-10" />
+          </button>
+        )}
+
+        <footer className="portal-footer-surface py-5 mt-12">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
+            <div className="text-center sm:text-left">
+              <p className="font-extrabold text-[var(--text-primary)] text-sm tracking-wide">
+                PORTAL {String(aktifSmt).padStart(2, '0')}SIFP013
+              </p>
+              <p className="text-[var(--text-muted)] mt-0.5">SI UNPAM</p>
+            </div>
             <p className="text-[var(--accent-cyan)] font-semibold">
               {isSuperAdmin
                 ? 'Administrator'
@@ -1255,54 +1519,64 @@ function AppShell({
                 ? adminAccess.label
                 : isGuest
                 ? 'Mode Tamu'
-                : 'Portal Mahasiswa'}
-            </p>
-            <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-              <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] dark:bg-white/10 border border-[var(--border-subtle)] text-[var(--text-primary)] dark:text-slate-200">
-                Ctrl K
-              </kbd>{' '}
-              cari cepat
+                : 'Mahasiswa'}
             </p>
           </div>
-        </div>
-      </footer>
+        </footer>
 
-      {/* Bottom Nav Mobile — Floating Liquid Glass */}
-      <div className="md:hidden fixed bottom-0 inset-x-0 z-40 liquid-glass-nav border-t pb-safe">
-        <div className={`grid ${bottomGridClass} h-[60px] px-1.5`}>
-          {bottomNavItems.map((item) => {
-            const IconComp = item.icon;
-            const active =
-              item.id === 'login'
+        {/* Bottom Nav Mobile Adaptif (z-30): Morphing Capsule Dock non-admin vs Legacy Docked Nav admin */}
+        <nav
+          aria-label="Navigasi Mobile"
+          className={
+            useFloatingMobileDock
+              ? 'md:hidden fixed bottom-3 inset-x-3 z-30 surface-overlay rounded-2xl pb-safe'
+              : 'md:hidden fixed bottom-0 inset-x-0 z-30 surface-overlay border-x-0 border-b-0 pb-safe'
+          }
+        >
+          <div className={`grid ${bottomGridClass} h-[60px] px-1.5`}>
+            {bottomNavItems.map((item) => {
+              const IconComp = item.icon;
+              const active = item.isSearch
+                ? commandOpen
+                : item.id === 'login'
                 ? ['login', 'register', 'register-eksternal'].includes(activeTab)
                 : activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onMouseEnter={() => prefetchTab?.(item.id)}
-                onTouchStart={() => prefetchTab?.(item.id)}
-                onClick={() => goRoute(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-all duration-200 active:scale-95 cursor-pointer ${
-                  active
-                    ? 'text-[var(--accent-royal)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <span
-                  className={`p-1.5 rounded-xl transition-all duration-200 ${
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onMouseEnter={() => !item.isSearch && !item.locked && prefetchTab?.(item.id)}
+                  onTouchStart={() => !item.isSearch && !item.locked && prefetchTab?.(item.id)}
+                  onClick={() => {
+                    if (item.isSearch) {
+                      setCommandOpen(true);
+                    } else if (item.locked) {
+                      handleRequireLogin('forum', 'Masuk untuk membuka forum.');
+                    } else {
+                      goRoute(item.id);
+                    }
+                  }}
+                  className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors duration-150 active:scale-95 cursor-pointer ${
                     active
-                      ? 'bg-[var(--accent-royal-soft)] ring-1 ring-[var(--accent-royal-border)] -translate-y-0.5'
-                      : ''
+                      ? 'text-[var(--accent-royal)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  <IconComp className="w-4 h-4" />
-                </span>
-                <span className="truncate max-w-full">{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
+                  <span
+                    className={`p-1.5 rounded-xl border transition-transform duration-150 ${
+                      active
+                        ? 'bg-[var(--accent-royal-soft)] border-[var(--accent-royal-border)] -translate-y-0.5'
+                        : 'border-transparent'
+                    }`}
+                  >
+                    <IconComp className="w-4 h-4" />
+                  </span>
+                  <span className="truncate max-w-full">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
       </div>
 
       <CommandPalette
@@ -1314,8 +1588,12 @@ function AppShell({
         isGuest={isGuest}
         forumEnabled={forumEnabled}
         theme={theme}
+        matkulList={matkulList}
         onToggleTheme={onToggleTheme}
         onSelectTab={goRoute}
+        onOpenJadwalQuick={handleOpenJadwalQuick}
+        onOpenThread={handleOpenThreadFromHome}
+        onCreateForumPost={handleCreateForumPost}
         onLogout={handleLogout}
         prefetchTab={prefetchTab}
       />
@@ -1346,15 +1624,39 @@ export default function App() {
     if (typeof window === 'undefined') {
       return {
         route: 'beranda',
+        threadId: null,
         isAuthCallback: false,
         isInvalid: false,
         isDangerous: false,
       };
     }
 
+    let queryThreadId = null;
+    try {
+      queryThreadId = sanitizeThreadIdParam(
+        new URLSearchParams(window.location.search).get('thread')
+      );
+    } catch {
+      queryThreadId = null;
+    }
+
     const rawHash = String(window.location.hash || '').trim();
     if (rawHash && rawHash !== '#' && rawHash !== '#/') {
-      return parseSafeRouteFromHash(rawHash);
+      const parsed = parseSafeRouteFromHash(rawHash);
+      return {
+        ...parsed,
+        threadId: parsed.threadId || (parsed.route === 'forum' ? queryThreadId : null),
+      };
+    }
+
+    if (queryThreadId) {
+      return {
+        route: 'forum',
+        threadId: queryThreadId,
+        isAuthCallback: false,
+        isInvalid: false,
+        isDangerous: false,
+      };
     }
 
     const restoredRoute =
@@ -1362,6 +1664,7 @@ export default function App() {
 
     return {
       route: restoredRoute,
+      threadId: null,
       isAuthCallback: false,
       isInvalid: false,
       isDangerous: false,
@@ -1387,7 +1690,9 @@ export default function App() {
     key: '',
     verified: false,
   });
-  const [selectedForumThreadId, setSelectedForumThreadId] = useState(null);
+  const [selectedForumThreadId, setSelectedForumThreadId] = useState(
+    () => initialHashInfo.threadId || null
+  );
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -1426,7 +1731,7 @@ export default function App() {
     };
   }, []);
 
-  // Sinkronisasi feature flags di lapisan App untuk pre-check navigasi rute
+  // Sinkronisasi feature flags di lapisan App
   useEffect(() => {
     const syncFlagsFromCache = () => {
       setFiturFlags(readCachedFiturFlags());
@@ -1469,7 +1774,7 @@ export default function App() {
     [fiturFlags]
   );
 
-  // Sinkronisasi tema DOM, lintas-tab (window.storage) & preferensi sistem
+  // Sinkronisasi tema DOM, lintas-tab & preferensi sistem
   useEffect(() => {
     applyThemeToDocument(theme);
   }, [theme]);
@@ -1502,16 +1807,58 @@ export default function App() {
     };
   }, []);
 
-  const handleToggleTheme = useCallback(() => {
-    setTheme((prev) => {
-      const next = prev === 'dark' ? 'light' : 'dark';
-      try {
-        window.localStorage.setItem(THEME_STORAGE_KEY, next);
-      } catch {
-        // Abaikan bila storage dibatasi
+  const handleToggleTheme = useCallback((event) => {
+    const commitToggle = () => {
+      setTheme((prev) => {
+        const next = prev === 'dark' ? 'light' : 'dark';
+        try {
+          window.localStorage.setItem(THEME_STORAGE_KEY, next);
+        } catch {
+          // Abaikan bila storage dibatasi
+        }
+        return next;
+      });
+    };
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (
+      !prefersReducedMotion &&
+      typeof document !== 'undefined' &&
+      typeof document.startViewTransition === 'function'
+    ) {
+      const root = document.documentElement;
+      const hasCoords =
+        event &&
+        typeof event.clientX === 'number' &&
+        typeof event.clientY === 'number' &&
+        (event.clientX > 0 || event.clientY > 0);
+
+      if (hasCoords) {
+        const x = event.clientX;
+        const y = event.clientY;
+        const maxRadius = Math.hypot(
+          Math.max(x, window.innerWidth - x),
+          Math.max(y, window.innerHeight - y)
+        );
+        root.style.setProperty('--vt-x', `${x}px`);
+        root.style.setProperty('--vt-y', `${y}px`);
+        root.style.setProperty('--vt-r', `${Math.ceil(maxRadius)}px`);
+        root.classList.add('vt-circular-reveal');
       }
-      return next;
-    });
+
+      const transition = document.startViewTransition(() => {
+        commitToggle();
+      });
+      transition?.finished?.finally(() => {
+        root.classList.remove('vt-circular-reveal');
+      });
+      return;
+    }
+
+    commitToggle();
   }, []);
 
   const userEmail = session?.user?.email || null;
@@ -1540,6 +1887,16 @@ export default function App() {
     const defaultDur = isErrorType ? 3200 : 2500;
     const id = `${now}-${Math.random().toString(36).slice(2, 7)}`;
 
+    const safeAction =
+      options.action &&
+      typeof options.action === 'object' &&
+      typeof options.action.onClick === 'function'
+        ? {
+            label: sanitizePlainText(options.action.label || 'Urungkan', { maxLen: 24 }),
+            onClick: options.action.onClick,
+          }
+        : undefined;
+
     setToasts((prev) => [
       ...prev.slice(-2),
       {
@@ -1547,7 +1904,8 @@ export default function App() {
         message: cleanMsg,
         type,
         title: options.title ? sanitizePlainText(options.title, { maxLen: 80 }) : undefined,
-        duration: options.duration ?? defaultDur,
+        duration: options.duration ?? (safeAction ? 4000 : defaultDur),
+        action: safeAction,
       },
     ]);
   }, []);
@@ -1635,10 +1993,6 @@ export default function App() {
     }
   }, []);
 
-  /**
-   * Fungsi navigasi aman terpusat (navigateToRoute):
-   * Memvalidasi allowlist rute dan izin RBAC sebelum memperbarui state maupun history.
-   */
   const navigateToRoute = useCallback(
     (nextTab, { replace = false, silent = false } = {}) => {
       const resolved = resolvePortalRouteId(nextTab);
@@ -1691,7 +2045,7 @@ export default function App() {
     ]
   );
 
-  // Bersihkan URL awal ke '/' (tanpa menimpa callback auth Supabase sebelum sesi diproses)
+  // Bersihkan URL awal ke '/'
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (initialHashInfo.isAuthCallback) return;
@@ -1710,7 +2064,6 @@ export default function App() {
     }
   }, [initialHashInfo, showAlert]);
 
-  // Bersihkan fragmen callback auth Supabase ke '/' setelah sesi selesai diverifikasi
   useEffect(() => {
     if (!authReady || typeof window === 'undefined') return;
     if (isSupabaseAuthCallbackHash(window.location.hash)) {
@@ -1718,9 +2071,27 @@ export default function App() {
     }
   }, [authReady]);
 
-  // Tangkap tombol Back/Forward (popstate) & cegah manipulasi hash manual (hashchange)
+  // Tangkap Back/Forward (popstate) & hashchange
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
+
+    const applyHashRoute = (rawHash) => {
+      const parsed = parseSafeRouteFromHash(rawHash);
+      window.history.replaceState({ route: parsed.route }, '', '/');
+      setActiveTabState(parsed.route);
+      saveActiveSessionRoute(parsed.route);
+      if (parsed.route === 'forum' && parsed.threadId) {
+        setSelectedForumThreadId(parsed.threadId);
+      }
+      if (parsed.isInvalid) {
+        showAlert(
+          parsed.isDangerous
+            ? 'Parameter URL tidak valid. Dialihkan ke Beranda.'
+            : 'Halaman tidak ditemukan.',
+          'warning'
+        );
+      }
+    };
 
     const handlePopState = (e) => {
       const rawHash = String(window.location.hash || '').trim();
@@ -1737,18 +2108,7 @@ export default function App() {
       }
 
       if (rawHash && rawHash !== '#' && rawHash !== '#/') {
-        const parsed = parseSafeRouteFromHash(rawHash);
-        window.history.replaceState({ route: parsed.route }, '', '/');
-        setActiveTabState(parsed.route);
-        saveActiveSessionRoute(parsed.route);
-        if (parsed.isInvalid) {
-          showAlert(
-            parsed.isDangerous
-              ? 'Parameter URL tidak valid. Dialihkan ke Beranda.'
-              : 'Halaman tidak ditemukan.',
-            'warning'
-          );
-        }
+        applyHashRoute(rawHash);
         return;
       }
 
@@ -1761,20 +2121,7 @@ export default function App() {
       if (!rawHash || rawHash === '#' || rawHash === '#/' || isSupabaseAuthCallbackHash(rawHash)) {
         return;
       }
-
-      const parsed = parseSafeRouteFromHash(rawHash);
-      window.history.replaceState({ route: parsed.route }, '', '/');
-      setActiveTabState(parsed.route);
-      saveActiveSessionRoute(parsed.route);
-
-      if (parsed.isInvalid) {
-        showAlert(
-          parsed.isDangerous
-            ? 'Parameter URL tidak valid. Dialihkan ke Beranda.'
-            : 'Halaman tidak ditemukan.',
-          'warning'
-        );
-      }
+      applyHashRoute(rawHash);
     };
 
     window.addEventListener('popstate', handlePopState);
@@ -1822,7 +2169,7 @@ export default function App() {
     }
   }, []);
 
-  // Preload chunk tab utama saat browser idle (tidak memuat Forum saat Mode Tamu)
+  // Preload chunk tab utama saat browser idle
   useEffect(() => {
     if (!authReady || isGuest || typeof window === 'undefined') return undefined;
 
@@ -1987,6 +2334,7 @@ export default function App() {
     }
   }, []);
 
+  // Sinkronisasi sesi Auth (termasuk deteksi login/logout dari tab lain via storage event)
   useEffect(() => {
     if (!isSupabaseConfigured) {
       setAuthReady(true);
@@ -2012,7 +2360,6 @@ export default function App() {
       lastAuthFingerprintRef.current = fingerprint;
 
       if (!email && !uid) {
-        setSelectedForumThreadId(null);
         clearForumCacheStorage();
         clearPortalSensitiveStorage();
       }
@@ -2037,15 +2384,30 @@ export default function App() {
       syncSessionIdentity(nextSession || null, force);
     });
 
+    const handleCrossTabAuthSync = (e) => {
+      if (e.key !== AUTH_STORAGE_KEY) return;
+      supabase.auth
+        .getSession()
+        .then(({ data }) => {
+          syncSessionIdentity(data?.session || null, true);
+        })
+        .catch(() => {
+          syncSessionIdentity(null, true);
+        });
+    };
+
+    window.addEventListener('storage', handleCrossTabAuthSync);
+
     return () => {
       active = false;
       subscription?.unsubscribe();
+      window.removeEventListener('storage', handleCrossTabAuthSync);
     };
   }, [fetchProfilMhs, fetchAdminAccess]);
 
+  // Sinkronisasi profil via Event Bus & Storage
   useEffect(() => {
     if (!authReady || (!userEmail && !userId)) return undefined;
-    const cleanEmail = normalizeEmail(userEmail);
 
     const debouncedRefreshProfile = createDebouncedFn(() => {
       fetchProfilMhs(userEmail, userId, sessionMetaRef.current);
@@ -2061,48 +2423,16 @@ export default function App() {
       }
     };
 
-    window.addEventListener('profil-updated', debouncedRefreshProfile);
     window.addEventListener('storage', handleStorageSync);
 
-    let cancelled = false;
-    let channel = null;
-    const joinTimer = isSupabaseConfigured
-      ? window.setTimeout(() => {
-          if (cancelled || !isMountedRef.current) return;
-          const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-          channel = supabase
-            .channel(`profil-mhs-${userId || cleanEmail}-${uid}`)
-            .on(
-              'postgres_changes',
-              { event: '*', schema: 'public', table: 'mahasiswa' },
-              (payload) => {
-                const affectedEmail = normalizeEmail(payload.new?.email || payload.old?.email);
-                const affectedUid = payload.new?.userId || payload.old?.userId || '';
-                if (
-                  (cleanEmail && affectedEmail === cleanEmail) ||
-                  (userId && affectedUid === userId)
-                ) {
-                  debouncedRefreshProfile();
-                }
-              }
-            )
-            .subscribe();
-        }, 80)
-      : null;
-
     return () => {
-      cancelled = true;
-      if (joinTimer) window.clearTimeout(joinTimer);
       debouncedRefreshProfile.cancel();
       unsubProfile();
-      window.removeEventListener('profil-updated', debouncedRefreshProfile);
       window.removeEventListener('storage', handleStorageSync);
-      if (channel) {
-        supabase.removeChannel(channel);
-      }
     };
   }, [authReady, userEmail, userId, fetchProfilMhs]);
 
+  // Sinkronisasi role delegasi (user_roles) secara real-time
   useEffect(() => {
     if (!authReady || !userEmail) return undefined;
     const cleanEmail = normalizeEmail(userEmail);
@@ -2148,13 +2478,14 @@ export default function App() {
     };
   }, [authReady, userEmail, fetchAdminAccess]);
 
+  // Slim Offline Banner: pulih otomatis dalam 2 detik
   useEffect(() => {
     let onlineTimer = null;
     const handleOnline = () => {
       setIsOnline(true);
       setShowBackOnlineBanner(true);
       if (onlineTimer) clearTimeout(onlineTimer);
-      onlineTimer = setTimeout(() => setShowBackOnlineBanner(false), 3000);
+      onlineTimer = setTimeout(() => setShowBackOnlineBanner(false), 2000);
     };
     const handleOffline = () => {
       if (onlineTimer) clearTimeout(onlineTimer);
@@ -2171,7 +2502,7 @@ export default function App() {
     };
   }, []);
 
-  // Route Guard reaktif terpusat (menangkap manipulasi hash manual / direct URL / perubahan sesi)
+  // Route Guard reaktif terpusat
   useEffect(() => {
     if (!authReady) return;
 
@@ -2217,7 +2548,9 @@ export default function App() {
 
   const serverAdminVerified =
     !isSupabaseConfigured ||
-    (Boolean(requiredVerifyKey) && serverVerifyState.key === requiredVerifyKey && serverVerifyState.verified);
+    (Boolean(requiredVerifyKey) &&
+      serverVerifyState.key === requiredVerifyKey &&
+      serverVerifyState.verified);
 
   useEffect(() => {
     if (!requiredVerifyKey || !isSupabaseConfigured) return undefined;
@@ -2242,7 +2575,7 @@ export default function App() {
         } else {
           setServerVerifyState({ key: '', verified: false });
           setAdminAccess({ ...EMPTY_ADMIN_ACCESS });
-          showAlert('Akses ditolak. Peran pengelola tidak terverifikasi.', 'warning');
+          showAlert('Akses ditolak.', 'warning');
           commitTabToHistory('beranda', true);
         }
       })
@@ -2259,14 +2592,21 @@ export default function App() {
     };
   }, [requiredVerifyKey, activeTab, serverVerifyState, showAlert, commitTabToHistory]);
 
+  const isAuthTab = ['login', 'register', 'register-eksternal'].includes(activeTab);
+  const prevAuthTabRef = useRef(isAuthTab);
   const hasMountedTabScrollRef = useRef(false);
   useEffect(() => {
     if (!hasMountedTabScrollRef.current) {
       hasMountedTabScrollRef.current = true;
+      prevAuthTabRef.current = isAuthTab;
       return;
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [activeTab]);
+    const stayedInAuth = prevAuthTabRef.current && isAuthTab;
+    prevAuthTabRef.current = isAuthTab;
+    if (!stayedInAuth) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [activeTab, isAuthTab]);
 
   const handleLogout = useCallback(
     async ({ reason = 'manual' } = {}) => {
@@ -2284,6 +2624,7 @@ export default function App() {
         setServerVerifyState({ key: '', verified: false });
         setSelectedForumThreadId(null);
         clearPendingPostLoginRoute();
+        clearPendingForumThreadId();
         clearActiveSessionRoute();
         clearForumCacheStorage();
         clearPortalSensitiveStorage();
