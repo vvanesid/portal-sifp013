@@ -15,12 +15,14 @@ import {
   createDebouncedFn,
   emitPortalEvent,
   getSafeAuthRedirectUrl,
+  mapSupabaseError,
   maskEmail,
   normalizeEmail,
   readSecureStorageJson,
   removeStorageKey,
   sanitizePlainText,
   verifyAuthorizedAdmin,
+  withTransientRetry,
   writeSecureStorageJson,
 } from '../../utils/portalUtils';
 import {
@@ -93,23 +95,6 @@ function normalizeMahasiswaRow(row) {
     nickname: sanitizeSingle(row.nickname || '', MAX_NICK_LEN),
     avatar_url: typeof row.avatar_url === 'string' ? row.avatar_url.trim() : '',
   };
-}
-
-function formatSafeDbError(err, fallbackMsg) {
-  const msg = String(err?.message || '').toLowerCase();
-  if (msg.includes('row-level security') || msg.includes('permission') || msg.includes('42501')) {
-    return `${fallbackMsg} (izin ditolak).`;
-  }
-  if (msg.includes('duplicate') || msg.includes('23505')) {
-    return 'Data NIM, username, atau email sudah digunakan.';
-  }
-  if (msg.includes('rate limit') || msg.includes('too many')) {
-    return 'Terlalu banyak permintaan. Coba sebentar lagi.';
-  }
-  if (msg.includes('network') || msg.includes('fetch') || msg.includes('timeout')) {
-    return `${fallbackMsg} (gangguan koneksi).`;
-  }
-  return fallbackMsg;
 }
 
 // UU PDP: Enkripsi cache lokal karena memuat NIM, email & userId (tanpa kode_aktivasi)
@@ -240,6 +225,32 @@ export default function AdminMahasiswa({
   const resetPwdLimiterRef = useRef(createActionRateLimiter(3000));
   const semesterSnapshotRef = useRef({ daftarSemester, aktifSmt });
 
+  const hasUnsavedChanges = Boolean(
+    String(noUrut).trim() ||
+      nim.trim() ||
+      nama.trim() ||
+      nickname.trim() ||
+      String(newSemesterInput).trim() ||
+      editingId
+  );
+
+  const handleSafeBack = useCallback(() => {
+    if (hasUnsavedChanges && typeof showConfirm === 'function') {
+      showConfirm(
+        'Ada perubahan data mahasiswa yang belum disimpan. Keluar dan buang perubahan?',
+        () => onBack?.(),
+        {
+          title: 'Perubahan Belum Disimpan',
+          variant: 'warning',
+          confirmText: 'Keluar',
+          requireAck: false,
+        }
+      );
+      return;
+    }
+    onBack?.();
+  }, [hasUnsavedChanges, showConfirm, onBack]);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -266,18 +277,22 @@ export default function AdminMahasiswa({
 
     try {
       const [mhsRes, smtRes, codeRes] = await Promise.all([
-        supabase
-          .from('mahasiswa')
-          .select(MAHASISWA_COLUMNS)
-          .order('no', { ascending: true })
-          .order('nama', { ascending: true }),
-        supabase
-          .from('pengaturan')
-          .select('data')
-          .eq('id', 'semester_jadwal')
-          .maybeSingle(),
+        withTransientRetry(() =>
+          supabase
+            .from('mahasiswa')
+            .select(MAHASISWA_COLUMNS)
+            .order('no', { ascending: true })
+            .order('nama', { ascending: true })
+        ),
+        withTransientRetry(() =>
+          supabase
+            .from('pengaturan')
+            .select('data')
+            .eq('id', 'semester_jadwal')
+            .maybeSingle()
+        ),
         canManageRoster
-          ? supabase.rpc('admin_list_activation_codes')
+          ? withTransientRetry(() => supabase.rpc('admin_list_activation_codes'))
           : Promise.resolve({ data: null, error: null }),
       ]);
 
@@ -413,7 +428,9 @@ export default function AdminMahasiswa({
 
       if (error || !data?.success || !data?.kode_aktivasi) {
         showAlert?.(
-          data?.message || formatSafeDbError(error, 'Gagal membuat kode aktivasi.'),
+          data?.message
+            ? sanitizeSingle(data.message, 160)
+            : mapSupabaseError(error, 'Gagal membuat kode aktivasi.'),
           'error'
         );
         return;
@@ -433,7 +450,7 @@ export default function AdminMahasiswa({
 
       showAlert?.(`Kode aktivasi ${item.nama} siap dibagikan.`, 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal membuat kode aktivasi.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal membuat kode aktivasi.'), 'error');
     } finally {
       if (isMountedRef.current) setGeneratingCodeId(null);
     }
@@ -508,7 +525,7 @@ export default function AdminMahasiswa({
         .select('id');
 
       if (error || !insertedRows || insertedRows.length === 0) {
-        throw error || new Error('42501');
+        throw error || { code: '42501' };
       }
 
       await supabase
@@ -525,7 +542,7 @@ export default function AdminMahasiswa({
       broadcastRosterSync();
       showAlert?.(`${cleanNama} ditambahkan beserta kode aktivasi.`, 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal menambahkan mahasiswa.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal menambahkan mahasiswa.'), 'error');
     } finally {
       savingRef.current = false;
       if (isMountedRef.current) setSaving(false);
@@ -594,7 +611,7 @@ export default function AdminMahasiswa({
         .select('id');
 
       if (error || !updatedRows || updatedRows.length === 0) {
-        throw error || new Error('42501');
+        throw error || { code: '42501' };
       }
 
       if (isMountedRef.current) {
@@ -605,7 +622,7 @@ export default function AdminMahasiswa({
       broadcastRosterSync();
       showAlert?.('Data mahasiswa diperbarui.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal memperbarui data.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal memperbarui data.'), 'error');
     } finally {
       savingEditRef.current = false;
       if (isMountedRef.current) setSavingEdit(false);
@@ -631,14 +648,14 @@ export default function AdminMahasiswa({
             .select('id');
 
           if (error || !deletedRows || deletedRows.length === 0) {
-            throw error || new Error('42501');
+            throw error || { code: '42501' };
           }
 
           await fetchAll();
           broadcastRosterSync();
           showAlert?.('Mahasiswa dihapus.', 'sukses');
         } catch (err) {
-          showAlert?.(formatSafeDbError(err, 'Gagal menghapus mahasiswa.'), 'error');
+          showAlert?.(mapSupabaseError(err, 'Gagal menghapus mahasiswa.'), 'error');
         }
       },
       {
@@ -683,7 +700,7 @@ export default function AdminMahasiswa({
 
       showAlert?.(`Tautan reset dikirim ke ${maskEmail(item.email)}.`, 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal mengirim tautan reset.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal mengirim tautan reset.'), 'error');
     } finally {
       if (isMountedRef.current) setBusyAkunId(null);
     }
@@ -708,7 +725,11 @@ export default function AdminMahasiswa({
           });
 
           if (error || !data?.success) {
-            throw error || new Error(data?.message || '42501');
+            if (!error && data?.message) {
+              showAlert?.(sanitizeSingle(data.message, 160), 'error');
+              return;
+            }
+            throw error || { code: '42501' };
           }
 
           await fetchAll();
@@ -720,7 +741,7 @@ export default function AdminMahasiswa({
             'sukses'
           );
         } catch (err) {
-          showAlert?.(formatSafeDbError(err, 'Gagal memutuskan tautan akun.'), 'error');
+          showAlert?.(mapSupabaseError(err, 'Gagal memutuskan tautan akun.'), 'error');
         } finally {
           if (isMountedRef.current) setBusyAkunId(null);
         }
@@ -769,7 +790,7 @@ export default function AdminMahasiswa({
       emitPortalEvent(AKADEMIK_EVENT_NAME, { domain: 'semester', aktifSmt: safeAktif });
       showAlert?.(successMsg, 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal menyimpan pengaturan semester.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal menyimpan pengaturan semester.'), 'error');
     } finally {
       if (isMountedRef.current) setSavingSettings(false);
     }
@@ -895,7 +916,7 @@ export default function AdminMahasiswa({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={onBack}
+            onClick={handleSafeBack}
             className="btn-ghost px-3.5 py-2 text-xs group"
           >
             <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
@@ -1111,6 +1132,10 @@ export default function AdminMahasiswa({
               </div>
             )}
           </div>
+
+          <span className="sr-only" aria-live="polite">
+            {filteredList.length} mahasiswa ditampilkan
+          </span>
 
           {loading ? (
             <div className="space-y-2.5" aria-hidden="true">

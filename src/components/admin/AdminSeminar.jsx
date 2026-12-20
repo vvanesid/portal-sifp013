@@ -13,6 +13,7 @@ import {
   createActionRateLimiter,
   createDebouncedFn,
   emitPortalEvent,
+  mapSupabaseError,
   normalizeEmail,
   parsePembicaraList,
   readStorageJson,
@@ -20,6 +21,7 @@ import {
   sanitizeHttpUrl,
   sanitizePlainText,
   verifyAuthorizedAdmin,
+  withTransientRetry,
   writeStorageJson,
 } from '../../utils/portalUtils';
 import {
@@ -66,20 +68,6 @@ function sanitizeSingle(val, maxLen = 160) {
 
 function sanitizeMulti(val, maxLen = 450) {
   return sanitizePlainText(val, { maxLen, preserveNewlines: true });
-}
-
-function formatSafeDbError(err, fallbackMsg) {
-  const msg = String(err?.message || '').toLowerCase();
-  if (msg.includes('row-level security') || msg.includes('permission') || msg.includes('42501')) {
-    return `${fallbackMsg} (izin ditolak).`;
-  }
-  if (msg.includes('not-null') || msg.includes('23502')) {
-    return 'Lengkapi kolom wajib terlebih dahulu.';
-  }
-  if (msg.includes('network') || msg.includes('fetch') || msg.includes('timeout')) {
-    return `${fallbackMsg} (gangguan koneksi).`;
-  }
-  return fallbackMsg;
 }
 
 function toLocalInputString(dateInput) {
@@ -240,6 +228,32 @@ export default function AdminSeminar({
   const copyTimerRef = useRef(null);
   const refreshRateLimiterRef = useRef(createActionRateLimiter(1200));
 
+  const hasUnsavedChanges = Boolean(
+    judul.trim() ||
+      lokasi.trim() ||
+      pembicara.trim() ||
+      linkDaftar.trim() ||
+      deskripsi.trim() ||
+      editingId
+  );
+
+  const handleSafeBack = useCallback(() => {
+    if (hasUnsavedChanges && typeof showConfirm === 'function') {
+      showConfirm(
+        'Ada perubahan seminar yang belum disimpan. Keluar dan buang perubahan?',
+        () => onBack?.(),
+        {
+          title: 'Perubahan Belum Disimpan',
+          variant: 'warning',
+          confirmText: 'Keluar',
+          requireAck: false,
+        }
+      );
+      return;
+    }
+    onBack?.();
+  }, [hasUnsavedChanges, showConfirm, onBack]);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -292,10 +306,12 @@ export default function AdminSeminar({
     const seq = ++fetchSeqRef.current;
 
     try {
-      const { data, error } = await supabase
-        .from('seminar_workshop')
-        .select(SEMINAR_SELECT_COLUMNS)
-        .order('waktu_mulai', { ascending: true });
+      const { data, error } = await withTransientRetry(() =>
+        supabase
+          .from('seminar_workshop')
+          .select(SEMINAR_SELECT_COLUMNS)
+          .order('waktu_mulai', { ascending: true })
+      );
 
       if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
 
@@ -455,7 +471,7 @@ export default function AdminSeminar({
       broadcastSeminarSync();
       showAlert?.('Acara dipublikasikan ke Beranda.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal menyimpan acara.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal menyimpan acara.'), 'error');
     } finally {
       savingRef.current = false;
       if (isMountedRef.current) setSaving(false);
@@ -577,7 +593,7 @@ export default function AdminSeminar({
       broadcastSeminarSync();
       showAlert?.('Acara diperbarui.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal memperbarui acara.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal memperbarui acara.'), 'error');
     } finally {
       savingEditRef.current = false;
       if (isMountedRef.current) setSavingEdit(false);
@@ -610,7 +626,7 @@ export default function AdminSeminar({
           broadcastSeminarSync();
           showAlert?.('Acara dihapus.', 'sukses');
         } catch (err) {
-          showAlert?.(formatSafeDbError(err, 'Gagal menghapus acara.'), 'error');
+          showAlert?.(mapSupabaseError(err, 'Gagal menghapus acara.'), 'error');
         }
       },
       {
@@ -728,7 +744,7 @@ export default function AdminSeminar({
       <div className="flex items-center justify-between gap-2 pb-3.5 border-b border-[var(--border-widget)]">
         <button
           type="button"
-          onClick={onBack}
+          onClick={handleSafeBack}
           className="btn-ghost px-3.5 py-2 text-xs group"
         >
           <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
@@ -958,6 +974,10 @@ export default function AdminSeminar({
           </div>
         )}
       </div>
+
+      <span className="sr-only" aria-live="polite">
+        {sortedFilteredList.length} seminar ditampilkan
+      </span>
 
       {/* Daftar Seminar */}
       {loading ? (

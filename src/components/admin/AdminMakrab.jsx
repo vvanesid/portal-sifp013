@@ -13,12 +13,14 @@ import {
   copyToClipboard,
   createDebouncedFn,
   emitPortalEvent,
+  mapSupabaseError,
   normalizeEmail,
   readSecureStorageJson,
   removeStorageKey,
   sanitizeHttpUrl,
   sanitizePlainText,
   verifyAuthorizedAdmin,
+  withTransientRetry,
   writeSecureStorageJson,
   writeStorageJson,
 } from '../../utils/portalUtils';
@@ -178,17 +180,6 @@ function normalizeMakrabInfo(raw) {
     lokasi: sanitizeSingle(raw.lokasi || DEFAULT_MAKRAB_INFO.lokasi, MAX_LOKASI_LEN),
     status: normalizeStatus(raw.status || DEFAULT_MAKRAB_INFO.status),
   };
-}
-
-function formatSafeDbError(err, fallbackMsg) {
-  const msg = String(err?.message || '').toLowerCase();
-  if (msg.includes('row-level security') || msg.includes('permission') || msg.includes('42501')) {
-    return `${fallbackMsg} (izin ditolak).`;
-  }
-  if (msg.includes('network') || msg.includes('fetch') || msg.includes('timeout')) {
-    return `${fallbackMsg} (gangguan koneksi).`;
-  }
-  return fallbackMsg;
 }
 
 // UU PDP: Enkripsi cache lokal (memuat nama peserta & status pembayaran)
@@ -372,6 +363,36 @@ export default function AdminMakrab({
   const savingEditRef = useRef(false);
   const copyTimerRef = useRef(null);
 
+  const hasUnsavedChanges = Boolean(
+    kegNama.trim() ||
+      kegDeskripsi.trim() ||
+      pesertaNama.trim() ||
+      menuNama.trim() ||
+      koorPosisi.trim() ||
+      koorNama.trim() ||
+      editingKegId ||
+      infoWaktu !== makrabInfo.waktu ||
+      infoLokasi !== makrabInfo.lokasi ||
+      infoStatus !== makrabInfo.status
+  );
+
+  const handleSafeBack = useCallback(() => {
+    if (hasUnsavedChanges && typeof showConfirm === 'function') {
+      showConfirm(
+        'Ada perubahan kegiatan atau Makrab yang belum disimpan. Keluar dan buang perubahan?',
+        () => onBack?.(),
+        {
+          title: 'Perubahan Belum Disimpan',
+          variant: 'warning',
+          confirmText: 'Keluar',
+          requireAck: false,
+        }
+      );
+      return;
+    }
+    onBack?.();
+  }, [hasUnsavedChanges, showConfirm, onBack]);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -399,18 +420,30 @@ export default function AdminMakrab({
 
     try {
       const [kegRes, makrabRes, konRes, koorRes, infoRes, mhsRes] = await Promise.all([
-        supabase.from('kegiatan').select(KEGIATAN_COLUMNS).order('nama', { ascending: true }),
-        supabase.from('makrab').select(MAKRAB_COLUMNS).order('nama', { ascending: true }),
-        supabase
-          .from('konsumsi_makrab')
-          .select(KONSUMSI_COLUMNS)
-          .order('created_at', { ascending: true }),
-        supabase
-          .from('koordinator_makrab')
-          .select(KOORDINATOR_COLUMNS)
-          .order('posisi', { ascending: true }),
-        supabase.from('pengaturan').select('data').eq('id', 'makrab_info').maybeSingle(),
-        supabase.from('mahasiswa').select('id, nim, nama').order('nama', { ascending: true }),
+        withTransientRetry(() =>
+          supabase.from('kegiatan').select(KEGIATAN_COLUMNS).order('nama', { ascending: true })
+        ),
+        withTransientRetry(() =>
+          supabase.from('makrab').select(MAKRAB_COLUMNS).order('nama', { ascending: true })
+        ),
+        withTransientRetry(() =>
+          supabase
+            .from('konsumsi_makrab')
+            .select(KONSUMSI_COLUMNS)
+            .order('created_at', { ascending: true })
+        ),
+        withTransientRetry(() =>
+          supabase
+            .from('koordinator_makrab')
+            .select(KOORDINATOR_COLUMNS)
+            .order('posisi', { ascending: true })
+        ),
+        withTransientRetry(() =>
+          supabase.from('pengaturan').select('data').eq('id', 'makrab_info').maybeSingle()
+        ),
+        withTransientRetry(() =>
+          supabase.from('mahasiswa').select('id, nim, nama').order('nama', { ascending: true })
+        ),
       ]);
 
       if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
@@ -573,7 +606,7 @@ export default function AdminMakrab({
         .select('id');
 
       if (error || !insertedRows || insertedRows.length === 0) {
-        throw error || new Error('42501');
+        throw error || { code: '42501' };
       }
 
       if (isMountedRef.current) {
@@ -586,7 +619,7 @@ export default function AdminMakrab({
       broadcastKegiatanSync();
       showAlert?.('Kegiatan ditambahkan.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal menyimpan kegiatan.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal menyimpan kegiatan.'), 'error');
     } finally {
       savingRef.current = false;
       if (isMountedRef.current) setSaving(false);
@@ -616,14 +649,14 @@ export default function AdminMakrab({
         .select('id');
 
       if (error || !updatedRows || updatedRows.length === 0) {
-        throw error || new Error('42501');
+        throw error || { code: '42501' };
       }
 
       await fetchAll();
       broadcastKegiatanSync();
       showAlert?.(`Status "${item.nama}": ${safeStatus}.`, 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal mengubah status kegiatan.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal mengubah status kegiatan.'), 'error');
     } finally {
       if (isMountedRef.current) setBusyId('');
     }
@@ -663,7 +696,7 @@ export default function AdminMakrab({
         .select('id');
 
       if (error || !updatedRows || updatedRows.length === 0) {
-        throw error || new Error('42501');
+        throw error || { code: '42501' };
       }
 
       if (isMountedRef.current) {
@@ -674,7 +707,7 @@ export default function AdminMakrab({
       broadcastKegiatanSync();
       showAlert?.('Kegiatan diperbarui.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal memperbarui kegiatan.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal memperbarui kegiatan.'), 'error');
     } finally {
       savingEditRef.current = false;
       if (isMountedRef.current) setSavingEdit(false);
@@ -703,14 +736,14 @@ export default function AdminMakrab({
             .select('id');
 
           if (error || !deletedRows || deletedRows.length === 0) {
-            throw error || new Error('42501');
+            throw error || { code: '42501' };
           }
 
           await fetchAll();
           broadcastKegiatanSync();
           showAlert?.('Kegiatan dihapus.', 'sukses');
         } catch (err) {
-          showAlert?.(formatSafeDbError(err, 'Gagal menghapus kegiatan.'), 'error');
+          showAlert?.(mapSupabaseError(err, 'Gagal menghapus kegiatan.'), 'error');
         }
       },
       {
@@ -758,7 +791,7 @@ export default function AdminMakrab({
         .select('id');
 
       if (error || !insertedRows || insertedRows.length === 0) {
-        throw error || new Error('42501');
+        throw error || { code: '42501' };
       }
 
       if (isMountedRef.current) setPesertaNama('');
@@ -766,7 +799,7 @@ export default function AdminMakrab({
       broadcastKegiatanSync();
       showAlert?.('Peserta ditambahkan.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal menambah peserta.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal menambah peserta.'), 'error');
     } finally {
       savingRef.current = false;
       if (isMountedRef.current) setSaving(false);
@@ -793,13 +826,13 @@ export default function AdminMakrab({
         .select('id');
 
       if (error || !updatedRows || updatedRows.length === 0) {
-        throw error || new Error('42501');
+        throw error || { code: '42501' };
       }
 
       await fetchAll();
       broadcastKegiatanSync();
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal mengubah status bayar.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal mengubah status bayar.'), 'error');
     } finally {
       if (isMountedRef.current) setBusyId('');
     }
@@ -824,14 +857,14 @@ export default function AdminMakrab({
             .select('id');
 
           if (error || !deletedRows || deletedRows.length === 0) {
-            throw error || new Error('42501');
+            throw error || { code: '42501' };
           }
 
           await fetchAll();
           broadcastKegiatanSync();
           showAlert?.('Peserta dihapus.', 'sukses');
         } catch (err) {
-          showAlert?.(formatSafeDbError(err, 'Gagal menghapus peserta.'), 'error');
+          showAlert?.(mapSupabaseError(err, 'Gagal menghapus peserta.'), 'error');
         }
       },
       {
@@ -871,7 +904,7 @@ export default function AdminMakrab({
         .select('id');
 
       if (error || !insertedRows || insertedRows.length === 0) {
-        throw error || new Error('42501');
+        throw error || { code: '42501' };
       }
 
       if (isMountedRef.current) setMenuNama('');
@@ -879,7 +912,7 @@ export default function AdminMakrab({
       broadcastKegiatanSync();
       showAlert?.('Menu konsumsi ditambahkan.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal menambah konsumsi.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal menambah konsumsi.'), 'error');
     } finally {
       savingRef.current = false;
       if (isMountedRef.current) setSaving(false);
@@ -905,14 +938,14 @@ export default function AdminMakrab({
             .select('id');
 
           if (error || !deletedRows || deletedRows.length === 0) {
-            throw error || new Error('42501');
+            throw error || { code: '42501' };
           }
 
           await fetchAll();
           broadcastKegiatanSync();
           showAlert?.('Menu dihapus.', 'sukses');
         } catch (err) {
-          showAlert?.(formatSafeDbError(err, 'Gagal menghapus menu.'), 'error');
+          showAlert?.(mapSupabaseError(err, 'Gagal menghapus menu.'), 'error');
         }
       },
       {
@@ -952,7 +985,7 @@ export default function AdminMakrab({
         .select('id');
 
       if (error || !insertedRows || insertedRows.length === 0) {
-        throw error || new Error('42501');
+        throw error || { code: '42501' };
       }
 
       if (isMountedRef.current) {
@@ -963,7 +996,7 @@ export default function AdminMakrab({
       broadcastKegiatanSync();
       showAlert?.('Koordinator ditambahkan.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal menambah koordinator.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal menambah koordinator.'), 'error');
     } finally {
       savingRef.current = false;
       if (isMountedRef.current) setSaving(false);
@@ -989,14 +1022,14 @@ export default function AdminMakrab({
             .select('id');
 
           if (error || !deletedRows || deletedRows.length === 0) {
-            throw error || new Error('42501');
+            throw error || { code: '42501' };
           }
 
           await fetchAll();
           broadcastKegiatanSync();
           showAlert?.('Koordinator dihapus.', 'sukses');
         } catch (err) {
-          showAlert?.(formatSafeDbError(err, 'Gagal menghapus koordinator.'), 'error');
+          showAlert?.(mapSupabaseError(err, 'Gagal menghapus koordinator.'), 'error');
         }
       },
       {
@@ -1044,7 +1077,7 @@ export default function AdminMakrab({
       broadcastKegiatanSync(payload);
       showAlert?.('Info Makrab disimpan.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal menyimpan info Makrab.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal menyimpan info Makrab.'), 'error');
     } finally {
       savingRef.current = false;
       if (isMountedRef.current) setSaving(false);
@@ -1160,7 +1193,7 @@ export default function AdminMakrab({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={onBack}
+            onClick={handleSafeBack}
             className="btn-ghost px-3.5 py-2 text-xs group"
           >
             <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
@@ -1374,6 +1407,10 @@ export default function AdminMakrab({
               </div>
             )}
           </div>
+
+          <span className="sr-only" aria-live="polite">
+            {visibleKegiatanList.length} kegiatan ditampilkan
+          </span>
 
           {loading ? (
             <div className="space-y-3" aria-hidden="true">
@@ -1725,6 +1762,10 @@ export default function AdminMakrab({
                   )}
                 </div>
               </div>
+
+              <span className="sr-only" aria-live="polite">
+                {filteredMakrabList.length} peserta Makrab ditampilkan
+              </span>
 
               {filteredMakrabList.length === 0 ? (
                 <div className="surface-sub p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">

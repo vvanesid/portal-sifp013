@@ -13,6 +13,7 @@ import {
   copyToClipboard,
   createDebouncedFn,
   emitPortalEvent,
+  mapSupabaseError,
   normalizeEmail,
   onPortalEvent,
   readStorageJson,
@@ -20,6 +21,7 @@ import {
   sanitizeHttpUrl,
   sanitizePlainText,
   verifyAuthorizedAdmin,
+  withTransientRetry,
   writeStorageJson,
 } from '../../utils/portalUtils';
 import {
@@ -104,17 +106,6 @@ function sanitizeSingle(val, maxLen = 140) {
 
 function sanitizeMulti(val, maxLen = 450) {
   return sanitizePlainText(val, { maxLen, preserveNewlines: true });
-}
-
-function formatSafeDbError(err, fallbackMsg) {
-  const msg = String(err?.message || '').toLowerCase();
-  if (msg.includes('row-level security') || msg.includes('permission') || msg.includes('42501')) {
-    return `${fallbackMsg} (izin ditolak).`;
-  }
-  if (msg.includes('network') || msg.includes('fetch') || msg.includes('timeout')) {
-    return `${fallbackMsg} (gangguan koneksi).`;
-  }
-  return fallbackMsg;
 }
 
 function toLocalInputString(dateInput) {
@@ -316,6 +307,41 @@ export default function AdminAkademik({
   const savingEditRef = useRef(false);
   const copyTimerRef = useRef(null);
 
+  const hasUnsavedChanges = Boolean(
+    mkNama.trim() ||
+      mkDosen.trim() ||
+      mkModulJudul.trim() ||
+      mkModulLink.trim() ||
+      jdMatkul.trim() ||
+      jdDosen.trim() ||
+      jdRuang.trim() ||
+      jdCatatan.trim() ||
+      tgMatkul.trim() ||
+      tgJudul.trim() ||
+      tgLink.trim() ||
+      tgDeskripsi.trim() ||
+      editingMkId ||
+      editingJdId ||
+      editingTgId
+  );
+
+  const handleSafeBack = useCallback(() => {
+    if (hasUnsavedChanges && typeof showConfirm === 'function') {
+      showConfirm(
+        'Ada perubahan data akademik yang belum disimpan. Keluar dan buang perubahan?',
+        () => onBack?.(),
+        {
+          title: 'Perubahan Belum Disimpan',
+          variant: 'warning',
+          confirmText: 'Keluar',
+          requireAck: false,
+        }
+      );
+      return;
+    }
+    onBack?.();
+  }, [hasUnsavedChanges, showConfirm, onBack]);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -373,12 +399,18 @@ export default function AdminAkademik({
 
     try {
       const [mkRes, jdRes, tgRes] = await Promise.all([
-        supabase.from('matkul').select(MATKUL_COLUMNS).order('nama', { ascending: true }),
-        supabase.from('jadwal_kuliah').select(JADWAL_COLUMNS).order('jam', { ascending: true }),
-        supabase
-          .from('tugas_kuliah')
-          .select(TUGAS_COLUMNS)
-          .order('deadline', { ascending: true }),
+        withTransientRetry(() =>
+          supabase.from('matkul').select(MATKUL_COLUMNS).order('nama', { ascending: true })
+        ),
+        withTransientRetry(() =>
+          supabase.from('jadwal_kuliah').select(JADWAL_COLUMNS).order('jam', { ascending: true })
+        ),
+        withTransientRetry(() =>
+          supabase
+            .from('tugas_kuliah')
+            .select(TUGAS_COLUMNS)
+            .order('deadline', { ascending: true })
+        ),
       ]);
 
       if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
@@ -526,7 +558,7 @@ export default function AdminAkademik({
       broadcastSync('matkul');
       showAlert?.('Mata kuliah ditambahkan.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal menyimpan mata kuliah.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal menyimpan mata kuliah.'), 'error');
     } finally {
       savingRef.current = false;
       if (isMountedRef.current) setSaving(false);
@@ -593,7 +625,7 @@ export default function AdminAkademik({
       broadcastSync('matkul');
       showAlert?.('Mata kuliah diperbarui.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal memperbarui mata kuliah.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal memperbarui mata kuliah.'), 'error');
     } finally {
       savingEditRef.current = false;
       if (isMountedRef.current) setSavingEdit(false);
@@ -622,7 +654,7 @@ export default function AdminAkademik({
           broadcastSync('matkul');
           showAlert?.('Mata kuliah dihapus.', 'sukses');
         } catch (err) {
-          showAlert?.(formatSafeDbError(err, 'Gagal menghapus mata kuliah.'), 'error');
+          showAlert?.(mapSupabaseError(err, 'Gagal menghapus mata kuliah.'), 'error');
         }
       },
       {
@@ -696,7 +728,7 @@ export default function AdminAkademik({
       broadcastSync('jadwal');
       showAlert?.('Jadwal ditambahkan.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal menyimpan jadwal.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal menyimpan jadwal.'), 'error');
     } finally {
       savingRef.current = false;
       if (isMountedRef.current) setSaving(false);
@@ -728,7 +760,7 @@ export default function AdminAkademik({
       broadcastSync('jadwal');
       showAlert?.(`Status ${item.matkul}: ${nextStatus}.`, 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal mengubah status kelas.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal mengubah status kelas.'), 'error');
     }
   };
 
@@ -780,7 +812,7 @@ export default function AdminAkademik({
       broadcastSync('jadwal');
       showAlert?.('Jadwal diperbarui.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal memperbarui jadwal.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal memperbarui jadwal.'), 'error');
     } finally {
       savingEditRef.current = false;
       if (isMountedRef.current) setSavingEdit(false);
@@ -809,7 +841,7 @@ export default function AdminAkademik({
           broadcastSync('jadwal');
           showAlert?.('Jadwal dihapus.', 'sukses');
         } catch (err) {
-          showAlert?.(formatSafeDbError(err, 'Gagal menghapus jadwal.'), 'error');
+          showAlert?.(mapSupabaseError(err, 'Gagal menghapus jadwal.'), 'error');
         }
       },
       {
@@ -898,7 +930,7 @@ export default function AdminAkademik({
       broadcastSync('tugas');
       showAlert?.('Tugas dipublikasikan.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal menyimpan tugas.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal menyimpan tugas.'), 'error');
     } finally {
       savingRef.current = false;
       if (isMountedRef.current) setSaving(false);
@@ -974,7 +1006,7 @@ export default function AdminAkademik({
       broadcastSync('tugas');
       showAlert?.('Tugas diperbarui.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal memperbarui tugas.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal memperbarui tugas.'), 'error');
     } finally {
       savingEditRef.current = false;
       if (isMountedRef.current) setSavingEdit(false);
@@ -1003,7 +1035,7 @@ export default function AdminAkademik({
           broadcastSync('tugas');
           showAlert?.('Tugas dihapus.', 'sukses');
         } catch (err) {
-          showAlert?.(formatSafeDbError(err, 'Gagal menghapus tugas.'), 'error');
+          showAlert?.(mapSupabaseError(err, 'Gagal menghapus tugas.'), 'error');
         }
       },
       {
@@ -1169,6 +1201,13 @@ export default function AdminAkademik({
   const editInputCls =
     'w-full px-3 py-1.5 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150';
 
+  const activeListCount =
+    activeTab === 'matkul'
+      ? filteredMatkul.length
+      : activeTab === 'jadwal'
+      ? filteredJadwal.length
+      : filteredTugas.length;
+
   return (
     <div className="animate-fade-in space-y-5">
       {/* Top Bar */}
@@ -1176,7 +1215,7 @@ export default function AdminAkademik({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={onBack}
+            onClick={handleSafeBack}
             className="btn-ghost px-3.5 py-2 text-xs group"
           >
             <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
@@ -1259,6 +1298,10 @@ export default function AdminAkademik({
           </div>
         </div>
       </div>
+
+      <span className="sr-only" aria-live="polite">
+        {activeListCount} item {activeTab} ditampilkan
+      </span>
 
       {/* ==================== TAB 1: MATA KULIAH ==================== */}
       {activeTab === 'matkul' && (

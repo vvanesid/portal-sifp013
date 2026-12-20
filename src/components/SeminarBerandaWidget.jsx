@@ -12,6 +12,7 @@ import {
   removeStorageKey,
   sanitizeHttpUrl,
   sanitizePlainText,
+  withTransientRetry,
   writeStorageJson,
 } from '../utils/portalUtils';
 import {
@@ -233,7 +234,6 @@ export default function SeminarBerandaWidget({
     () => readSeminarCache().length === 0 && isSupabaseConfigured
   );
   const [refreshing, setRefreshing] = useState(false);
-  const [spinOnce, setSpinOnce] = useState(false);
   const [copiedId, setCopiedId] = useState('');
   const [expandedSpeakers, setExpandedSpeakers] = useState(() => ({}));
   const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
@@ -244,7 +244,6 @@ export default function SeminarBerandaWidget({
   const fetchSeqRef = useRef(0);
   const lastFetchRef = useRef(0);
   const copyTimerRef = useRef(null);
-  const spinTimerRef = useRef(null);
   const swipeStartRef = useRef({ x: null, y: null, dragging: false });
   const refreshRateLimiterRef = useRef(createActionRateLimiter(1200));
 
@@ -253,7 +252,6 @@ export default function SeminarBerandaWidget({
     return () => {
       isMountedRef.current = false;
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
-      if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
     };
   }, []);
 
@@ -262,7 +260,7 @@ export default function SeminarBerandaWidget({
       if (!document.hidden) setNowTimestamp(Date.now());
     };
     const intervalId = window.setInterval(tick, 60000);
-    document.addEventListener('visibilitychange', tick);
+    document.addEventListener('visibilitychange', tick, { passive: true });
     return () => {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', tick);
@@ -281,21 +279,18 @@ export default function SeminarBerandaWidget({
     if (isManual) {
       if (!refreshRateLimiterRef.current.tryAcquire()) return;
       setRefreshing(true);
-      setSpinOnce(true);
-      if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
-      spinTimerRef.current = window.setTimeout(() => {
-        if (isMountedRef.current) setSpinOnce(false);
-      }, 440);
     }
 
     const seq = ++fetchSeqRef.current;
     lastFetchRef.current = Date.now();
 
     try {
-      const { data, error } = await supabase
-        .from('seminar_workshop')
-        .select(SEMINAR_SELECT_COLUMNS)
-        .order('waktu_mulai', { ascending: true });
+      const { data, error } = await withTransientRetry(() =>
+        supabase
+          .from('seminar_workshop')
+          .select(SEMINAR_SELECT_COLUMNS)
+          .order('waktu_mulai', { ascending: true })
+      );
 
       if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
 
@@ -360,8 +355,8 @@ export default function SeminarBerandaWidget({
       }
     };
 
-    document.addEventListener('visibilitychange', handleResume);
-    window.addEventListener('pageshow', handleResume);
+    document.addEventListener('visibilitychange', handleResume, { passive: true });
+    window.addEventListener('pageshow', handleResume, { passive: true });
     window.addEventListener('storage', handleStorageSync);
 
     return () => {
@@ -554,17 +549,17 @@ export default function SeminarBerandaWidget({
             className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${
-                refreshing
-                  ? 'animate-spin text-[var(--accent-royal)]'
-                  : spinOnce
-                  ? 'animate-spin-once text-[var(--accent-royal)]'
-                  : ''
-              }`}
+              className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''}`}
             />
           </button>
         </div>
       </div>
+
+      {activeItem && (
+        <span className="sr-only" aria-live="polite">
+          Seminar {safeSlideIndex + 1} dari {upcomingSeminars.length}: {activeItem.judul}
+        </span>
+      )}
 
       {loading ? (
         <div className="space-y-3" aria-hidden="true">

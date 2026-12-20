@@ -24,17 +24,21 @@ import {
   createActionRateLimiter,
   createDebouncedFn,
   emitPortalEvent,
+  mapSupabaseError,
   normalizeEmail,
   onPortalEvent,
   readSecureStorageJson,
   readStorageJson,
+  readStorageJsonWithTTL,
   removeStorageKey,
   sanitizeAvatarUrl,
   sanitizeHttpUrl,
   sanitizePlainText,
   verifyAuthorizedAdmin,
+  withTransientRetry,
   writeSecureStorageJson,
   writeStorageJson,
+  writeStorageJsonWithTTL,
 } from '../utils/portalUtils';
 import {
   MODERATOR_EMAIL,
@@ -119,7 +123,8 @@ import {
 
 const ThreadDetailModal = lazy(() => import('../components/ThreadDetailModal'));
 
-const DRAFT_STORAGE_KEY = 'sifp013_forum_draft_v1';
+const LEGACY_DRAFT_STORAGE_KEY = 'sifp013_forum_draft_v1';
+const THREAD_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 const LOCAL_AGREES_KEY = 'sifp013_forum_agrees_v2';
 const FORUM_CACHE_KEY = 'sifp013_forum_cache_v3';
 const FORUM_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -184,6 +189,28 @@ const QUICK_POST_TEMPLATES = [
   },
 ];
 
+function getThreadDraftKey(userEmail) {
+  const scope = normalizeEmail(userEmail) || 'guest';
+  return `sifp013_forum_draft_thread_${scope}`;
+}
+
+function readScopedThreadDraft(userEmail) {
+  if (!userEmail) return null;
+  removeStorageKey(LEGACY_DRAFT_STORAGE_KEY);
+  const raw = readStorageJsonWithTTL(getThreadDraftKey(userEmail), THREAD_DRAFT_TTL_MS, null);
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+}
+
+function writeScopedThreadDraft(userEmail, draftObj) {
+  if (!userEmail) return;
+  const key = getThreadDraftKey(userEmail);
+  if (!draftObj) {
+    removeStorageKey(key);
+    return;
+  }
+  writeStorageJsonWithTTL(key, draftObj);
+}
+
 function triggerSafeHaptic(duration = 10) {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
   if (typeof navigator.vibrate !== 'function') return;
@@ -243,17 +270,6 @@ function normalizeEmailArray(rawArr) {
     if (clean) unique.add(clean);
   }
   return Array.from(unique);
-}
-
-function formatSafeDbError(err, fallbackMsg) {
-  const msg = String(err?.message || '').toLowerCase();
-  if (msg.includes('row-level security') || msg.includes('permission') || msg.includes('42501')) {
-    return `${fallbackMsg} (izin ditolak).`;
-  }
-  if (msg.includes('network') || msg.includes('fetch') || msg.includes('timeout')) {
-    return `${fallbackMsg} (gangguan koneksi).`;
-  }
-  return fallbackMsg;
 }
 
 function sanitizeMahasiswaMapSnapshot(rawMap) {
@@ -1008,7 +1024,6 @@ export default function Forum({
   const [currentUserName, setCurrentUserName] = useState('');
   const [loading, setLoading] = useState(() => !isGuest && !initialCache && isSupabaseConfigured);
   const [refreshing, setRefreshing] = useState(false);
-  const [spinRefreshOnce, setSpinRefreshOnce] = useState(false);
   const [votingThreadId, setVotingThreadId] = useState(null);
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_THREAD_LIMIT);
   const [bookmarkedIds, setBookmarkedIds] = useState(() => readBookmarks());
@@ -1034,10 +1049,10 @@ export default function Forum({
   const deferredSearchQuery = useDeferredValue(debouncedSearch);
   const [sortBy, setSortBy] = useState('terbaru');
 
-  // Inline Quick Composer State
+  // Inline Quick Composer State (draf terisolasi per akun)
   const initialDraft = useMemo(
-    () => (isGuest ? null : readJsonMap(DRAFT_STORAGE_KEY, null)),
-    [isGuest]
+    () => (isGuest ? null : readScopedThreadDraft(normalizedUserEmail)),
+    [isGuest, normalizedUserEmail]
   );
   const initialDraftRef = useRef(initialDraft);
 
@@ -1093,7 +1108,6 @@ export default function Forum({
   const newKontenRef = useRef(null);
   const linkInputRef = useRef(null);
   const searchInputRef = useRef(null);
-  const spinTimerRef = useRef(null);
   const lastFetchRef = useRef(0);
   const lastPostAtRef = useRef(0);
   const lastCommentAtRef = useRef(0);
@@ -1106,7 +1120,6 @@ export default function Forum({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
     };
   }, []);
 
@@ -1485,7 +1498,7 @@ export default function Forum({
   }, [commentsByThreadId, localAgrees]);
 
   useEffect(() => {
-    if (isGuest) return;
+    if (isGuest || !normalizedUserEmail) return;
     if (
       newJudul.trim() ||
       newKonten.trim() ||
@@ -1493,7 +1506,7 @@ export default function Forum({
       isAnonymousPost ||
       isMentionOnlyPost
     ) {
-      writeStorageJson(DRAFT_STORAGE_KEY, {
+      writeScopedThreadDraft(normalizedUserEmail, {
         kategori: newKategori,
         semester: newSemester,
         matkul: newMatkul,
@@ -1504,10 +1517,11 @@ export default function Forum({
         isMentionOnly: isMentionOnlyPost,
       });
     } else {
-      removeStorageKey(DRAFT_STORAGE_KEY);
+      writeScopedThreadDraft(normalizedUserEmail, null);
     }
   }, [
     isGuest,
+    normalizedUserEmail,
     newKategori,
     newSemester,
     newMatkul,
@@ -1681,7 +1695,7 @@ export default function Forum({
           );
           setReactionsMap(prevReactionsMap);
           writeStorageJson(REACTIONS_STORAGE_KEY, prevReactionsMap);
-          notifyAlert(formatSafeDbError(err, 'Gagal memperbarui reaksi.'), 'error');
+          notifyAlert(mapSupabaseError(err, 'Gagal memperbarui reaksi.'), 'error');
         }
       } finally {
         reactingIdsRef.current.delete(lockKey);
@@ -1824,7 +1838,7 @@ export default function Forum({
             return { ...c, is_solution: Boolean(prevSol && String(c.id) === prevSol) };
           })
         );
-        notifyAlert(formatSafeDbError(err, 'Gagal memperbarui solusi.'), 'error');
+        notifyAlert(mapSupabaseError(err, 'Gagal memperbarui solusi.'), 'error');
       }
     },
     [
@@ -1902,8 +1916,8 @@ export default function Forum({
           ]);
           if (error) throw error;
           notifyAlert('Laporan dikirim ke moderator.', 'sukses');
-        } catch {
-          notifyAlert('Gagal mengirim laporan.', 'error');
+        } catch (err) {
+          notifyAlert(mapSupabaseError(err, 'Gagal mengirim laporan.'), 'error');
         }
       };
 
@@ -2013,8 +2027,8 @@ export default function Forum({
     setComposerTab('write');
     setShowUploadHelper(false);
     setMentionState(null);
-    removeStorageKey(DRAFT_STORAGE_KEY);
-  }, [aktifSmt]);
+    writeScopedThreadDraft(normalizedUserEmail, null);
+  }, [aktifSmt, normalizedUserEmail]);
 
   const handleRequestClearDraft = () => {
     if (!hasDraft) return;
@@ -2107,11 +2121,6 @@ export default function Forum({
       if (isManual) {
         if (!refreshRateLimiterRef.current.tryAcquire()) return;
         setRefreshing(true);
-        setSpinRefreshOnce(true);
-        if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
-        spinTimerRef.current = window.setTimeout(() => {
-          if (isMountedRef.current) setSpinRefreshOnce(false);
-        }, 440);
         hydratedThreadIdsRef.current.clear();
       }
 
@@ -2121,20 +2130,30 @@ export default function Forum({
       try {
         const [mhsAllRes, authRes, setSmtRes, matkulRes, threadRes, commentRes] =
           await Promise.all([
-            supabase
-              .from('mahasiswa')
-              .select('id, userId, nim, nama, nickname, username, email, avatar_url'),
+            withTransientRetry(() =>
+              supabase
+                .from('mahasiswa')
+                .select('id, userId, nim, nama, nickname, username, email, avatar_url')
+            ),
             supabase.auth.getUser(),
-            supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle(),
-            supabase.from('matkul').select('id, nama, semester').order('nama', { ascending: true }),
-            supabase
-              .from('forum_threads')
-              .select(THREAD_SELECT_COLUMNS)
-              .order('created_at', { ascending: false }),
-            supabase
-              .from('forum_comments')
-              .select(COMMENT_COLUMNS)
-              .order('created_at', { ascending: true }),
+            withTransientRetry(() =>
+              supabase.from('pengaturan').select('data').eq('id', 'semester_jadwal').maybeSingle()
+            ),
+            withTransientRetry(() =>
+              supabase.from('matkul').select('id, nama, semester').order('nama', { ascending: true })
+            ),
+            withTransientRetry(() =>
+              supabase
+                .from('forum_threads')
+                .select(THREAD_SELECT_COLUMNS)
+                .order('created_at', { ascending: false })
+            ),
+            withTransientRetry(() =>
+              supabase
+                .from('forum_comments')
+                .select(COMMENT_COLUMNS)
+                .order('created_at', { ascending: true })
+            ),
           ]);
 
         if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
@@ -2217,11 +2236,13 @@ export default function Forum({
     if (hydratedThreadIdsRef.current.has(tidStr)) return undefined;
 
     let cancelled = false;
-    supabase
-      .from('forum_comments')
-      .select(COMMENT_COLUMNS)
-      .eq('thread_id', activeThreadId)
-      .order('created_at', { ascending: true })
+    withTransientRetry(() =>
+      supabase
+        .from('forum_comments')
+        .select(COMMENT_COLUMNS)
+        .eq('thread_id', activeThreadId)
+        .order('created_at', { ascending: true })
+    )
       .then(({ data, error }) => {
         if (cancelled || error || !Array.isArray(data)) return;
         hydratedThreadIdsRef.current.add(tidStr);
@@ -2357,8 +2378,8 @@ export default function Forum({
     const unsubAnggotaEvent = onPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED, debouncedMetaRefresh);
     const unsubAkademikEvent = onPortalEvent(AKADEMIK_EVENT_NAME, debouncedMetaRefresh);
 
-    document.addEventListener('visibilitychange', handleResume);
-    window.addEventListener('pageshow', handleResume);
+    document.addEventListener('visibilitychange', handleResume, { passive: true });
+    window.addEventListener('pageshow', handleResume, { passive: true });
 
     return () => {
       cancelled = true;
@@ -2743,7 +2764,7 @@ export default function Forum({
         .single();
 
       if (error) {
-        notifyAlert(formatSafeDbError(error, 'Gagal memposting diskusi.'), 'error');
+        notifyAlert(mapSupabaseError(error, 'Gagal memposting diskusi.'), 'error');
         return;
       }
 
@@ -2784,7 +2805,7 @@ export default function Forum({
       }
     } catch (err) {
       if (isMountedRef.current) {
-        notifyAlert(formatSafeDbError(err, 'Gagal memposting diskusi.'), 'error');
+        notifyAlert(mapSupabaseError(err, 'Gagal memposting diskusi.'), 'error');
       }
     } finally {
       submittingRef.current = false;
@@ -2871,7 +2892,7 @@ export default function Forum({
           setThreads((prev) =>
             prev.map((t) => (String(t.id) === String(threadId) ? prevSnapshot : t))
           );
-          notifyAlert(formatSafeDbError(err, 'Gagal menyimpan perubahan.'), 'error');
+          notifyAlert(mapSupabaseError(err, 'Gagal menyimpan perubahan.'), 'error');
         }
         return false;
       }
@@ -2966,7 +2987,7 @@ export default function Forum({
               String(t.id) === String(thread.id) ? { ...t, is_pinned: !nextPinned } : t
             )
           );
-          notifyAlert(formatSafeDbError(err, 'Gagal mengubah sematan.'), 'error');
+          notifyAlert(mapSupabaseError(err, 'Gagal mengubah sematan.'), 'error');
         }
       }
     },
@@ -3016,7 +3037,7 @@ export default function Forum({
               String(t.id) === String(thread.id) ? { ...t, is_locked: !nextLocked } : t
             )
           );
-          notifyAlert(formatSafeDbError(err, 'Gagal mengubah kunci.'), 'error');
+          notifyAlert(mapSupabaseError(err, 'Gagal mengubah kunci.'), 'error');
         }
       }
     },
@@ -3073,7 +3094,7 @@ export default function Forum({
           if (deletedCommentsBackup.length > 0) {
             setComments((prev) => [...prev, ...deletedCommentsBackup]);
           }
-          notifyAlert(formatSafeDbError(err, 'Gagal menghapus diskusi.'), 'error');
+          notifyAlert(mapSupabaseError(err, 'Gagal menghapus diskusi.'), 'error');
         }
       }
     },
@@ -3198,7 +3219,7 @@ export default function Forum({
           setLocalAgrees(prevLocalAgrees);
           writeStorageJson(LOCAL_AGREES_KEY, prevLocalAgrees);
           setComments(prevComments);
-          notifyAlert(formatSafeDbError(err, 'Gagal memperbarui persetujuan.'), 'error');
+          notifyAlert(mapSupabaseError(err, 'Gagal memperbarui persetujuan.'), 'error');
         }
       } finally {
         if (isMountedRef.current) setVotingThreadId(null);
@@ -3264,7 +3285,7 @@ export default function Forum({
               String(c.id) === String(comment.id) ? { ...c, konten: prevContent } : c
             )
           );
-          notifyAlert(formatSafeDbError(err, 'Gagal mengedit balasan.'), 'error');
+          notifyAlert(mapSupabaseError(err, 'Gagal mengedit balasan.'), 'error');
         }
         return false;
       }
@@ -3366,7 +3387,7 @@ export default function Forum({
       } catch (err) {
         if (isMountedRef.current) {
           setComments((prev) => prev.filter((c) => c.id !== tempId));
-          notifyAlert(formatSafeDbError(err, 'Gagal mengirim balasan.'), 'error');
+          notifyAlert(mapSupabaseError(err, 'Gagal mengirim balasan.'), 'error');
         }
         return false;
       }
@@ -3421,7 +3442,7 @@ export default function Forum({
       } catch (err) {
         if (isMountedRef.current) {
           setComments((prev) => [...prev, targetComment]);
-          notifyAlert(formatSafeDbError(err, 'Gagal menghapus balasan.'), 'error');
+          notifyAlert(mapSupabaseError(err, 'Gagal menghapus balasan.'), 'error');
         }
       }
     },
@@ -3456,7 +3477,11 @@ export default function Forum({
 
   const filteredThreads = useMemo(() => {
     const bookmarkSet = onlyBookmarked ? new Set(bookmarkedIds) : null;
-    const q = deferredSearchQuery.trim().toLowerCase();
+    const searchTokens = deferredSearchQuery
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
 
     return visibleThreads
       .filter((t) => {
@@ -3500,7 +3525,7 @@ export default function Forum({
         const matchMatkul = filterMatkul === 'Semua' || t.matkul === filterMatkul;
 
         if (!matchKat || !matchSmt || !matchMatkul) return false;
-        if (!q) return true;
+        if (searchTokens.length === 0) return true;
 
         const authorInfo = resolveAuthorProfile(t.author_email, t.author_name, {
           isAnonymous: Boolean(t.is_anonymous),
@@ -3509,12 +3534,17 @@ export default function Forum({
           ? `${authorInfo.displayName} ${isAdmin ? authorInfo.realName : ''}`
           : `${t.author_name || ''} ${authorInfo.displayName}`;
 
-        return (
-          String(t.judul || '').toLowerCase().includes(q) ||
-          String(t.konten || '').toLowerCase().includes(q) ||
-          String(t.matkul || '').toLowerCase().includes(q) ||
-          searchableAuthor.toLowerCase().includes(q)
-        );
+        const haystack = [
+          String(t.judul || ''),
+          String(t.konten || ''),
+          normalizedThreadKat,
+          String(t.matkul || ''),
+          searchableAuthor,
+        ]
+          .join(' ')
+          .toLowerCase();
+
+        return searchTokens.every((tok) => haystack.includes(tok));
       })
       .sort((a, b) => {
         if (Boolean(a.is_pinned) !== Boolean(b.is_pinned)) return a.is_pinned ? -1 : 1;
@@ -4169,11 +4199,7 @@ export default function Forum({
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 ${
-                        refreshing
-                          ? 'animate-spin text-[var(--accent-royal)]'
-                          : spinRefreshOnce
-                          ? 'animate-spin-once text-[var(--accent-royal)]'
-                          : ''
+                        refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''
                       }`}
                     />
                   </button>
@@ -4254,11 +4280,7 @@ export default function Forum({
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${
-                    refreshing
-                      ? 'animate-spin text-[var(--accent-royal)]'
-                      : spinRefreshOnce
-                      ? 'animate-spin-once text-[var(--accent-royal)]'
-                      : ''
+                    refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''
                   }`}
                 />
               </button>
@@ -5003,6 +5025,10 @@ export default function Forum({
               )}
             </div>
           )}
+
+          <span className="sr-only" aria-live="polite">
+            {filteredThreads.length} diskusi ditampilkan
+          </span>
 
           {/* DAFTAR KARTU THREAD HORIZONTAL */}
           {loading ? (

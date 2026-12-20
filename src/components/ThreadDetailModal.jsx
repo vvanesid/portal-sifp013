@@ -3,7 +3,13 @@ import { createPortal } from 'react-dom';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import SafeAvatar from './SafeAvatar';
 import ContributorBadge from './ContributorBadge';
-import { normalizeEmail, sanitizePlainText } from '../utils/portalUtils';
+import {
+  normalizeEmail,
+  readStorageJsonWithTTL,
+  removeStorageKey,
+  sanitizePlainText,
+  writeStorageJsonWithTTL,
+} from '../utils/portalUtils';
 import { triggerMicroCelebration } from '../utils/contributorUtils';
 import {
   filterMentionCandidates,
@@ -72,6 +78,7 @@ const MAX_COMMENT_LENGTH = 3000;
 const MAX_VISUAL_NEST_DEPTH = 3;
 const TYPING_THROTTLE_MS = 1800;
 const TYPING_EXPIRE_MS = 3500;
+const REPLY_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 const STRICT_MODE_JOIN_DELAY_MS = 60;
 
 const REACTION_ITEMS = [
@@ -87,30 +94,32 @@ function sanitizeModalInput(rawVal, maxLen, preserveNewlines = true) {
   return sanitizePlainText(rawVal, { maxLen, preserveNewlines });
 }
 
-function getReplyDraftKey(threadId) {
-  return `sifp013_reply_draft_v1_${String(threadId)}`;
+function isRecordEdited(createdAt, updatedAt) {
+  if (!createdAt || !updatedAt) return false;
+  const cTs = new Date(createdAt).getTime();
+  const uTs = new Date(updatedAt).getTime();
+  return Number.isFinite(cTs) && Number.isFinite(uTs) && uTs - cTs > 60000;
 }
 
-function readSessionReplyDraft(threadId) {
-  if (threadId === null || threadId === undefined) return '';
-  try {
-    return sessionStorage.getItem(getReplyDraftKey(threadId)) || '';
-  } catch {
-    return '';
-  }
+// Draf balasan terisolasi per akun + thread (prefix sifp013_forum_draft_ di-flush otomatis saat logout)
+function getReplyDraftKey(userEmail, threadId) {
+  const scope = normalizeEmail(userEmail) || 'guest';
+  return `sifp013_forum_draft_reply_${scope}_${String(threadId)}`;
 }
 
-function writeSessionReplyDraft(threadId, value) {
-  if (threadId === null || threadId === undefined) return;
-  try {
-    const key = getReplyDraftKey(threadId);
-    if (value && value.trim()) {
-      sessionStorage.setItem(key, value);
-    } else {
-      sessionStorage.removeItem(key);
-    }
-  } catch {
-    // Abaikan jika sessionStorage dibatasi
+function readScopedReplyDraft(userEmail, threadId) {
+  if (!userEmail || threadId === null || threadId === undefined) return '';
+  const val = readStorageJsonWithTTL(getReplyDraftKey(userEmail, threadId), REPLY_DRAFT_TTL_MS, '');
+  return typeof val === 'string' ? val.slice(0, MAX_COMMENT_LENGTH) : '';
+}
+
+function writeScopedReplyDraft(userEmail, threadId, value) {
+  if (!userEmail || threadId === null || threadId === undefined) return;
+  const key = getReplyDraftKey(userEmail, threadId);
+  if (value && value.trim()) {
+    writeStorageJsonWithTTL(key, value.slice(0, MAX_COMMENT_LENGTH));
+  } else {
+    removeStorageKey(key);
   }
 }
 
@@ -255,6 +264,7 @@ const CommentNode = memo(function CommentNode({
   const isCommentOwner = Boolean(commentAuthorEmail) && commentAuthorEmail === normalizedUserEmail;
   const isThreadCreator = Boolean(commentAuthorEmail) && commentAuthorEmail === threadAuthorEmail;
   const showOpBadge = isThreadCreator && (!isCommentAnonymous || Boolean(thread.is_anonymous));
+  const isEdited = isRecordEdited(node.created_at, node.updated_at);
 
   const authorInfo = resolveAuthorProfile(node.author_email, node.author_name, {
     isAnonymous: isCommentAnonymous,
@@ -437,6 +447,7 @@ const CommentNode = memo(function CommentNode({
                 className="text-[11px] text-[var(--text-muted)] shrink-0"
               >
                 {isTemp ? 'Mengirim...' : formatTimeAgo(node.created_at)}
+                {isEdited && <span className="ml-1 italic">(diedit)</span>}
               </span>
             </div>
 
@@ -719,6 +730,7 @@ export default function ThreadDetailModal({
   const canEditThread = !isGuest && (isAdmin || isThreadOwner);
   const canDeleteThread = !isGuest && (isAdmin || isThreadOwner);
   const hasThreadMenuActions = Boolean(canEditThread || isAdmin || canDeleteThread);
+  const isThreadEdited = isRecordEdited(thread?.created_at, thread?.updated_at);
 
   const [threadMenuOpen, setThreadMenuOpen] = useState(false);
   const [reactionPickerOpen, setReactionPickerOpen] = useState(false);
@@ -741,8 +753,10 @@ export default function ThreadDetailModal({
   const [editingCommentText, setEditingCommentText] = useState('');
   const [savingCommentEdit, setSavingCommentEdit] = useState(false);
 
-  // State Form Balasan Baru
-  const [replyText, setReplyText] = useState(() => readSessionReplyDraft(threadId));
+  // State Form Balasan Baru (terisolasi per user + thread)
+  const [replyText, setReplyText] = useState(() =>
+    readScopedReplyDraft(normalizedUserEmail, threadId)
+  );
   const [replyTab, setReplyTab] = useState('write');
   const [replyTarget, setReplyTarget] = useState(null);
   const [isAnonymousReply, setIsAnonymousReply] = useState(false);
@@ -756,6 +770,7 @@ export default function ThreadDetailModal({
   const [typingUsers, setTypingUsers] = useState({});
 
   const modalBackdropRef = useRef(null);
+  const previousFocusRef = useRef(null);
   const scrollContainerRef = useRef(null);
   const readingProgressRef = useRef(null);
   const threadMenuRef = useRef(null);
@@ -808,10 +823,12 @@ export default function ThreadDetailModal({
     };
   }, [reactionPickerOpen]);
 
-  // Kunci scroll halaman latar dengan kompensasi lebar scrollbar & cleanup aman
+  // Kunci scroll halaman latar, simpan fokus pemicu & kembalikan fokus saat unmount
   useEffect(() => {
     if (isGuest || typeof document === 'undefined') return undefined;
     const currentBackdrop = modalBackdropRef.current;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const prevOverflow = document.body.style.overflow;
     const prevPaddingRight = document.body.style.paddingRight;
     const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
@@ -828,6 +845,13 @@ export default function ThreadDetailModal({
       if (otherModals.length === 0) {
         document.body.style.overflow = prevOverflow === 'hidden' ? '' : prevOverflow;
         document.body.style.paddingRight = prevPaddingRight;
+      }
+      if (
+        previousFocusRef.current &&
+        document.contains(previousFocusRef.current) &&
+        typeof previousFocusRef.current.focus === 'function'
+      ) {
+        previousFocusRef.current.focus({ preventScroll: true });
       }
     };
   }, [isGuest]);
@@ -848,19 +872,19 @@ export default function ThreadDetailModal({
     setMentionState(null);
     setReplyTab('write');
     setTypingUsers({});
-    setReplyText(readSessionReplyDraft(threadId));
+    setReplyText(readScopedReplyDraft(normalizedUserEmail, threadId));
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
     if (readingProgressRef.current) {
       readingProgressRef.current.style.transform = 'scaleX(0)';
     }
-  }, [threadId]);
+  }, [normalizedUserEmail, threadId]);
 
   useEffect(() => {
     if (isGuest) return;
-    writeSessionReplyDraft(threadId, replyText);
-  }, [isGuest, threadId, replyText]);
+    writeScopedReplyDraft(normalizedUserEmail, threadId, replyText);
+  }, [isGuest, normalizedUserEmail, threadId, replyText]);
 
   const handleGoPrevThread = useCallback(() => {
     if (!hasPrevThread) return;
@@ -1240,11 +1264,34 @@ export default function ThreadDetailModal({
     [typingUsers]
   );
 
+  // Prioritaskan saran @mention dari peserta non-anonim yang sudah terlibat di thread ini
+  const threadParticipantHandles = useMemo(() => {
+    const set = new Set();
+    if (thread && !thread.is_anonymous) {
+      const h = deriveMentionHandle(
+        authorInfo.displayName,
+        thread.author_email,
+        false,
+        mentionDirectory
+      );
+      if (h) set.add(h.toLowerCase());
+    }
+    comments.forEach((c) => {
+      if (c?.is_anonymous) return;
+      const prof = resolveAuthorProfile(c.author_email, c.author_name, { isAnonymous: false });
+      const h = deriveMentionHandle(prof.displayName, c.author_email, false, mentionDirectory);
+      if (h) set.add(h.toLowerCase());
+    });
+    return set;
+  }, [thread, authorInfo.displayName, comments, resolveAuthorProfile, mentionDirectory]);
+
   const filteredMentions = useMemo(() => {
     if (!mentionState) return [];
     const source = mentionDirectory?.candidates || mentionCandidates || [];
-    return filterMentionCandidates(source, mentionState.query, 6);
-  }, [mentionState, mentionDirectory, mentionCandidates]);
+    return filterMentionCandidates(source, mentionState.query, 6, {
+      priorityHandles: threadParticipantHandles,
+    });
+  }, [mentionState, mentionDirectory, mentionCandidates, threadParticipantHandles]);
 
   const evaluateReplyMentionTrigger = useCallback((textVal, cursorPos) => {
     const active = getActiveMentionQuery(textVal, cursorPos);
@@ -1554,7 +1601,7 @@ export default function ThreadDetailModal({
         setIsAnonymousReply(false);
         setMentionState(null);
         setReplyTab('write');
-        writeSessionReplyDraft(thread.id, '');
+        writeScopedReplyDraft(normalizedUserEmail, thread.id, '');
       }
     } finally {
       sendingReplyRef.current = false;
@@ -1818,6 +1865,7 @@ export default function ThreadDetailModal({
                       className="text-[11px] text-[var(--text-muted)]"
                     >
                       {formatFullTimestamp(thread.created_at)} · {formatTimeAgo(thread.created_at)}
+                      {isThreadEdited && <span className="ml-1 italic">(diedit)</span>}
                     </p>
                   </div>
 
@@ -2555,7 +2603,11 @@ export default function ThreadDetailModal({
           }`}
         >
           {typingNamesList.length > 0 && (
-            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--accent-cyan)] animate-fade-in">
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--accent-cyan)] animate-fade-in"
+            >
               <Sparkles className="w-3.5 h-3.5" />
               <span>
                 {typingNamesList.length === 1

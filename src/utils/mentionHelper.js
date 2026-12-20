@@ -368,16 +368,45 @@ export function getActiveMentionQuery(text, cursorPosition) {
   };
 }
 
-export function filterMentionCandidates(candidates = [], query = '', limit = 6) {
+/**
+ * Menyaring kandidat @mention dengan prioritas opsional untuk peserta yang sudah terlibat di thread.
+ */
+export function filterMentionCandidates(
+  candidates = [],
+  query = '',
+  limit = 6,
+  { priorityHandles = null } = {}
+) {
   if (!Array.isArray(candidates) || candidates.length === 0) return [];
   const q = String(query || '')
     .trim()
     .toLowerCase();
   const safeLimit = Math.max(1, Math.min(15, Number(limit) || 6));
 
-  if (!q) return candidates.slice(0, safeLimit);
+  const prioritySet =
+    priorityHandles instanceof Set
+      ? priorityHandles
+      : Array.isArray(priorityHandles)
+      ? new Set(priorityHandles.map((h) => String(h || '').trim().toLowerCase()).filter(Boolean))
+      : null;
 
+  const isPriority = (c) =>
+    Boolean(prioritySet && prioritySet.size > 0 && prioritySet.has((c.handle || '').toLowerCase()));
+
+  if (!q) {
+    if (!prioritySet || prioritySet.size === 0) return candidates.slice(0, safeLimit);
+    const prioritized = [];
+    const others = [];
+    for (const c of candidates) {
+      if (isPriority(c)) prioritized.push(c);
+      else others.push(c);
+    }
+    return [...prioritized, ...others].slice(0, safeLimit);
+  }
+
+  const priorityStarts = [];
   const startsWith = [];
+  const priorityContains = [];
   const contains = [];
 
   for (const c of candidates) {
@@ -387,6 +416,7 @@ export function filterMentionCandidates(candidates = [], query = '', limit = 6) 
     const role = (c.role || '').toLowerCase();
     const sub = (c.subLabel || '').toLowerCase();
     const nim = (c.nim || '').toLowerCase();
+    const prio = isPriority(c);
 
     if (
       h.startsWith(q) ||
@@ -394,7 +424,8 @@ export function filterMentionCandidates(candidates = [], query = '', limit = 6) 
       (nick && nick.startsWith(q)) ||
       (nim && nim.startsWith(q))
     ) {
-      startsWith.push(c);
+      if (prio) priorityStarts.push(c);
+      else startsWith.push(c);
     } else if (
       h.includes(q) ||
       n.includes(q) ||
@@ -403,11 +434,12 @@ export function filterMentionCandidates(candidates = [], query = '', limit = 6) 
       (sub && sub.includes(q)) ||
       (nim && nim.includes(q))
     ) {
-      contains.push(c);
+      if (prio) priorityContains.push(c);
+      else contains.push(c);
     }
   }
 
-  return [...startsWith, ...contains].slice(0, safeLimit);
+  return [...priorityStarts, ...startsWith, ...priorityContains, ...contains].slice(0, safeLimit);
 }
 
 export function insertMentionAtCursor(text, cursorPosition, candidate) {

@@ -6,12 +6,14 @@ import {
   createActionRateLimiter,
   createDebouncedFn,
   emitPortalEvent,
+  mapSupabaseError,
   normalizeEmail,
   onPortalEvent,
   readStorageJson,
   removeStorageKey,
   sanitizePlainText,
   verifyAuthorizedAdmin,
+  withTransientRetry,
   writeStorageJson,
 } from '../utils/portalUtils';
 import {
@@ -242,7 +244,6 @@ export default function PollingWidget({
   const [votes, setVotes] = useState(() => initialCache?.votes || []);
   const [loading, setLoading] = useState(() => !initialCache && isSupabaseConfigured);
   const [refreshing, setRefreshing] = useState(false);
-  const [spinOnce, setSpinOnce] = useState(false);
   const [realtimeStatus, setRealtimeStatus] = useState(() =>
     isSupabaseConfigured ? 'connecting' : 'offline'
   );
@@ -267,7 +268,6 @@ export default function PollingWidget({
   const realtimeStatusRef = useRef(realtimeStatus);
   const deleteResetTimerRef = useRef(null);
   const highlightTimerRef = useRef(null);
-  const spinTimerRef = useRef(null);
   const recentLocalMutationsRef = useRef(new Map());
   const refreshRateLimiterRef = useRef(createActionRateLimiter(1200));
 
@@ -286,7 +286,6 @@ export default function PollingWidget({
       isMountedRef.current = false;
       if (deleteResetTimerRef.current) window.clearTimeout(deleteResetTimerRef.current);
       if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
-      if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
     };
   }, []);
 
@@ -328,11 +327,6 @@ export default function PollingWidget({
     if (isManual) {
       if (!refreshRateLimiterRef.current.tryAcquire()) return;
       setRefreshing(true);
-      setSpinOnce(true);
-      if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
-      spinTimerRef.current = window.setTimeout(() => {
-        if (isMountedRef.current) setSpinOnce(false);
-      }, 440);
     }
 
     const seq = ++fetchSeqRef.current;
@@ -340,12 +334,16 @@ export default function PollingWidget({
 
     try {
       const [pollsRes, votesRes] = await Promise.all([
-        supabase
-          .from('kelas_polls')
-          .select(POLLS_SELECT_COLUMNS)
-          .order('created_at', { ascending: false })
-          .limit(10),
-        supabase.from('kelas_poll_votes').select(VOTES_SELECT_COLUMNS),
+        withTransientRetry(() =>
+          supabase
+            .from('kelas_polls')
+            .select(POLLS_SELECT_COLUMNS)
+            .order('created_at', { ascending: false })
+            .limit(10)
+        ),
+        withTransientRetry(() =>
+          supabase.from('kelas_poll_votes').select(VOTES_SELECT_COLUMNS)
+        ),
       ]);
 
       if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
@@ -511,8 +509,8 @@ export default function PollingWidget({
       }
     };
 
-    document.addEventListener('visibilitychange', handleResume);
-    window.addEventListener('pageshow', handleResume);
+    document.addEventListener('visibilitychange', handleResume, { passive: true });
+    window.addEventListener('pageshow', handleResume, { passive: true });
     window.addEventListener('storage', handleStorageSync);
 
     return () => {
@@ -638,16 +636,16 @@ export default function PollingWidget({
           setVotes(prevVotes);
           writePollingCache(polls, prevVotes);
         }
-        showAlert?.('Gagal menyimpan suara.', 'error');
+        showAlert?.(mapSupabaseError(error, 'Gagal menyimpan suara.'), 'error');
       } else {
         emitPortalEvent(POLLING_EVENT_NAME, { pollId: poll.id });
       }
-    } catch {
+    } catch (err) {
       if (isMountedRef.current) {
         setVotes(prevVotes);
         writePollingCache(polls, prevVotes);
       }
-      showAlert?.('Gagal menyimpan suara.', 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal menyimpan suara.'), 'error');
     } finally {
       votingLockRef.current.delete(poll.id);
       if (isMountedRef.current) setVotingPollId('');
@@ -713,7 +711,7 @@ export default function PollingWidget({
       if (!isMountedRef.current) return;
 
       if (error) {
-        showAlert?.('Gagal membuat polling.', 'error');
+        showAlert?.(mapSupabaseError(error, 'Gagal membuat polling.'), 'error');
         return;
       }
 
@@ -734,8 +732,10 @@ export default function PollingWidget({
       setShowCreateForm(false);
       showAlert?.('Polling dipublikasikan.', 'sukses');
       emitPortalEvent(POLLING_EVENT_NAME);
-    } catch {
-      if (isMountedRef.current) showAlert?.('Gagal membuat polling.', 'error');
+    } catch (err) {
+      if (isMountedRef.current) {
+        showAlert?.(mapSupabaseError(err, 'Gagal membuat polling.'), 'error');
+      }
     } finally {
       actionLockRef.current = false;
       if (isMountedRef.current) setSubmittingPoll(false);
@@ -762,7 +762,7 @@ export default function PollingWidget({
         .eq('id', poll.id);
 
       if (error) {
-        showAlert?.('Gagal mengubah status polling.', 'error');
+        showAlert?.(mapSupabaseError(error, 'Gagal mengubah status polling.'), 'error');
         return;
       }
 
@@ -777,8 +777,8 @@ export default function PollingWidget({
       }
       showAlert?.(nextStatus ? 'Polling dibuka.' : 'Polling ditutup.', 'info');
       emitPortalEvent(POLLING_EVENT_NAME, { pollId: poll.id });
-    } catch {
-      showAlert?.('Gagal mengubah status polling.', 'error');
+    } catch (err) {
+      showAlert?.(mapSupabaseError(err, 'Gagal mengubah status polling.'), 'error');
     } finally {
       actionLockRef.current = false;
       if (isMountedRef.current) setTogglingPollId('');
@@ -809,7 +809,7 @@ export default function PollingWidget({
 
       const { error } = await supabase.from('kelas_polls').delete().eq('id', pollId);
       if (error) {
-        showAlert?.('Gagal menghapus polling.', 'error');
+        showAlert?.(mapSupabaseError(error, 'Gagal menghapus polling.'), 'error');
         return;
       }
 
@@ -824,8 +824,8 @@ export default function PollingWidget({
 
       showAlert?.('Polling dihapus.', 'sukses');
       emitPortalEvent(POLLING_EVENT_NAME, { pollId });
-    } catch {
-      showAlert?.('Gagal menghapus polling.', 'error');
+    } catch (err) {
+      showAlert?.(mapSupabaseError(err, 'Gagal menghapus polling.'), 'error');
     } finally {
       actionLockRef.current = false;
       if (isMountedRef.current) setDeletingPollId('');
@@ -920,13 +920,7 @@ export default function PollingWidget({
             className="w-8 h-8 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${
-                refreshing
-                  ? 'animate-spin text-[var(--accent-royal)]'
-                  : spinOnce
-                  ? 'animate-spin-once text-[var(--accent-royal)]'
-                  : ''
-              }`}
+              className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''}`}
             />
           </button>
         </div>

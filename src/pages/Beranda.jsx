@@ -2,7 +2,6 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -16,6 +15,7 @@ import {
   createDebouncedFn,
   createThrottledFn,
   emitPortalEvent,
+  mapSupabaseError,
   maskNim,
   normalizeEmail,
   onPortalEvent,
@@ -26,6 +26,7 @@ import {
   sanitizePlainText,
   savePendingPostLoginRoute,
   verifyAuthorizedAdmin,
+  withTransientRetry,
   writeSecureStorageJson,
   writeStorageJson,
 } from '../utils/portalUtils';
@@ -150,6 +151,14 @@ const WEEKDAY_EN_TO_IDX = {
   Fri: 5,
   Sat: 6,
 };
+
+function formatDurationMinutes(totalMins) {
+  const mins = Math.max(1, Math.round(totalMins));
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m > 0 ? `${h}j ${m}m` : `${h}j`;
+}
 
 function getHeroTimeOfDayTheme(timestamp) {
   try {
@@ -518,26 +527,35 @@ function formatCompactDeadline(deadlineStr) {
   return `${tanggal} • ${jam} WIB`;
 }
 
+// Prioritas otomatis tugas paling mendesak: overdue -> <24j -> mendatang
 function selectUpcomingTugasList(allTugas, targetSmt, doneIds) {
   const nowMs = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
   const doneSet = new Set((doneIds || []).map(String));
   const undoneSmt = (allTugas || []).filter(
     (t) => Number(t.semester) === Number(targetSmt) && !doneSet.has(String(t.id))
   );
 
-  const activeOrScheduled = [];
   const overdue = [];
+  const urgent24h = [];
+  const upcoming = [];
 
   for (const item of undoneSmt) {
     const deadlineMs = new Date(item.deadline).getTime();
-    if (!Number.isNaN(deadlineMs) && deadlineMs < nowMs) {
-      overdue.push(item);
+    if (!Number.isNaN(deadlineMs)) {
+      if (deadlineMs < nowMs) {
+        overdue.push(item);
+      } else if (deadlineMs - nowMs <= dayMs) {
+        urgent24h.push(item);
+      } else {
+        upcoming.push(item);
+      }
     } else {
-      activeOrScheduled.push(item);
+      upcoming.push(item);
     }
   }
 
-  return [...activeOrScheduled, ...overdue].slice(0, 4);
+  return [...overdue, ...urgent24h, ...upcoming].slice(0, 4);
 }
 
 function getKelasStatusBadge(statusKelas) {
@@ -654,9 +672,7 @@ export default function Beranda({
   const infoRateLimiterRef = useRef(createActionRateLimiter(1500));
   const isMountedRef = useRef(true);
   const modalBackdropMouseDownRef = useRef(false);
-  const scheduleSegRef = useRef(null);
-  const scheduleBtnRefs = useRef({});
-  const [schedulePill, setSchedulePill] = useState({ left: 0, width: 0, visible: false });
+  const prevModalFocusRef = useRef(null);
   const [hasVisibleSeminar, setHasVisibleSeminar] = useState(true);
 
   const [loading, setLoading] = useState(!initialCache && isSupabaseConfigured);
@@ -877,7 +893,7 @@ export default function Beranda({
       }
     };
     const timer = window.setInterval(syncNow, 60000);
-    document.addEventListener('visibilitychange', syncNow);
+    document.addEventListener('visibilitychange', syncNow, { passive: true });
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', syncNow);
@@ -1123,6 +1139,8 @@ export default function Beranda({
 
   useEffect(() => {
     if (!quickDetailModal) return undefined;
+    prevModalFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
@@ -1137,6 +1155,13 @@ export default function Beranda({
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
+      if (
+        prevModalFocusRef.current &&
+        document.contains(prevModalFocusRef.current) &&
+        typeof prevModalFocusRef.current.focus === 'function'
+      ) {
+        prevModalFocusRef.current.focus();
+      }
     };
   }, [quickDetailModal]);
 
@@ -1202,11 +1227,15 @@ export default function Beranda({
 
     try {
       const [pengaturanRes, jadwalRes] = await Promise.all([
-        supabase
-          .from('pengaturan')
-          .select('id, data')
-          .in('id', ['semester_jadwal', 'pengumuman_kelas', 'makrab_info']),
-        supabase.from('jadwal_kuliah').select(JADWAL_SELECT_COLUMNS),
+        withTransientRetry(() =>
+          supabase
+            .from('pengaturan')
+            .select('id, data')
+            .in('id', ['semester_jadwal', 'pengumuman_kelas', 'makrab_info'])
+        ),
+        withTransientRetry(() =>
+          supabase.from('jadwal_kuliah').select(JADWAL_SELECT_COLUMNS)
+        ),
       ]);
 
       if (!isMountedRef.current) return Number(portalCtx?.aktifSmt) || 3;
@@ -1268,16 +1297,20 @@ export default function Beranda({
 
     try {
       const [mhsCountRes, randRes] = await Promise.all([
-        supabase
-          .from('mahasiswa')
-          .select('nim', { count: 'exact', head: true })
-          .not('nim', 'ilike', 'EXT-%'),
+        withTransientRetry(() =>
+          supabase
+            .from('mahasiswa')
+            .select('nim', { count: 'exact', head: true })
+            .not('nim', 'ilike', 'EXT-%')
+        ),
         !hasPortalRandomizerSync
-          ? supabase
-              .from('riwayat_randomizer')
-              .select('id, judul, groups, created_at')
-              .order('created_at', { ascending: false })
-              .limit(15)
+          ? withTransientRetry(() =>
+              supabase
+                .from('riwayat_randomizer')
+                .select('id, judul, groups, created_at')
+                .order('created_at', { ascending: false })
+                .limit(15)
+            )
           : Promise.resolve({ data: null, error: null }),
       ]);
 
@@ -1326,11 +1359,13 @@ export default function Beranda({
 
     try {
       const [kegRes, makrabRes] = await Promise.all([
-        supabase
-          .from('kegiatan')
-          .select(KEGIATAN_SELECT_COLUMNS)
-          .order('nama', { ascending: true }),
-        supabase.from('makrab').select('id, status'),
+        withTransientRetry(() =>
+          supabase
+            .from('kegiatan')
+            .select(KEGIATAN_SELECT_COLUMNS)
+            .order('nama', { ascending: true })
+        ),
+        withTransientRetry(() => supabase.from('makrab').select('id, status')),
       ]);
 
       if (!isMountedRef.current) return;
@@ -1366,16 +1401,20 @@ export default function Beranda({
 
       try {
         const [tugasRes, cloudDoneRes] = await Promise.all([
-          supabase
-            .from('tugas_kuliah')
-            .select(TUGAS_SELECT_COLUMNS)
-            .order('deadline', { ascending: true }),
+          withTransientRetry(() =>
+            supabase
+              .from('tugas_kuliah')
+              .select(TUGAS_SELECT_COLUMNS)
+              .order('deadline', { ascending: true })
+          ),
           validUserId
-            ? supabase
-                .from('tugas_mahasiswa')
-                .select('done_ids')
-                .eq('user_id', validUserId)
-                .maybeSingle()
+            ? withTransientRetry(() =>
+                supabase
+                  .from('tugas_mahasiswa')
+                  .select('done_ids')
+                  .eq('user_id', validUserId)
+                  .maybeSingle()
+              )
             : Promise.resolve({ data: null, error: null }),
         ]);
 
@@ -1619,8 +1658,8 @@ export default function Beranda({
       }
     };
 
-    document.addEventListener('visibilitychange', handleResume);
-    window.addEventListener('pageshow', handleResume);
+    document.addEventListener('visibilitychange', handleResume, { passive: true });
+    window.addEventListener('pageshow', handleResume, { passive: true });
     window.addEventListener('tugas-status-changed', debouncedDoneLocal);
     window.addEventListener('storage', handleStorageSync);
 
@@ -1697,10 +1736,12 @@ export default function Beranda({
         emitPortalEvent(PORTAL_EVENTS.PENGUMUMAN_UPDATED, payload);
         showAlert?.('Pengumuman disimpan.', 'sukses');
       } else {
-        showAlert?.('Gagal menyimpan pengumuman.', 'error');
+        showAlert?.(mapSupabaseError(error, 'Gagal menyimpan pengumuman.'), 'error');
       }
-    } catch {
-      if (isMountedRef.current) showAlert?.('Gagal menyimpan pengumuman.', 'error');
+    } catch (err) {
+      if (isMountedRef.current) {
+        showAlert?.(mapSupabaseError(err, 'Gagal menyimpan pengumuman.'), 'error');
+      }
     } finally {
       if (isMountedRef.current) setSavingInfo(false);
     }
@@ -1765,57 +1806,72 @@ export default function Beranda({
     [isGuest, handleGoForumLogin, onOpenThread]
   );
 
-  const handleToggleTugasInModal = async (tugasId) => {
+  const commitTugasToggleInModal = useCallback(
+    async (cleanTaskId, targetDone) => {
+      const currentList = latestDoneIdsRef.current.map(String);
+      const next = targetDone
+        ? Array.from(new Set([...currentList, cleanTaskId]))
+        : currentList.filter((id) => id !== cleanTaskId);
+
+      latestDoneIdsRef.current = next;
+      setDoneTugasIds(next);
+
+      const persistedIds = persistMergedDoneIds(
+        doneStorageKey,
+        doneMapKey,
+        next,
+        cleanTaskId,
+        targetDone
+      );
+      window.dispatchEvent(new Event('tugas-status-changed'));
+      emitPortalEvent(PORTAL_EVENTS.TUGAS_UPDATED, { tugasId: cleanTaskId, done: targetDone });
+
+      const filtered = selectUpcomingTugasList(allTugasList, aktifSmt, persistedIds);
+      setUpcomingTugas(filtered);
+      writeCachePatch({ upcomingTugas: filtered });
+
+      if (validUserId && isSupabaseConfigured) {
+        const seq = ++tugasSyncSeqRef.current;
+        try {
+          const { data: sessionRes } = await supabase.auth.getSession();
+          const sessionUid = sessionRes?.session?.user?.id;
+          if (!sessionUid || sessionUid !== validUserId || seq !== tugasSyncSeqRef.current) return;
+
+          await supabase.from('tugas_mahasiswa').upsert(
+            {
+              user_id: validUserId,
+              user_email: normalizeEmail(userEmail) || null,
+              done_ids: persistedIds,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'user_id' }
+          );
+        } catch {
+          // Tetap tersimpan lokal jika sedang offline
+        }
+      }
+    },
+    [doneStorageKey, doneMapKey, allTugasList, aktifSmt, writeCachePatch, validUserId, userEmail]
+  );
+
+  const handleToggleTugasInModal = (tugasId) => {
     const cleanTaskId = String(tugasId ?? '').trim();
     if (!cleanTaskId || FORBIDDEN_KEYS.has(cleanTaskId)) return;
 
-    const currentList = latestDoneIdsRef.current.map(String);
-    const isMarkingDone = !currentList.includes(cleanTaskId);
-    const next = isMarkingDone
-      ? [...currentList, cleanTaskId]
-      : currentList.filter((id) => id !== cleanTaskId);
+    const prevDone = latestDoneIdsRef.current.map(String).includes(cleanTaskId);
+    const nextDone = !prevDone;
 
-    latestDoneIdsRef.current = next;
-    setDoneTugasIds(next);
-    showAlert?.(
-      isMarkingDone ? 'Tugas selesai.' : 'Tugas belum selesai.',
-      isMarkingDone ? 'sukses' : 'info'
-    );
+    void commitTugasToggleInModal(cleanTaskId, nextDone);
 
-    const persistedIds = persistMergedDoneIds(
-      doneStorageKey,
-      doneMapKey,
-      next,
-      cleanTaskId,
-      isMarkingDone
-    );
-    window.dispatchEvent(new Event('tugas-status-changed'));
-    emitPortalEvent(PORTAL_EVENTS.TUGAS_UPDATED, { tugasId: cleanTaskId, done: isMarkingDone });
-
-    const filtered = selectUpcomingTugasList(allTugasList, aktifSmt, persistedIds);
-    setUpcomingTugas(filtered);
-    writeCachePatch({ upcomingTugas: filtered });
-
-    if (validUserId && isSupabaseConfigured) {
-      const seq = ++tugasSyncSeqRef.current;
-      try {
-        const { data: sessionRes } = await supabase.auth.getSession();
-        const sessionUid = sessionRes?.session?.user?.id;
-        if (!sessionUid || sessionUid !== validUserId || seq !== tugasSyncSeqRef.current) return;
-
-        await supabase.from('tugas_mahasiswa').upsert(
-          {
-            user_id: validUserId,
-            user_email: normalizeEmail(userEmail) || null,
-            done_ids: persistedIds,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'user_id' }
-        );
-      } catch {
-        // Tetap tersimpan lokal jika sedang offline
-      }
-    }
+    showAlert?.(nextDone ? 'Tugas selesai.' : 'Tugas belum selesai.', nextDone ? 'sukses' : 'info', {
+      duration: 4000,
+      action: {
+        label: 'Urungkan',
+        onClick: () => {
+          void commitTugasToggleInModal(cleanTaskId, prevDone);
+        },
+      },
+    });
   };
 
   const kodeKelasDinamis = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
@@ -1949,43 +2005,17 @@ export default function Beranda({
     return tabs;
   }, [nearestUpcomingDay, todayName, tomorrowName]);
 
-  const measureSchedulePill = useCallback(() => {
-    const activeBtn = scheduleBtnRefs.current[effectiveMode];
-    if (!scheduleSegRef.current || !activeBtn) {
-      setSchedulePill((prev) => (prev.visible ? { ...prev, visible: false } : prev));
-      return;
-    }
-    const nextLeft = activeBtn.offsetLeft;
-    const nextWidth = activeBtn.offsetWidth;
-    setSchedulePill((prev) => {
-      if (prev.visible && prev.left === nextLeft && prev.width === nextWidth) {
-        return prev;
-      }
-      return { left: nextLeft, width: nextWidth, visible: nextWidth > 0 };
-    });
-  }, [effectiveMode]);
-
-  useLayoutEffect(() => {
-    measureSchedulePill();
-  }, [measureSchedulePill, scheduleFilterTabs.length]);
-
-  useEffect(() => {
-    const onResize = createThrottledFn(measureSchedulePill, 100);
-    window.addEventListener('resize', onResize, { passive: true });
-    return () => {
-      onResize.cancel();
-      window.removeEventListener('resize', onResize);
-    };
-  }, [measureSchedulePill]);
-
-  const nextUpcomingClassId = useMemo(() => {
-    if (effectiveMode !== 'today') return null;
-    const nextItem = displayedSchedule.find((item) => {
-      if (item.status_kelas === 'Diliburkan') return false;
+  const nextUpcomingClassInfo = useMemo(() => {
+    if (effectiveMode !== 'today') return { id: null, startsInMins: 0 };
+    for (let i = 0; i < displayedSchedule.length; i += 1) {
+      const item = displayedSchedule[i];
+      if (item.status_kelas === 'Diliburkan') continue;
       const startMin = parseStartMinutes(item.jam);
-      return startMin !== null && startMin > currentMinutes;
-    });
-    return nextItem?.id ?? null;
+      if (startMin !== null && startMin > currentMinutes) {
+        return { id: item.id, startsInMins: startMin - currentMinutes };
+      }
+    }
+    return { id: null, startsInMins: 0 };
   }, [effectiveMode, displayedSchedule, currentMinutes]);
 
   const makrabPersen =
@@ -2421,37 +2451,23 @@ export default function Beranda({
 
             <div className="flex items-center gap-3 flex-wrap">
               <div
-                ref={scheduleSegRef}
                 className="segmented-control"
                 role="group"
                 aria-label="Filter hari kuliah"
               >
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: `${schedulePill.width}px`,
-                    transform: `translate3d(${schedulePill.left}px, 0, 0)`,
-                    opacity: schedulePill.visible ? 1 : 0,
-                  }}
-                  className="sliding-pill-thumb"
-                />
                 {scheduleFilterTabs.map((tab) => {
                   const isSelected = effectiveMode === tab.id;
                   return (
                     <button
                       key={tab.id}
-                      ref={(el) => {
-                        if (el) scheduleBtnRefs.current[tab.id] = el;
-                        else delete scheduleBtnRefs.current[tab.id];
-                      }}
                       type="button"
                       aria-pressed={isSelected}
                       onClick={() =>
                         setScheduleTab(tab.id === autoMode ? 'auto' : tab.id)
                       }
-                      className={`relative z-10 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors duration-150 cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors duration-150 cursor-pointer ${
                         isSelected
-                          ? 'text-white'
+                          ? 'bg-[var(--accent-royal)] text-white'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
@@ -2535,10 +2551,11 @@ export default function Beranda({
                     endMin !== null &&
                     currentMinutes >= startMin &&
                     currentMinutes < endMin;
+                  const ongoingRemainingMins = isOngoing ? endMin - currentMinutes : 0;
                   const isNextClass =
                     !isOngoing &&
                     effectiveMode === 'today' &&
-                    item.id === nextUpcomingClassId;
+                    item.id === nextUpcomingClassInfo.id;
 
                   return (
                     <div
@@ -2575,15 +2592,15 @@ export default function Beranda({
                           </h3>
 
                           {isOngoing && (
-                            <span className="badge-success text-[10px] font-extrabold px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                            <span className="badge-success text-[10px] font-extrabold px-2 py-0.5 rounded-full inline-flex items-center gap-1 tabular-nums">
                               <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-success-text)]" />
-                              <span>Berlangsung</span>
+                              <span>Berlangsung • sisa {formatDurationMinutes(ongoingRemainingMins)}</span>
                             </span>
                           )}
 
                           {isNextClass && (
-                            <span className="badge-royal text-[10px] font-extrabold px-2 py-0.5 rounded-full inline-flex items-center gap-1">
-                              <span>Berikutnya</span>
+                            <span className="badge-royal text-[10px] font-extrabold px-2 py-0.5 rounded-full inline-flex items-center gap-1 tabular-nums">
+                              <span>Berikutnya • {formatDurationMinutes(nextUpcomingClassInfo.startsInMins)} lagi</span>
                             </span>
                           )}
                         </div>
@@ -2822,7 +2839,7 @@ export default function Beranda({
         </div>
       )}
 
-      {/* 5. DRAGGABLE FLOATING AKSES CEPAT (z-[35]) */}
+      {/* 5. DRAGGABLE FLOATING AKSES CEPAT (z-[36]) */}
       {typeof document !== 'undefined' &&
         createPortal(
           <div
@@ -2831,7 +2848,7 @@ export default function Beranda({
               left: `${resolvedWidgetPos.x}px`,
               top: `${resolvedWidgetPos.y}px`,
             }}
-            className={`portal-floating-layer fixed z-[35] select-none ${
+            className={`portal-floating-layer fixed z-[36] select-none ${
               isDraggingWidget ? '' : 'transition-[left,top] duration-150 ease-out'
             }`}
           >
@@ -3240,7 +3257,7 @@ export default function Beranda({
               </div>
             )}
 
-            {/* FAB Akses Cepat (Tanpa idle float animation) */}
+            {/* FAB Akses Cepat */}
             <div className="relative group">
               {!floatingOpen && !isDraggingWidget && (
                 <span
@@ -3436,6 +3453,10 @@ export default function Beranda({
                       })}
                     </div>
 
+                    <span className="sr-only" aria-live="polite">
+                      {modalJadwalFiltered.length} jadwal ditampilkan
+                    </span>
+
                     {modalJadwalFiltered.length === 0 ? (
                       <div className="surface-sub p-6 border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-2.5">
                         <p className="text-xs font-bold text-[var(--text-secondary)]">
@@ -3558,6 +3579,10 @@ export default function Beranda({
                         );
                       })}
                     </div>
+
+                    <span className="sr-only" aria-live="polite">
+                      {modalTugasFiltered.length} tugas ditampilkan
+                    </span>
 
                     {modalTugasFiltered.length === 0 ? (
                       <div className="surface-sub p-6 border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-2.5">

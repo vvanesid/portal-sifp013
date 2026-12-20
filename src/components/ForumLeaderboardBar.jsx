@@ -28,12 +28,6 @@ import { getInitials } from '../utils/forumHelpers';
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-function canUseFinePointerTilt() {
-  if (typeof window === 'undefined') return false;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
-  return Boolean(window.matchMedia?.('(hover: hover) and (pointer: fine)').matches);
-}
-
 const LeaderboardCountUp = memo(function LeaderboardCountUp({ value = 0, suffix = 'p' }) {
   const target = Math.max(0, Math.floor(Number(value) || 0));
   const [displayVal, setDisplayVal] = useState(target);
@@ -202,24 +196,6 @@ function ForumLeaderboardBar({
     };
   }, [showMyTier, myKey, myEntry, myProgress.tier.level]);
 
-  const handleTiltMove = useCallback((e) => {
-    if (!canUseFinePointerTilt()) return;
-    const el = e.currentTarget;
-    const rect = el.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const px = (e.clientX - rect.left) / rect.width;
-    const py = (e.clientY - rect.top) / rect.height;
-    const rotY = (px - 0.5) * 7;
-    const rotX = (0.5 - py) * 7;
-    el.style.transform = `perspective(700px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) translateY(-1px)`;
-    el.style.setProperty('--glare-x', `${Math.round(px * 100)}%`);
-    el.style.setProperty('--glare-y', `${Math.round(py * 100)}%`);
-  }, []);
-
-  const handleTiltLeave = useCallback((e) => {
-    e.currentTarget.style.transform = '';
-  }, []);
-
   const handleOpenContributorProfile = useCallback(
     (payload) => {
       if (!payload) return;
@@ -249,7 +225,7 @@ function ForumLeaderboardBar({
           type="button"
           onClick={() => setShowPointInfo(false)}
           aria-label="Tutup bobot poin"
-          className="w-8 h-8 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-200 active:scale-95 cursor-pointer"
+          className="w-8 h-8 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -283,13 +259,9 @@ function ForumLeaderboardBar({
   const myProgressCard = showMyTier && (
     <div
       ref={myTierCardRef}
-      onMouseMove={handleTiltMove}
-      onMouseLeave={handleTiltLeave}
-      className="tilt-3d-card surface-sub p-3 rounded-xl space-y-2 overflow-hidden"
+      className="surface-sub p-3 rounded-xl space-y-2 overflow-hidden"
     >
-      <span aria-hidden="true" className="tilt-3d-glare" />
-
-      <div className="relative z-10 flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2">
         <ContributorBadge points={myPoints} email={myKey} compact />
         <div className="flex items-center gap-1.5">
           <span className="text-xs font-extrabold text-[var(--text-primary)] tabular-nums">
@@ -301,7 +273,7 @@ function ForumLeaderboardBar({
             aria-label="Info bobot poin"
             onClick={() => setShowPointInfo((prev) => !prev)}
             title="Bobot poin"
-            className="w-8 h-8 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-200 active:scale-95 cursor-pointer"
+            className="w-8 h-8 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
           >
             <HelpCircle className="w-3.5 h-3.5" />
           </button>
@@ -315,15 +287,15 @@ function ForumLeaderboardBar({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-label={`Progres level ${myProgress.tier.level} dari 8`}
-        className="relative z-10 w-full neu-track rounded-full h-2"
+        className="w-full neu-track rounded-full h-2"
       >
         <div
-          className={`progress-shimmer bg-gradient-to-r ${myProgress.tier.barClass} h-2 rounded-full transition-all duration-500`}
+          className={`progress-shimmer bg-gradient-to-r ${myProgress.tier.barClass} h-2 rounded-full transition-[width] duration-300`}
           style={{ width: `${myProgress.progressPct}%` }}
         />
       </div>
 
-      <div className="relative z-10 flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+      <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
         <span className="font-semibold tabular-nums">Level {myProgress.tier.level}/8</span>
         <span className="truncate font-medium tabular-nums">
           {myProgress.nextTier
@@ -385,12 +357,10 @@ function ForumLeaderboardBar({
           : 'surface-sub hover:border-[var(--accent-royal-border)]';
 
         return (
-          <div key={itemKey} className="hover-dim-item transition-opacity duration-200">
+          <div key={itemKey} className="hover-dim-item transition-opacity duration-150">
             <div
               role="button"
               tabIndex={0}
-              onMouseMove={handleTiltMove}
-              onMouseLeave={handleTiltLeave}
               aria-label={`Lihat profil ${safeName}${isMe ? ' (Anda)' : ''}, ${tierLabel}, ${itemPoints} poin`}
               onClick={() => handleOpenContributorProfile(profilePayload)}
               onKeyDown={(e) => {
@@ -400,13 +370,11 @@ function ForumLeaderboardBar({
                   handleOpenContributorProfile(profilePayload);
                 }
               }}
-              className={`group tilt-3d-card w-full px-2.5 py-2 rounded-xl border text-left overflow-hidden active:scale-[0.98] cursor-pointer flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${rowStateCls}`}
+              className={`group w-full px-2.5 py-2 rounded-xl border text-left overflow-hidden active:scale-[0.98] cursor-pointer flex items-center gap-2 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${rowStateCls}`}
             >
-              <span aria-hidden="true" className="tilt-3d-glare" />
-
               <span
                 aria-label={`Peringkat ${idx + 1}`}
-                className={`relative z-10 w-5 h-5 rounded-md text-[10px] font-black inline-flex items-center justify-center shrink-0 tabular-nums ${rankCls}`}
+                className={`w-5 h-5 rounded-md text-[10px] font-black inline-flex items-center justify-center shrink-0 tabular-nums ${rankCls}`}
               >
                 {idx + 1}
               </span>
@@ -422,7 +390,7 @@ function ForumLeaderboardBar({
                 email={cleanEmailFilter}
                 isAnonymous={false}
                 isAdminViewer={isAdmin}
-                className="relative z-10 flex-1 min-w-0 gap-2"
+                className="flex-1 min-w-0 gap-2"
               >
                 <SafeAvatar
                   src={safeAvatar}
@@ -438,7 +406,7 @@ function ForumLeaderboardBar({
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1 min-w-0">
                     <p
-                      className={`text-xs font-extrabold truncate leading-tight transition-colors duration-200 ${
+                      className={`text-xs font-extrabold truncate leading-tight transition-colors duration-150 ${
                         isSelected || isMe
                           ? 'text-[var(--accent-royal)]'
                           : 'text-[var(--text-primary)] group-hover:text-[var(--accent-royal)]'
@@ -461,7 +429,7 @@ function ForumLeaderboardBar({
                 </div>
               </HoverMiniProfile>
 
-              <div className="relative z-10 flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-1 shrink-0">
                 {typeof onSelectAuthor === 'function' && (
                   <button
                     type="button"
@@ -476,7 +444,7 @@ function ForumLeaderboardBar({
                       e.stopPropagation();
                       onSelectAuthor(isSelected ? '' : filterValue);
                     }}
-                    className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition-colors duration-200 active:scale-95 cursor-pointer ${
+                    className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition-colors duration-150 active:scale-95 cursor-pointer ${
                       isSelected
                         ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)]'
                         : 'bg-[var(--surface-1)] hover:bg-[var(--accent-royal-soft)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] border-[var(--border-widget)]'
@@ -498,7 +466,7 @@ function ForumLeaderboardBar({
                     e.stopPropagation();
                     handleOpenContributorProfile(profilePayload);
                   }}
-                  className="w-7 h-7 rounded-lg bg-[var(--surface-1)] hover:bg-[var(--accent-royal-soft)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-200 active:scale-95 cursor-pointer"
+                  className="w-7 h-7 rounded-lg bg-[var(--surface-1)] hover:bg-[var(--accent-royal-soft)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
                 >
                   {typeof onSelectAuthor === 'function' ? (
                     <UserRound className="w-3.5 h-3.5" />
@@ -534,7 +502,7 @@ function ForumLeaderboardBar({
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded((prev) => !prev)}
-            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left bg-transparent hover:bg-[var(--surface-sub)] transition-colors duration-200 cursor-pointer"
+            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left bg-transparent hover:bg-[var(--surface-sub)] transition-colors duration-150 cursor-pointer"
           >
             <div className="flex items-center gap-2 min-w-0">
               <Trophy className="w-4 h-4 text-[var(--status-warning-text)] shrink-0" />
@@ -562,7 +530,7 @@ function ForumLeaderboardBar({
                 {expanded ? 'Tutup' : 'Poin'}
               </span>
               <ChevronDown
-                className={`w-4 h-4 text-[var(--text-muted)] transition-transform duration-200 ${
+                className={`w-4 h-4 text-[var(--text-muted)] transition-transform duration-150 ${
                   expanded ? 'rotate-180' : ''
                 }`}
               />
@@ -591,7 +559,7 @@ function ForumLeaderboardBar({
                           aria-expanded={showPointInfo}
                           aria-label="Info bobot poin"
                           onClick={() => setShowPointInfo((prev) => !prev)}
-                          className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-200 cursor-pointer"
+                          className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 cursor-pointer"
                         >
                           <HelpCircle className="w-3.5 h-3.5" />
                         </button>
@@ -600,7 +568,7 @@ function ForumLeaderboardBar({
                         <button
                           type="button"
                           onClick={() => onSelectAuthor?.('')}
-                          className="badge-danger text-[10px] font-bold px-2 py-1 rounded-full inline-flex items-center gap-0.5 transition-colors duration-200 cursor-pointer"
+                          className="badge-danger text-[10px] font-bold px-2 py-1 rounded-full inline-flex items-center gap-0.5 transition-colors duration-150 cursor-pointer"
                         >
                           <X className="w-3 h-3" />
                           <span>Reset</span>
@@ -636,7 +604,7 @@ function ForumLeaderboardBar({
             <button
               type="button"
               onClick={() => onSelectAuthor?.('')}
-              className="badge-danger text-[10px] font-bold px-2 py-1 rounded-full inline-flex items-center gap-0.5 transition-colors duration-200 cursor-pointer"
+              className="badge-danger text-[10px] font-bold px-2 py-1 rounded-full inline-flex items-center gap-0.5 transition-colors duration-150 cursor-pointer"
             >
               <X className="w-3 h-3" />
               <span>Reset</span>
@@ -649,7 +617,7 @@ function ForumLeaderboardBar({
               aria-label="Info bobot poin"
               onClick={() => setShowPointInfo((prev) => !prev)}
               title="Bobot poin"
-              className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-200 active:scale-95 cursor-pointer"
+              className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
             >
               <HelpCircle className="w-3.5 h-3.5" />
             </button>

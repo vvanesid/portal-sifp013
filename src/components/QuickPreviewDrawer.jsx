@@ -40,6 +40,9 @@ import {
   X,
 } from 'lucide-react';
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
 function normalizeEmailArray(rawArr) {
   if (!Array.isArray(rawArr)) return [];
   const unique = new Set();
@@ -160,7 +163,7 @@ export default function QuickPreviewDrawer({
     }
   }, [handleClose, onOpenFull, preview]);
 
-  // Body scroll lock, restore focus & listener Escape diam-diam di background
+  // Body scroll lock, focus trap, restore focus & listener Escape diam-diam di background
   useEffect(() => {
     if (!shouldRender || typeof document === 'undefined') return undefined;
 
@@ -175,11 +178,31 @@ export default function QuickPreviewDrawer({
     }, 40);
 
     const handleKeyDown = (e) => {
-      if (document.querySelector('[data-confirm-modal="true"]')) return;
+      if (document.querySelector('[data-confirm-modal="true"], [data-avatar-lightbox="true"]')) {
+        return;
+      }
+
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         handleClose();
+        return;
+      }
+
+      if (e.key === 'Tab' && drawerRef.current) {
+        const focusables = drawerRef.current.querySelectorAll(FOCUSABLE_SELECTOR);
+        if (focusables.length === 0) return;
+
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
 
@@ -188,7 +211,11 @@ export default function QuickPreviewDrawer({
       window.clearTimeout(focusTimer);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
-      if (previousFocusRef.current && typeof previousFocusRef.current.focus === 'function') {
+      if (
+        previousFocusRef.current &&
+        document.contains(previousFocusRef.current) &&
+        typeof previousFocusRef.current.focus === 'function'
+      ) {
         previousFocusRef.current.focus({ preventScroll: true });
       }
     };

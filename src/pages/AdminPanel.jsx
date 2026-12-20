@@ -44,12 +44,14 @@ import {
   createActionRateLimiter,
   createDebouncedFn,
   emitPortalEvent,
+  mapSupabaseError,
   normalizeEmail,
   onPortalEvent,
   readSecureStorageJson,
   readStorageJson,
   sanitizePlainText,
   verifyAuthorizedAdmin,
+  withTransientRetry,
   writeSecureStorageJson,
   writeStorageJson,
 } from '../utils/portalUtils';
@@ -112,17 +114,6 @@ function sanitizeSingleLine(val, maxLen = 120) {
 
 function sanitizeMultiline(val, maxLen = 140) {
   return sanitizePlainText(val, { maxLen, preserveNewlines: true });
-}
-
-function formatSafeDbError(err, fallbackMsg) {
-  const msg = String(err?.message || '').toLowerCase();
-  if (msg.includes('row-level security') || msg.includes('permission') || msg.includes('42501')) {
-    return `${fallbackMsg} (izin ditolak).`;
-  }
-  if (msg.includes('network') || msg.includes('fetch') || msg.includes('timeout')) {
-    return `${fallbackMsg} (gangguan koneksi).`;
-  }
-  return fallbackMsg;
 }
 
 function normalizeRolesCachePayload(raw) {
@@ -243,6 +234,25 @@ function BroadcastNotificationManager({
   );
   const [refreshingHistory, setRefreshingHistory] = useState(false);
 
+  const hasUnsavedDraft = Boolean(title.trim() || message.trim());
+
+  const handleSafeBack = useCallback(() => {
+    if (hasUnsavedDraft && typeof showConfirm === 'function') {
+      showConfirm(
+        'Draf broadcast belum dikirim. Keluar dan buang perubahan?',
+        () => onBack?.(),
+        {
+          title: 'Perubahan Belum Disimpan',
+          variant: 'warning',
+          confirmText: 'Keluar',
+          requireAck: false,
+        }
+      );
+      return;
+    }
+    onBack?.();
+  }, [hasUnsavedDraft, showConfirm, onBack]);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -256,12 +266,14 @@ function BroadcastNotificationManager({
     const seq = ++fetchSeqRef.current;
 
     try {
-      const { data, error } = await supabase
-        .from('portal_notifications')
-        .select('id, category, sender_name, title, message, target_tab, read_by, created_at')
-        .ilike('recipient_email', 'all')
-        .order('created_at', { ascending: false })
-        .limit(15);
+      const { data, error } = await withTransientRetry(() =>
+        supabase
+          .from('portal_notifications')
+          .select('id, category, sender_name, title, message, target_tab, read_by, created_at')
+          .ilike('recipient_email', 'all')
+          .order('created_at', { ascending: false })
+          .limit(15)
+      );
 
       if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
 
@@ -420,7 +432,7 @@ function BroadcastNotificationManager({
       });
       showAlert?.('Broadcast terkirim.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal mengirim broadcast.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal mengirim broadcast.'), 'error');
     } finally {
       sendingRef.current = false;
       if (isMountedRef.current) setSending(false);
@@ -468,7 +480,7 @@ function BroadcastNotificationManager({
             setHistoryList(prev);
             writeBroadcastCache(prev);
           }
-          showAlert?.(formatSafeDbError(err, 'Gagal menghapus broadcast.'), 'error');
+          showAlert?.(mapSupabaseError(err, 'Gagal menghapus broadcast.'), 'error');
         } finally {
           deletingRef.current = false;
           if (isMountedRef.current) setDeletingId('');
@@ -498,7 +510,7 @@ function BroadcastNotificationManager({
         </div>
         <button
           type="button"
-          onClick={onBack}
+          onClick={handleSafeBack}
           className="btn-ghost px-3.5 py-2 text-xs group shrink-0"
         >
           <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
@@ -842,12 +854,20 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
 
     try {
       const [rolesRes, mhsRes, kegRes] = await Promise.all([
-        supabase
-          .from('user_roles')
-          .select('id, user_email, nim, nama, role, kegiatan_id, created_at, kegiatan ( id, nama, status )')
-          .order('created_at', { ascending: false }),
-        supabase.from('mahasiswa').select('nim, nama, email').order('nama', { ascending: true }),
-        supabase.from('kegiatan').select('id, nama, status').order('nama', { ascending: true }),
+        withTransientRetry(() =>
+          supabase
+            .from('user_roles')
+            .select(
+              'id, user_email, nim, nama, role, kegiatan_id, created_at, kegiatan ( id, nama, status )'
+            )
+            .order('created_at', { ascending: false })
+        ),
+        withTransientRetry(() =>
+          supabase.from('mahasiswa').select('nim, nama, email').order('nama', { ascending: true })
+        ),
+        withTransientRetry(() =>
+          supabase.from('kegiatan').select('id, nama, status').order('nama', { ascending: true })
+        ),
       ]);
 
       if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
@@ -1023,7 +1043,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
           showAlert?.('Peran sudah terdaftar.', 'warning');
           return;
         }
-        showAlert?.(formatSafeDbError(error, 'Gagal menambahkan peran.'), 'error');
+        showAlert?.(mapSupabaseError(error, 'Gagal menambahkan peran.'), 'error');
         return;
       }
 
@@ -1044,7 +1064,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
           : ROLE_OPTIONS.find((r) => r.id === selectedRole)?.label || selectedRole;
       showAlert?.(`${cleanNama} ditetapkan: ${roleLabel}.`, 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal menambahkan peran.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal menambahkan peran.'), 'error');
     } finally {
       savingRef.current = false;
       if (isMountedRef.current) setSaving(false);
@@ -1074,7 +1094,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
             .select('id');
 
           if (error || !deletedRows || deletedRows.length === 0) {
-            showAlert?.(formatSafeDbError(error, 'Gagal mencabut peran.'), 'error');
+            showAlert?.(mapSupabaseError(error, 'Gagal mencabut peran.'), 'error');
             return;
           }
           await fetchData();
@@ -1084,7 +1104,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
           });
           showAlert?.(`Akses ${item.nama || item.user_email} dicabut.`, 'sukses');
         } catch (err) {
-          showAlert?.(formatSafeDbError(err, 'Gagal mencabut peran.'), 'error');
+          showAlert?.(mapSupabaseError(err, 'Gagal mencabut peran.'), 'error');
         } finally {
           revokingRef.current = false;
           if (isMountedRef.current) setRevokingId('');
@@ -1241,6 +1261,10 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
           )}
         </div>
       )}
+
+      <span className="sr-only" aria-live="polite">
+        {filteredRolesList.length} delegasi peran ditampilkan
+      </span>
 
       {loading ? (
         <div className="space-y-2.5" aria-hidden="true">
@@ -1531,6 +1555,10 @@ function AdminPanelContent({ isAdmin = false, userRoles = [], showAlert, showCon
                 )}
               </div>
             )}
+
+            <span className="sr-only" aria-live="polite">
+              {filteredMenuCards.length} modul admin ditampilkan
+            </span>
 
             {filteredMenuCards.length === 0 ? (
               <div className="surface-sub p-8 text-center border-dashed border-[var(--border-strong)] rounded-2xl text-xs text-[var(--text-muted)]">

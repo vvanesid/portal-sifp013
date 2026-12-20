@@ -1,10 +1,9 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { usePortalData } from '../context/PortalContext';
 import {
   PORTAL_EVENTS,
   createDebouncedFn,
-  createThrottledFn,
   normalizeEmail,
   onPortalEvent,
   readSecureStorageJson,
@@ -12,6 +11,7 @@ import {
   removeStorageKey,
   sanitizeAvatarUrl,
   sanitizePlainText,
+  withTransientRetry,
   writeStorageJson,
 } from '../utils/portalUtils';
 import { isModeratorEmail } from '../utils/contributorUtils';
@@ -254,7 +254,6 @@ function ForumHotWidget({
   const [threads, setThreads] = useState(() => initialCache?.threads || []);
   const [comments, setComments] = useState(() => initialCache?.comments || []);
   const [selectedKategori, setSelectedKategori] = useState('Semua');
-  const [catPill, setCatPill] = useState({ left: 0, width: 0, visible: false });
   const [localSolutions, setLocalSolutions] = useState(() => {
     const raw = readStorageJson(SOLUTIONS_STORAGE_KEY, {});
     return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -267,8 +266,6 @@ function ForumHotWidget({
   const fetchSeqRef = useRef(0);
   const isMountedRef = useRef(true);
   const mahasiswaMapRef = useRef(mahasiswaMap);
-  const catSegRef = useRef(null);
-  const catBtnRefs = useRef({});
 
   useEffect(() => {
     mahasiswaMapRef.current = mahasiswaMap;
@@ -306,11 +303,13 @@ function ForumHotWidget({
     lastFetchRef.current = Date.now();
 
     try {
-      const { data: threadRows, error: threadErr } = await supabase
-        .from('forum_threads')
-        .select(THREAD_SELECT_COLUMNS)
-        .order('created_at', { ascending: false })
-        .limit(36);
+      const { data: threadRows, error: threadErr } = await withTransientRetry(() =>
+        supabase
+          .from('forum_threads')
+          .select(THREAD_SELECT_COLUMNS)
+          .order('created_at', { ascending: false })
+          .limit(36)
+      );
 
       if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
 
@@ -362,10 +361,12 @@ function ForumHotWidget({
       }
 
       const threadIds = nextThreads.map((t) => t.id);
-      const { data: commentRows, error: commentErr } = await supabase
-        .from('forum_comments')
-        .select('id, thread_id')
-        .in('thread_id', threadIds);
+      const { data: commentRows, error: commentErr } = await withTransientRetry(() =>
+        supabase
+          .from('forum_comments')
+          .select('id, thread_id')
+          .in('thread_id', threadIds)
+      );
 
       if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
 
@@ -469,8 +470,8 @@ function ForumHotWidget({
       }
     };
 
-    document.addEventListener('visibilitychange', handleResume);
-    window.addEventListener('pageshow', handleResume);
+    document.addEventListener('visibilitychange', handleResume, { passive: true });
+    window.addEventListener('pageshow', handleResume, { passive: true });
     window.addEventListener('storage', handleStorage);
 
     return () => {
@@ -512,38 +513,6 @@ function ForumHotWidget({
     if (Array.isArray(externalComments)) return externalComments;
     return comments;
   }, [isLoggedIn, externalComments, comments]);
-
-  // Shared-Element Sliding Pill untuk deretan tab kategori desktop
-  const measureCatPill = useCallback(() => {
-    const activeBtn = catBtnRefs.current[selectedKategori];
-    if (!catSegRef.current || !activeBtn) {
-      setCatPill((prev) => (prev.visible ? { ...prev, visible: false } : prev));
-      return;
-    }
-    const nextLeft = activeBtn.offsetLeft;
-    const nextWidth = activeBtn.offsetWidth;
-    setCatPill((prev) => {
-      if (prev.visible && prev.left === nextLeft && prev.width === nextWidth) {
-        return prev;
-      }
-      return { left: nextLeft, width: nextWidth, visible: nextWidth > 0 };
-    });
-  }, [selectedKategori]);
-
-  useLayoutEffect(() => {
-    if (!isLoggedIn || isSidebar || activeThreadsSource.length === 0) return;
-    measureCatPill();
-  }, [measureCatPill, isLoggedIn, isSidebar, activeThreadsSource.length]);
-
-  useEffect(() => {
-    if (!isLoggedIn || isSidebar) return undefined;
-    const onResize = createThrottledFn(measureCatPill, 100);
-    window.addEventListener('resize', onResize, { passive: true });
-    return () => {
-      onResize.cancel();
-      window.removeEventListener('resize', onResize);
-    };
-  }, [isLoggedIn, isSidebar, measureCatPill]);
 
   const commentCountMap = useMemo(() => {
     const counts = {};
@@ -717,35 +686,21 @@ function ForumHotWidget({
         <div className="flex items-center gap-2 shrink-0">
           {!isSidebar && activeThreadsSource.length > 0 && (
             <div
-              ref={catSegRef}
               className="hidden md:inline-flex segmented-control"
               role="group"
               aria-label="Filter kategori diskusi"
             >
-              <span
-                aria-hidden="true"
-                style={{
-                  width: `${catPill.width}px`,
-                  transform: `translate3d(${catPill.left}px, 0, 0)`,
-                  opacity: catPill.visible ? 1 : 0,
-                }}
-                className="sliding-pill-thumb"
-              />
               {QUICK_CATEGORIES.map((kat) => {
                 const active = selectedKategori === kat;
                 return (
                   <button
                     key={kat}
-                    ref={(el) => {
-                      if (el) catBtnRefs.current[kat] = el;
-                      else delete catBtnRefs.current[kat];
-                    }}
                     type="button"
                     aria-pressed={active}
                     onClick={() => setSelectedKategori(kat)}
-                    className={`relative z-10 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors duration-150 cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors duration-150 cursor-pointer ${
                       active
-                        ? 'text-white'
+                        ? 'bg-[var(--accent-royal)] text-white'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -792,6 +747,10 @@ function ForumHotWidget({
           })}
         </div>
       )}
+
+      <span className="sr-only" aria-live="polite">
+        {hotThreads.length} diskusi ditampilkan
+      </span>
 
       {/* Konten Daftar */}
       {loading ? (

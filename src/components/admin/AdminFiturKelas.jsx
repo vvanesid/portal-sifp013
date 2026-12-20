@@ -15,6 +15,7 @@ import {
   createActionRateLimiter,
   createDebouncedFn,
   emitPortalEvent,
+  mapSupabaseError,
   mergeRandomizerHistoryList,
   normalizeRandomizerRecord,
   readStorageJson,
@@ -23,6 +24,7 @@ import {
   sanitizeHttpUrl,
   sanitizePlainText,
   verifyAuthorizedAdmin,
+  withTransientRetry,
   writeStorageJson,
 } from '../../utils/portalUtils';
 import {
@@ -114,17 +116,6 @@ function sanitizeSingle(val, maxLen = 140) {
 
 function sanitizeMulti(val, maxLen = 500) {
   return sanitizePlainText(val, { maxLen, preserveNewlines: true });
-}
-
-function formatSafeDbError(err, fallbackMsg) {
-  const msg = String(err?.message || '').toLowerCase();
-  if (msg.includes('row-level security') || msg.includes('permission') || msg.includes('42501')) {
-    return `${fallbackMsg} (izin ditolak).`;
-  }
-  if (msg.includes('network') || msg.includes('fetch') || msg.includes('timeout')) {
-    return `${fallbackMsg} (gangguan koneksi).`;
-  }
-  return fallbackMsg;
 }
 
 function formatWibShort(isoString) {
@@ -317,6 +308,33 @@ export default function AdminFiturKelas({
   const copyTimerRef = useRef(null);
   const actionLimiterRef = useRef(createActionRateLimiter(1000));
 
+  const hasUnsavedChanges = Boolean(
+    judul.trim() ||
+      isi.trim() ||
+      linkTautan.trim() ||
+      pgNama.trim() ||
+      editingAnnId ||
+      editingRandId ||
+      editingPgId
+  );
+
+  const handleSafeBack = useCallback(() => {
+    if (hasUnsavedChanges && typeof showConfirm === 'function') {
+      showConfirm(
+        'Ada perubahan yang belum disimpan. Keluar dan buang perubahan?',
+        () => onBack?.(),
+        {
+          title: 'Perubahan Belum Disimpan',
+          variant: 'warning',
+          confirmText: 'Keluar',
+          requireAck: false,
+        }
+      );
+      return;
+    }
+    onBack?.();
+  }, [hasUnsavedChanges, showConfirm, onBack]);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -352,17 +370,23 @@ export default function AdminFiturKelas({
 
     try {
       const [pengaturanRes, mhsRes, randRes] = await Promise.all([
-        supabase
-          .from('pengaturan')
-          .select('id, data')
-          .in('id', ['fitur_kelas', 'pengumuman_kelas', 'pengurus_kelas']),
-        supabase.from('mahasiswa').select('id, nim, nama').order('nama', { ascending: true }),
+        withTransientRetry(() =>
+          supabase
+            .from('pengaturan')
+            .select('id, data')
+            .in('id', ['fitur_kelas', 'pengumuman_kelas', 'pengurus_kelas'])
+        ),
+        withTransientRetry(() =>
+          supabase.from('mahasiswa').select('id, nim, nama').order('nama', { ascending: true })
+        ),
         !hasPortalRandomizerSync
-          ? supabase
-              .from('riwayat_randomizer')
-              .select(RANDOMIZER_COLUMNS)
-              .order('created_at', { ascending: false })
-              .limit(MAX_RANDOMIZER_HISTORY)
+          ? withTransientRetry(() =>
+              supabase
+                .from('riwayat_randomizer')
+                .select(RANDOMIZER_COLUMNS)
+                .order('created_at', { ascending: false })
+                .limit(MAX_RANDOMIZER_HISTORY)
+            )
           : Promise.resolve({ data: null, error: null }),
       ]);
 
@@ -488,7 +512,7 @@ export default function AdminFiturKelas({
       emitPortalEvent(PORTAL_EVENTS.PENGUMUMAN_UPDATED);
       showAlert?.(`${mod.label}: ${nextActive ? 'Aktif' : 'Nonaktif'}.`, 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal mengubah status fitur.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal mengubah status fitur.'), 'error');
     } finally {
       if (isMountedRef.current) setBusyModuleKey(null);
     }
@@ -594,7 +618,7 @@ export default function AdminFiturKelas({
       }
       showAlert?.('Arsip kelompok diperbarui live.', 'sukses');
     } catch (err) {
-      showAlert?.(formatSafeDbError(err, 'Gagal memperbarui arsip kelompok.'), 'error');
+      showAlert?.(mapSupabaseError(err, 'Gagal memperbarui arsip kelompok.'), 'error');
     } finally {
       randMutationRef.current = false;
       if (isMountedRef.current) setBusyRandId('');
@@ -645,7 +669,7 @@ export default function AdminFiturKelas({
 
           showAlert?.('Arsip kelompok dihapus.', 'sukses');
         } catch (err) {
-          showAlert?.(formatSafeDbError(err, 'Gagal menghapus arsip kelompok.'), 'error');
+          showAlert?.(mapSupabaseError(err, 'Gagal menghapus arsip kelompok.'), 'error');
         } finally {
           randMutationRef.current = false;
           if (isMountedRef.current) setBusyRandId('');
@@ -675,7 +699,7 @@ export default function AdminFiturKelas({
       .upsert({ id: 'pengumuman_kelas', data: payload }, { onConflict: 'id' });
 
     if (error) {
-      showAlert?.(formatSafeDbError(error, 'Gagal menyimpan pengumuman.'), 'error');
+      showAlert?.(mapSupabaseError(error, 'Gagal menyimpan pengumuman.'), 'error');
       return false;
     }
 
@@ -846,7 +870,7 @@ export default function AdminFiturKelas({
       );
 
     if (error) {
-      showAlert?.(formatSafeDbError(error, 'Gagal menyimpan struktur pengurus.'), 'error');
+      showAlert?.(mapSupabaseError(error, 'Gagal menyimpan struktur pengurus.'), 'error');
       return false;
     }
 
@@ -942,7 +966,7 @@ export default function AdminFiturKelas({
       <div className="flex flex-wrap items-center gap-2 pb-3.5 border-b border-[var(--border-widget)]">
         <button
           type="button"
-          onClick={onBack}
+          onClick={handleSafeBack}
           className="btn-ghost px-3.5 py-2 text-xs group"
         >
           <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
@@ -1121,6 +1145,10 @@ export default function AdminFiturKelas({
                 )}
               </div>
             )}
+
+            <span className="sr-only" aria-live="polite">
+              {filteredRandomizerList.length} arsip kelompok ditampilkan
+            </span>
 
             {filteredRandomizerList.length === 0 ? (
               <div className="surface-widget p-6 border-dashed border-[var(--border-strong)] rounded-xl text-center text-xs font-semibold text-[var(--text-muted)]">

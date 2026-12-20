@@ -27,6 +27,7 @@ import {
   Megaphone,
   MessageSquare,
   Play,
+  RefreshCw,
   Share2,
   Smile,
   Sparkles,
@@ -1328,6 +1329,7 @@ export const MediaEmbed = memo(function MediaEmbed({
   const [giphyStage, setGiphyStage] = useState('primary-img');
   const [igFallback, setIgFallback] = useState(false);
   const [embedError, setEmbedError] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [activated, setActivated] = useState(!deferEmbed);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef(null);
@@ -1346,9 +1348,19 @@ export const MediaEmbed = memo(function MediaEmbed({
     setGiphyStage('primary-img');
     setIgFallback(false);
     setEmbedError(false);
+    setRetryNonce(0);
     setActivated(!deferEmbed);
     setCopied(false);
   }, [url, deferEmbed]);
+
+  const handleRetryEmbed = useCallback((e) => {
+    e?.stopPropagation?.();
+    setEmbedError(false);
+    setPdStage('image');
+    setGiphyStage('primary-img');
+    setIgFallback(false);
+    setRetryNonce((prev) => prev + 1);
+  }, []);
 
   const handleCopyUrl = useCallback(
     async (e) => {
@@ -1456,6 +1468,9 @@ export const MediaEmbed = memo(function MediaEmbed({
     );
   }
 
+  const canRetryFailedPreview =
+    embedError || (activeType === 'giphy' && giphyStage === 'link');
+
   return (
     <div onClick={(e) => e.stopPropagation()} className="space-y-2">
       {/* 1. YouTube */}
@@ -1495,6 +1510,7 @@ export const MediaEmbed = memo(function MediaEmbed({
 
           {giphyStage === 'iframe' ? (
             <iframe
+              key={`giphy-iframe-${retryNonce}`}
               src={info.fallbackEmbedUrl}
               title="Giphy GIF"
               className="w-full h-60 bg-[#090E17]"
@@ -1507,6 +1523,7 @@ export const MediaEmbed = memo(function MediaEmbed({
           ) : (
             <div className="relative bg-[var(--surface-2)]">
               <img
+                key={`giphy-img-${giphyStage}-${retryNonce}`}
                 src={giphyStage === 'primary-img' ? info.embedUrl : info.fallbackGifUrl}
                 alt="Giphy GIF"
                 loading="lazy"
@@ -1572,10 +1589,11 @@ export const MediaEmbed = memo(function MediaEmbed({
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setIgFallback(false)}
-                  className="btn-hero-solid px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer"
+                  onClick={handleRetryEmbed}
+                  className="btn-hero-solid px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1"
                 >
-                  Muat
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Muat</span>
                 </button>
                 <a
                   href={info.originalUrl}
@@ -1591,6 +1609,7 @@ export const MediaEmbed = memo(function MediaEmbed({
           ) : (
             <div className="bg-white">
               <iframe
+                key={`ig-${retryNonce}`}
                 src={info.embedUrl}
                 title={info.platformLabel}
                 className={`w-full ${
@@ -1668,6 +1687,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                 className="block w-full cursor-zoom-in"
               >
                 <img
+                  key={`img-${retryNonce}`}
                   src={info.embedUrl}
                   alt={activeType === 'gif' ? 'Lampiran GIF' : 'Lampiran gambar'}
                   loading="lazy"
@@ -1691,6 +1711,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                 title="Buka penuh"
               >
                 <img
+                  key={`img-${retryNonce}`}
                   src={info.embedUrl}
                   alt={activeType === 'gif' ? 'Lampiran GIF' : 'Lampiran gambar'}
                   loading="lazy"
@@ -1771,10 +1792,8 @@ export const MediaEmbed = memo(function MediaEmbed({
         </div>
       )}
 
-      {/* 7. Link Preview Card Bersih */}
-      {(activeType === 'link' ||
-        embedError ||
-        (activeType === 'giphy' && giphyStage === 'link')) && (
+      {/* 7. Link Preview Card Bersih + Tombol Coba Lagi bila pratinjau gagal */}
+      {(activeType === 'link' || canRetryFailedPreview) && (
         <div className="surface-subcard rounded-2xl p-3 hover:border-[var(--accent-royal-border)] transition-colors duration-150 flex items-center justify-between gap-3">
           <a
             href={info.originalUrl}
@@ -1787,7 +1806,9 @@ export const MediaEmbed = memo(function MediaEmbed({
             </div>
             <div className="min-w-0">
               <p className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] truncate transition-colors duration-150">
-                {info.platformLabel || extractReadableHost(info.originalUrl)}
+                {canRetryFailedPreview
+                  ? `Pratinjau ${info.platformLabel || 'Media'} gagal dimuat`
+                  : info.platformLabel || extractReadableHost(info.originalUrl)}
               </p>
               <p className="text-[11px] text-[var(--text-muted)] truncate">
                 {info.readablePath || info.originalUrl}
@@ -1796,6 +1817,18 @@ export const MediaEmbed = memo(function MediaEmbed({
           </a>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {canRetryFailedPreview && (
+              <button
+                type="button"
+                onClick={handleRetryEmbed}
+                aria-label="Muat ulang pratinjau media"
+                title="Coba lagi"
+                className="btn-ghost px-2.5 py-1.5 text-[11px] text-[var(--accent-royal)]"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Coba Lagi</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleCopyUrl}
