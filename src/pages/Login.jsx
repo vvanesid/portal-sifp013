@@ -10,6 +10,7 @@ import { isAuthOriginTrusted, isSupabaseConfigured, supabase } from '../lib/supa
 import { usePortalData } from '../context/PortalContext';
 import {
   PORTAL_EVENTS,
+  PORTAL_IDENTITY,
   emitPortalEvent,
   getSafeAuthRedirectUrl,
   mapSupabaseError,
@@ -18,6 +19,7 @@ import {
   readSecureStorageJson,
   removeStorageKey,
   sanitizePlainText,
+  validateStrongPassword,
   writeSecureStorageJson,
 } from '../utils/portalUtils';
 import {
@@ -72,20 +74,6 @@ const RESERVED_USERNAMES = new Set([
   'moderator',
   'root',
   'system',
-]);
-
-const WEAK_PASSWORDS = new Set([
-  '12345678',
-  '123456789',
-  '1234567890',
-  'password',
-  'password1',
-  'password123',
-  'qwerty123',
-  'admin123',
-  'unpam123',
-  'sifp013',
-  '03sifp013',
 ]);
 
 const STRENGTH_SEGMENT_COLORS = [
@@ -232,57 +220,6 @@ function suggestUsernameFromName(nama) {
   return `${first}13`;
 }
 
-function evaluatePasswordPolicy(pwd, context = {}) {
-  const checks = {
-    minLen: pwd.length >= 8,
-    hasLetter: /[A-Za-z]/.test(pwd),
-    hasNumber: /\d/.test(pwd),
-    hasUpperOrSymbol: /[A-Z]/.test(pwd) || /[^A-Za-z0-9]/.test(pwd),
-  };
-
-  if (!pwd) return null;
-
-  const lower = pwd.toLowerCase();
-  const cleanNim = normalizeNim(context.nim || '');
-  const cleanUser = String(context.username || '').trim().toLowerCase();
-
-  if (WEAK_PASSWORDS.has(lower)) {
-    return { valid: false, level: 1, label: 'Terlalu umum', textCls: 'text-[#F43F5E]', checks };
-  }
-
-  const containsIdentity =
-    (cleanNim.length >= 4 && lower.includes(cleanNim)) ||
-    (cleanUser.length >= 4 && lower.includes(cleanUser));
-
-  if (containsIdentity) {
-    return {
-      valid: false,
-      level: 1,
-      label: 'Hindari NIM/username',
-      textCls: 'text-[#F43F5E]',
-      checks,
-    };
-  }
-
-  const baseValid = checks.minLen && checks.hasLetter && checks.hasNumber;
-  let score = 0;
-  if (checks.minLen) score += 1;
-  if (checks.hasLetter && checks.hasNumber) score += 1;
-  if (checks.hasUpperOrSymbol) score += 1;
-  if (pwd.length >= 10 && /[A-Z]/.test(pwd) && /[^A-Za-z0-9]/.test(pwd)) score += 1;
-
-  if (!baseValid || score <= 1) {
-    return { valid: false, level: 1, label: 'Lemah', textCls: 'text-[#F43F5E]', checks };
-  }
-  if (score === 2) {
-    return { valid: true, level: 2, label: 'Cukup', textCls: 'text-[#F59E0B]', checks };
-  }
-  if (score === 3) {
-    return { valid: true, level: 3, label: 'Bagus', textCls: 'text-[#06B6D4]', checks };
-  }
-  return { valid: true, level: 4, label: 'Sangat Kuat', textCls: 'text-[#10B981]', checks };
-}
-
 function mapSafeAuthError(err, fallbackMsg) {
   const msg = String(err?.message || '').toLowerCase();
   if (msg.includes('already registered') || msg.includes('already exists')) {
@@ -334,8 +271,8 @@ export default function Login({
   onLoginSuccess,
 }) {
   const portalCtx = usePortalData();
-  const aktifSmt = Number(portalCtx?.aktifSmt) || 3;
-  const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
+  const aktifSmt = Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
+  const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
   const greeting = useMemo(() => getJakartaGreeting(), []);
 
   const loginIdFieldId = useId();
@@ -516,7 +453,7 @@ export default function Login({
 
   const passwordPolicy = useMemo(
     () =>
-      evaluatePasswordPolicy(regPassword, {
+      validateStrongPassword(regPassword, {
         nim: verifiedStudent?.nim || claimNim,
         username: regUsername,
       }),
@@ -551,10 +488,6 @@ export default function Login({
     }
     if (typeof portalCtx?.navigateToRoute === 'function') {
       portalCtx.navigateToRoute('beranda');
-      return;
-    }
-    if (typeof window !== 'undefined') {
-      window.location.hash = '#beranda';
     }
   };
 
@@ -1256,22 +1189,6 @@ export default function Login({
           <ArrowLeft className="w-3.5 h-3.5 text-[var(--accent-royal)] group-hover:-translate-x-0.5 transition-transform" />
           <span>Beranda</span>
         </button>
-
-        {typeof onToggleTheme === 'function' && (
-          <button
-            type="button"
-            onClick={(e) => onToggleTheme(e)}
-            aria-label={theme === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
-            title={theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}
-            className="surface-widget w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--accent-royal)] active:scale-95 transition-colors duration-150 cursor-pointer"
-          >
-            {theme === 'dark' ? (
-              <Sun key="sun" className="w-4 h-4 text-[#FBBF24] theme-icon-morph" />
-            ) : (
-              <Moon key="moon" className="w-4 h-4 text-[var(--accent-royal)] theme-icon-morph" />
-            )}
-          </button>
-        )}
       </div>
 
       {/* Wadah Split-Screen Utama */}
@@ -1295,7 +1212,9 @@ export default function Login({
                 <p className="font-mono text-xs font-extrabold tracking-wider text-[#38BDF8] tabular-nums">
                   {kodeKelas}
                 </p>
-                <p className="text-[11px] font-semibold text-[#CBD5E1]">SI UNPAM</p>
+                <p className="text-[11px] font-semibold text-[#CBD5E1]">
+                  {PORTAL_IDENTITY.shortLabel}
+                </p>
               </div>
             </div>
 
@@ -1326,7 +1245,9 @@ export default function Login({
               </div>
 
               <div className="pt-3 border-t border-white/10 flex items-center justify-between text-[11px] font-semibold text-[#94A3B8]">
-                <span className="font-mono tabular-nums">{kodeKelas} • SI UNPAM</span>
+                <span className="font-mono tabular-nums">
+                  {kodeKelas} • {PORTAL_IDENTITY.shortLabel}
+                </span>
                 <span className="text-[#38BDF8]">Aktif</span>
               </div>
             </div>
@@ -1338,7 +1259,7 @@ export default function Login({
         </div>
 
         {/* PANEL KANAN — AREA FORMULIR */}
-        <div className="lg:col-span-7 flex flex-col bg-transparent">
+        <div className="lg:col-span-7 relative flex flex-col bg-transparent">
           <div
             aria-hidden="true"
             className={`h-[2.5px] w-full bg-gradient-to-r ${
@@ -1350,21 +1271,39 @@ export default function Login({
 
           <div className="p-6 sm:p-8 space-y-5 flex-1 flex flex-col justify-center">
             <div className="flex items-center justify-between gap-3">
-              <h1 className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] tracking-tight">
-                {currentHeading}
-              </h1>
-
-              <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
-                {inlineView === 'forgot' ? (
-                  <KeyRound className="w-5 h-5" />
-                ) : inlineView === 'verify-login' || (mode === 'register' && claimStep === 3) ? (
-                  <Mail className="w-5 h-5" />
-                ) : mode === 'login' ? (
-                  <LogIn className="w-5 h-5" />
-                ) : (
-                  <UserPlus className="w-5 h-5" />
-                )}
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
+                  {inlineView === 'forgot' ? (
+                    <KeyRound className="w-5 h-5" />
+                  ) : inlineView === 'verify-login' || (mode === 'register' && claimStep === 3) ? (
+                    <Mail className="w-5 h-5" />
+                  ) : mode === 'login' ? (
+                    <LogIn className="w-5 h-5" />
+                  ) : (
+                    <UserPlus className="w-5 h-5" />
+                  )}
+                </div>
+                <h1 className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] tracking-tight truncate">
+                  {currentHeading}
+                </h1>
               </div>
+
+              {typeof onToggleTheme === 'function' && (
+                <button
+                  type="button"
+                  onClick={(e) => onToggleTheme(e)}
+                  aria-label={theme === 'dark' ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+                  aria-pressed={theme === 'dark'}
+                  title={theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}
+                  className="w-10 h-10 rounded-full bg-transparent hover:bg-[var(--surface-sub)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center active:scale-95 transition-colors duration-150 cursor-pointer shrink-0"
+                >
+                  {theme === 'dark' ? (
+                    <Sun key="sun" className="w-4 h-4 text-[#FBBF24] theme-icon-morph" />
+                  ) : (
+                    <Moon key="moon" className="w-4 h-4 theme-icon-morph" />
+                  )}
+                </button>
+              )}
             </div>
 
             {/* Segmented Control Masuk | Daftar */}

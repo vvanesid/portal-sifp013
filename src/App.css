@@ -39,6 +39,16 @@
   box-shadow: var(--floating-shadow);
 }
 
+/* Masker atas halus di belakang Floating Capsule Navbar agar kartu tidak mengintip di atas sudut membulat */
+.portal-navbar-capsule-mask {
+  background: linear-gradient(
+    to bottom,
+    var(--canvas-bg) 0%,
+    var(--canvas-bg) 56%,
+    transparent 100%
+  );
+}
+
 /* Smart Navbar Scrolled & Floating Capsule (1-Layer Frosted) */
 .portal-navbar-scrolled {
   background-color: var(--surface-overlay) !important;

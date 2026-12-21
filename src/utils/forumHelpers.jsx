@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  PORTAL_IDENTITY,
   copyToClipboard,
   normalizeEmail,
   sanitizeHttpUrl,
@@ -224,7 +225,7 @@ export function getThreadBadgeSpec(thread) {
 
   const subTag = cleanMatkul || legacySubTag;
   const breadcrumbLabel = subTag ? `${shortLabel} › ${subTag}` : shortLabel;
-  const semesterNum = Number(thread?.semester) || 3;
+  const semesterNum = Number(thread?.semester) || PORTAL_IDENTITY.activeSemester;
 
   return {
     category: normalized,
@@ -457,7 +458,7 @@ export function extractPlainSnippet(rawText, { maxLen = 180, mentionDirectory = 
   if (mentionDirectory && typeof mentionDirectory.resolveToken === 'function') {
     text = text.replace(/(^|[\s([{])@([a-zA-Z0-9._-]{2,36})/g, (full, pre, handle) => {
       const target = mentionDirectory.resolveToken(handle);
-      return target?.nama ? `${pre}@${target.nama}` : full;
+      return target?.handle ? `${pre}@${target.handle}` : full;
     });
   }
 
@@ -975,7 +976,8 @@ function renderInlineTokens(
                 mentionDirectory && typeof mentionDirectory.resolveToken === 'function'
                   ? mentionDirectory.resolveToken(part)
                   : null;
-              const chipText = resolved?.nama ? `@${resolved.nama}` : part;
+              const chipText = resolved?.handle ? `@${resolved.handle}` : part;
+              const publicLabel = resolved?.shortLabel || resolved?.nama || chipText;
               const chipKey = `${keyPrefix}-m-${idx}-${cIdx}-${bIdx}-${sIdx}-${subIdx}`;
 
               if (resolved && interactiveLinks && typeof onMentionClick === 'function') {
@@ -989,7 +991,8 @@ function renderInlineTokens(
                         email: resolved.email || '',
                         userId: resolved.userId || null,
                         nim: resolved.nim || '',
-                        nama: resolved.nama,
+                        nama: publicLabel,
+                        displayName: publicLabel,
                         nickname: resolved.nickname || '',
                         username: resolved.username || '',
                         avatar_url: resolved.avatarUrl || '',
@@ -998,8 +1001,8 @@ function renderInlineTokens(
                         isAnonymous: false,
                       });
                     }}
-                    title={`Lihat profil ${resolved.nama}`}
-                    aria-label={`Lihat profil ${resolved.nama}`}
+                    title={`Lihat profil ${publicLabel}`}
+                    aria-label={`Lihat profil ${publicLabel}`}
                     className="badge-royal hover:brightness-110 inline-flex items-center font-bold px-1.5 py-0.2 rounded-md mx-0.5 not-italic cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
                   >
                     {chipText}
@@ -1169,7 +1172,6 @@ export const FormattedText = memo(function FormattedText({
 export const ThreadSquareThumbnail = memo(function ThreadSquareThumbnail({
   rawLinkLampiran,
   kategori = DEFAULT_FORUM_CATEGORY,
-  semester = 3,
   compact = false,
 }) {
   const links = useMemo(() => parseAttachmentLinks(rawLinkLampiran), [rawLinkLampiran]);
@@ -1277,13 +1279,14 @@ export const ThreadSquareThumbnail = memo(function ThreadSquareThumbnail({
     );
   }
 
+  // Placeholder murni geometris + ikon kategori (tanpa duplikasi label kategori/SMT)
   const visual = getKategoriVisualMeta(kategori);
   const KatIcon = visual.Icon;
 
   return (
     <div
       aria-hidden="true"
-      className={`relative ${sizeCls} overflow-hidden border ${visual.boxCls} flex flex-col items-center justify-center gap-1 shrink-0 text-center p-2`}
+      className={`relative ${sizeCls} overflow-hidden border ${visual.boxCls} flex items-center justify-center shrink-0`}
     >
       <span
         aria-hidden="true"
@@ -1293,20 +1296,12 @@ export const ThreadSquareThumbnail = memo(function ThreadSquareThumbnail({
         aria-hidden="true"
         className={`${visual.patternCls} pointer-events-none absolute inset-0`}
       />
-      {!compact && (
-        <span className="absolute top-1.5 right-1.5 z-10 badge-indigo text-[8.5px] font-extrabold px-1.5 py-0.2 rounded-md tabular-nums leading-tight">
-          SMT {semester || 3}
-        </span>
-      )}
       <span
         className={`relative z-10 clay-icon border ${visual.iconBgCls} ${
-          compact ? 'w-8 h-8' : 'w-9 h-9 mt-2'
+          compact ? 'w-9 h-9' : 'w-11 h-11'
         } inline-flex items-center justify-center`}
       >
-        <KatIcon className={compact ? 'w-4 h-4' : 'w-[18px] h-[18px]'} />
-      </span>
-      <span className="relative z-10 text-[10px] font-extrabold tracking-tight leading-none truncate max-w-full">
-        {visual.shortTag}
+        <KatIcon className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
       </span>
     </div>
   );

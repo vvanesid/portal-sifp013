@@ -11,6 +11,7 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { usePortalData } from '../context/PortalContext';
 import {
   PORTAL_EVENTS,
+  PORTAL_IDENTITY,
   createActionRateLimiter,
   createDebouncedFn,
   createThrottledFn,
@@ -22,6 +23,7 @@ import {
   readSecureStorageJson,
   readStorageJson,
   removeStorageKey,
+  resolveCanonicalDisplayName,
   sanitizeHttpUrl,
   sanitizePlainText,
   savePendingPostLoginRoute,
@@ -151,6 +153,10 @@ const WEEKDAY_EN_TO_IDX = {
   Fri: 5,
   Sat: 6,
 };
+
+function normalizeDayName(rawDay) {
+  return String(rawDay || '').trim().toLowerCase();
+}
 
 function formatDurationMinutes(totalMins) {
   const mins = Math.max(1, Math.round(totalMins));
@@ -595,7 +601,7 @@ function readBerandaCache() {
 
   return {
     totalMahasiswa: typeof raw.totalMahasiswa === 'number' ? raw.totalMahasiswa : 0,
-    aktifSmt: Number(raw.aktifSmt) || 3,
+    aktifSmt: Number(raw.aktifSmt) || PORTAL_IDENTITY.activeSemester,
     jadwalList: Array.isArray(raw.jadwalList) ? raw.jadwalList : [],
     onProgressKegiatan: Array.isArray(raw.onProgressKegiatan) ? raw.onProgressKegiatan : [],
     makrabStats:
@@ -680,7 +686,10 @@ export default function Beranda({
   const [onlineCount, setOnlineCount] = useState(1);
   const [totalMahasiswa, setTotalMahasiswa] = useState(initialCache?.totalMahasiswa || 0);
   const [aktifSmt, setAktifSmt] = useState(
-    () => Number(portalCtx?.aktifSmt) || initialCache?.aktifSmt || 3
+    () =>
+      Number(portalCtx?.aktifSmt) ||
+      initialCache?.aktifSmt ||
+      PORTAL_IDENTITY.activeSemester
   );
   const [jadwalList, setJadwalList] = useState(initialCache?.jadwalList || []);
   const [scheduleTab, setScheduleTab] = useState('auto');
@@ -860,16 +869,20 @@ export default function Beranda({
     }
   }, [visibleFloatingTabs, floatingTab]);
 
-  const customNickname = profilMhs?.nickname || authMeta?.nickname || '';
+  const kodeKelasDinamis = PORTAL_IDENTITY.formatClassCode(aktifSmt);
   const customAvatar = profilMhs?.avatar_url || authMeta?.avatar_url || '';
 
-  const displayName = sanitizePlainText(
-    customNickname ||
-      (isAdmin
-        ? 'Administrator'
-        : profilMhs?.nama || (userEmail ? userEmail.split('@')[0] : 'Tamu SIFP013')),
-    { maxLen: 60 }
-  );
+  // Satu sumber kapitalisasi display_name lintas-komponen (identik dengan Navbar & Forum)
+  const displayName = useMemo(() => {
+    if (isGuest) return `Tamu ${kodeKelasDinamis}`;
+    return resolveCanonicalDisplayName(
+      profilMhs,
+      authMeta,
+      userEmail,
+      isAdmin ? 'Administrator' : 'Mahasiswa',
+      { maxLen: 60 }
+    );
+  }, [isGuest, kodeKelasDinamis, profilMhs, authMeta, userEmail, isAdmin]);
 
   const heroTimeTheme = useMemo(
     () => getHeroTimeOfDayTheme(nowTimestamp),
@@ -1223,7 +1236,9 @@ export default function Beranda({
   }, []);
 
   const fetchScheduleAndSettings = useCallback(async () => {
-    if (!isSupabaseConfigured) return Number(portalCtx?.aktifSmt) || 3;
+    if (!isSupabaseConfigured) {
+      return Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
+    }
 
     try {
       const [pengaturanRes, jadwalRes] = await Promise.all([
@@ -1238,7 +1253,9 @@ export default function Beranda({
         ),
       ]);
 
-      if (!isMountedRef.current) return Number(portalCtx?.aktifSmt) || 3;
+      if (!isMountedRef.current) {
+        return Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
+      }
 
       const pengaturanRows =
         !pengaturanRes.error && Array.isArray(pengaturanRes.data) ? pengaturanRes.data : [];
@@ -1247,7 +1264,10 @@ export default function Beranda({
       const setMakrabData = pengaturanRows.find((r) => r?.id === 'makrab_info')?.data;
 
       const currentSmt =
-        Number(setSmtData?.aktif) || Number(portalCtx?.aktifSmt) || aktifSmtRef.current || 3;
+        Number(setSmtData?.aktif) ||
+        Number(portalCtx?.aktifSmt) ||
+        aktifSmtRef.current ||
+        PORTAL_IDENTITY.activeSemester;
       setAktifSmt(currentSmt);
 
       const patch = { aktifSmt: currentSmt };
@@ -1288,7 +1308,11 @@ export default function Beranda({
       writeCachePatch(patch);
       return currentSmt;
     } catch {
-      return Number(portalCtx?.aktifSmt) || aktifSmtRef.current || 3;
+      return (
+        Number(portalCtx?.aktifSmt) ||
+        aktifSmtRef.current ||
+        PORTAL_IDENTITY.activeSemester
+      );
     }
   }, [portalCtx?.aktifSmt, writeCachePatch]);
 
@@ -1397,7 +1421,8 @@ export default function Beranda({
     async (overrideSmt) => {
       if (!isSupabaseConfigured) return;
 
-      const targetSmt = Number(overrideSmt || aktifSmtRef.current) || 3;
+      const targetSmt =
+        Number(overrideSmt || aktifSmtRef.current) || PORTAL_IDENTITY.activeSemester;
 
       try {
         const [tugasRes, cloudDoneRes] = await Promise.all([
@@ -1874,8 +1899,6 @@ export default function Beranda({
     });
   };
 
-  const kodeKelasDinamis = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
-
   const { todayIdx, todayName, tomorrowName, currentMinutes, formattedDate } = useMemo(
     () => getWibTimeSnapshot(nowTimestamp),
     [nowTimestamp]
@@ -1886,21 +1909,19 @@ export default function Beranda({
     [jadwalList, aktifSmt]
   );
 
-  const jadwalToday = useMemo(
-    () =>
-      jadwalSemesterIni
-        .filter((j) => j.hari === todayName)
-        .sort((a, b) => (a.jam || '').localeCompare(b.jam || '')),
-    [jadwalSemesterIni, todayName]
-  );
+  const jadwalToday = useMemo(() => {
+    const todayNorm = normalizeDayName(todayName);
+    return jadwalSemesterIni
+      .filter((j) => normalizeDayName(j.hari) === todayNorm)
+      .sort((a, b) => (a.jam || '').localeCompare(b.jam || ''));
+  }, [jadwalSemesterIni, todayName]);
 
-  const jadwalTomorrow = useMemo(
-    () =>
-      jadwalSemesterIni
-        .filter((j) => j.hari === tomorrowName)
-        .sort((a, b) => (a.jam || '').localeCompare(b.jam || '')),
-    [jadwalSemesterIni, tomorrowName]
-  );
+  const jadwalTomorrow = useMemo(() => {
+    const tomorrowNorm = normalizeDayName(tomorrowName);
+    return jadwalSemesterIni
+      .filter((j) => normalizeDayName(j.hari) === tomorrowNorm)
+      .sort((a, b) => (a.jam || '').localeCompare(b.jam || ''));
+  }, [jadwalSemesterIni, tomorrowName]);
 
   const { reminderEnabled, toggleReminder } = useLocalReminder({
     jadwalToday,
@@ -1927,8 +1948,9 @@ export default function Beranda({
     for (let offset = 1; offset <= 7; offset += 1) {
       const candidateIdx = (todayIdx + offset) % 7;
       const candidateDay = NAMA_HARI[candidateIdx];
+      const candidateNorm = normalizeDayName(candidateDay);
       const matches = jadwalSemesterIni
-        .filter((j) => j.hari === candidateDay)
+        .filter((j) => normalizeDayName(j.hari) === candidateNorm)
         .sort((a, b) => (a.jam || '').localeCompare(b.jam || ''));
       if (matches.length > 0) {
         foundNearest = { dayName: candidateDay, items: matches, offset };
@@ -2062,18 +2084,17 @@ export default function Beranda({
   const modalSelectedRandom = randomList[safeModalKelompokIdx] || null;
   const trimmedSearch = deferredKelompokSearch.trim().toLowerCase();
 
-  const modalJadwalFiltered = useMemo(
-    () =>
-      jadwalSemesterIni
-        .filter((j) => modalJadwalHari === 'Semua' || j.hari === modalJadwalHari)
-        .sort((a, b) => {
-          const idxA = HARI_KULIAH.indexOf(a.hari);
-          const idxB = HARI_KULIAH.indexOf(b.hari);
-          if (idxA !== idxB) return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
-          return (a.jam || '').localeCompare(b.jam || '');
-        }),
-    [jadwalSemesterIni, modalJadwalHari]
-  );
+  const modalJadwalFiltered = useMemo(() => {
+    const selectedNorm = normalizeDayName(modalJadwalHari);
+    return jadwalSemesterIni
+      .filter((j) => modalJadwalHari === 'Semua' || normalizeDayName(j.hari) === selectedNorm)
+      .sort((a, b) => {
+        const idxA = HARI_KULIAH.findIndex((h) => normalizeDayName(h) === normalizeDayName(a.hari));
+        const idxB = HARI_KULIAH.findIndex((h) => normalizeDayName(h) === normalizeDayName(b.hari));
+        if (idxA !== idxB) return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
+        return (a.jam || '').localeCompare(b.jam || '');
+      });
+  }, [jadwalSemesterIni, modalJadwalHari]);
 
   const modalTugasSemester = useMemo(
     () => allTugasList.filter((t) => Number(t.semester) === Number(aktifSmt)),

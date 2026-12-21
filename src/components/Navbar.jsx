@@ -30,9 +30,11 @@ import {
 } from 'lucide-react';
 import { usePortalData } from '../context/PortalContext';
 import {
+  PORTAL_IDENTITY,
   PORTAL_ROUTE_TITLES,
   createThrottledFn,
   readSecureStorageJson,
+  resolveCanonicalDisplayName,
   resolvePortalRouteId,
   sanitizeAvatarUrl,
   sanitizePlainText,
@@ -85,7 +87,7 @@ export default function Navbar({
   onOpenCommandPalette,
 }) {
   const {
-    aktifSmt = 3,
+    aktifSmt = PORTAL_IDENTITY.activeSemester,
     matkulList = [],
     prefetchTab,
     isFiturAktif,
@@ -338,25 +340,15 @@ export default function Navbar({
     onOpenThread,
   ]);
 
-  const profilNickname = profilMhs?.nickname;
-  const profilUsername = profilMhs?.username;
-  const profilNama = profilMhs?.nama;
   const profilAvatar = profilMhs?.avatar_url;
-  const authNickname = authMeta?.nickname;
   const authAvatar = authMeta?.avatar_url;
 
   const displayName = useMemo(
     () =>
-      sanitizePlainText(
-        profilNickname ||
-          profilUsername ||
-          profilNama ||
-          authNickname ||
-          userEmail?.split('@')[0] ||
-          'Mahasiswa',
-        { maxLen: 28 }
-      ) || 'Mahasiswa',
-    [profilNickname, profilUsername, profilNama, authNickname, userEmail]
+      resolveCanonicalDisplayName(profilMhs, authMeta, userEmail, 'Mahasiswa', {
+        maxLen: 28,
+      }),
+    [profilMhs, authMeta, userEmail]
   );
 
   const avatarUrl = useMemo(
@@ -375,14 +367,14 @@ export default function Navbar({
     [displayName]
   );
 
-  const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
-  const activeContextLabel = PORTAL_ROUTE_TITLES[currentTab] || 'SI UNPAM';
+  const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
+  const activeContextLabel = PORTAL_ROUTE_TITLES[currentTab] || PORTAL_IDENTITY.shortLabel;
 
   const desktopTabClass = (isActive) =>
-    `inline-flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold border transition-colors duration-150 active:scale-95 cursor-pointer group/nav ${
+    `inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors duration-150 active:scale-95 cursor-pointer group/nav ${
       isActive
-        ? 'bg-[var(--accent-royal-soft)] text-[var(--accent-royal)] border-[var(--accent-royal-border)]'
-        : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-sub)]'
+        ? 'bg-[var(--surface-1)] text-[var(--accent-royal)] shadow-sm'
+        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
     }`;
 
   const mobileTabClass = (isActive) =>
@@ -396,7 +388,7 @@ export default function Navbar({
     <header
       className={`sticky top-0 z-30 navbar-headroom ${
         headroomHidden ? 'navbar-headroom-hidden' : ''
-      } ${isCapsule ? 'pt-2 px-2.5 sm:px-5' : ''}`}
+      } ${isCapsule ? 'pt-2 px-2.5 sm:px-5 portal-navbar-capsule-mask' : ''}`}
     >
       <div
         className={`relative text-[var(--text-primary)] transition-[border-radius,max-width,background-color,border-color] duration-200 ${
@@ -406,42 +398,47 @@ export default function Navbar({
         }`}
       >
         <div
-          className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 transition-[height] duration-200 ${
+          className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between md:grid md:grid-cols-[1fr_auto_1fr] gap-3 transition-[height] duration-200 ${
             isCapsule ? 'h-14' : 'h-16'
           }`}
         >
-          {/* Brand — Dynamic Context Swap + Smart Scroll-to-Top Logo SI */}
-          <button
-            type="button"
-            onClick={handleLogoClick}
-            title={isCapsule ? 'Ke atas' : 'Beranda'}
-            aria-label={isCapsule ? 'Kembali ke atas halaman' : 'Ke Beranda'}
-            className="flex items-center gap-2.5 group shrink-0 text-left cursor-pointer rounded-xl active:scale-95 transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
-          >
-            <div className="logo-si-sweep w-9 h-9 rounded-xl bg-gradient-to-br from-[#38BDF8] to-[#2563EB] p-[1px] shadow-sm">
-              <div className="w-full h-full rounded-[11px] bg-[#0F172A] flex items-center justify-center font-black text-xs tracking-tight text-[#38BDF8] group-hover:text-white transition-colors duration-150">
-                {isCapsule ? (
-                  <ArrowUp className="w-4 h-4 text-[#38BDF8] group-hover:-translate-y-0.5 transition-transform" />
-                ) : (
-                  'SI'
-                )}
+          {/* Kiri: Brand — Dynamic Context Swap + Smart Scroll-to-Top Logo SI */}
+          <div className="flex items-center justify-start min-w-0">
+            <button
+              type="button"
+              onClick={handleLogoClick}
+              title={isCapsule ? 'Ke atas' : 'Beranda'}
+              aria-label={isCapsule ? 'Kembali ke atas halaman' : 'Ke Beranda'}
+              className="flex items-center gap-2.5 group shrink-0 text-left cursor-pointer rounded-xl active:scale-95 transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
+            >
+              <div className="logo-si-sweep w-9 h-9 rounded-xl bg-gradient-to-br from-[#38BDF8] to-[#2563EB] p-[1px] shadow-sm">
+                <div className="w-full h-full rounded-[11px] bg-[#0F172A] flex items-center justify-center font-black text-xs tracking-tight text-[#38BDF8] group-hover:text-white transition-colors duration-150">
+                  {isCapsule ? (
+                    <ArrowUp className="w-4 h-4 text-[#38BDF8] group-hover:-translate-y-0.5 transition-transform" />
+                  ) : (
+                    'SI'
+                  )}
+                </div>
               </div>
-            </div>
-            <div className="leading-tight overflow-hidden">
-              <span className="block text-sm font-extrabold tracking-wide text-[var(--text-primary)]">
-                {kodeKelas}
-              </span>
-              <span
-                key={isCapsule ? `ctx-${currentTab}` : 'ctx-default'}
-                className="block text-[10px] font-semibold text-[var(--accent-cyan)] nav-context-swap truncate max-w-[116px]"
-              >
-                {isCapsule ? activeContextLabel : 'SI UNPAM'}
-              </span>
-            </div>
-          </button>
+              <div className="leading-tight overflow-hidden">
+                <span className="block text-sm font-extrabold tracking-wide text-[var(--text-primary)]">
+                  {kodeKelas}
+                </span>
+                <span
+                  key={isCapsule ? `ctx-${currentTab}` : 'ctx-default'}
+                  className="block text-[10px] font-semibold text-[var(--accent-cyan)] nav-context-swap truncate max-w-[116px]"
+                >
+                  {isCapsule ? activeContextLabel : PORTAL_IDENTITY.shortLabel}
+                </span>
+              </div>
+            </button>
+          </div>
 
-          {/* Desktop Nav (Zero-Reflow Direct Active Styling) */}
-          <nav className="hidden md:flex items-center gap-1" aria-label="Navigasi Utama">
+          {/* Tengah: Desktop Nav — Dead-Center dalam 1 Track Kapsul Netral */}
+          <nav
+            className="hidden md:inline-flex items-center justify-center gap-0.5 p-1 rounded-full bg-[var(--surface-sub)] border border-[var(--border-widget)]"
+            aria-label="Navigasi Utama"
+          >
             <button
               type="button"
               aria-current={currentTab === 'beranda' ? 'page' : undefined}
@@ -554,30 +551,30 @@ export default function Navbar({
             )}
           </nav>
 
-          {/* Right Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Tombol Cari Mobile hanya untuk Admin/Pengurus (Non-Admin sudah punya tab Cari di Mobile Dock) */}
+          {/* Kanan: Kontrol Seragam h-10 + Ghost Buttons + Chip Profil rounded-full */}
+          <div className="flex items-center justify-end gap-1.5 sm:gap-2">
+            {/* Tombol Cari Mobile hanya untuk Admin/Pengurus */}
             {onOpenCommandPalette && hasAdminAccess && (
               <button
                 type="button"
                 onClick={onOpenCommandPalette}
                 aria-label="Cari di portal"
-                className="sm:hidden w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                className="sm:hidden w-10 h-10 rounded-full hover:bg-[var(--surface-sub)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
               >
-                <Search className="w-4 h-4 text-[var(--accent-cyan)]" />
+                <Search className="w-4 h-4" />
               </button>
             )}
 
-            {/* Desktop Inline Expanding Search Elastis + Hasil Instan */}
+            {/* Desktop Inline Expanding Search Elastis (h-10) */}
             <div ref={searchBoxRef} className="relative hidden sm:block">
               <div
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--surface-sub)] border transition-[width,border-color,background-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                className={`h-10 flex items-center gap-2 px-3.5 rounded-full bg-[var(--surface-sub)] border transition-[width,border-color,background-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                   searchFocused
-                    ? 'w-60 lg:w-72 bg-[var(--surface-1)] border-[var(--accent-royal)] ring-2 ring-[var(--accent-cyan-border)]'
-                    : 'w-40 lg:w-48 border-[var(--border-widget)] hover:border-[var(--border-strong)]'
+                    ? 'w-56 lg:w-64 bg-[var(--surface-1)] border-[var(--accent-royal)] ring-2 ring-[var(--accent-cyan-border)]'
+                    : 'w-36 lg:w-44 border-[var(--border-widget)] hover:border-[var(--border-strong)]'
                 }`}
               >
-                <Search className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
+                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                 <input
                   ref={searchInputRef}
                   type="text"
@@ -666,7 +663,7 @@ export default function Navbar({
               )}
             </div>
 
-            {/* Theme Switcher — Circular Reveal + Tooltip 350ms */}
+            {/* Theme Switcher — Ghost Button h-10 tanpa border permanen */}
             {onToggleTheme && (
               <div className="nav-tooltip-host">
                 <button
@@ -674,12 +671,12 @@ export default function Navbar({
                   onClick={(e) => onToggleTheme(e)}
                   aria-label={isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
                   aria-pressed={isDark}
-                  className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                  className="w-10 h-10 rounded-full bg-transparent hover:bg-[var(--surface-sub)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
                 >
                   {isDark ? (
                     <Sun key="sun" className="w-4 h-4 text-[#FBBF24] theme-icon-morph" />
                   ) : (
-                    <Moon key="moon" className="w-4 h-4 text-[var(--accent-indigo)] theme-icon-morph" />
+                    <Moon key="moon" className="w-4 h-4 theme-icon-morph" />
                   )}
                 </button>
                 <span role="tooltip" className="nav-tooltip-bubble">
@@ -702,7 +699,13 @@ export default function Navbar({
               onOpenLogin={() => (onOpenLogin ? onOpenLogin() : goTab('login'))}
             />
 
-            {/* Auth / Profile Desktop */}
+            {/* Pemisah vertikal tipis 1px sebelum chip profil / tombol auth */}
+            <span
+              aria-hidden="true"
+              className="hidden md:block w-px h-5 bg-[var(--border-widget)] mx-0.5 shrink-0"
+            />
+
+            {/* Auth / Profile Desktop (h-10, rounded-full, avatar presisi + dot status emerald) */}
             {!isGuest ? (
               <div className="relative hidden md:block" ref={userMenuRef}>
                 <button
@@ -713,18 +716,24 @@ export default function Navbar({
                     setUserMenuOpen((prev) => !prev);
                     setManageMenuOpen(false);
                   }}
-                  className="flex items-center gap-2 pl-1.5 pr-2.5 py-1.5 rounded-xl bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] transition-colors duration-150 active:scale-[0.98] cursor-pointer"
+                  className="h-10 flex items-center gap-2 pl-1 pr-3 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] transition-colors duration-150 active:scale-[0.98] cursor-pointer"
                 >
-                  <span className="relative inline-flex items-center justify-center w-7 h-7 overflow-hidden rounded-lg ring-2 ring-[#10B981]/65 shrink-0">
-                    <SafeAvatar
-                      src={avatarUrl}
-                      alt={displayName}
-                      className="w-full h-full object-cover block"
-                      fallback={
-                        <div className="w-full h-full bg-gradient-to-br from-[#38BDF8] to-[#2563EB] text-white font-extrabold text-xs flex items-center justify-center">
-                          {initials}
-                        </div>
-                      }
+                  <span className="relative shrink-0 inline-flex items-center justify-center">
+                    <span className="aspect-square h-8 w-8 shrink-0 overflow-hidden rounded-full block">
+                      <SafeAvatar
+                        src={avatarUrl}
+                        alt={displayName}
+                        className="h-full w-full rounded-full"
+                        fallback={
+                          <span className="w-full h-full bg-gradient-to-br from-[#38BDF8] to-[#2563EB] text-white font-extrabold text-xs flex items-center justify-center rounded-full">
+                            {initials}
+                          </span>
+                        }
+                      />
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="w-2.5 h-2.5 rounded-full bg-[#10B981] ring-2 ring-[var(--surface-1)] absolute bottom-0 right-0"
                     />
                   </span>
                   <span className="text-xs font-bold text-[var(--text-primary)] max-w-[110px] truncate">
@@ -789,7 +798,7 @@ export default function Navbar({
                 <button
                   type="button"
                   onClick={() => (onOpenLogin ? onOpenLogin() : goTab('login'))}
-                  className="btn-outline px-3.5 py-2 text-xs"
+                  className="btn-outline h-10 px-4 text-xs rounded-full"
                 >
                   <LogIn className="w-3.5 h-3.5" />
                   <span>Masuk</span>
@@ -797,7 +806,7 @@ export default function Navbar({
                 <button
                   type="button"
                   onClick={() => goTab('register')}
-                  className="btn-primary tactile-btn px-3.5 py-2 text-xs"
+                  className="btn-primary tactile-btn h-10 px-4 text-xs rounded-full"
                 >
                   <UserPlus className="w-3.5 h-3.5" />
                   <span>Daftar</span>
@@ -805,14 +814,14 @@ export default function Navbar({
               </div>
             )}
 
-            {/* Mobile Hamburger — Khusus Admin/Pengurus (Non-Admin memakai Mobile Capsule Dock) */}
+            {/* Mobile Hamburger — Khusus Admin/Pengurus */}
             {hasAdminAccess && (
               <button
                 type="button"
                 aria-expanded={mobileOpen}
                 onClick={() => setMobileOpen((prev) => !prev)}
                 aria-label="Menu Navigasi"
-                className="md:hidden w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                className="md:hidden w-10 h-10 rounded-full hover:bg-[var(--surface-sub)] text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
               >
                 {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
               </button>

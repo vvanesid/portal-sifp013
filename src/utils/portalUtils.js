@@ -2,6 +2,40 @@ const ENV_ADMIN_EMAIL = String(import.meta.env?.VITE_ADMIN_EMAIL || 'admin@sifp0
   .trim()
   .toLowerCase();
 
+export const PORTAL_IDENTITY = Object.freeze({
+  classCode: '04SIFP013',
+  classSuffix: 'SIFP013',
+  shortLabel: 'SI UNPAM',
+  activeSemester: 4,
+  formatClassCode(semester) {
+    const num = Number(semester);
+    const validSmt =
+      Number.isInteger(num) && num >= 1 && num <= 14 ? num : this.activeSemester;
+    return `${String(validSmt).padStart(2, '0')}${this.classSuffix}`;
+  },
+});
+
+export const UPVOTE_BUTTON_CLASSES = Object.freeze({
+  active: 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)]',
+  inactive:
+    'bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] text-[var(--text-primary)] border-[var(--border-widget)]',
+});
+
+const WEAK_PASSWORDS = new Set([
+  '12345678',
+  '123456789',
+  '1234567890',
+  'password',
+  'password1',
+  'password123',
+  'qwerty123',
+  'admin123',
+  'unpam123',
+  'sifp013',
+  '03sifp013',
+  '04sifp013',
+]);
+
 const STORAGE_VAULT_KEY = 'sifp013_vault_seed_v1';
 const PENDING_ROUTE_STORAGE_KEY = 'sifp013_pending_route_v1';
 const PENDING_THREAD_STORAGE_KEY = 'sifp013_pending_forum_thread_v1';
@@ -19,7 +53,7 @@ export const DEFAULT_PRODUCTION_ORIGINS = Object.freeze([
   'https://sifp013.vercel.app',
   'https://portal-sifp013.vercel.app',
   'https://sysverse.site',
-  'https://www.sysverse.site'
+  'https://www.sysverse.site',
 ]);
 const DEV_LOCAL_ORIGINS = Object.freeze([
   'http://localhost:5173',
@@ -126,6 +160,7 @@ export const PORTAL_ROUTE_CONFIG = Object.freeze({
 
 const ROUTE_ALIASES = Object.freeze({
   home: 'beranda',
+  auth: 'login',
   admin: 'admin-panel',
   panel: 'admin-panel',
   profile: 'profil',
@@ -152,6 +187,96 @@ const DANGEROUS_HASH_RE =
   /(?:[<>"'`\\]|javascript:|vbscript:|data:|%3c|%3e|%22|%27|\.\.|on[a-z]+\s*=|eval\s*\(|alert\s*\()/i;
 
 const SAFE_THREAD_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+/**
+ * Satu sumber kapitalisasi nama tampilan publik lintas-komponen
+ * (Navbar, Hero Beranda, Forum, ThreadDetailModal, ForumLeaderboardBar).
+ */
+export function resolveCanonicalDisplayName(
+  profile = null,
+  authMeta = null,
+  email = '',
+  fallback = 'Mahasiswa',
+  { maxLen = 60 } = {}
+) {
+  const candidates = [
+    profile?.nickname,
+    authMeta?.nickname,
+    profile?.username,
+    authMeta?.username,
+    profile?.nama,
+    typeof email === 'string' && email.includes('@') ? email.split('@')[0] : '',
+  ];
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const clean = sanitizePlainText(candidates[i], { maxLen, preserveNewlines: false });
+    if (clean) return clean;
+  }
+
+  return sanitizePlainText(fallback, { maxLen, preserveNewlines: false }) || 'Mahasiswa';
+}
+
+/**
+ * Validasi terpusat kekuatan kata sandi baru (pendaftaran & ubah kata sandi).
+ * Tidak mengubah validasi login akun lama agar pengguna eksisting tetap dapat masuk.
+ */
+export function validateStrongPassword(pwd, context = {}) {
+  const value = String(pwd || '');
+  const checks = {
+    minLen: value.length >= 8,
+    hasLetter: /[A-Za-z]/.test(value),
+    hasNumber: /\d/.test(value),
+    hasUpperOrSymbol: /[A-Z]/.test(value) || /[^A-Za-z0-9]/.test(value),
+  };
+
+  if (!value) return null;
+
+  const lower = value.toLowerCase();
+  const cleanNim = String(context.nim || '').replace(/\D+/g, '').slice(0, 16);
+  const cleanUser = String(context.username || '').trim().toLowerCase();
+
+  if (WEAK_PASSWORDS.has(lower)) {
+    return {
+      valid: false,
+      level: 1,
+      label: 'Terlalu umum',
+      textCls: 'text-[#F43F5E]',
+      checks,
+    };
+  }
+
+  const containsIdentity =
+    (cleanNim.length >= 4 && lower.includes(cleanNim)) ||
+    (cleanUser.length >= 4 && lower.includes(cleanUser));
+
+  if (containsIdentity) {
+    return {
+      valid: false,
+      level: 1,
+      label: 'Hindari NIM/username',
+      textCls: 'text-[#F43F5E]',
+      checks,
+    };
+  }
+
+  const baseValid = checks.minLen && checks.hasLetter && checks.hasNumber;
+  let score = 0;
+  if (checks.minLen) score += 1;
+  if (checks.hasLetter && checks.hasNumber) score += 1;
+  if (checks.hasUpperOrSymbol) score += 1;
+  if (value.length >= 10 && /[A-Z]/.test(value) && /[^A-Za-z0-9]/.test(value)) score += 1;
+
+  if (!baseValid || score <= 1) {
+    return { valid: false, level: 1, label: 'Lemah', textCls: 'text-[#F43F5E]', checks };
+  }
+  if (score === 2) {
+    return { valid: true, level: 2, label: 'Cukup', textCls: 'text-[#F59E0B]', checks };
+  }
+  if (score === 3) {
+    return { valid: true, level: 3, label: 'Bagus', textCls: 'text-[#06B6D4]', checks };
+  }
+  return { valid: true, level: 4, label: 'Sangat Kuat', textCls: 'text-[#10B981]', checks };
+}
 
 /**
  * Pemetaan error terpusat (Supabase/jaringan/validasi/rate-limit) ke pesan ramah Bahasa Indonesia

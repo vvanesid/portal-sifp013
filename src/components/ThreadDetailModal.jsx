@@ -4,6 +4,7 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import SafeAvatar from './SafeAvatar';
 import ContributorBadge from './ContributorBadge';
 import {
+  UPVOTE_BUTTON_CLASSES,
   normalizeEmail,
   readStorageJsonWithTTL,
   removeStorageKey,
@@ -12,6 +13,7 @@ import {
 } from '../utils/portalUtils';
 import { triggerMicroCelebration } from '../utils/contributorUtils';
 import {
+  buildMentionHandle,
   filterMentionCandidates,
   getActiveMentionQuery,
   insertMentionAtCursor,
@@ -143,17 +145,16 @@ function deriveMentionHandle(displayName, email, isAnonymous = false, mentionDir
   if (mentionDirectory && typeof mentionDirectory.resolveToken === 'function') {
     const byName = mentionDirectory.resolveToken(displayName);
     if (byName?.handle) return byName.handle;
+    const bySlug = mentionDirectory.resolveToken(buildMentionHandle(displayName));
+    if (bySlug?.handle) return bySlug.handle;
     if (email) {
       const byEmailLocal = mentionDirectory.resolveToken(String(email).split('@')[0]);
       if (byEmailLocal?.handle) return byEmailLocal.handle;
     }
   }
 
-  const base = (displayName || email?.split('@')[0] || '')
-    .trim()
-    .split(/\s+/)[0]
-    .replace(/[^a-zA-Z0-9_.-]/g, '');
-  return base.length >= 2 ? base : '';
+  const fallbackHandle = buildMentionHandle(displayName || email?.split('@')[0] || '');
+  return fallbackHandle.length >= 2 ? fallbackHandle : '';
 }
 
 function buildCommentTree(flatComments, sortMode, solutionCommentId, localAgrees) {
@@ -527,7 +528,7 @@ const CommentNode = memo(function CommentNode({
                     }
                     className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-50 ${
                       hasAgreed
-                        ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)]'
+                        ? UPVOTE_BUTTON_CLASSES.active
                         : 'bg-[var(--surface-1)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]'
                     }`}
                   >
@@ -823,7 +824,7 @@ export default function ThreadDetailModal({
     };
   }, [reactionPickerOpen]);
 
-  // Kunci scroll halaman latar, simpan fokus pemicu & kembalikan fokus saat unmount
+  // Kunci scroll halaman latar tanpa double-shift (hormati scrollbar-gutter: stable di html)
   useEffect(() => {
     if (isGuest || typeof document === 'undefined') return undefined;
     const currentBackdrop = modalBackdropRef.current;
@@ -831,10 +832,14 @@ export default function ThreadDetailModal({
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const prevOverflow = document.body.style.overflow;
     const prevPaddingRight = document.body.style.paddingRight;
+    const supportsStableGutter =
+      typeof CSS !== 'undefined' &&
+      typeof CSS.supports === 'function' &&
+      CSS.supports('scrollbar-gutter', 'stable');
     const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
 
     document.body.style.overflow = 'hidden';
-    if (scrollbarWidth > 0 && !prevPaddingRight) {
+    if (!supportsStableGutter && scrollbarWidth > 0 && !prevPaddingRight) {
       document.body.style.paddingRight = `${scrollbarWidth}px`;
     }
 
@@ -2289,8 +2294,8 @@ export default function ThreadDetailModal({
                       }
                       className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer ${
                         isUpvoted
-                          ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)]'
-                          : 'bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] text-[var(--text-primary)] border-[var(--border-widget)]'
+                          ? UPVOTE_BUTTON_CLASSES.active
+                          : UPVOTE_BUTTON_CLASSES.inactive
                       }`}
                     >
                       <ArrowBigUp
@@ -2755,6 +2760,7 @@ export default function ThreadDetailModal({
                   >
                     {filteredMentions.map((cand, idx) => {
                       const active = idx === mentionActiveIdx;
+                      const candLabel = cand.shortLabel || cand.nama || cand.label;
                       return (
                         <button
                           key={cand.handle}
@@ -2774,18 +2780,18 @@ export default function ThreadDetailModal({
                           <div className="flex items-center gap-2 min-w-0">
                             <SafeAvatar
                               src={cand.avatarUrl}
-                              alt={cand.nama || cand.label}
+                              alt={candLabel}
                               className="w-6 h-6 rounded-full object-cover border border-[var(--border-solid)] shrink-0 bg-[var(--surface-1)]"
                               fallback={
                                 <span className="w-6 h-6 rounded-full bg-[#0F172A] text-[#38BDF8] text-[9px] font-extrabold inline-flex items-center justify-center shrink-0">
-                                  {getInitials(cand.nama || cand.label)}
+                                  {getInitials(candLabel)}
                                 </span>
                               }
                             />
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5 min-w-0">
                                 <span className="text-xs font-extrabold text-[var(--text-primary)] truncate">
-                                  {cand.nama || cand.label}
+                                  {candLabel}
                                 </span>
                                 {cand.role && cand.role !== 'Anggota' && (
                                   <span

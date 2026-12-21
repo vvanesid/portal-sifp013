@@ -1,6 +1,7 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   normalizeEmail,
+  resolveCanonicalDisplayName,
   sanitizeAvatarUrl,
   sanitizePlainText,
 } from './portalUtils';
@@ -36,9 +37,9 @@ export function buildMentionHandle(rawName) {
 
 /**
  * Membangun direktori @mention terikat identitas penuh (user_id / handle unik tanpa spasi).
+ * - Menggunakan display name panggilan publik yang aman (tidak membocorkan nama legal kapital penuh).
  * - Mengecualikan akun eksternal (EXT-) dan entitas anonim.
- * - Mengikat token @admin secara deterministik ke akun Mod Kelas (@admin_sifp013).
- * - Menyimpan lookup email di struktur internal terpisah agar UI chip/autocomplete tidak mengekspos email privat.
+ * - Menyimpan lookup email di struktur internal terpisah untuk kebutuhan RLS is_mention_only.
  */
 export function buildMentionDirectory(
   mahasiswaMap = {},
@@ -87,9 +88,6 @@ export function buildMentionDirectory(
       maxLen: 120,
       preserveNewlines: false,
     });
-    if (!cleanNama || isAnonymousIdentityLabel(cleanNama)) return;
-    if (cleanEmail && seenEmails.has(cleanEmail)) return;
-
     const cleanNick = sanitizePlainText(nickname || '', {
       maxLen: 50,
       preserveNewlines: false,
@@ -99,14 +97,27 @@ export function buildMentionDirectory(
       preserveNewlines: false,
     });
 
-    let handle = buildMentionHandle(preferredHandle || cleanUser || cleanNick || cleanNama);
+    const publicDisplayName = resolveCanonicalDisplayName(
+      { nickname: cleanNick, username: cleanUser, nama: cleanNama },
+      null,
+      cleanEmail,
+      '',
+      { maxLen: 60 }
+    );
+
+    if (!publicDisplayName || isAnonymousIdentityLabel(publicDisplayName)) return;
+    if (cleanEmail && seenEmails.has(cleanEmail)) return;
+
+    let handle = buildMentionHandle(
+      preferredHandle || cleanUser || cleanNick || publicDisplayName
+    );
     if (!handle || handle.length < 2) {
-      handle = buildMentionHandle(cleanNama);
+      handle = buildMentionHandle(publicDisplayName);
     }
     if (!handle || handle.length < 2) return;
 
     if (seenHandles.has(handle)) {
-      const fullHandle = buildMentionHandle(cleanNama);
+      const fullHandle = buildMentionHandle(publicDisplayName);
       if (fullHandle && fullHandle.length >= 2 && !seenHandles.has(fullHandle)) {
         handle = fullHandle;
       } else {
@@ -121,13 +132,6 @@ export function buildMentionDirectory(
     seenHandles.add(handle);
     if (cleanEmail) seenEmails.add(cleanEmail);
 
-    const displayName = cleanNama;
-    const shortLabel = !isAnonymousIdentityLabel(cleanNick)
-      ? cleanNick
-      : !isAnonymousIdentityLabel(cleanUser)
-      ? cleanUser
-      : cleanNama;
-
     const subParts = [];
     if (role && role !== 'Anggota') subParts.push(role);
     if (cleanNim) subParts.push(cleanNim);
@@ -136,9 +140,9 @@ export function buildMentionDirectory(
       id: String(id || userId || cleanNim || handle),
       userId: typeof userId === 'string' && userId.trim() ? userId.trim() : null,
       handle,
-      nama: displayName,
-      label: displayName,
-      shortLabel,
+      nama: publicDisplayName,
+      label: publicDisplayName,
+      shortLabel: publicDisplayName,
       nickname: cleanNick,
       username: cleanUser,
       nim: cleanNim,
@@ -155,7 +159,8 @@ export function buildMentionDirectory(
     }
 
     registerAlias(handle, uiEntry, { overwrite: true });
-    registerAlias(buildMentionHandle(cleanNama), uiEntry);
+    registerAlias(buildMentionHandle(publicDisplayName), uiEntry);
+    if (cleanNama) registerAlias(buildMentionHandle(cleanNama), uiEntry);
     if (cleanUser) registerAlias(buildMentionHandle(cleanUser), uiEntry);
     if (cleanNick) registerAlias(buildMentionHandle(cleanNick), uiEntry);
     if (cleanNim) registerAlias(cleanNim, uiEntry);
@@ -208,8 +213,8 @@ export function buildMentionDirectory(
   // 2. Daftarkan seluruh anggota kelas internal dari mahasiswaMap
   if (mahasiswaMap && typeof mahasiswaMap === 'object' && !Array.isArray(mahasiswaMap)) {
     const entries = Object.entries(mahasiswaMap).sort((a, b) => {
-      const nameA = String(a[1]?.nama || a[1]?.nickname || '').toLowerCase();
-      const nameB = String(b[1]?.nama || b[1]?.nickname || '').toLowerCase();
+      const nameA = String(a[1]?.nickname || a[1]?.username || a[1]?.nama || '').toLowerCase();
+      const nameB = String(b[1]?.nickname || b[1]?.username || b[1]?.nama || '').toLowerCase();
       return nameA.localeCompare(nameB, 'id');
     });
 
@@ -229,7 +234,7 @@ export function buildMentionDirectory(
         userId: mhs.userId || null,
         email: cleanEmail,
         nim: mhs.nim || '',
-        nama: mhs.nama || mhs.nickname || mhs.username || '',
+        nama: mhs.nama || '',
         nickname: mhs.nickname || '',
         username: mhs.username || '',
         avatarUrl: mhs.avatar_url || '',
@@ -285,24 +290,31 @@ export function normalizeMentionCandidates(members = []) {
     });
     if (nim.toUpperCase().startsWith('EXT-')) continue;
 
-    const nama = sanitizePlainText(row.nama || row.nama_lengkap || row.name || '', {
-      maxLen: 120,
-      preserveNewlines: false,
-    });
-    if (!nama || isAnonymousIdentityLabel(nama)) continue;
+    const publicDisplayName = resolveCanonicalDisplayName(
+      {
+        nickname: row.nickname || '',
+        username: row.username || '',
+        nama: row.nama || row.nama_lengkap || row.name || '',
+      },
+      null,
+      row.email || '',
+      '',
+      { maxLen: 60 }
+    );
+    if (!publicDisplayName || isAnonymousIdentityLabel(publicDisplayName)) continue;
 
     const preferredAlias = sanitizePlainText(
-      row.handle || row.nickname || row.username || '',
+      row.handle || row.username || row.nickname || '',
       { maxLen: 60, preserveNewlines: false }
     );
-    let handle = buildMentionHandle(preferredAlias || nama);
+    let handle = buildMentionHandle(preferredAlias || publicDisplayName);
     if (!handle || handle.length < 2) {
-      handle = buildMentionHandle(nama);
+      handle = buildMentionHandle(publicDisplayName);
     }
     if (!handle || handle.length < 2) continue;
 
     if (seenHandles.has(handle)) {
-      const altHandle = buildMentionHandle(nama);
+      const altHandle = buildMentionHandle(publicDisplayName);
       if (altHandle && altHandle.length >= 2 && !seenHandles.has(altHandle)) {
         handle = altHandle;
       } else {
@@ -316,8 +328,9 @@ export function normalizeMentionCandidates(members = []) {
     list.push({
       id: String(row.id ?? (nim || handle)),
       userId: typeof row.userId === 'string' && row.userId.trim() ? row.userId.trim() : null,
-      nama,
-      label: nama,
+      nama: publicDisplayName,
+      label: publicDisplayName,
+      shortLabel: publicDisplayName,
       handle,
       nim,
       role: sanitizePlainText(row.role || row.jabatan || 'Anggota', {

@@ -3,21 +3,25 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { usePortalData } from '../context/PortalContext';
 import {
   PORTAL_EVENTS,
+  PORTAL_IDENTITY,
   createDebouncedFn,
   normalizeEmail,
   onPortalEvent,
   readSecureStorageJson,
   readStorageJson,
   removeStorageKey,
+  resolveCanonicalDisplayName,
   sanitizeAvatarUrl,
   sanitizePlainText,
   withTransientRetry,
   writeStorageJson,
 } from '../utils/portalUtils';
 import { isModeratorEmail } from '../utils/contributorUtils';
+import { buildMentionDirectory } from '../utils/mentionHelper';
 import SafeAvatar from './SafeAvatar';
 import {
   InlineFormattedSnippet,
+  KATEGORI_FORUM,
   formatFullTimestamp,
   formatTimeShort,
   getAttachmentSummaryLabel,
@@ -51,13 +55,6 @@ const LEGACY_FORUM_CACHE_KEY = 'sifp013_forum_cache_v1';
 const SOLUTIONS_STORAGE_KEY = 'sifp013_forum_solutions_v1';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const STRICT_MODE_JOIN_DELAY_MS = 60;
-const QUICK_CATEGORIES = [
-  'Semua',
-  'Diskusi Umum',
-  'Tanya Jawab',
-  'Berbagi Info',
-  'Opini & Cerita',
-];
 const THREAD_SELECT_COLUMNS =
   'id, author_email, author_name, kategori, semester, matkul, judul, konten, upvotes, is_pinned, is_locked, solution_comment_id, link_lampiran, created_at, is_anonymous, is_mention_only, mentioned_emails';
 const EMPTY_MAP = {};
@@ -98,7 +95,7 @@ function sanitizeThreadSnapshot(row) {
       ? null
       : sanitizeAvatarUrl(row.cached_author_avatar || '') || null,
     kategori: normalizeForumCategory(row.kategori),
-    semester: Number(row.semester) || 3,
+    semester: Number(row.semester) || PORTAL_IDENTITY.activeSemester,
     matkul: sanitizePlainText(row.matkul || '', { maxLen: 100, preserveNewlines: false }),
     judul: sanitizePlainText(row.judul || 'Diskusi Kelas', {
       maxLen: 180,
@@ -225,12 +222,13 @@ function ForumHotWidget({
     typeof isGuestProp === 'boolean'
       ? !isGuestProp
       : Boolean(portalData?.isAuthenticated);
+  const isAuthChecking = !isLoggedIn && portalData?.authReady === false;
   const myEmail = normalizeEmail(portalData?.userEmail);
   const isAdmin = Boolean(portalData?.isAdmin);
 
   const hasExternalData = Array.isArray(externalThreads);
   const isSidebar = variant === 'sidebar';
-  const widgetTitle = isSidebar ? 'Teratas' : 'Terhangat';
+  const widgetTitle = 'Terhangat';
   const headerAction = onViewAll || onOpenForum;
 
   const mahasiswaMap = useMemo(() => {
@@ -244,6 +242,11 @@ function ForumHotWidget({
     }
     return portalData?.mahasiswaMap || EMPTY_MAP;
   }, [isLoggedIn, externalMahasiswaMap, portalData?.mahasiswaMap]);
+
+  const mentionDirectory = useMemo(() => {
+    if (!isLoggedIn || Object.keys(mahasiswaMap).length === 0) return null;
+    return buildMentionDirectory(mahasiswaMap);
+  }, [isLoggedIn, mahasiswaMap]);
 
   const safeLimit = Math.max(1, Math.min(12, Number(limit) || (isSidebar ? 4 : 3)));
 
@@ -265,7 +268,12 @@ function ForumHotWidget({
   const lastFetchRef = useRef(0);
   const fetchSeqRef = useRef(0);
   const isMountedRef = useRef(true);
+  const hasThreadsRef = useRef(threads.length > 0);
   const mahasiswaMapRef = useRef(mahasiswaMap);
+
+  useEffect(() => {
+    hasThreadsRef.current = threads.length > 0;
+  }, [threads.length]);
 
   useEffect(() => {
     mahasiswaMapRef.current = mahasiswaMap;
@@ -278,16 +286,16 @@ function ForumHotWidget({
     };
   }, []);
 
-  // Bersihkan state & cache forum segera saat Mode Tamu
+  // Bersihkan state & cache forum segera saat Mode Tamu terkonfirmasi
   useEffect(() => {
-    if (!isLoggedIn) {
+    if (!isLoggedIn && !isAuthChecking) {
       setThreads([]);
       setComments([]);
       setLoading(false);
       removeStorageKey(HOT_FORUM_CACHE_KEY);
       removeStorageKey(LEGACY_HOT_CACHE_KEY);
     }
-  }, [isLoggedIn]);
+  }, [isLoggedIn, isAuthChecking]);
 
   const fetchHotForumData = useCallback(async () => {
     if (!isLoggedIn || hasExternalData) {
@@ -297,6 +305,10 @@ function ForumHotWidget({
     if (!isSupabaseConfigured) {
       if (isMountedRef.current) setLoading(false);
       return;
+    }
+
+    if (!hasThreadsRef.current && isMountedRef.current) {
+      setLoading(true);
     }
 
     const seq = ++fetchSeqRef.current;
@@ -333,9 +345,18 @@ function ForumHotWidget({
           const mhs = clean.author_email ? currentMap[clean.author_email] : null;
           return {
             ...clean,
-            cached_author_name: sanitizePlainText(
-              mhs?.nickname || mhs?.username || clean.author_name || mhs?.nama || 'Mahasiswa',
-              { maxLen: 120, preserveNewlines: false }
+            cached_author_name: resolveCanonicalDisplayName(
+              mhs
+                ? {
+                    nickname: mhs.nickname,
+                    username: mhs.username,
+                    nama: mhs.nama || clean.author_name,
+                  }
+                : { nama: clean.author_name },
+              null,
+              '',
+              'Mahasiswa',
+              { maxLen: 60 }
             ),
             cached_author_avatar: sanitizeAvatarUrl(mhs?.avatar_url || '') || null,
           };
@@ -406,7 +427,7 @@ function ForumHotWidget({
 
   useEffect(() => {
     if (!isLoggedIn || hasExternalData) {
-      setLoading(false);
+      if (!isAuthChecking) setLoading(false);
       return undefined;
     }
 
@@ -488,7 +509,7 @@ function ForumHotWidget({
         supabase.removeChannel(channel);
       }
     };
-  }, [isLoggedIn, hasExternalData, fetchHotForumData]);
+  }, [isLoggedIn, isAuthChecking, hasExternalData, fetchHotForumData]);
 
   const activeThreadsSource = useMemo(() => {
     if (!isLoggedIn) return [];
@@ -530,7 +551,9 @@ function ForumHotWidget({
     const filtered =
       selectedKategori === 'Semua'
         ? activeThreadsSource
-        : activeThreadsSource.filter((t) => normalizeForumCategory(t.kategori) === selectedKategori);
+        : activeThreadsSource.filter(
+            (t) => normalizeForumCategory(t.kategori) === selectedKategori
+          );
 
     return [...filtered]
       .sort((a, b) => {
@@ -572,17 +595,26 @@ function ForumHotWidget({
       }
       const email = normalizeEmail(thread?.author_email);
       const mhs = email ? mahasiswaMap[email] : null;
-      const rawName =
-        mhs?.nickname ||
-        mhs?.username ||
-        thread?.cached_author_name ||
-        thread?.author_name ||
-        mhs?.nama ||
-        'Mahasiswa';
+      const canonicalName = resolveCanonicalDisplayName(
+        mhs
+          ? {
+              nickname: mhs.nickname,
+              username: mhs.username,
+              nama: mhs.nama || thread?.cached_author_name || thread?.author_name,
+            }
+          : {
+              nickname: thread?.cached_author_name,
+              nama: thread?.author_name,
+            },
+        null,
+        '',
+        'Mahasiswa',
+        { maxLen: 60 }
+      );
       const rawAvatar = mhs?.avatar_url || thread?.cached_author_avatar || '';
 
       return {
-        name: sanitizePlainText(rawName, { maxLen: 120, preserveNewlines: false }) || 'Mahasiswa',
+        name: canonicalName,
         avatarUrl: sanitizeAvatarUrl(rawAvatar) || null,
         isAnonymous: false,
       };
@@ -619,6 +651,47 @@ function ForumHotWidget({
       headerAction?.();
     }
   }, [onOpenLogin, portalData, headerAction]);
+
+  const skeletonRows = (
+    <div className="divide-y divide-[var(--border-widget)]" aria-hidden="true">
+      {[1, 2, 3].map((idx) => (
+        <div
+          key={idx}
+          className={`${isSidebar ? 'px-3.5 py-2.5' : 'px-4 sm:px-5 py-3.5'} flex items-start gap-2.5`}
+        >
+          <div className="w-7 h-7 rounded-full skeleton-shimmer shrink-0" />
+          <div className="flex-1 min-w-0 space-y-2">
+            <div className="h-3 w-24 rounded skeleton-shimmer" />
+            <div className="h-3.5 w-4/5 rounded skeleton-shimmer" />
+            <div className="h-3 w-1/2 rounded skeleton-shimmer" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
+  // Shimmer ringan saat status autentikasi awal belum selesai (hindari flicker terkunci -> terbuka)
+  if (isAuthChecking) {
+    return (
+      <section className="surface-widget rounded-2xl overflow-hidden animate-fade-in">
+        <div
+          className={`${
+            isSidebar ? 'px-4 py-3' : 'px-4 sm:px-5 py-3.5'
+          } border-b border-[var(--border-widget)] flex items-center justify-between gap-2`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
+              <Flame className="w-3.5 h-3.5" />
+            </div>
+            <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] whitespace-nowrap">
+              {widgetTitle}
+            </h3>
+          </div>
+        </div>
+        {skeletonRows}
+      </section>
+    );
+  }
 
   // LOCKED STATE UNTUK MODE TAMU (TIDAK ADA KUERI ATAU CUPLIKAN THREAD)
   if (!isLoggedIn) {
@@ -668,13 +741,13 @@ function ForumHotWidget({
 
   return (
     <section className="surface-widget rounded-2xl overflow-hidden animate-fade-in">
-      {/* Header Kompak */}
+      {/* Header Kompak dengan jarak aman antara tab kategori dan tombol Forum -> */}
       <div
         className={`${
           isSidebar ? 'px-4 py-3' : 'px-4 sm:px-5 py-3.5'
-        } border-b border-[var(--border-widget)] flex items-center justify-between gap-2`}
+        } border-b border-[var(--border-widget)] flex items-center justify-between gap-3 sm:gap-4`}
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 shrink-0">
           <div className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
             <Flame className="w-3.5 h-3.5" />
           </div>
@@ -683,14 +756,14 @@ function ForumHotWidget({
           </h3>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-3 min-w-0 justify-end">
           {!isSidebar && activeThreadsSource.length > 0 && (
             <div
-              className="hidden md:inline-flex segmented-control"
+              className="hidden xl:inline-flex segmented-control max-w-full overflow-x-auto no-scrollbar"
               role="group"
               aria-label="Filter kategori diskusi"
             >
-              {QUICK_CATEGORIES.map((kat) => {
+              {KATEGORI_FORUM.map((kat) => {
                 const active = selectedKategori === kat;
                 return (
                   <button
@@ -698,7 +771,7 @@ function ForumHotWidget({
                     type="button"
                     aria-pressed={active}
                     onClick={() => setSelectedKategori(kat)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors duration-150 cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
                       active
                         ? 'bg-[var(--accent-royal)] text-white'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -724,10 +797,10 @@ function ForumHotWidget({
         </div>
       </div>
 
-      {/* Filter Horizontal dengan Edge-Fade (Mobile) */}
+      {/* Filter Horizontal 6 Kategori Umum dengan Edge-Fade (< xl) */}
       {activeThreadsSource.length > 0 && !isSidebar && (
-        <div className="flex md:hidden scroll-fade-x items-center gap-1.5 px-4 py-2 border-b border-[var(--border-widget)] overflow-x-auto no-scrollbar">
-          {QUICK_CATEGORIES.map((kat) => {
+        <div className="flex xl:hidden scroll-fade-x items-center gap-1.5 px-4 py-2 border-b border-[var(--border-widget)] overflow-x-auto no-scrollbar">
+          {KATEGORI_FORUM.map((kat) => {
             const active = selectedKategori === kat;
             return (
               <button
@@ -735,7 +808,7 @@ function ForumHotWidget({
                 type="button"
                 aria-pressed={active}
                 onClick={() => setSelectedKategori(kat)}
-                className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-colors duration-150 shrink-0 cursor-pointer ${
+                className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border whitespace-nowrap transition-colors duration-150 shrink-0 cursor-pointer ${
                   active
                     ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)]'
                     : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:text-[var(--text-primary)]'
@@ -754,18 +827,7 @@ function ForumHotWidget({
 
       {/* Konten Daftar */}
       {loading ? (
-        <div className="divide-y divide-[var(--border-widget)]" aria-hidden="true">
-          {[1, 2, 3].map((idx) => (
-            <div key={idx} className="px-4 py-3 flex items-start gap-2.5">
-              <div className="w-7 h-7 rounded-full skeleton-shimmer shrink-0" />
-              <div className="flex-1 min-w-0 space-y-2">
-                <div className="h-3 w-24 rounded skeleton-shimmer" />
-                <div className="h-3.5 w-4/5 rounded skeleton-shimmer" />
-                <div className="h-3 w-1/2 rounded skeleton-shimmer" />
-              </div>
-            </div>
-          ))}
-        </div>
+        skeletonRows
       ) : hotThreads.length === 0 ? (
         <div
           key={`empty-${selectedKategori}`}
@@ -1017,13 +1079,16 @@ function ForumHotWidget({
                   </h4>
 
                   <p className="text-xs text-[var(--text-secondary)] line-clamp-1 leading-relaxed">
-                    <InlineFormattedSnippet text={thread.konten} />
+                    <InlineFormattedSnippet
+                      text={thread.konten}
+                      mentionDirectory={mentionDirectory}
+                    />
                   </p>
 
                   <div className="pt-0.5 flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
                     <div className="flex items-center gap-1 min-w-0">
                       <span className="font-bold text-[var(--accent-indigo)] shrink-0 tabular-nums">
-                        SMT {thread.semester || 3}
+                        SMT {thread.semester || PORTAL_IDENTITY.activeSemester}
                       </span>
                       {thread.matkul && thread.matkul !== 'Umum' && (
                         <span className="truncate max-w-[120px] sm:max-w-[180px]">

@@ -14,8 +14,8 @@ import UserProfileCardModal from './UserProfileCardModal';
 import HoverMiniProfile from './HoverMiniProfile';
 import {
   normalizeEmail,
+  resolveCanonicalDisplayName,
   sanitizeAvatarUrl,
-  sanitizePlainText,
 } from '../utils/portalUtils';
 import {
   SCORE_MIN_LENGTHS,
@@ -312,11 +312,17 @@ function ForumLeaderboardBar({
         const itemKey = String(item.key || item.email || `top-${idx}`);
         const cleanEmailFilter = item.email ? normalizeEmail(item.email) : '';
         const filterValue = cleanEmailFilter || itemKey;
-        const safeName =
-          sanitizePlainText(item.name || 'Mahasiswa', {
-            maxLen: 120,
-            preserveNewlines: false,
-          }) || 'Mahasiswa';
+        const safeName = resolveCanonicalDisplayName(
+          {
+            nickname: item.nickname || '',
+            username: item.username || '',
+            nama: item.name || item.nama || '',
+          },
+          null,
+          cleanEmailFilter,
+          'Mahasiswa',
+          { maxLen: 60 }
+        );
         const safeAvatar = sanitizeAvatarUrl(item.avatarUrl || '') || null;
         const itemPoints = Math.max(0, Math.floor(Number(item.points) || 0));
         const itemProgress = getContributorProgress(itemPoints);
@@ -336,6 +342,7 @@ function ForumLeaderboardBar({
           email: cleanEmailFilter || '',
           nama: safeName,
           name: safeName,
+          displayName: safeName,
           avatar_url: safeAvatar || '',
           isAnonymous: false,
           stats: item,

@@ -20,6 +20,8 @@ import UserProfileCardModal from '../components/UserProfileCardModal';
 import HoverMiniProfile from '../components/HoverMiniProfile';
 import {
   PORTAL_EVENTS,
+  PORTAL_IDENTITY,
+  UPVOTE_BUTTON_CLASSES,
   copyToClipboard,
   createActionRateLimiter,
   createDebouncedFn,
@@ -31,6 +33,7 @@ import {
   readStorageJson,
   readStorageJsonWithTTL,
   removeStorageKey,
+  resolveCanonicalDisplayName,
   sanitizeAvatarUrl,
   sanitizeHttpUrl,
   sanitizePlainText,
@@ -257,9 +260,7 @@ function readThreadParamFromUrl() {
 function buildValidatedThreadDeepLink(threadId) {
   const safeId = sanitizeThreadParam(String(threadId || ''));
   if (!safeId || typeof window === 'undefined') return '';
-  return `${window.location.origin}${window.location.pathname}#forum?thread=${encodeURIComponent(
-    safeId
-  )}`;
+  return `${window.location.origin}/#forum?thread=${encodeURIComponent(safeId)}`;
 }
 
 function normalizeEmailArray(rawArr) {
@@ -329,8 +330,8 @@ function readForumCache() {
     comments: Array.isArray(raw.comments) ? raw.comments : [],
     matkulList: Array.isArray(raw.matkulList) ? raw.matkulList : [],
     mahasiswaMap: sanitizeMahasiswaMapSnapshot(raw.mahasiswaMap),
-    daftarSemester: Array.isArray(raw.daftarSemester) ? raw.daftarSemester : [1, 2, 3],
-    aktifSmt: Number(raw.aktifSmt) || 3,
+    daftarSemester: Array.isArray(raw.daftarSemester) ? raw.daftarSemester : [1, 2, 3, 4],
+    aktifSmt: Number(raw.aktifSmt) || PORTAL_IDENTITY.activeSemester,
   };
 }
 
@@ -415,7 +416,7 @@ const AgendaKelasCard = memo(function AgendaKelasCard({
             <Calendar className="w-3.5 h-3.5" />
           </div>
           <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
-            Agenda
+            Tenggat
           </h3>
           {urgentTugasCount > 0 && (
             <span className="badge-danger text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full tabular-nums shrink-0">
@@ -488,7 +489,7 @@ const AgendaKelasCard = memo(function AgendaKelasCard({
 
 function ForumStreamSkeleton() {
   return (
-    <div className="space-y-3" aria-hidden="true">
+    <div className="min-h-[calc(100vh-140px)] space-y-3" aria-hidden="true">
       {[1, 2, 3, 4].map((idx) => (
         <div
           key={idx}
@@ -625,7 +626,6 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
         <ThreadSquareThumbnail
           rawLinkLampiran={thread.link_lampiran}
           kategori={thread.kategori}
-          semester={thread.semester}
           compact={false}
         />
       </div>
@@ -633,7 +633,6 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
         <ThreadSquareThumbnail
           rawLinkLampiran={thread.link_lampiran}
           kategori={thread.kategori}
-          semester={thread.semester}
           compact
         />
       </div>
@@ -962,8 +961,8 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
               aria-label={supportAriaLabel}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer tabular-nums ${
                 isUpvoted
-                  ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)]'
-                  : 'bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-widget)]'
+                  ? UPVOTE_BUTTON_CLASSES.active
+                  : UPVOTE_BUTTON_CLASSES.inactive
               }`}
             >
               <ArrowBigUp
@@ -1018,9 +1017,14 @@ export default function Forum({
   const [matkulList, setMatkulList] = useState(() => initialCache?.matkulList || []);
   const [mahasiswaMap, setMahasiswaMap] = useState(() => initialCache?.mahasiswaMap || {});
   const [daftarSemester, setDaftarSemester] = useState(
-    () => initialCache?.daftarSemester || [1, 2, 3]
+    () => initialCache?.daftarSemester || [1, 2, 3, 4]
   );
-  const [aktifSmt, setAktifSmt] = useState(() => initialCache?.aktifSmt || 3);
+  const [aktifSmt, setAktifSmt] = useState(
+    () =>
+      Number(portalData?.aktifSmt) ||
+      initialCache?.aktifSmt ||
+      PORTAL_IDENTITY.activeSemester
+  );
   const [currentUserName, setCurrentUserName] = useState('');
   const [loading, setLoading] = useState(() => !isGuest && !initialCache && isSupabaseConfigured);
   const [refreshing, setRefreshing] = useState(false);
@@ -1078,7 +1082,10 @@ export default function Forum({
       : DEFAULT_FORUM_CATEGORY
   );
   const [newSemester, setNewSemester] = useState(
-    initialDraft?.semester || initialCache?.aktifSmt || 3
+    initialDraft?.semester ||
+      Number(portalData?.aktifSmt) ||
+      initialCache?.aktifSmt ||
+      PORTAL_IDENTITY.activeSemester
   );
   const [newMatkul, setNewMatkul] = useState(initialDraft?.matkul || 'Umum');
   const [newJudul, setNewJudul] = useState(initialDraft?.judul || '');
@@ -1176,7 +1183,7 @@ export default function Forum({
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  // Direktori @mention terikat identitas penuh (user_id / handle unik)
+  // Direktori @mention terikat identitas penuh (user_id / handle unik tanpa spasi)
   const mentionDirectory = useMemo(
     () => buildMentionDirectory(mahasiswaMap),
     [mahasiswaMap]
@@ -1196,7 +1203,7 @@ export default function Forum({
     () =>
       resolvedMentionEmails.map((em) => {
         const mhs = mahasiswaMap[em];
-        return mhs?.nama || mhs?.nickname || mhs?.username || em.split('@')[0];
+        return resolveCanonicalDisplayName(mhs, null, em, 'Anggota', { maxLen: 40 });
       }),
     [resolvedMentionEmails, mahasiswaMap]
   );
@@ -1281,13 +1288,14 @@ export default function Forum({
     setProfileModalTarget(null);
   }, []);
 
-  const syncThreadUrlParam = useCallback((threadId) => {
+  // Jaga address bar tetap bersih di '/' tanpa mengekspos hash #forum / #forum?thread=...
+  const syncThreadUrlParam = useCallback(() => {
     try {
-      const url = new URL(window.location.href);
-      const safeId = threadId ? sanitizeThreadParam(String(threadId)) : null;
-      url.searchParams.delete('thread');
-      url.hash = safeId ? `forum?thread=${encodeURIComponent(safeId)}` : 'forum';
-      window.history.replaceState({}, '', url.toString());
+      if (typeof window !== 'undefined') {
+        if (window.location.pathname !== '/' || window.location.hash || window.location.search) {
+          window.history.replaceState({ route: 'forum' }, '', '/');
+        }
+      }
     } catch {
       // Abaikan jika history API dibatasi
     }
@@ -1534,8 +1542,13 @@ export default function Forum({
 
   const myProfile = useMemo(() => {
     const mhs = normalizedUserEmail ? mahasiswaMap[normalizedUserEmail] : null;
-    const displayName =
-      currentUserName || mhs?.nickname || mhs?.username || mhs?.nama || 'Anggota';
+    const displayName = resolveCanonicalDisplayName(
+      mhs,
+      currentUserName ? { nickname: currentUserName } : null,
+      normalizedUserEmail,
+      'Anggota',
+      { maxLen: 60 }
+    );
     return {
       displayName,
       avatarUrl: sanitizeAvatarUrl(mhs?.avatar_url) || null,
@@ -2098,7 +2111,7 @@ export default function Forum({
 
   const closeThreadModal = useCallback(() => {
     setActiveThreadId(null);
-    syncThreadUrlParam(null);
+    syncThreadUrlParam();
     if (savedScrollYRef.current !== null && typeof window !== 'undefined') {
       const targetY = savedScrollYRef.current;
       savedScrollYRef.current = null;
@@ -2188,26 +2201,25 @@ export default function Forum({
         }
 
         const myMhs = normalizedUserEmail ? mapByEmail[normalizedUserEmail] : null;
-        const myNick = myMhs?.nickname || myMhs?.username || meta.nickname || meta.username || '';
-
-        if (myNick) {
-          setCurrentUserName(myNick);
-        } else if (isAdmin) {
-          setCurrentUserName('Admin SIFP013');
-        } else if (myMhs?.nama) {
-          setCurrentUserName(myMhs.nama);
-        } else if (normalizedUserEmail) {
-          setCurrentUserName(normalizedUserEmail.split('@')[0]);
-        }
+        const resolvedSelfName = resolveCanonicalDisplayName(
+          myMhs,
+          meta,
+          normalizedUserEmail,
+          isAdmin ? `Admin ${PORTAL_IDENTITY.classSuffix}` : 'Anggota',
+          { maxLen: 60 }
+        );
+        setCurrentUserName(resolvedSelfName);
 
         if (!setSmtRes.error && setSmtRes.data?.data) {
           const rawList = Array.isArray(setSmtRes.data.data.list)
             ? setSmtRes.data.data.list
-            : [1, 2, 3];
+            : [1, 2, 3, 4];
           const list = rawList.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 14);
-          const safeList = list.length > 0 ? list : [1, 2, 3];
+          const safeList = list.length > 0 ? list : [1, 2, 3, 4];
           const aktif =
-            Number(setSmtRes.data.data.aktif) || safeList[safeList.length - 1] || 3;
+            Number(setSmtRes.data.data.aktif) ||
+            safeList[safeList.length - 1] ||
+            PORTAL_IDENTITY.activeSemester;
           setDaftarSemester(safeList);
           setAktifSmt(aktif);
           if (!initialDraftRef.current?.semester) {
@@ -2404,7 +2416,7 @@ export default function Forum({
         savedScrollYRef.current = window.scrollY;
       }
       setActiveThreadId(safeFocusedId);
-      syncThreadUrlParam(safeFocusedId);
+      syncThreadUrlParam();
     }
     if (onClearFocusedThread) onClearFocusedThread();
   }, [isGuest, focusedThreadId, loading, onClearFocusedThread, syncThreadUrlParam]);
@@ -2584,8 +2596,19 @@ export default function Forum({
       const isSelf = Boolean(cleanEmail && cleanEmail === normalizedUserEmail);
       const key = cleanEmail || String(fallbackName || '').trim().toLowerCase();
       const mhs = cleanEmail ? mahasiswaMap[cleanEmail] : null;
-      const realDisplayName =
-        mhs?.nickname || mhs?.username || fallbackName || mhs?.nama || 'Anggota Kelas';
+      const realDisplayName = resolveCanonicalDisplayName(
+        mhs
+          ? {
+              nickname: mhs.nickname,
+              username: mhs.username,
+              nama: mhs.nama || fallbackName,
+            }
+          : { nama: fallbackName },
+        null,
+        cleanEmail,
+        'Anggota Kelas',
+        { maxLen: 60 }
+      );
 
       if (isAnonymous) {
         return {
@@ -2745,7 +2768,7 @@ export default function Forum({
         author_email: normalizedUserEmail,
         author_name: storedAuthorName,
         kategori: safeKategori,
-        semester: Number(newSemester) || aktifSmt || 3,
+        semester: Number(newSemester) || aktifSmt || PORTAL_IDENTITY.activeSemester,
         matkul: sanitizeForumInput(newMatkul || 'Umum', 100, false) || 'Umum',
         judul: cleanJudul,
         konten: cleanKonten,
@@ -3135,7 +3158,7 @@ export default function Forum({
         savedScrollYRef.current = window.scrollY;
       }
       setActiveThreadId(thread.id);
-      syncThreadUrlParam(thread.id);
+      syncThreadUrlParam();
     },
     [syncThreadUrlParam]
   );
@@ -3147,7 +3170,7 @@ export default function Forum({
         savedScrollYRef.current = window.scrollY;
       }
       setActiveThreadId(threadId);
-      syncThreadUrlParam(threadId);
+      syncThreadUrlParam();
     },
     [syncThreadUrlParam]
   );
@@ -3474,8 +3497,7 @@ export default function Forum({
     },
     [showConfirm, executeDeleteComment, isAdmin]
   );
-
-  const filteredThreads = useMemo(() => {
+const filteredThreads = useMemo(() => {
     const bookmarkSet = onlyBookmarked ? new Set(bookmarkedIds) : null;
     const searchTokens = deferredSearchQuery
       .trim()
@@ -3520,7 +3542,7 @@ export default function Forum({
         }
         const normalizedThreadKat = normalizeForumCategory(t.kategori);
         const matchKat = filterKategori === 'Semua' || normalizedThreadKat === filterKategori;
-        const threadSmt = Number(t.semester) || 3;
+        const threadSmt = Number(t.semester) || PORTAL_IDENTITY.activeSemester;
         const matchSmt = filterSemester === 'Semua' || threadSmt === Number(filterSemester);
         const matchMatkul = filterMatkul === 'Semua' || t.matkul === filterMatkul;
 
@@ -3594,6 +3616,7 @@ export default function Forum({
   );
 
   const hasMoreThreads = filteredThreads.length > visibleLimit;
+  const showSidebarHotWidget = visibleThreads.length > 3;
 
   const activeThreadIndex = useMemo(() => {
     if (!activeThreadId) return -1;
@@ -3635,7 +3658,7 @@ export default function Forum({
       const target = filteredThreads[activeThreadIndex + offset];
       if (!target) return;
       setActiveThreadId(target.id);
-      syncThreadUrlParam(target.id);
+      syncThreadUrlParam();
     },
     [activeThreadIndex, filteredThreads, syncThreadUrlParam]
   );
@@ -3819,7 +3842,6 @@ export default function Forum({
       {
         id: 'terbaru',
         label: 'Terbaru',
-        sub: 'Diskusi terkini',
         Icon: Clock,
         iconCls: 'badge-info',
         badge: null,
@@ -3827,7 +3849,6 @@ export default function Forum({
       {
         id: 'populer',
         label: 'Populer',
-        sub: 'Dukungan tertinggi',
         Icon: Flame,
         iconCls: 'badge-warning',
         badge: null,
@@ -3835,7 +3856,6 @@ export default function Forum({
       {
         id: 'untuk_saya',
         label: 'Untuk Saya',
-        sub: 'Tag & privat',
         Icon: AtSign,
         iconCls: 'badge-indigo',
         badge: mentionedMeCount > 0 ? mentionedMeCount : null,
@@ -3843,7 +3863,6 @@ export default function Forum({
       {
         id: 'belum_dijawab',
         label: 'Belum Dijawab',
-        sub: 'Butuh bantuan',
         Icon: HelpCircle,
         iconCls: 'badge-danger',
         badge: unansweredCount > 0 ? unansweredCount : null,
@@ -3851,7 +3870,6 @@ export default function Forum({
       {
         id: 'tersimpan',
         label: 'Tersimpan',
-        sub: 'Koleksi pilihanmu',
         Icon: Bookmark,
         iconCls: 'badge-royal',
         badge: activeSavedCount > 0 ? activeSavedCount : null,
@@ -3859,7 +3877,6 @@ export default function Forum({
       {
         id: 'saya',
         label: 'Diskusi Saya',
-        sub: 'Postingan milikmu',
         Icon: UserCheck,
         iconCls: 'badge-success',
         badge: myThreadsCount > 0 ? myThreadsCount : null,
@@ -3923,11 +3940,11 @@ export default function Forum({
     <div className="max-w-[1380px] mx-auto animate-fade-in">
       {/* GRID 3-KOLOM DESKTOP (3 : 6 : 3) & 1-KOLOM ADAPTIF MOBILE */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* KOLOM KIRI (~22% / 3 cols, Sticky Desktop) */}
-        <aside className="hidden lg:block lg:col-span-3 lg:sticky lg:top-20 space-y-4">
+        {/* KOLOM KIRI (~22% / 3 cols, Sticky Desktop & Ringkas agar Filter langsung terjangkau) */}
+        <aside className="hidden lg:block lg:col-span-3 lg:sticky lg:top-20 space-y-3">
           <nav
             aria-label="Mode feed forum"
-            className="surface-widget rounded-2xl p-3 space-y-1"
+            className="surface-widget rounded-2xl p-2.5 space-y-0.5"
           >
             {feedModeItems.map((item) => {
               const active = activeFeedMode === item.id;
@@ -3938,31 +3955,26 @@ export default function Forum({
                   type="button"
                   aria-pressed={active}
                   onClick={() => handleSelectFeedMode(item.id)}
-                  className={`w-full pl-3 pr-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
+                  className={`w-full pl-2.5 pr-2 py-1.5 rounded-xl flex items-center gap-2.5 text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
                     active
                       ? 'forum-nav-active bg-[var(--accent-royal-soft)] text-[var(--accent-royal)] border border-[var(--accent-royal-border)]'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--surface-sub)] hover:text-[var(--text-primary)] border border-transparent'
                   }`}
                 >
                   <span
-                    className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${item.iconCls}`}
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${item.iconCls}`}
                   >
-                    <ItemIcon className="w-4 h-4" />
+                    <ItemIcon className="w-3.5 h-3.5" />
                   </span>
-                  <div className="flex-1 min-w-0">
-                    <p
-                      className={`text-xs font-extrabold truncate leading-tight ${
-                        active ? 'text-[var(--accent-royal)]' : 'text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {item.label}
-                    </p>
-                    <p className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5">
-                      {item.sub}
-                    </p>
-                  </div>
+                  <span
+                    className={`flex-1 min-w-0 text-xs font-extrabold truncate leading-tight ${
+                      active ? 'text-[var(--accent-royal)]' : 'text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {item.label}
+                  </span>
                   {item.badge !== null && (
-                    <span className="badge-royal text-[10px] font-extrabold px-1.5 py-0.5 rounded-full tabular-nums shrink-0">
+                    <span className="badge-royal text-[10px] font-extrabold px-1.5 py-0.2 rounded-full tabular-nums shrink-0">
                       {item.badge}
                     </span>
                   )}
@@ -3971,9 +3983,9 @@ export default function Forum({
             })}
           </nav>
 
-          <section className="surface-widget rounded-2xl p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2 px-1">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
+          <section className="surface-widget rounded-2xl p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 px-1.5">
+              <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
                 Kategori
               </h3>
               {filterKategori !== 'Semua' && (
@@ -3987,7 +3999,7 @@ export default function Forum({
               )}
             </div>
 
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               {kategoriNavItems.map((kat) => {
                 const active = filterKategori === kat;
                 const visual = getKategoriVisualMeta(kat);
@@ -4001,7 +4013,7 @@ export default function Forum({
                     type="button"
                     aria-pressed={active}
                     onClick={() => setFilterKategori(active ? 'Semua' : kat)}
-                    className={`group w-full pl-3 pr-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
+                    className={`group w-full pl-2.5 pr-2 py-1.5 rounded-xl flex items-center gap-2.5 text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
                       active
                         ? 'forum-nav-active bg-[var(--accent-royal-soft)] border border-[var(--accent-royal-border)]'
                         : isEmptyCategory
@@ -4010,35 +4022,33 @@ export default function Forum({
                     }`}
                   >
                     <span
-                      className={`clay-icon w-8 h-8 border flex items-center justify-center shrink-0 group-hover:scale-105 ${visual.iconBgCls}`}
+                      className={`clay-icon w-7 h-7 border flex items-center justify-center shrink-0 group-hover:scale-105 ${visual.iconBgCls}`}
                     >
-                      <KatIcon className="w-4 h-4" />
+                      <KatIcon className="w-3.5 h-3.5" />
                     </span>
-                    <div className="flex-1 min-w-0">
-                      <p
-                        className={`text-xs font-extrabold truncate leading-tight ${
-                          active ? 'text-[var(--accent-royal)]' : 'text-[var(--text-primary)]'
-                        }`}
-                      >
-                        {getKategoriLabel(kat)}
-                      </p>
-                      {count > 0 && (
-                        <p className="text-[10.5px] text-[var(--text-muted)] tabular-nums mt-0.5">
-                          {count} diskusi
-                        </p>
-                      )}
-                    </div>
+                    <span
+                      className={`flex-1 min-w-0 text-xs font-extrabold truncate leading-tight ${
+                        active ? 'text-[var(--accent-royal)]' : 'text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {getKategoriLabel(kat)}
+                    </span>
+                    {count > 0 && (
+                      <span className="text-[10.5px] font-bold text-[var(--text-muted)] tabular-nums shrink-0">
+                        {count}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
           </section>
 
-          <section className="surface-widget rounded-2xl p-3.5 space-y-2.5">
+          <section className="surface-widget rounded-2xl p-3 space-y-2">
             <div className="flex items-center justify-between gap-2 px-1">
               <div className="flex items-center gap-1.5">
                 <Filter className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
+                <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
                   Filter
                 </h3>
               </div>
@@ -4053,7 +4063,7 @@ export default function Forum({
               )}
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <select
                 value={filterSemester}
                 aria-label="Filter semester"
@@ -4061,7 +4071,7 @@ export default function Forum({
                   setFilterSemester(e.target.value);
                   setFilterMatkul('Semua');
                 }}
-                className="w-full px-3 py-2 bg-[var(--surface-sub)] border border-[var(--border-widget)] rounded-xl text-xs font-bold text-[var(--text-primary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                className="w-full px-3 py-1.5 bg-[var(--surface-sub)] border border-[var(--border-widget)] rounded-xl text-xs font-bold text-[var(--text-primary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
               >
                 <option value="Semua">Semua Semester</option>
                 {daftarSemester.map((smt) => (
@@ -4075,7 +4085,7 @@ export default function Forum({
                 value={filterMatkul}
                 aria-label="Filter mata kuliah"
                 onChange={(e) => setFilterMatkul(e.target.value)}
-                className="w-full px-3 py-2 bg-[var(--surface-sub)] border border-[var(--border-widget)] rounded-xl text-xs font-semibold text-[var(--text-secondary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                className="w-full px-3 py-1.5 bg-[var(--surface-sub)] border border-[var(--border-widget)] rounded-xl text-xs font-semibold text-[var(--text-secondary)] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
               >
                 <option value="Semua">Semua Matkul</option>
                 <option value="Umum">Umum</option>
@@ -4208,7 +4218,7 @@ export default function Forum({
             </div>
           </section>
 
-          {/* HEADER STRIP TIPIS (z-20) */}
+          {/* HEADER STRIP TIPIS (z-20 — tanpa ikon pencarian ganda karena Navbar sudah punya Cari...) */}
           <div className="forum-header-strip hidden lg:flex items-center justify-between gap-2 px-3.5 py-2 rounded-2xl relative z-20">
             <div className="flex items-center gap-2 min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] tracking-tight">
@@ -4220,7 +4230,7 @@ export default function Forum({
             </div>
 
             <div className="flex items-center gap-1.5">
-              {searchExpanded || searchQuery ? (
+              {(searchExpanded || searchQuery) && (
                 <div className="relative w-56 animate-fade-in">
                   <Search className="w-3.5 h-3.5 text-[var(--accent-cyan)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
@@ -4258,16 +4268,6 @@ export default function Forum({
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={openExpandableSearch}
-                  aria-label="Cari diskusi"
-                  title="Cari diskusi"
-                  className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
-                >
-                  <Search className="w-3.5 h-3.5" />
-                </button>
               )}
 
               <button
@@ -4739,6 +4739,7 @@ export default function Forum({
                           >
                             {filteredMentions.map((cand, idx) => {
                               const active = idx === mentionActiveIdx;
+                              const candLabel = cand.shortLabel || cand.nama || cand.label;
                               return (
                                 <button
                                   key={cand.handle}
@@ -4758,18 +4759,18 @@ export default function Forum({
                                   <div className="flex items-center gap-2 min-w-0">
                                     <SafeAvatar
                                       src={cand.avatarUrl}
-                                      alt={cand.nama || cand.label}
+                                      alt={candLabel}
                                       className="w-6 h-6 rounded-full object-cover border border-[var(--border-solid)] shrink-0 bg-[var(--surface-1)]"
                                       fallback={
                                         <span className="w-6 h-6 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
-                                          {getInitials(cand.nama || cand.label)}
+                                          {getInitials(candLabel)}
                                         </span>
                                       }
                                     />
                                     <div className="min-w-0">
                                       <div className="flex items-center gap-1.5 min-w-0">
                                         <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
-                                          {cand.nama || cand.label}
+                                          {candLabel}
                                         </p>
                                         {cand.role && cand.role !== 'Anggota' && (
                                           <span
@@ -5142,17 +5143,19 @@ export default function Forum({
               onOpenTugas={handleOpenTugasPage}
             />
 
-            <ForumHotWidget
-              variant="sidebar"
-              limit={4}
-              isGuest={isGuest}
-              externalThreads={visibleThreads}
-              externalComments={comments}
-              externalMahasiswaMap={mahasiswaMap}
-              onOpenThread={handleOpenThreadById}
-              onViewAll={handleViewAllHot}
-              viewAllLabel="Semua"
-            />
+            {showSidebarHotWidget && (
+              <ForumHotWidget
+                variant="sidebar"
+                limit={4}
+                isGuest={isGuest}
+                externalThreads={visibleThreads}
+                externalComments={comments}
+                externalMahasiswaMap={mahasiswaMap}
+                onOpenThread={handleOpenThreadById}
+                onViewAll={handleViewAllHot}
+                viewAllLabel="Semua"
+              />
+            )}
 
             <ForumLeaderboardBar
               userEmail={userEmail}
@@ -5176,17 +5179,19 @@ export default function Forum({
             onOpenTugas={handleOpenTugasPage}
           />
 
-          <ForumHotWidget
-            variant="sidebar"
-            limit={4}
-            isGuest={isGuest}
-            externalThreads={visibleThreads}
-            externalComments={comments}
-            externalMahasiswaMap={mahasiswaMap}
-            onOpenThread={handleOpenThreadById}
-            onViewAll={handleViewAllHot}
-            viewAllLabel="Semua"
-          />
+          {showSidebarHotWidget && (
+            <ForumHotWidget
+              variant="sidebar"
+              limit={4}
+              isGuest={isGuest}
+              externalThreads={visibleThreads}
+              externalComments={comments}
+              externalMahasiswaMap={mahasiswaMap}
+              onOpenThread={handleOpenThreadById}
+              onViewAll={handleViewAllHot}
+              viewAllLabel="Semua"
+            />
+          )}
 
           <ForumLeaderboardBar
             userEmail={userEmail}

@@ -18,7 +18,7 @@ function extractInitials(label) {
 const SafeAvatar = memo(function SafeAvatar({
   src,
   alt = 'Avatar',
-  className = 'w-9 h-9 rounded-full object-cover border border-[var(--border-solid)]',
+  className = 'w-9 h-9 rounded-full border border-[var(--border-solid)]',
   fallback = null,
   allowBlob = true,
   enablePreview = false,
@@ -150,7 +150,7 @@ const SafeAvatar = memo(function SafeAvatar({
       <span
         role="img"
         aria-label={safeAlt}
-        className={`inline-flex items-center justify-center bg-[#0A1326] text-[#7DD3FC] font-extrabold text-xs select-none ${className}`}
+        className={`aspect-square shrink-0 inline-flex items-center justify-center bg-[#0A1326] text-[#7DD3FC] font-extrabold text-xs select-none ${className}`}
       >
         {initials}
       </span>
@@ -261,7 +261,7 @@ const SafeAvatar = memo(function SafeAvatar({
                   setHasError(true);
                   closePreview({ returnFocus: false });
                 }}
-                className="w-full h-full object-cover"
+                className="block h-full w-full object-cover object-center"
               />
             </div>
           </div>
@@ -280,7 +280,7 @@ const SafeAvatar = memo(function SafeAvatar({
         onKeyDown={canOpenPreview ? handleAvatarKeyDown : undefined}
         title={canOpenPreview ? `Lihat foto ${safePreviewName}` : undefined}
         aria-label={canOpenPreview ? `Lihat foto profil ${safePreviewName}` : undefined}
-        className={`relative inline-flex items-center justify-center overflow-hidden bg-[#0A1326] text-[#7DD3FC] font-extrabold text-xs select-none ${
+        className={`relative aspect-square shrink-0 inline-flex items-center justify-center overflow-hidden bg-[#0A1326] text-[#7DD3FC] font-extrabold text-xs select-none ${
           canOpenPreview
             ? 'cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]'
             : ''
@@ -307,7 +307,7 @@ const SafeAvatar = memo(function SafeAvatar({
             }
           }}
           onError={() => setHasError(true)}
-          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ${
+          className={`absolute inset-0 block h-full w-full object-cover object-center transition-opacity duration-200 ${
             isLoaded ? 'opacity-100' : 'opacity-0'
           }`}
         />

@@ -58,7 +58,7 @@ html[data-theme="light"] {
   --accent-royal-soft: #EFF6FF;
   --accent-royal-border: #BFDBFE;
 
-  /* Peran 2: Tech Cyan (Identitas Kelas 03SIFP013, Logo, Ikon Header) */
+  /* Peran 2: Tech Cyan (Identitas Kelas, Logo, Ikon Header) */
   --accent-cyan: #0284C7;
   --accent-azure: #0EA5E9;
   --accent-cyan-soft: #F0F9FF;
@@ -335,6 +335,7 @@ html[data-theme="dark"] {
 
   html {
     scroll-behavior: smooth;
+    scrollbar-gutter: stable;
     scrollbar-width: thin;
     scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   }

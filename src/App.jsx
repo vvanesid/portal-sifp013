@@ -15,6 +15,7 @@ import { PortalProvider, usePortalData } from './context/PortalContext';
 import {
   ADMIN_ONLY_ROUTES,
   PORTAL_EVENTS,
+  PORTAL_IDENTITY,
   PORTAL_ROUTE_CONFIG,
   PORTAL_ROUTE_TITLES,
   clearActiveSessionRoute,
@@ -218,43 +219,33 @@ function sanitizeCachedAuthMeta(raw) {
 
 function RouteVerifyingFallback({ label = 'Memverifikasi...' }) {
   return (
-    <>
-      <div className="fixed top-0 inset-x-0 h-[3px] z-[80] overflow-hidden bg-[var(--border-widget)] pointer-events-none">
-        <div className="h-full w-2/3 bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8] animate-route-progress rounded-r-full" />
+    <div className="min-h-[calc(100vh-140px)] flex items-center justify-center py-20 animate-fade-in">
+      <div className="surface-widget px-6 py-4 rounded-2xl text-sm font-bold text-[var(--text-primary)] flex items-center gap-3">
+        <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-royal)] animate-pulse" />
+        <span>{label}</span>
       </div>
-      <div className="flex items-center justify-center py-20 animate-fade-in">
-        <div className="surface-widget px-6 py-4 rounded-2xl text-sm font-bold text-[var(--text-primary)] flex items-center gap-3">
-          <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-royal)] animate-pulse" />
-          <span>{label}</span>
-        </div>
-      </div>
-    </>
+    </div>
   );
 }
 
 function TabFallback() {
   return (
-    <>
-      <div className="fixed top-0 inset-x-0 h-[3px] z-[80] overflow-hidden bg-[var(--border-widget)] pointer-events-none">
-        <div className="h-full w-2/3 bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8] animate-route-progress rounded-r-full" />
+    <div className="min-h-[calc(100vh-140px)] space-y-4 animate-fade-in" aria-hidden="true">
+      <div className="surface-widget rounded-2xl p-5 sm:p-6 space-y-3">
+        <div className="h-5 w-44 rounded-lg skeleton-shimmer" />
+        <div className="h-3.5 w-72 max-w-full rounded skeleton-shimmer" />
       </div>
-      <div className="space-y-4 animate-fade-in" aria-hidden="true">
-        <div className="surface-widget rounded-2xl p-5 sm:p-6 space-y-3">
-          <div className="h-5 w-44 rounded-lg skeleton-shimmer" />
-          <div className="h-3.5 w-72 max-w-full rounded skeleton-shimmer" />
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="surface-widget rounded-2xl p-5 space-y-3">
+          <div className="h-4 w-36 rounded skeleton-shimmer" />
+          <div className="h-14 w-full rounded-xl skeleton-shimmer" />
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="surface-widget rounded-2xl p-5 space-y-3">
-            <div className="h-4 w-36 rounded skeleton-shimmer" />
-            <div className="h-14 w-full rounded-xl skeleton-shimmer" />
-          </div>
-          <div className="surface-widget rounded-2xl p-5 space-y-3">
-            <div className="h-4 w-36 rounded skeleton-shimmer" />
-            <div className="h-14 w-full rounded-xl skeleton-shimmer" />
-          </div>
+        <div className="surface-widget rounded-2xl p-5 space-y-3">
+          <div className="h-4 w-36 rounded skeleton-shimmer" />
+          <div className="h-14 w-full rounded-xl skeleton-shimmer" />
         </div>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -883,7 +874,12 @@ function AppShell({
   handleLogout,
   onProfileUpdated,
 }) {
-  const { aktifSmt = 3, matkulList = [], prefetchTab, isFiturAktif } = usePortalData() || {};
+  const {
+    aktifSmt = PORTAL_IDENTITY.activeSemester,
+    matkulList = [],
+    prefetchTab,
+    isFiturAktif,
+  } = usePortalData() || {};
   const [commandOpen, setCommandOpen] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const initialTabRef = useRef(activeTab);
@@ -959,11 +955,12 @@ function AppShell({
   }, [authReady, isGuest, handleLogout, showAlert]);
 
   // Judul tab browser dinamis
+  const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
+
   useEffect(() => {
     const pageLabel = PORTAL_ROUTE_TITLES[activeTab] || 'Portal';
-    const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
     document.title = `${pageLabel} • ${kodeKelas}`;
-  }, [activeTab, aktifSmt]);
+  }, [activeTab, kodeKelas]);
 
   // Pintasan keyboard global Ctrl+K / Cmd+K (diam-diam aktif di background)
   useEffect(() => {
@@ -1382,8 +1379,16 @@ function AppShell({
 
   const pageTransitionKey = isAuthPage ? 'auth' : activeTab;
 
+  const footerRoleLabel = isSuperAdmin
+    ? 'Peran: Administrator'
+    : hasAdminAccess
+    ? `Peran: ${adminAccess.label || 'Pengurus'}`
+    : isGuest
+    ? 'Mode Tamu'
+    : 'Peran: Mahasiswa';
+
   return (
-    <div className="portal-shell pb-24 md:pb-0">
+    <div className={`portal-shell ${isAuthPage ? '' : 'pb-24 md:pb-0'}`}>
       {/* Tautan Aksesibilitas Skip-to-Content (muncul saat fokus keyboard) */}
       <a href="#main-content" className="skip-to-content">
         Lewati ke konten utama
@@ -1431,23 +1436,26 @@ function AppShell({
           </div>
         )}
 
-        <Navbar
-          activeTab={activeTab}
-          setActiveTab={goRoute}
-          navigateToRoute={goRoute}
-          theme={theme}
-          onToggleTheme={onToggleTheme}
-          userEmail={userEmail}
-          userId={userId}
-          isAdmin={isSuperAdmin}
-          profilMhs={profilMhs}
-          authMeta={authMeta}
-          hasAdminAccess={hasAdminAccess}
-          onOpenLogin={() => goRoute('login')}
-          onLogout={handleLogout}
-          onOpenThread={handleOpenThreadFromHome}
-          onOpenCommandPalette={() => setCommandOpen(true)}
-        />
+        {/* Sembunyikan Navbar Global secara sinkron sejak render pertama halaman Auth */}
+        {!isAuthPage && (
+          <Navbar
+            activeTab={activeTab}
+            setActiveTab={goRoute}
+            navigateToRoute={goRoute}
+            theme={theme}
+            onToggleTheme={onToggleTheme}
+            userEmail={userEmail}
+            userId={userId}
+            isAdmin={isSuperAdmin}
+            profilMhs={profilMhs}
+            authMeta={authMeta}
+            hasAdminAccess={hasAdminAccess}
+            onOpenLogin={() => goRoute('login')}
+            onLogout={handleLogout}
+            onOpenThread={handleOpenThreadFromHome}
+            onOpenCommandPalette={() => setCommandOpen(true)}
+          />
+        )}
 
         <main
           id="main-content"
@@ -1504,79 +1512,75 @@ function AppShell({
           </button>
         )}
 
-        <footer className="portal-footer-surface py-5 mt-12">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
-            <div className="text-center sm:text-left">
-              <p className="font-extrabold text-[var(--text-primary)] text-sm tracking-wide">
-                PORTAL {String(aktifSmt).padStart(2, '0')}SIFP013
-              </p>
-              <p className="text-[var(--text-muted)] mt-0.5">SI UNPAM</p>
+        {!isAuthPage && (
+          <footer className="portal-footer-surface py-5 mt-12">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
+              <div className="text-center sm:text-left">
+                <p className="font-extrabold text-[var(--text-primary)] text-sm tracking-wide">
+                  PORTAL {kodeKelas}
+                </p>
+                <p className="text-[var(--text-muted)] mt-0.5">{PORTAL_IDENTITY.shortLabel}</p>
+              </div>
+              <p className="text-[var(--accent-cyan)] font-semibold">{footerRoleLabel}</p>
             </div>
-            <p className="text-[var(--accent-cyan)] font-semibold">
-              {isSuperAdmin
-                ? 'Administrator'
-                : hasAdminAccess
-                ? adminAccess.label
-                : isGuest
-                ? 'Mode Tamu'
-                : 'Mahasiswa'}
-            </p>
-          </div>
-        </footer>
+          </footer>
+        )}
 
         {/* Bottom Nav Mobile Adaptif (z-30): Morphing Capsule Dock non-admin vs Legacy Docked Nav admin */}
-        <nav
-          aria-label="Navigasi Mobile"
-          className={
-            useFloatingMobileDock
-              ? 'md:hidden fixed bottom-3 inset-x-3 z-30 surface-overlay rounded-2xl pb-safe'
-              : 'md:hidden fixed bottom-0 inset-x-0 z-30 surface-overlay border-x-0 border-b-0 pb-safe'
-          }
-        >
-          <div className={`grid ${bottomGridClass} h-[60px] px-1.5`}>
-            {bottomNavItems.map((item) => {
-              const IconComp = item.icon;
-              const active = item.isSearch
-                ? commandOpen
-                : item.id === 'login'
-                ? ['login', 'register', 'register-eksternal'].includes(activeTab)
-                : activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onMouseEnter={() => !item.isSearch && !item.locked && prefetchTab?.(item.id)}
-                  onTouchStart={() => !item.isSearch && !item.locked && prefetchTab?.(item.id)}
-                  onClick={() => {
-                    if (item.isSearch) {
-                      setCommandOpen(true);
-                    } else if (item.locked) {
-                      handleRequireLogin('forum', 'Masuk untuk membuka forum.');
-                    } else {
-                      goRoute(item.id);
-                    }
-                  }}
-                  className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors duration-150 active:scale-95 cursor-pointer ${
-                    active
-                      ? 'text-[var(--accent-royal)]'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <span
-                    className={`p-1.5 rounded-xl border transition-transform duration-150 ${
+        {!isAuthPage && (
+          <nav
+            aria-label="Navigasi Mobile"
+            className={
+              useFloatingMobileDock
+                ? 'md:hidden fixed bottom-3 inset-x-3 z-30 surface-overlay rounded-2xl pb-safe'
+                : 'md:hidden fixed bottom-0 inset-x-0 z-30 surface-overlay border-x-0 border-b-0 pb-safe'
+            }
+          >
+            <div className={`grid ${bottomGridClass} h-[60px] px-1.5`}>
+              {bottomNavItems.map((item) => {
+                const IconComp = item.icon;
+                const active = item.isSearch
+                  ? commandOpen
+                  : item.id === 'login'
+                  ? ['login', 'register', 'register-eksternal'].includes(activeTab)
+                  : activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onMouseEnter={() => !item.isSearch && !item.locked && prefetchTab?.(item.id)}
+                    onTouchStart={() => !item.isSearch && !item.locked && prefetchTab?.(item.id)}
+                    onClick={() => {
+                      if (item.isSearch) {
+                        setCommandOpen(true);
+                      } else if (item.locked) {
+                        handleRequireLogin('forum', 'Masuk untuk membuka forum.');
+                      } else {
+                        goRoute(item.id);
+                      }
+                    }}
+                    className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors duration-150 active:scale-95 cursor-pointer ${
                       active
-                        ? 'bg-[var(--accent-royal-soft)] border-[var(--accent-royal-border)] -translate-y-0.5'
-                        : 'border-transparent'
+                        ? 'text-[var(--accent-royal)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <IconComp className="w-4 h-4" />
-                  </span>
-                  <span className="truncate max-w-full">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
+                    <span
+                      className={`p-1.5 rounded-xl border transition-transform duration-150 ${
+                        active
+                          ? 'bg-[var(--accent-royal-soft)] border-[var(--accent-royal-border)] -translate-y-0.5'
+                          : 'border-transparent'
+                      }`}
+                    >
+                      <IconComp className="w-4 h-4" />
+                    </span>
+                    <span className="truncate max-w-full">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        )}
       </div>
 
       <CommandPalette
@@ -1974,16 +1978,18 @@ export default function App() {
     adminAccess.label,
   ]);
 
+  // Jaga URL tetap bersih di '/' untuk semua halaman; rute aktif disimpan di sessionStorage & history.state
   const commitTabToHistory = useCallback((routeId, replace = false) => {
     const safeRoute = resolvePortalRouteId(routeId) || 'beranda';
     setActiveTabState(safeRoute);
     saveActiveSessionRoute(safeRoute);
 
     if (typeof window !== 'undefined') {
+      const currentHash = String(window.location.hash || '').trim();
+      if (isSupabaseAuthCallbackHash(currentHash)) return;
+
       const currentStateRoute = resolvePortalRouteId(window.history.state?.route);
-      const hasNonAuthHash =
-        Boolean(window.location.hash) && !isSupabaseAuthCallbackHash(window.location.hash);
-      const needsCleanUrl = window.location.pathname !== '/' || hasNonAuthHash;
+      const needsCleanUrl = window.location.pathname !== '/' || Boolean(currentHash);
 
       if (replace || needsCleanUrl || currentStateRoute === safeRoute) {
         window.history.replaceState({ route: safeRoute }, '', '/');
@@ -2045,7 +2051,7 @@ export default function App() {
     ]
   );
 
-  // Bersihkan URL awal ke '/'
+  // Bersihkan URL awal ke '/' agar hash halaman tidak terekspos di address bar
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (initialHashInfo.isAuthCallback) return;
@@ -2071,7 +2077,7 @@ export default function App() {
     }
   }, [authReady]);
 
-  // Tangkap Back/Forward (popstate) & hashchange
+  // Tangkap Back/Forward (popstate) & hashchange masuk, lalu bersihkan kembali ke '/'
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
 
@@ -2114,6 +2120,9 @@ export default function App() {
 
       setActiveTabState('beranda');
       saveActiveSessionRoute('beranda');
+      if (rawHash || window.location.pathname !== '/') {
+        window.history.replaceState({ route: 'beranda' }, '', '/');
+      }
     };
 
     const handleHashChange = () => {
