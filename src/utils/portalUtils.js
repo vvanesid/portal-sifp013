@@ -64,7 +64,7 @@ const DEV_LOCAL_ORIGINS = Object.freeze([
   'http://localhost:5173',
   'http://127.0.0.1:5173',
 ]);
-export const TRUSTED_AVATAR_CDN_HOSTS = Object.freeze(['i.ibb.co']);
+export const TRUSTED_AVATAR_CDN_HOSTS = Object.freeze(['i.ibb.co', 'i.ibb.co.com']);
 
 export const MAX_RANDOMIZER_HISTORY = 20;
 const MAX_RANDOMIZER_GROUPS = 50;

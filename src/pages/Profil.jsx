@@ -172,16 +172,15 @@ function getOtpGuardKey(userId, userEmail) {
 
 function isTrustedUploadedAvatarUrl(rawUrl) {
   const clean = sanitizeAvatarUrl(rawUrl);
-  if (!clean) return '';
-  try {
-    const parsed = new URL(clean);
-    const host = parsed.hostname.toLowerCase();
-    if (parsed.protocol === 'https:' && (host === 'i.ibb.co' || host.endsWith('.ibb.co'))) {
+  if (
+      parsed.protocol === 'https:' &&
+      (host === 'i.ibb.co' ||
+        host.endsWith('.ibb.co') ||
+        host === 'i.ibb.co.com' ||
+        host.endsWith('.ibb.co.com'))
+    ) {
       return parsed.href;
     }
-  } catch {
-    return '';
-  }
   return '';
 }
 

@@ -1,5 +1,5 @@
 /* Service Worker Produksi — Portal 04SIFP013 (BSSN / UU PDP Safe Cache) */
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const STATIC_CACHE = `sifp013-static-${CACHE_VERSION}`;
 const MEDIA_CACHE = `sifp013-media-${CACHE_VERSION}`;
 const ALLOWED_CACHES = new Set([STATIC_CACHE, MEDIA_CACHE]);
@@ -98,7 +98,7 @@ function shouldBypass(request, url) {
   }
 
   // Host eksternal selain CDN avatar tepercaya tidak pernah di-cache SW
-  return !TRUSTED_MEDIA_HOSTS.has(url.hostname.toLowerCase());
+  return true;
 }
 
 function isTrustedAvatarRequest(request, url) {
