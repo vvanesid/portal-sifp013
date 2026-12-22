@@ -19,6 +19,7 @@ import {
   readSecureStorageJson,
   removeStorageKey,
   sanitizePlainText,
+  triggerHaptic,
   validateStrongPassword,
   writeSecureStorageJson,
 } from '../utils/portalUtils';
@@ -43,6 +44,7 @@ import {
   Sun,
   User,
   UserPlus,
+  WifiOff,
 } from 'lucide-react';
 
 const ADMIN_EMAIL = normalizeEmail(
@@ -289,6 +291,9 @@ export default function Login({
   const isInitialRegister =
     initialMode === 'register' || initialMode === 'register-eksternal';
 
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [mode, setMode] = useState(isInitialRegister ? 'register' : 'login');
   const [panelDir, setPanelDir] = useState('right');
   const [inlineView, setInlineView] = useState('form'); // 'form' | 'forgot' | 'verify-login'
@@ -354,6 +359,18 @@ export default function Login({
     };
   }, []);
 
+  // Pantau status online/offline untuk menonaktifkan mutasi jaringan tanpa menghapus input
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
   useEffect(() => {
     if (initialMode === 'register' || initialMode === 'register-eksternal') {
       setMode('register');
@@ -402,6 +419,7 @@ export default function Login({
   }, []);
 
   const completeWithSuccessMorph = useCallback(() => {
+    triggerHaptic(10);
     setSubmitMorphState('success');
     if (successTimerRef.current) window.clearTimeout(successTimerRef.current);
     successTimerRef.current = window.setTimeout(() => {
@@ -467,6 +485,7 @@ export default function Login({
 
   const switchMode = (nextMode) => {
     if (nextMode === mode && inlineView === 'form') return;
+    triggerHaptic(8);
     setPanelDir(nextMode === 'register' ? 'right' : 'left');
     setMode(nextMode);
     setInlineView('form');
@@ -527,6 +546,10 @@ export default function Login({
 
   const handleResendVerificationEmail = async (targetEmailRaw) => {
     if (resendingOtp || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      triggerFailureFeedback('Offline. Periksa koneksi internet.');
+      return;
+    }
     const targetEmail = normalizeEmail(targetEmailRaw);
     if (!targetEmail || !SAFE_EMAIL_RE.test(targetEmail)) {
       triggerFailureFeedback('Email tidak valid.');
@@ -584,6 +607,11 @@ export default function Login({
     setErrorMsg('');
     setSuccessMsg('');
     setUnconfirmedEmail('');
+
+    if (!isOnline) {
+      triggerFailureFeedback('Offline. Periksa koneksi internet.');
+      return;
+    }
 
     if (!isAuthOriginTrusted) {
       triggerFailureFeedback('Domain tidak resmi. Buka alamat portal resmi.');
@@ -713,6 +741,11 @@ export default function Login({
     setErrorMsg('');
     setSuccessMsg('');
 
+    if (!isOnline) {
+      triggerFailureFeedback('Offline. Periksa koneksi internet.');
+      return;
+    }
+
     const safeRedirectUrl = getSafeAuthRedirectUrl('/#reset-password');
     if (!isAuthOriginTrusted || !safeRedirectUrl) {
       triggerFailureFeedback('Domain tidak resmi. Permintaan diblokir.');
@@ -786,6 +819,11 @@ export default function Login({
     if (submittingRef.current || loading) return;
     setErrorMsg('');
     setSuccessMsg('');
+
+    if (!isOnline) {
+      triggerFailureFeedback('Offline. Periksa koneksi internet.');
+      return;
+    }
 
     if (!isAuthOriginTrusted) {
       triggerFailureFeedback('Domain tidak resmi. Pendaftaran dinonaktifkan.');
@@ -914,6 +952,11 @@ export default function Login({
     setErrorMsg('');
     setSuccessMsg('');
 
+    if (!isOnline) {
+      triggerFailureFeedback('Offline. Periksa koneksi internet.');
+      return;
+    }
+
     const safeEmailRedirectUrl = getSafeAuthRedirectUrl('/');
     if (!isAuthOriginTrusted || !safeEmailRedirectUrl) {
       triggerFailureFeedback('Domain tidak resmi. Aktivasi diblokir.');
@@ -1039,6 +1082,11 @@ export default function Login({
     setErrorMsg('');
     setSuccessMsg('');
 
+    if (!isOnline) {
+      triggerFailureFeedback('Offline. Periksa koneksi internet.');
+      return;
+    }
+
     const cleanEmail = normalizeEmail(regEmail);
     const cleanOtp = otpToken.replace(/\D/g, '').trim();
     const cleanUsername = regUsername.trim().toLowerCase();
@@ -1100,6 +1148,10 @@ export default function Login({
     if (submittingRef.current || loading || submitMorphState === 'success' || !verifiedStudent) {
       return;
     }
+    if (!isOnline) {
+      triggerFailureFeedback('Offline. Periksa koneksi internet.');
+      return;
+    }
     setErrorMsg('');
     setSuccessMsg('');
 
@@ -1156,6 +1208,7 @@ export default function Login({
   };
 
   const isStep2SubmitBlocked =
+    !isOnline ||
     !isAuthOriginTrusted ||
     loading ||
     submitMorphState === 'success' ||
@@ -1178,13 +1231,13 @@ export default function Login({
     panelDir === 'right' ? 'auth-panel-enter-right' : 'auth-panel-enter-left';
 
   return (
-    <div className="max-w-5xl mx-auto py-3 sm:py-6 animate-fade-in">
+    <div className="max-w-5xl mx-auto py-3 sm:py-6 pt-safe pb-safe animate-fade-in">
       {/* Bar Atas Minimalis */}
       <div className="flex items-center justify-between gap-3 mb-4">
         <button
           type="button"
           onClick={handleBackToBeranda}
-          className="btn-ghost px-3.5 py-2 text-xs group"
+          className="btn-ghost min-h-[42px] px-3.5 py-2 text-xs group"
         >
           <ArrowLeft className="w-3.5 h-3.5 text-[var(--accent-royal)] group-hover:-translate-x-0.5 transition-transform" />
           <span>Beranda</span>
@@ -1197,7 +1250,7 @@ export default function Login({
           isShaking ? 'auth-shake' : ''
         }`}
       >
-        {/* PANEL KIRI — VISUAL BRAND ANCHOR (Statis & Ringan 0-JS) */}
+        {/* PANEL KIRI — VISUAL BRAND ANCHOR (Menyusut menjadi header banner ringkas di mobile) */}
         <div className="lg:col-span-5 auth-brand-panel p-5 sm:p-6 lg:p-8 flex flex-col justify-between gap-5 lg:gap-8 lg:border-r lg:border-[#25468A]">
           <div aria-hidden="true" className="auth-brand-dotgrid" />
 
@@ -1269,7 +1322,7 @@ export default function Login({
             }`}
           />
 
-          <div className="p-6 sm:p-8 space-y-5 flex-1 flex flex-col justify-center">
+          <div className="p-5 sm:p-8 space-y-5 flex-1 flex flex-col justify-center">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
@@ -1314,7 +1367,7 @@ export default function Login({
                   role="tab"
                   aria-selected={mode === 'login'}
                   onClick={() => switchMode('login')}
-                  className={`py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                  className={`min-h-[40px] py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                     mode === 'login'
                       ? 'bg-[var(--accent-royal)] text-white'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1329,7 +1382,7 @@ export default function Login({
                   role="tab"
                   aria-selected={mode === 'register'}
                   onClick={() => switchMode('register')}
-                  className={`py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                  className={`min-h-[40px] py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                     mode === 'register'
                       ? 'bg-[var(--accent-royal)] text-white'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1338,6 +1391,17 @@ export default function Login({
                   <UserPlus className="w-3.5 h-3.5" />
                   <span>Daftar</span>
                 </button>
+              </div>
+            )}
+
+            {!isOnline && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="p-3 rounded-xl badge-warning text-xs font-bold flex items-center gap-2 animate-fade-in"
+              >
+                <WifiOff className="w-4 h-4 shrink-0" />
+                <span>Offline. Sambungkan internet untuk melanjutkan.</span>
               </div>
             )}
 
@@ -1400,19 +1464,20 @@ export default function Login({
                         id={resetIdFieldId}
                         type="text"
                         autoComplete="username"
+                        enterKeyHint="send"
                         maxLength={80}
                         value={resetIdentifier}
                         onChange={(e) => setResetIdentifier(e.target.value)}
                         placeholder="username / NIM / email"
-                        className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                        className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                       />
                     </div>
                   </div>
 
                   <button
                     type="submit"
-                    disabled={resettingPwd || resetCooldown > 0 || !isAuthOriginTrusted}
-                    className="btn-primary tactile-btn w-full py-2.5 px-4 text-xs font-extrabold tabular-nums"
+                    disabled={!isOnline || resettingPwd || resetCooldown > 0 || !isAuthOriginTrusted}
+                    className="btn-primary tactile-btn min-h-[44px] w-full py-2.5 px-4 text-xs font-extrabold tabular-nums"
                   >
                     {resettingPwd ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -1436,7 +1501,7 @@ export default function Login({
                       setErrorMsg('');
                       setSuccessMsg('');
                     }}
-                    className="btn-ghost w-full py-2 px-4 text-xs"
+                    className="btn-ghost min-h-[42px] w-full py-2 px-4 text-xs"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     <span>Kembali ke Masuk</span>
@@ -1464,9 +1529,9 @@ export default function Login({
 
                     <button
                       type="button"
-                      disabled={resendingOtp || resendCooldown > 0}
+                      disabled={!isOnline || resendingOtp || resendCooldown > 0}
                       onClick={() => handleResendVerificationEmail(unconfirmedEmail)}
-                      className="btn-primary tactile-btn w-full py-2.5 px-4 text-xs font-extrabold tabular-nums"
+                      className="btn-primary tactile-btn min-h-[44px] w-full py-2.5 px-4 text-xs font-extrabold tabular-nums"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${resendingOtp ? 'animate-spin' : ''}`} />
                       <span>
@@ -1487,7 +1552,7 @@ export default function Login({
                       setErrorMsg('');
                       setSuccessMsg('');
                     }}
-                    className="btn-ghost w-full py-2 px-4 text-xs"
+                    className="btn-ghost min-h-[42px] w-full py-2 px-4 text-xs"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     <span>Kembali ke Masuk</span>
@@ -1514,11 +1579,12 @@ export default function Login({
                         id={loginIdFieldId}
                         type="text"
                         autoComplete="username"
+                        enterKeyHint="next"
                         maxLength={80}
                         value={identifier}
                         onChange={(e) => setIdentifier(e.target.value)}
                         placeholder="username / NIM / email"
-                        className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                        className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                       />
                     </div>
                   </div>
@@ -1544,18 +1610,19 @@ export default function Login({
                         id={loginPwdFieldId}
                         type={showPassword ? 'text' : 'password'}
                         autoComplete="current-password"
+                        enterKeyHint="go"
                         maxLength={128}
                         value={password}
                         onKeyUp={handlePasswordKeyEvent}
                         onKeyDown={handlePasswordKeyEvent}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Kata sandi"
-                        className="w-full pl-10 pr-11 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                        className="w-full min-h-[44px] pl-10 pr-12 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((prev) => !prev)}
-                        className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer transition-colors duration-150"
+                        className="w-10 h-10 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 cursor-pointer transition-colors duration-150"
                         aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
                       >
                         <MorphEyeIcon visible={showPassword} />
@@ -1564,12 +1631,12 @@ export default function Login({
                   </div>
 
                   <div className="flex items-center justify-between gap-2">
-                    <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] font-semibold cursor-pointer select-none">
+                    <label className="min-h-[36px] inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] font-semibold cursor-pointer select-none">
                       <input
                         type="checkbox"
                         checked={rememberUser}
                         onChange={(e) => setRememberUser(e.target.checked)}
-                        className="rounded border-[var(--border-strong)] accent-[var(--accent-royal)] focus:ring-[var(--accent-royal)]"
+                        className="w-4 h-4 rounded border-[var(--border-strong)] accent-[var(--accent-royal)] focus:ring-[var(--accent-royal)]"
                       />
                       <span>Ingat akun</span>
                     </label>
@@ -1578,7 +1645,7 @@ export default function Login({
                       type="button"
                       disabled={!isAuthOriginTrusted}
                       onClick={handleOpenForgotPanel}
-                      className="text-xs font-bold text-[var(--accent-royal)] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      className="min-h-[36px] text-xs font-bold text-[var(--accent-royal)] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
                       <KeyRound className="w-3 h-3" />
                       <span>Lupa sandi?</span>
@@ -1588,6 +1655,7 @@ export default function Login({
                   <button
                     type="submit"
                     disabled={
+                      !isOnline ||
                       loading ||
                       submitMorphState === 'success' ||
                       loginLockSeconds > 0 ||
@@ -1595,7 +1663,7 @@ export default function Login({
                     }
                     className={`${
                       submitMorphState === 'success' ? 'btn-success' : 'btn-primary'
-                    } tactile-btn w-full py-2.5 px-4 text-xs font-extrabold tabular-nums`}
+                    } tactile-btn min-h-[44px] w-full py-2.5 px-4 text-xs font-extrabold tabular-nums`}
                   >
                     {submitMorphState === 'success' ? (
                       <CheckCircle2 className="w-4 h-4 animate-scale-fade" />
@@ -1667,11 +1735,12 @@ export default function Login({
                             type="text"
                             inputMode="numeric"
                             autoComplete="off"
+                            enterKeyHint="next"
                             maxLength={16}
                             value={claimNim}
                             onChange={(e) => setClaimNim(normalizeNim(e.target.value))}
                             placeholder="25101170xxxx"
-                            className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm font-mono font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150 tabular-nums"
+                            className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm font-mono font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150 tabular-nums"
                           />
                         </div>
                       </div>
@@ -1690,11 +1759,12 @@ export default function Login({
                             id={claimCodeFieldId}
                             type="text"
                             autoComplete="off"
+                            enterKeyHint="go"
                             maxLength={9}
                             value={claimCode}
                             onChange={(e) => setClaimCode(formatActivationCodeInput(e.target.value))}
                             placeholder="XXXX-XXXX"
-                            className="w-full pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm font-mono font-extrabold tracking-widest uppercase text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150 tabular-nums"
+                            className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm font-mono font-extrabold tracking-widest uppercase text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150 tabular-nums"
                           />
                         </div>
                       </div>
@@ -1727,13 +1797,14 @@ export default function Login({
                       <button
                         type="submit"
                         disabled={
+                          !isOnline ||
                           loading ||
                           claimLockSeconds > 0 ||
                           !isAuthOriginTrusted ||
                           !nimValidation.valid ||
                           !codeValidation.valid
                         }
-                        className="btn-primary tactile-btn w-full py-2.5 px-4 text-xs font-extrabold tabular-nums"
+                        className="btn-primary tactile-btn min-h-[44px] w-full py-2.5 px-4 text-xs font-extrabold tabular-nums"
                       >
                         {loading ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -1773,7 +1844,7 @@ export default function Login({
                             setErrorMsg('');
                             setSuccessMsg('');
                           }}
-                          className="btn-ghost px-2.5 py-1.5 text-[11px] shrink-0"
+                          className="btn-ghost min-h-[36px] px-3 py-1.5 text-[11px] shrink-0"
                         >
                           <ArrowLeft className="w-3 h-3" />
                           <span>Ubah</span>
@@ -1807,11 +1878,12 @@ export default function Login({
                             id={regUserFieldId}
                             type="text"
                             autoComplete="username"
+                            enterKeyHint="next"
                             maxLength={25}
                             value={regUsername}
                             onChange={(e) => setRegUsername(e.target.value.replace(/\s+/g, ''))}
                             placeholder="username"
-                            className="w-full pl-10 pr-3 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                            className="w-full min-h-[44px] pl-10 pr-3 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                           />
                         </div>
                         {usernameStatus && (
@@ -1840,12 +1912,14 @@ export default function Login({
                             ref={regEmailInputRef}
                             id={regEmailFieldId}
                             type="email"
+                            inputMode="email"
                             autoComplete="email"
+                            enterKeyHint="next"
                             maxLength={100}
                             value={regEmail}
                             onChange={(e) => setRegEmail(e.target.value)}
                             placeholder="nama@email.com"
-                            className={`w-full pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-150 ${
+                            className={`w-full min-h-[44px] pl-10 pr-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-150 ${
                               emailStatus && !emailStatus.ok
                                 ? 'border-[var(--status-danger-text)] focus:ring-[var(--status-danger-border)]'
                                 : 'border-[var(--border-strong)] focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)]'
@@ -1886,16 +1960,17 @@ export default function Login({
                             id={regPwdFieldId}
                             type={showRegPassword ? 'text' : 'password'}
                             autoComplete="new-password"
+                            enterKeyHint="next"
                             maxLength={128}
                             value={regPassword}
                             onChange={(e) => setRegPassword(e.target.value)}
                             placeholder="Min. 8 karakter (huruf + angka)"
-                            className="w-full pl-10 pr-11 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                            className="w-full min-h-[44px] pl-10 pr-12 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                           />
                           <button
                             type="button"
                             onClick={() => setShowRegPassword((prev) => !prev)}
-                            className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer transition-colors duration-150"
+                            className="w-10 h-10 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 cursor-pointer transition-colors duration-150"
                             aria-label={
                               showRegPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'
                             }
@@ -1997,11 +2072,12 @@ export default function Login({
                             id={regConfirmFieldId}
                             type={showRegConfirm ? 'text' : 'password'}
                             autoComplete="new-password"
+                            enterKeyHint="done"
                             maxLength={128}
                             value={regConfirmPassword}
                             onChange={(e) => setRegConfirmPassword(e.target.value)}
                             placeholder="Ulangi kata sandi"
-                            className={`w-full pl-10 pr-11 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-150 ${
+                            className={`w-full min-h-[44px] pl-10 pr-12 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-150 ${
                               passwordsMatch === false
                                 ? 'border-[var(--status-danger-text)] focus:ring-[var(--status-danger-border)]'
                                 : 'border-[var(--border-strong)] focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)]'
@@ -2010,7 +2086,7 @@ export default function Login({
                           <button
                             type="button"
                             onClick={() => setShowRegConfirm((prev) => !prev)}
-                            className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer transition-colors duration-150"
+                            className="w-10 h-10 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 cursor-pointer transition-colors duration-150"
                             aria-label={
                               showRegConfirm
                                 ? 'Sembunyikan konfirmasi sandi'
@@ -2025,7 +2101,7 @@ export default function Login({
                       <button
                         type="submit"
                         disabled={isStep2SubmitBlocked}
-                        className="btn-primary tactile-btn w-full py-2.5 px-4 text-xs font-extrabold mt-1"
+                        className="btn-primary tactile-btn min-h-[44px] w-full py-2.5 px-4 text-xs font-extrabold mt-1"
                       >
                         {submitMorphState === 'success' ? (
                           <CheckCircle2 className="w-4 h-4 animate-scale-fade" />
@@ -2071,9 +2147,9 @@ export default function Login({
                           </label>
                           <button
                             type="button"
-                            disabled={resendingOtp || resendCooldown > 0}
+                            disabled={!isOnline || resendingOtp || resendCooldown > 0}
                             onClick={() => handleResendVerificationEmail(regEmail)}
-                            className="text-[11px] font-extrabold text-[var(--accent-royal)] hover:underline disabled:text-[var(--text-muted)] disabled:cursor-not-allowed cursor-pointer tabular-nums"
+                            className="min-h-[34px] text-[11px] font-extrabold text-[var(--accent-royal)] hover:underline disabled:text-[var(--text-muted)] disabled:cursor-not-allowed cursor-pointer tabular-nums"
                           >
                             {resendingOtp
                               ? 'Mengirim...'
@@ -2088,22 +2164,24 @@ export default function Login({
                           type="text"
                           inputMode="numeric"
                           autoComplete="one-time-code"
+                          enterKeyHint="done"
                           maxLength={8}
                           value={otpToken}
                           onChange={(e) => setOtpToken(e.target.value.replace(/\D/g, '').slice(0, 8))}
                           placeholder="123456"
-                          className="w-full px-4 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150 tabular-nums"
+                          className="w-full min-h-[48px] px-4 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-cyan-border)] focus:border-[var(--accent-royal)] transition-colors duration-150 tabular-nums"
                         />
                       </div>
 
                       <button
                         type="submit"
                         disabled={
+                          !isOnline ||
                           loading ||
                           submitMorphState === 'success' ||
                           otpToken.trim().length < 6
                         }
-                        className="btn-success tactile-btn w-full py-2.5 px-4 text-xs font-extrabold"
+                        className="btn-success tactile-btn min-h-[44px] w-full py-2.5 px-4 text-xs font-extrabold"
                       >
                         {submitMorphState === 'success' ? (
                           <CheckCircle2 className="w-4 h-4 animate-scale-fade" />
@@ -2124,9 +2202,9 @@ export default function Login({
                       <div className="flex items-center justify-between gap-2 pt-1">
                         <button
                           type="button"
-                          disabled={loading}
+                          disabled={!isOnline || loading}
                           onClick={handleCheckEmailLinkConfirmed}
-                          className="btn-ghost flex-1 py-2 px-3 text-xs"
+                          className="btn-ghost min-h-[42px] flex-1 py-2 px-3 text-xs"
                         >
                           <RefreshCw className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                           <span>Cek Status</span>
@@ -2140,7 +2218,7 @@ export default function Login({
                             setErrorMsg('');
                             setSuccessMsg('');
                           }}
-                          className="btn-ghost py-2 px-3 text-xs"
+                          className="btn-ghost min-h-[42px] py-2 px-3 text-xs"
                         >
                           <ArrowLeft className="w-3.5 h-3.5" />
                           <span>Kembali</span>

@@ -54,7 +54,7 @@ function clampToastPos(x, y, estimatedHeight = 96, viewport = null) {
   const minX = 12;
   const maxX = Math.max(minX, width - boxW - 12);
   const minY = 12;
-  const maxY = Math.max(minY, height - estimatedHeight - (isMobile ? 76 : 16));
+  const maxY = Math.max(minY, height - estimatedHeight - (isMobile ? 96 : 16));
 
   return {
     x: Math.min(Math.max(minX, Math.round(x)), maxX),
@@ -377,7 +377,7 @@ const SingleToastCard = memo(function SingleToastCard({
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={handleTriggerAction}
-                className="badge-royal hover:bg-[var(--accent-royal)] hover:text-white active:scale-95 px-2.5 py-1 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
+                className="badge-royal hover:bg-[var(--accent-royal)] hover:text-white active:scale-95 min-h-[36px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>{safeAction.label}</span>
@@ -397,7 +397,7 @@ const SingleToastCard = memo(function SingleToastCard({
               }}
               title="Reset posisi"
               aria-label="Reset posisi notifikasi"
-              className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+              className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -417,7 +417,7 @@ const SingleToastCard = memo(function SingleToastCard({
             }}
             title={totalCount > 1 ? 'Tutup (tahan: tutup semua)' : 'Tutup'}
             aria-label="Tutup notifikasi"
-            className={`relative w-9 h-9 rounded-full border flex items-center justify-center transition-colors duration-150 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${
+            className={`relative w-10 h-10 rounded-full border flex items-center justify-center transition-colors duration-150 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${
               holdingClose
                 ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)] scale-95'
                 : 'bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border-[var(--border-widget)] active:scale-95 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -596,6 +596,7 @@ export default function AlertToast({ toasts = [], onDismiss, onDismissAll }) {
       style={{
         left: `${resolvedPos.x}px`,
         top: `${resolvedPos.y}px`,
+        marginTop: 'env(safe-area-inset-top, 0px)',
         width: `${boxWidth}px`,
       }}
       className={`portal-floating-layer fixed z-[80] flex flex-col gap-2.5 select-none will-change-transform ${

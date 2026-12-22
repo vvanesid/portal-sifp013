@@ -9,6 +9,7 @@ import {
   readStorageJsonWithTTL,
   removeStorageKey,
   sanitizePlainText,
+  triggerHaptic,
   writeStorageJsonWithTTL,
 } from '../utils/portalUtils';
 import { triggerMicroCelebration } from '../utils/contributorUtils';
@@ -71,6 +72,7 @@ import {
   Trash2,
   Unlock,
   UploadCloud,
+  WifiOff,
   X,
 } from 'lucide-react';
 
@@ -234,6 +236,7 @@ const CommentNode = memo(function CommentNode({
   isLastSibling = true,
   thread,
   isGuest,
+  isOnline,
   normalizedUserEmail,
   isAdmin,
   solutionCommentId,
@@ -470,7 +473,7 @@ const CommentNode = memo(function CommentNode({
                       onCancelEditComment();
                     }
                   }}
-                  className="w-full p-2.5 bg-[var(--surface-1)] border border-[var(--accent-royal)] rounded-xl text-xs sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] transition-colors duration-150"
+                  className="w-full p-2.5 bg-[var(--surface-1)] border border-[var(--accent-royal)] rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] transition-colors duration-150"
                 />
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
@@ -481,15 +484,15 @@ const CommentNode = memo(function CommentNode({
                       type="button"
                       onClick={onCancelEditComment}
                       disabled={savingCommentEdit}
-                      className="btn-ghost px-2.5 py-1 text-xs"
+                      className="btn-ghost min-h-[38px] px-3 py-1.5 text-xs"
                     >
                       Batal
                     </button>
                     <button
                       type="button"
                       onClick={() => onConfirmEditComment(node)}
-                      disabled={savingCommentEdit}
-                      className="btn-success px-3 py-1 text-xs"
+                      disabled={savingCommentEdit || !isOnline}
+                      className="btn-success min-h-[38px] px-3.5 py-1.5 text-xs"
                     >
                       {savingCommentEdit ? (
                         <Loader2 className="w-3 h-3 animate-spin" />
@@ -519,14 +522,17 @@ const CommentNode = memo(function CommentNode({
                   <button
                     type="button"
                     aria-pressed={hasAgreed}
-                    disabled={isTemp || votingThreadId === thread.id}
-                    onClick={(e) => onToggleAgree(e, node, thread)}
+                    disabled={isTemp || !isOnline || votingThreadId === thread.id}
+                    onClick={(e) => {
+                      triggerHaptic(10);
+                      onToggleAgree(e, node, thread);
+                    }}
                     aria-label={
                       hasAgreed
                         ? `Batalkan persetujuan (${agreeEmails.length} setuju)`
                         : `Setujui jawaban (${agreeEmails.length} setuju)`
                     }
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-50 ${
+                    className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-50 ${
                       hasAgreed
                         ? UPVOTE_BUTTON_CLASSES.active
                         : 'bg-[var(--surface-1)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]'
@@ -550,7 +556,7 @@ const CommentNode = memo(function CommentNode({
                     <button
                       type="button"
                       onClick={() => onReplyToComment(node, authorInfo.displayName)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition-colors duration-150 active:scale-95 cursor-pointer"
+                      className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] transition-colors duration-150 active:scale-95 cursor-pointer"
                     >
                       <Reply className="w-3 h-3" />
                       <span>Balas</span>
@@ -561,7 +567,7 @@ const CommentNode = memo(function CommentNode({
                     <button
                       type="button"
                       onClick={() => onQuoteComment(node, authorInfo.displayName)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold text-[var(--text-muted)] hover:text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 active:scale-95 cursor-pointer"
+                      className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold text-[var(--text-muted)] hover:text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 active:scale-95 cursor-pointer"
                     >
                       <Quote className="w-3 h-3" />
                       <span>Kutip</span>
@@ -572,13 +578,15 @@ const CommentNode = memo(function CommentNode({
                     <button
                       type="button"
                       aria-pressed={isOfficialSolution}
+                      disabled={!isOnline}
                       onClick={(e) => {
+                        triggerHaptic(10);
                         if (!isOfficialSolution) {
                           triggerMicroCelebration(e.currentTarget);
                         }
                         onToggleSolution(thread.id, node.id);
                       }}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold transition-colors duration-150 active:scale-95 cursor-pointer ${
+                      className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-50 ${
                         isOfficialSolution
                           ? 'btn-success'
                           : 'text-[var(--text-muted)] hover:text-[var(--status-success-text)] hover:bg-[var(--status-success-bg)]'
@@ -597,16 +605,17 @@ const CommentNode = memo(function CommentNode({
                       onClick={() => onStartEditComment(node)}
                       title="Edit balasan"
                       aria-label="Edit balasan"
-                      className="w-8 h-8 rounded-full bg-[var(--surface-1)] hover:bg-[var(--status-warning-bg)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--status-warning-text)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                      className="w-9 h-9 rounded-full bg-[var(--surface-1)] hover:bg-[var(--status-warning-bg)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--status-warning-text)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
+                      disabled={!isOnline}
                       onClick={() => onRequestDeleteComment(node)}
                       title="Hapus balasan"
                       aria-label="Hapus balasan"
-                      className="w-8 h-8 rounded-full bg-[var(--surface-1)] hover:bg-[var(--status-danger-bg)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--status-danger-text)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                      className="w-9 h-9 rounded-full bg-[var(--surface-1)] hover:bg-[var(--status-danger-bg)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--status-danger-text)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-50"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -623,7 +632,7 @@ const CommentNode = memo(function CommentNode({
                 type="button"
                 aria-expanded={!collapsed}
                 onClick={() => setCollapsed((prev) => !prev)}
-                className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--accent-royal)] hover:underline px-2 py-0.5 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer tabular-nums"
+                className="min-h-[34px] inline-flex items-center gap-1 text-[11px] font-bold text-[var(--accent-royal)] hover:underline px-2 py-0.5 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer tabular-nums"
               >
                 {collapsed ? (
                   <>
@@ -648,6 +657,7 @@ const CommentNode = memo(function CommentNode({
                       isLastSibling={idx === node.children.length - 1}
                       thread={thread}
                       isGuest={isGuest}
+                      isOnline={isOnline}
                       normalizedUserEmail={normalizedUserEmail}
                       isAdmin={isAdmin}
                       solutionCommentId={solutionCommentId}
@@ -733,6 +743,9 @@ export default function ThreadDetailModal({
   const hasThreadMenuActions = Boolean(canEditThread || isAdmin || canDeleteThread);
   const isThreadEdited = isRecordEdited(thread?.created_at, thread?.updated_at);
 
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [threadMenuOpen, setThreadMenuOpen] = useState(false);
   const [reactionPickerOpen, setReactionPickerOpen] = useState(false);
 
@@ -783,7 +796,13 @@ export default function ThreadDetailModal({
   const lastTypingSentAtRef = useRef(0);
   const sendingReplyRef = useRef(false);
   const mouseDownOnBackdropRef = useRef(false);
+  const historyPushedRef = useRef(false);
+  const onCloseRef = useRef(onClose);
   const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -791,6 +810,55 @@ export default function ThreadDetailModal({
       isMountedRef.current = false;
     };
   }, []);
+
+  // Pantau status koneksi agar mutasi nonaktif saat offline tanpa menghapus draf
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Sinkronisasi 1 entri history ringan agar tombol Back Android menutup ThreadDetailModal
+  useEffect(() => {
+    if (isGuest || !threadId || typeof window === 'undefined') return undefined;
+
+    if (!historyPushedRef.current) {
+      historyPushedRef.current = true;
+      window.history.pushState(
+        { route: 'forum', overlay: 'thread-detail' },
+        '',
+        '/'
+      );
+    }
+
+    const handlePopState = () => {
+      if (
+        document.querySelector(
+          '[data-confirm-modal="true"], [data-forum-lightbox="true"], [data-avatar-lightbox="true"]'
+        )
+      ) {
+        return;
+      }
+      historyPushedRef.current = false;
+      onCloseRef.current?.();
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      if (historyPushedRef.current) {
+        historyPushedRef.current = false;
+        if (window.history.state?.overlay === 'thread-detail') {
+          window.history.replaceState({ route: 'forum' }, '', '/');
+        }
+      }
+    };
+  }, [isGuest, threadId]);
 
   // Tutup menu konteks ⋮ saat klik di luar
   useEffect(() => {
@@ -998,7 +1066,13 @@ export default function ThreadDetailModal({
   }, [isGuest, threadId, normalizedUserEmail]);
 
   const broadcastTypingSignal = useCallback(() => {
-    if (isGuest || !normalizedUserEmail || !typingChannelRef.current || !isSupabaseConfigured) {
+    if (
+      isGuest ||
+      !isOnline ||
+      !normalizedUserEmail ||
+      !typingChannelRef.current ||
+      !isSupabaseConfigured
+    ) {
       return;
     }
     const now = Date.now();
@@ -1021,7 +1095,7 @@ export default function ThreadDetailModal({
         },
       })
       .catch(() => {});
-  }, [isGuest, normalizedUserEmail, isAnonymousReply, currentUserName, userEmail]);
+  }, [isGuest, isOnline, normalizedUserEmail, isAnonymousReply, currentUserName, userEmail]);
 
   // Listener keyboard diam-diam dengan stacking guard
   useEffect(() => {
@@ -1204,10 +1278,15 @@ export default function ThreadDetailModal({
 
   const handleClickReaction = useCallback(
     (reactionKey) => {
+      if (!isOnline) {
+        notifyAlert?.('Offline. Coba lagi saat online.', 'warning');
+        return;
+      }
+      triggerHaptic(10);
       setReactionPickerOpen(false);
       onToggleReaction?.(thread.id, reactionKey);
     },
-    [onToggleReaction, thread?.id]
+    [isOnline, notifyAlert, onToggleReaction, thread?.id]
   );
 
   const topAgreedCommentId = useMemo(() => {
@@ -1436,6 +1515,10 @@ export default function ThreadDetailModal({
   const handleSaveThreadChanges = async (e) => {
     e?.preventDefault();
     if (savingThreadEdit) return;
+    if (!isOnline) {
+      notifyAlert?.('Offline. Perubahan tersimpan sementara, coba lagi saat online.', 'warning');
+      return;
+    }
 
     let candidateLinks = [...editLinks];
     if (editLinkInput.trim()) {
@@ -1483,6 +1566,10 @@ export default function ThreadDetailModal({
   const handleConfirmEditComment = useCallback(
     async (comment) => {
       if (savingCommentEdit) return;
+      if (!isOnline) {
+        notifyAlert?.('Offline. Simpan saat koneksi aktif.', 'warning');
+        return;
+      }
       setSavingCommentEdit(true);
       try {
         const ok = await onSaveEditComment(comment, editingCommentText);
@@ -1494,7 +1581,7 @@ export default function ThreadDetailModal({
         if (isMountedRef.current) setSavingCommentEdit(false);
       }
     },
-    [savingCommentEdit, onSaveEditComment, editingCommentText]
+    [savingCommentEdit, isOnline, notifyAlert, onSaveEditComment, editingCommentText]
   );
 
   // Handlers Balas & Kutip Komentar
@@ -1587,6 +1674,11 @@ export default function ThreadDetailModal({
       return;
     }
 
+    if (!isOnline) {
+      notifyAlert?.('Offline. Draf balasan tersimpan lokal.', 'warning');
+      return;
+    }
+
     if (!replyText.trim()) {
       notifyAlert?.('Balasan tidak boleh kosong.', 'error');
       return;
@@ -1601,6 +1693,7 @@ export default function ThreadDetailModal({
         rawParentId !== null && !String(rawParentId).startsWith('temp-') ? rawParentId : null;
       const ok = await onAddComment(thread, replyText, parentId, isAnonymousReply);
       if (ok && isMountedRef.current) {
+        triggerHaptic(10);
         setReplyText('');
         setReplyTarget(null);
         setIsAnonymousReply(false);
@@ -1661,7 +1754,7 @@ export default function ThreadDetailModal({
     : 'Tidak ada diskusi berikutnya';
 
   const replyLen = replyText.length;
-  const isReplyReady = Boolean(replyText.trim()) && !sendingReply;
+  const isReplyReady = Boolean(replyText.trim()) && !sendingReply && isOnline;
   const counterColorCls =
     replyLen > 2950
       ? 'text-[var(--status-danger-text)] font-extrabold'
@@ -1686,11 +1779,11 @@ export default function ThreadDetailModal({
           onClose();
         }
       }}
-      className="fixed inset-0 z-50 portal-modal-backdrop flex items-center justify-center p-2 sm:p-5 animate-fade-in"
+      className="fixed inset-0 z-50 portal-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-5 animate-fade-in"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="surface-overlay w-full max-w-3xl max-h-[90vh] rounded-2xl sm:rounded-3xl ring-1 ring-[#38BDF8]/30 flex flex-col overflow-hidden animate-card-enter"
+        className="surface-overlay w-full max-w-3xl h-[100dvh] sm:h-auto sm:max-h-[90dvh] rounded-none sm:rounded-3xl ring-1 ring-[#38BDF8]/30 flex flex-col overflow-hidden animate-sheet-up sm:animate-card-enter"
       >
         {/* Garis Aksen Semantik */}
         <div
@@ -1698,8 +1791,8 @@ export default function ThreadDetailModal({
           className={`h-[2.5px] w-full bg-gradient-to-r ${topAccentLine} shrink-0`}
         />
 
-        {/* STICKY HEADER */}
-        <div className="px-4 sm:px-5 py-3 border-b border-[var(--border-widget)] bg-transparent flex items-center justify-between gap-2 shrink-0">
+        {/* STICKY HEADER (dengan safe-area top pada layar mobile penuh) */}
+        <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 pt-safe border-b border-[var(--border-widget)] bg-transparent flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             <div className="inline-flex items-center rounded-full bg-[var(--surface-sub)] border border-[var(--border-widget)] p-0.5 shrink-0">
               <button
@@ -1708,7 +1801,7 @@ export default function ThreadDetailModal({
                 disabled={!hasPrevThread}
                 aria-label={prevTooltip}
                 title={prevTooltip}
-                className="w-7 h-7 rounded-full text-[var(--text-primary)] hover:bg-[var(--bg-muted)] hover:text-[var(--accent-royal)] disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                className="w-9 h-9 sm:w-8 sm:h-8 rounded-full text-[var(--text-primary)] hover:bg-[var(--bg-muted)] hover:text-[var(--accent-royal)] disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -1718,7 +1811,7 @@ export default function ThreadDetailModal({
                 disabled={!hasNextThread}
                 aria-label={nextTooltip}
                 title={nextTooltip}
-                className="w-7 h-7 rounded-full text-[var(--text-primary)] hover:bg-[var(--bg-muted)] hover:text-[var(--accent-royal)] disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                className="w-9 h-9 sm:w-8 sm:h-8 rounded-full text-[var(--text-primary)] hover:bg-[var(--bg-muted)] hover:text-[var(--accent-royal)] disabled:opacity-35 disabled:pointer-events-none flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -1735,7 +1828,7 @@ export default function ThreadDetailModal({
             )}
 
             <span
-              className={`text-[10.5px] font-bold px-2.5 py-0.5 rounded-full border shrink-0 max-w-[200px] sm:max-w-[260px] truncate ${badgeSpec.styleCls}`}
+              className={`text-[10.5px] font-bold px-2.5 py-0.5 rounded-full border shrink-0 max-w-[180px] sm:max-w-[260px] truncate ${badgeSpec.styleCls}`}
             >
               {badgeSpec.breadcrumbLabel}
             </span>
@@ -1770,7 +1863,7 @@ export default function ThreadDetailModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup detail diskusi"
-            className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 shrink-0 cursor-pointer"
+            className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1883,7 +1976,7 @@ export default function ThreadDetailModal({
                         aria-label="Opsi diskusi"
                         title="Opsi diskusi"
                         onClick={() => setThreadMenuOpen((prev) => !prev)}
-                        className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                        className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
                       >
                         <MoreVertical className="w-4 h-4" />
                       </button>
@@ -1898,7 +1991,7 @@ export default function ThreadDetailModal({
                               type="button"
                               role="menuitem"
                               onClick={handleStartEditThread}
-                              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                              className="w-full min-h-[40px] flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
                             >
                               <Edit3 className="w-3.5 h-3.5 text-[var(--status-warning-text)]" />
                               <span>Edit</span>
@@ -1910,11 +2003,12 @@ export default function ThreadDetailModal({
                               <button
                                 type="button"
                                 role="menuitem"
+                                disabled={!isOnline}
                                 onClick={() => {
                                   setThreadMenuOpen(false);
                                   onTogglePin(thread);
                                 }}
-                                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                                className="w-full min-h-[40px] flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer disabled:opacity-50"
                               >
                                 <Pin className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                                 <span>{thread.is_pinned ? 'Lepas Semat' : 'Sematkan'}</span>
@@ -1923,11 +2017,12 @@ export default function ThreadDetailModal({
                               <button
                                 type="button"
                                 role="menuitem"
+                                disabled={!isOnline}
                                 onClick={() => {
                                   setThreadMenuOpen(false);
                                   onToggleLock(thread);
                                 }}
-                                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                                className="w-full min-h-[40px] flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer disabled:opacity-50"
                               >
                                 {thread.is_locked ? (
                                   <Unlock className="w-3.5 h-3.5 text-[var(--status-warning-text)]" />
@@ -1943,11 +2038,12 @@ export default function ThreadDetailModal({
                             <button
                               type="button"
                               role="menuitem"
+                              disabled={!isOnline}
                               onClick={() => {
                                 setThreadMenuOpen(false);
                                 onRequestDeleteThread(thread);
                               }}
-                              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer"
+                              className="w-full min-h-[40px] flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer disabled:opacity-50"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                               <span>Hapus</span>
@@ -1973,7 +2069,7 @@ export default function ThreadDetailModal({
                         aria-label="Judul diskusi"
                         onChange={(e) => setEditJudul(e.target.value)}
                         placeholder="Judul diskusi..."
-                        className="w-full px-3.5 py-2 pr-16 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                        className="w-full px-3.5 py-2.5 pr-16 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                       />
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
                         {editJudul.length}/{MAX_JUDUL_LENGTH}
@@ -1986,25 +2082,25 @@ export default function ThreadDetailModal({
                           type="button"
                           onClick={() => handleInsertEditSnippet('**', '**', 'teks')}
                           aria-label="Teks tebal"
-                          className="btn-ghost px-2 py-1 text-[11px]"
+                          className="btn-ghost min-h-[36px] px-2.5 py-1 text-[11px]"
                         >
-                          <Bold className="w-3 h-3" />
+                          <Bold className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
                           onClick={() => handleInsertEditSnippet('`', '`', 'kode')}
                           aria-label="Teks kode"
-                          className="btn-ghost px-2 py-1 text-[11px]"
+                          className="btn-ghost min-h-[36px] px-2.5 py-1 text-[11px]"
                         >
-                          <Code className="w-3 h-3" />
+                          <Code className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
                           onClick={() => handleInsertEditSnippet('\n> ', '', 'kutipan')}
                           aria-label="Kutipan"
-                          className="btn-ghost px-2 py-1 text-[11px]"
+                          className="btn-ghost min-h-[36px] px-2.5 py-1 text-[11px]"
                         >
-                          <Quote className="w-3 h-3" />
+                          <Quote className="w-3.5 h-3.5" />
                         </button>
                       </div>
 
@@ -2020,7 +2116,7 @@ export default function ThreadDetailModal({
                             type="button"
                             aria-pressed={editComposerTab === 'write'}
                             onClick={() => setEditComposerTab('write')}
-                            className={`relative z-10 px-2.5 py-0.5 rounded-md text-[10.5px] font-extrabold transition-colors duration-150 cursor-pointer ${
+                            className={`relative z-10 px-2.5 py-1 rounded-md text-[10.5px] font-extrabold transition-colors duration-150 cursor-pointer ${
                               editComposerTab === 'write'
                                 ? 'text-white'
                                 : 'text-[var(--text-secondary)]'
@@ -2032,7 +2128,7 @@ export default function ThreadDetailModal({
                             type="button"
                             aria-pressed={editComposerTab === 'preview'}
                             onClick={() => setEditComposerTab('preview')}
-                            className={`relative z-10 px-2.5 py-0.5 rounded-md text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
+                            className={`relative z-10 px-2.5 py-1 rounded-md text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
                               editComposerTab === 'preview'
                                 ? 'text-white'
                                 : 'text-[var(--text-secondary)]'
@@ -2067,7 +2163,7 @@ export default function ThreadDetailModal({
                         value={editKonten}
                         aria-label="Konten diskusi"
                         onChange={(e) => setEditKonten(e.target.value)}
-                        className="w-full p-3 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150 animate-fade-in"
+                        className="w-full p-3 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150 animate-fade-in"
                       />
                     )}
 
@@ -2083,7 +2179,7 @@ export default function ThreadDetailModal({
                         <button
                           type="button"
                           onClick={() => setShowEditUploadHelper((prev) => !prev)}
-                          className="btn-ghost text-[11px] px-2 py-0.5"
+                          className="btn-ghost min-h-[34px] text-[11px] px-2.5 py-1"
                         >
                           <UploadCloud className="w-3 h-3" />
                           <span>{showEditUploadHelper ? 'Tutup Host' : 'Host Upload'}</span>
@@ -2098,7 +2194,7 @@ export default function ThreadDetailModal({
                               href={plat.url}
                               target="_blank"
                               rel="noopener noreferrer nofollow"
-                              className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-bold inline-flex items-center gap-1 ${plat.badgeCls}`}
+                              className={`px-2 py-1 rounded-lg border text-[10.5px] font-bold inline-flex items-center gap-1 ${plat.badgeCls}`}
                             >
                               <span>{plat.name}</span>
                               <ExternalLink className="w-2.5 h-2.5" />
@@ -2115,6 +2211,7 @@ export default function ThreadDetailModal({
                               <input
                                 ref={editLinkInputRef}
                                 type="url"
+                                inputMode="url"
                                 value={editLinkInput}
                                 aria-label="Tambah atau ubah link lampiran"
                                 onChange={(e) => setEditLinkInput(e.target.value)}
@@ -2129,7 +2226,7 @@ export default function ThreadDetailModal({
                                   }
                                 }}
                                 placeholder="Tempel link HTTPS..."
-                                className={`w-full pl-8 pr-20 py-1.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-150 ${
+                                className={`w-full pl-8 pr-20 py-2 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border rounded-xl text-base sm:text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-150 ${
                                   !editLinkValidation.empty && !editLinkValidation.valid
                                     ? 'border-[var(--status-danger-text)] focus:ring-[var(--status-danger-border)]'
                                     : 'border-[var(--border-strong)] focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)]'
@@ -2147,7 +2244,7 @@ export default function ThreadDetailModal({
                               disabled={editLinkValidation.empty || !editLinkValidation.valid}
                               onClick={handleCommitEditLink}
                               aria-label="Simpan lampiran"
-                              className="btn-primary px-2.5 py-1.5 text-xs shrink-0 disabled:opacity-45"
+                              className="btn-primary min-h-[40px] px-3 py-2 text-xs shrink-0 disabled:opacity-45"
                             >
                               {editingEditLinkIdx !== null ? (
                                 <Check className="w-3.5 h-3.5" />
@@ -2164,7 +2261,7 @@ export default function ThreadDetailModal({
                                   setEditLinkInput('');
                                 }}
                                 aria-label="Batal edit link"
-                                className="btn-ghost w-8 h-8 p-0 shrink-0"
+                                className="btn-ghost w-10 h-10 p-0 shrink-0"
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>
@@ -2206,17 +2303,17 @@ export default function ThreadDetailModal({
                                     type="button"
                                     onClick={() => handleStartEditAttachedLink(idx)}
                                     aria-label="Edit lampiran"
-                                    className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--status-warning-text)] hover:bg-[var(--status-warning-bg)] transition-colors duration-150 cursor-pointer"
+                                    className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--status-warning-text)] hover:bg-[var(--status-warning-bg)] transition-colors duration-150 cursor-pointer"
                                   >
-                                    <Edit3 className="w-3 h-3" />
+                                    <Edit3 className="w-3.5 h-3.5" />
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => handleRemoveEditLink(idx)}
                                     aria-label="Hapus lampiran"
-                                    className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] transition-colors duration-150 cursor-pointer"
+                                    className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] transition-colors duration-150 cursor-pointer"
                                   >
-                                    <Trash2 className="w-3 h-3" />
+                                    <Trash2 className="w-3.5 h-3.5" />
                                   </button>
                                 </div>
                               </div>
@@ -2236,14 +2333,14 @@ export default function ThreadDetailModal({
                         type="button"
                         onClick={() => setIsEditingThread(false)}
                         disabled={savingThreadEdit}
-                        className="btn-ghost px-3 py-1.5 text-xs"
+                        className="btn-ghost min-h-[40px] px-3.5 py-2 text-xs"
                       >
                         Batal
                       </button>
                       <button
                         type="submit"
-                        disabled={savingThreadEdit}
-                        className="btn-success tactile-btn px-4 py-1.5 text-xs"
+                        disabled={savingThreadEdit || !isOnline}
+                        className="btn-success tactile-btn min-h-[40px] px-4 py-2 text-xs"
                       >
                         {savingThreadEdit ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2285,6 +2382,7 @@ export default function ThreadDetailModal({
                     <button
                       type="button"
                       aria-pressed={isUpvoted}
+                      disabled={!isOnline}
                       onClick={(e) => onToggleUpvote(e, thread)}
                       title={supportLabel}
                       aria-label={
@@ -2292,7 +2390,7 @@ export default function ThreadDetailModal({
                           ? `Batalkan dukungan (${supportLabel})`
                           : `Beri dukungan (${supportLabel})`
                       }
-                      className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer ${
+                      className={`min-h-[38px] inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-50 ${
                         isUpvoted
                           ? UPVOTE_BUTTON_CLASSES.active
                           : UPVOTE_BUTTON_CLASSES.inactive
@@ -2314,10 +2412,11 @@ export default function ThreadDetailModal({
                         key={item.key}
                         type="button"
                         aria-pressed={item.isMine}
+                        disabled={!isOnline}
                         aria-label={item.tooltipText}
                         title={item.tooltipText}
                         onClick={() => handleClickReaction(item.key)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer ${
+                        className={`min-h-[38px] inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-50 ${
                           item.isMine
                             ? item.tintCls
                             : 'bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] text-[var(--text-primary)] border-[var(--border-widget)]'
@@ -2333,16 +2432,17 @@ export default function ThreadDetailModal({
                         type="button"
                         aria-expanded={reactionPickerOpen}
                         aria-haspopup="menu"
+                        disabled={!isOnline}
                         aria-label="Tambah reaksi emoji"
                         title="Tambah reaksi"
                         onClick={() => setReactionPickerOpen((prev) => !prev)}
-                        className={`w-8 h-8 rounded-full border inline-flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer ${
+                        className={`w-9 h-9 rounded-full border inline-flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-50 ${
                           reactionPickerOpen
                             ? 'badge-royal'
                             : 'bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] border-[var(--border-widget)]'
                         }`}
                       >
-                        <SmilePlus className="w-3.5 h-3.5" />
+                        <SmilePlus className="w-4 h-4" />
                       </button>
 
                       {reactionPickerOpen && (
@@ -2363,7 +2463,7 @@ export default function ThreadDetailModal({
                                 aria-label={meta?.tooltipText || item.label}
                                 title={meta?.tooltipText || item.label}
                                 onClick={() => handleClickReaction(item.key)}
-                                className={`w-8 h-8 rounded-xl text-base inline-flex items-center justify-center transition-transform duration-150 hover:scale-110 active:scale-95 cursor-pointer ${
+                                className={`w-9 h-9 rounded-xl text-base inline-flex items-center justify-center transition-transform duration-150 hover:scale-110 active:scale-95 cursor-pointer ${
                                   active
                                     ? 'bg-[var(--accent-royal-soft)] ring-1 ring-[var(--accent-royal)]'
                                     : 'hover:bg-[var(--surface-sub)]'
@@ -2385,7 +2485,7 @@ export default function ThreadDetailModal({
                       onClick={(e) => onToggleBookmark(e, thread.id)}
                       title={isBookmarked ? 'Hapus dari tersimpan' : 'Simpan diskusi'}
                       aria-label={isBookmarked ? 'Hapus dari tersimpan' : 'Simpan diskusi'}
-                      className={`px-2.5 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1 transition-colors duration-150 active:scale-95 cursor-pointer ${
+                      className={`min-h-[38px] px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1 transition-colors duration-150 active:scale-95 cursor-pointer ${
                         isBookmarked ? 'badge-royal' : 'btn-ghost'
                       }`}
                     >
@@ -2402,12 +2502,12 @@ export default function ThreadDetailModal({
                     <button
                       type="button"
                       onClick={(e) => onShareThreadInfo(e, thread)}
-                      title="Salin link"
-                      aria-label="Salin link diskusi"
-                      className="btn-ghost px-2.5 py-1.5 rounded-full text-xs active:scale-95"
+                      title="Bagikan diskusi"
+                      aria-label="Bagikan diskusi"
+                      className="btn-ghost min-h-[38px] px-3 py-1.5 rounded-full text-xs active:scale-95"
                     >
                       <Share2 className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Salin</span>
+                      <span className="hidden sm:inline">Bagikan</span>
                     </button>
                   </div>
                 </div>
@@ -2430,7 +2530,7 @@ export default function ThreadDetailModal({
                       type="button"
                       aria-pressed={onlyAgreedComments}
                       onClick={() => setOnlyAgreedComments((prev) => !prev)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors duration-150 cursor-pointer tabular-nums ${
+                      className={`min-h-[36px] px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors duration-150 cursor-pointer tabular-nums ${
                         onlyAgreedComments ? 'badge-success' : 'btn-ghost'
                       }`}
                     >
@@ -2438,7 +2538,7 @@ export default function ThreadDetailModal({
                     </button>
                   )}
 
-                  <div className="inline-flex items-center gap-1 bg-[var(--surface-sub)] border border-[var(--border-widget)] rounded-full px-2.5 py-1">
+                  <div className="inline-flex items-center gap-1 min-h-[36px] bg-[var(--surface-sub)] border border-[var(--border-widget)] rounded-full px-2.5 py-1">
                     <ArrowDownUp className="w-3 h-3 text-[var(--text-muted)]" />
                     <select
                       value={commentSort}
@@ -2570,6 +2670,7 @@ export default function ThreadDetailModal({
                       isLastSibling={idx === commentTree.length - 1}
                       thread={thread}
                       isGuest={isGuest}
+                      isOnline={isOnline}
                       normalizedUserEmail={normalizedUserEmail}
                       isAdmin={isAdmin}
                       solutionCommentId={solutionCommentId}
@@ -2599,14 +2700,21 @@ export default function ThreadDetailModal({
           </div>
         </div>
 
-        {/* STICKY FOOTER COMPOSER BALASAN */}
+        {/* STICKY FOOTER COMPOSER BALASAN (dengan safe-area bottom untuk gesture bar) */}
         <div
-          className={`px-4 sm:px-5 py-3 border-t shrink-0 space-y-2 transition-colors duration-150 ${
+          className={`px-3.5 sm:px-5 py-3 pb-safe border-t shrink-0 space-y-2 transition-colors duration-150 ${
             isAnonymousReply
               ? 'border-[#6366F1]/50 bg-[#F5F6FF] dark:bg-[#141936]'
               : 'border-[var(--border-widget)] bg-[var(--surface-sub)]'
           }`}
         >
+          {!isOnline && (
+            <div className="badge-warning px-3 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5">
+              <WifiOff className="w-3.5 h-3.5 shrink-0" />
+              <span>Offline. Draf balasan tersimpan lokal.</span>
+            </div>
+          )}
+
           {typingNamesList.length > 0 && (
             <div
               role="status"
@@ -2641,7 +2749,7 @@ export default function ThreadDetailModal({
                         type="button"
                         onClick={() => setReplyTarget(null)}
                         aria-label="Batalkan target balasan"
-                        className="w-5 h-5 rounded-full hover:bg-[var(--surface-1)] flex items-center justify-center cursor-pointer shrink-0 transition-colors duration-150"
+                        className="w-6 h-6 rounded-full hover:bg-[var(--surface-1)] flex items-center justify-center cursor-pointer shrink-0 transition-colors duration-150"
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -2663,30 +2771,30 @@ export default function ThreadDetailModal({
                     type="button"
                     onClick={() => handleInsertReplySnippet('**', '**', 'teks')}
                     aria-label="Teks tebal"
-                    className="btn-ghost px-2 py-1 text-[11px]"
+                    className="btn-ghost min-h-[34px] px-2.5 py-1 text-[11px]"
                   >
-                    <Bold className="w-3 h-3" />
+                    <Bold className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={() => handleInsertReplySnippet('`', '`', 'kode')}
                     aria-label="Teks kode"
-                    className="btn-ghost px-2 py-1 text-[11px]"
+                    className="btn-ghost min-h-[34px] px-2.5 py-1 text-[11px]"
                   >
-                    <Code className="w-3 h-3" />
+                    <Code className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={() => handleInsertReplySnippet('\n> ', '', 'kutipan')}
                     aria-label="Kutipan"
-                    className="btn-ghost px-2 py-1 text-[11px]"
+                    className="btn-ghost min-h-[34px] px-2.5 py-1 text-[11px]"
                   >
-                    <Quote className="w-3 h-3" />
+                    <Quote className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={() => handleInsertReplySnippet('@', '', '')}
-                    className="btn-ghost px-2 py-1 text-[11px]"
+                    className="btn-ghost min-h-[34px] px-2.5 py-1 text-[11px]"
                   >
                     @Mention
                   </button>
@@ -2696,7 +2804,7 @@ export default function ThreadDetailModal({
                     role="switch"
                     aria-checked={isAnonymousReply}
                     onClick={() => setIsAnonymousReply((prev) => !prev)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border inline-flex items-center gap-1 transition-colors duration-150 active:scale-95 cursor-pointer ${
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold border inline-flex items-center gap-1 transition-colors duration-150 active:scale-95 cursor-pointer ${
                       isAnonymousReply
                         ? 'bg-[#4F46E5] text-white border-[#6366F1] dark:bg-[#1B1F44] dark:text-[#A5B4FC] dark:border-[#6366F1]'
                         : 'bg-[var(--surface-1)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:text-[var(--text-primary)]'
@@ -2719,7 +2827,7 @@ export default function ThreadDetailModal({
                       type="button"
                       aria-pressed={replyTab === 'write'}
                       onClick={() => setReplyTab('write')}
-                      className={`relative z-10 px-2.5 py-0.5 rounded-md text-[10.5px] font-extrabold transition-colors duration-150 cursor-pointer ${
+                      className={`relative z-10 px-2.5 py-1 rounded-md text-[10.5px] font-extrabold transition-colors duration-150 cursor-pointer ${
                         replyTab === 'write'
                           ? 'text-white'
                           : 'text-[var(--text-secondary)]'
@@ -2731,7 +2839,7 @@ export default function ThreadDetailModal({
                       type="button"
                       aria-pressed={replyTab === 'preview'}
                       onClick={() => setReplyTab('preview')}
-                      className={`relative z-10 px-2.5 py-0.5 rounded-md text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
+                      className={`relative z-10 px-2.5 py-1 rounded-md text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
                         replyTab === 'preview'
                           ? 'text-white'
                           : 'text-[var(--text-secondary)]'
@@ -2771,7 +2879,7 @@ export default function ThreadDetailModal({
                             e.preventDefault();
                             handleSelectReplyMention(cand);
                           }}
-                          className={`w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 transition-colors duration-150 cursor-pointer ${
+                          className={`w-full min-h-[40px] px-3 py-1.5 text-left flex items-center justify-between gap-2 transition-colors duration-150 cursor-pointer ${
                             active
                               ? 'bg-[var(--accent-royal-soft)]'
                               : 'hover:bg-[var(--surface-sub)]'
@@ -2840,6 +2948,7 @@ export default function ThreadDetailModal({
                     key="reply-write"
                     ref={replyTextareaRef}
                     rows="2"
+                    enterKeyHint="send"
                     maxLength={MAX_COMMENT_LENGTH}
                     value={replyText}
                     aria-label="Tulis balasan"
@@ -2908,7 +3017,7 @@ export default function ThreadDetailModal({
                         ? `Balas ${replyTarget.authorName}...`
                         : 'Tulis balasan... (@mention)'
                     }
-                    className={`flex-1 p-3 bg-[var(--surface-1)] border rounded-2xl text-xs sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 resize-none transition-colors duration-150 animate-fade-in ${
+                    className={`flex-1 p-3 bg-[var(--surface-1)] border rounded-2xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 resize-none transition-colors duration-150 animate-fade-in ${
                       isAnonymousReply
                         ? 'border-[#6366F1] ring-1 ring-[#6366F1]/35 focus:ring-[#6366F1]/45 focus:border-[#6366F1]'
                         : 'border-[var(--border-strong)] focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)]'
@@ -2919,7 +3028,7 @@ export default function ThreadDetailModal({
                 <button
                   type="submit"
                   disabled={!isReplyReady}
-                  className={`px-4 py-3 rounded-2xl text-xs font-extrabold shrink-0 inline-flex items-center justify-center gap-1.5 transition-colors duration-150 ${
+                  className={`min-h-[44px] px-4 py-3 rounded-2xl text-xs font-extrabold shrink-0 inline-flex items-center justify-center gap-1.5 transition-colors duration-150 ${
                     isReplyReady
                       ? 'btn-primary tactile-btn'
                       : 'bg-[var(--bg-muted)] text-[var(--text-muted)] border border-[var(--border-solid)] cursor-not-allowed'

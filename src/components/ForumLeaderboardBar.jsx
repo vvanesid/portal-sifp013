@@ -16,6 +16,7 @@ import {
   normalizeEmail,
   resolveCanonicalDisplayName,
   sanitizeAvatarUrl,
+  triggerHaptic,
 } from '../utils/portalUtils';
 import {
   SCORE_MIN_LENGTHS,
@@ -225,7 +226,7 @@ function ForumLeaderboardBar({
           type="button"
           onClick={() => setShowPointInfo(false)}
           aria-label="Tutup bobot poin"
-          className="w-8 h-8 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+          className="w-9 h-9 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -273,7 +274,7 @@ function ForumLeaderboardBar({
             aria-label="Info bobot poin"
             onClick={() => setShowPointInfo((prev) => !prev)}
             title="Bobot poin"
-            className="w-8 h-8 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+            className="w-9 h-9 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
           >
             <HelpCircle className="w-3.5 h-3.5" />
           </button>
@@ -377,7 +378,7 @@ function ForumLeaderboardBar({
                   handleOpenContributorProfile(profilePayload);
                 }
               }}
-              className={`group w-full px-2.5 py-2 rounded-xl border text-left overflow-hidden active:scale-[0.98] cursor-pointer flex items-center gap-2 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${rowStateCls}`}
+              className={`group w-full min-h-[48px] px-2.5 py-2 rounded-xl border text-left overflow-hidden active:scale-[0.98] cursor-pointer flex items-center gap-2 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${rowStateCls}`}
             >
               <span
                 aria-label={`Peringkat ${idx + 1}`}
@@ -449,18 +450,19 @@ function ForumLeaderboardBar({
                     title={isSelected ? 'Hapus filter' : `Filter diskusi ${safeName}`}
                     onClick={(e) => {
                       e.stopPropagation();
+                      triggerHaptic(8);
                       onSelectAuthor(isSelected ? '' : filterValue);
                     }}
-                    className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition-colors duration-150 active:scale-95 cursor-pointer ${
+                    className={`w-9 h-9 lg:w-7 lg:h-7 rounded-lg border flex items-center justify-center shrink-0 transition-colors duration-150 active:scale-95 cursor-pointer ${
                       isSelected
                         ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)]'
                         : 'bg-[var(--surface-1)] hover:bg-[var(--accent-royal-soft)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] border-[var(--border-widget)]'
                     }`}
                   >
                     {isSelected ? (
-                      <X className="w-3 h-3" />
+                      <X className="w-3.5 h-3.5 lg:w-3 lg:h-3" />
                     ) : (
-                      <Filter className="w-3 h-3" />
+                      <Filter className="w-3.5 h-3.5 lg:w-3 lg:h-3" />
                     )}
                   </button>
                 )}
@@ -473,7 +475,7 @@ function ForumLeaderboardBar({
                     e.stopPropagation();
                     handleOpenContributorProfile(profilePayload);
                   }}
-                  className="w-7 h-7 rounded-lg bg-[var(--surface-1)] hover:bg-[var(--accent-royal-soft)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                  className="w-9 h-9 lg:w-7 lg:h-7 rounded-lg bg-[var(--surface-1)] hover:bg-[var(--accent-royal-soft)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
                 >
                   {typeof onSelectAuthor === 'function' ? (
                     <UserRound className="w-3.5 h-3.5" />
@@ -508,8 +510,11 @@ function ForumLeaderboardBar({
           <button
             type="button"
             aria-expanded={expanded}
-            onClick={() => setExpanded((prev) => !prev)}
-            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left bg-transparent hover:bg-[var(--surface-sub)] transition-colors duration-150 cursor-pointer"
+            onClick={() => {
+              triggerHaptic(8);
+              setExpanded((prev) => !prev);
+            }}
+            className="w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left bg-transparent hover:bg-[var(--surface-sub)] transition-colors duration-150 cursor-pointer"
           >
             <div className="flex items-center gap-2 min-w-0">
               <Trophy className="w-4 h-4 text-[var(--status-warning-text)] shrink-0" />
@@ -566,7 +571,7 @@ function ForumLeaderboardBar({
                           aria-expanded={showPointInfo}
                           aria-label="Info bobot poin"
                           onClick={() => setShowPointInfo((prev) => !prev)}
-                          className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 cursor-pointer"
+                          className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 cursor-pointer"
                         >
                           <HelpCircle className="w-3.5 h-3.5" />
                         </button>
@@ -574,8 +579,11 @@ function ForumLeaderboardBar({
                       {selectedAuthor && (
                         <button
                           type="button"
-                          onClick={() => onSelectAuthor?.('')}
-                          className="badge-danger text-[10px] font-bold px-2 py-1 rounded-full inline-flex items-center gap-0.5 transition-colors duration-150 cursor-pointer"
+                          onClick={() => {
+                            triggerHaptic(8);
+                            onSelectAuthor?.('');
+                          }}
+                          className="badge-danger min-h-[36px] text-[10px] font-bold px-2.5 py-1 rounded-full inline-flex items-center gap-0.5 transition-colors duration-150 cursor-pointer"
                         >
                           <X className="w-3 h-3" />
                           <span>Reset</span>
@@ -610,8 +618,11 @@ function ForumLeaderboardBar({
           {selectedAuthor && (
             <button
               type="button"
-              onClick={() => onSelectAuthor?.('')}
-              className="badge-danger text-[10px] font-bold px-2 py-1 rounded-full inline-flex items-center gap-0.5 transition-colors duration-150 cursor-pointer"
+              onClick={() => {
+                triggerHaptic(8);
+                onSelectAuthor?.('');
+              }}
+              className="badge-danger min-h-[36px] text-[10px] font-bold px-2.5 py-1 rounded-full inline-flex items-center gap-0.5 transition-colors duration-150 cursor-pointer"
             >
               <X className="w-3 h-3" />
               <span>Reset</span>
@@ -624,7 +635,7 @@ function ForumLeaderboardBar({
               aria-label="Info bobot poin"
               onClick={() => setShowPointInfo((prev) => !prev)}
               title="Bobot poin"
-              className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+              className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
             >
               <HelpCircle className="w-3.5 h-3.5" />
             </button>

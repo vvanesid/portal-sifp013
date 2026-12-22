@@ -60,11 +60,29 @@
       ]
     },
     {
-      "source": "/(index.html|sw.js|manifest.webmanifest|theme-init.js)",
+      "source": "/(index.html|offline.html|sw.js|manifest.webmanifest|theme-init.js)",
       "headers": [
         {
           "key": "Cache-Control",
           "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/manifest.webmanifest",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/manifest+json; charset=utf-8"
+        }
+      ]
+    },
+    {
+      "source": "/sw.js",
+      "headers": [
+        {
+          "key": "Service-Worker-Allowed",
+          "value": "/"
         }
       ]
     },
@@ -143,7 +161,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|sw\\.js$|manifest\\.webmanifest$|theme-init\\.js$|favicon\\.svg$|icons\\.svg$|pwa-icon\\.svg$).*)",
+      "source": "/((?!api/|assets/|sw\\.js$|manifest\\.webmanifest$|offline\\.html$|theme-init\\.js$|favicon\\.svg$|icons\\.svg$|pwa-icon\\.svg$|pwa-192x192\\.png$|pwa-512x512\\.png$|pwa-maskable-512x512\\.png$|apple-touch-icon\\.png$|robots\\.txt$).*)",
       "destination": "/index.html"
     }
   ]

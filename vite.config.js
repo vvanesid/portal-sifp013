@@ -9,6 +9,36 @@ const DEV_SECURITY_HEADERS = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
 };
 
+const NO_CACHE_HEADER = 'no-cache, no-store, must-revalidate';
+
+function applyPwaHeaders(req, res, next) {
+  const pathname = String(req.url || '').split('?')[0];
+
+  if (pathname === '/manifest.webmanifest') {
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', NO_CACHE_HEADER);
+  } else if (pathname === '/sw.js') {
+    res.setHeader('Service-Worker-Allowed', '/');
+    res.setHeader('Cache-Control', NO_CACHE_HEADER);
+  } else if (pathname === '/offline.html' || pathname === '/theme-init.js') {
+    res.setHeader('Cache-Control', NO_CACHE_HEADER);
+  }
+
+  next();
+}
+
+function pwaStaticHeadersPlugin() {
+  return {
+    name: 'pwa-static-headers-middleware',
+    configureServer(server) {
+      server.middlewares.use(applyPwaHeaders);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(applyPwaHeaders);
+    },
+  };
+}
+
 function localApiUploadPlugin() {
   return {
     name: 'local-api-upload-middleware',
@@ -17,6 +47,8 @@ function localApiUploadPlugin() {
         if (req.url && req.url !== '/' && !req.url.startsWith('/?')) {
           return next();
         }
+
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
 
         res.status = (code) => {
           if (!res.headersSent) {
@@ -76,7 +108,7 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
-    plugins: [react(), tailwindcss(), localApiUploadPlugin()],
+    plugins: [react(), tailwindcss(), pwaStaticHeadersPlugin(), localApiUploadPlugin()],
     server: {
       headers: DEV_SECURITY_HEADERS,
     },

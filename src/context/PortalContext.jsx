@@ -3,6 +3,7 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   MAX_RANDOMIZER_HISTORY,
   PORTAL_EVENTS,
+  PORTAL_IDENTITY,
   createDebouncedFn,
   emitPortalEvent,
   evaluateRouteAccess,
@@ -40,6 +41,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const EMPTY_ARRAY = [];
 const EMPTY_MAP = {};
 
+const DEFAULT_ACTIVE_SEMESTER = PORTAL_IDENTITY.activeSemester;
+const DEFAULT_SEMESTER_LIST = Array.from(
+  { length: DEFAULT_ACTIVE_SEMESTER },
+  (_, idx) => idx + 1
+);
+
 const ADMIN_EMAIL = normalizeEmail(
   import.meta.env?.VITE_ADMIN_EMAIL || 'admin@sifp013.com'
 );
@@ -66,7 +73,7 @@ const DEFAULT_FITUR_FLAGS = {
 const PortalContext = createContext(null);
 
 function sanitizeSemesterList(rawList) {
-  if (!Array.isArray(rawList)) return [1, 2, 3];
+  if (!Array.isArray(rawList)) return [...DEFAULT_SEMESTER_LIST];
   const valid = Array.from(
     new Set(
       rawList
@@ -74,7 +81,7 @@ function sanitizeSemesterList(rawList) {
         .filter((n) => Number.isInteger(n) && n >= 1 && n <= 14)
     )
   ).sort((a, b) => a - b);
-  return valid.length > 0 ? valid : [1, 2, 3];
+  return valid.length > 0 ? valid : [...DEFAULT_SEMESTER_LIST];
 }
 
 function sanitizeMahasiswaRecord(row) {
@@ -356,7 +363,7 @@ function readGlobalCache(allowMahasiswa = false) {
   const aktifSmt =
     Number.isInteger(parsedAktif) && parsedAktif >= 1 && parsedAktif <= 14
       ? parsedAktif
-      : daftarSemester[daftarSemester.length - 1] || 3;
+      : daftarSemester[daftarSemester.length - 1] || DEFAULT_ACTIVE_SEMESTER;
 
   const safeMhsList =
     allowMahasiswa && Array.isArray(raw.mahasiswaList)
@@ -467,8 +474,10 @@ export function PortalProvider({
 
   const [initial] = useState(() => readGlobalCache(isLoggedIn));
 
-  const [daftarSemester, setDaftarSemester] = useState(initial?.daftarSemester || [1, 2, 3]);
-  const [aktifSmt, setAktifSmt] = useState(initial?.aktifSmt || 3);
+  const [daftarSemester, setDaftarSemester] = useState(
+    initial?.daftarSemester || [...DEFAULT_SEMESTER_LIST]
+  );
+  const [aktifSmt, setAktifSmt] = useState(initial?.aktifSmt || DEFAULT_ACTIVE_SEMESTER);
   const [matkulList, setMatkulList] = useState(initial?.matkulList || []);
   const [mahasiswaList, setMahasiswaList] = useState(initial?.mahasiswaList || []);
   const [mahasiswaMap, setMahasiswaMap] = useState(() =>
@@ -509,8 +518,8 @@ export function PortalProvider({
   const prefetchTimestampsRef = useRef({});
   const prefetchInflightRef = useRef(new Set());
   const latestSnapshotRef = useRef({
-    daftarSemester: initial?.daftarSemester || [1, 2, 3],
-    aktifSmt: initial?.aktifSmt || 3,
+    daftarSemester: initial?.daftarSemester || [...DEFAULT_SEMESTER_LIST],
+    aktifSmt: initial?.aktifSmt || DEFAULT_ACTIVE_SEMESTER,
     matkulList: initial?.matkulList || [],
     mahasiswaList: initial?.mahasiswaList || [],
     mahasiswaMap: buildMahasiswaMap(initial?.mahasiswaList || []),
@@ -943,7 +952,9 @@ export function PortalProvider({
           ? sanitizeSemesterList(setRes?.data?.list)
           : prevSnap.daftarSemester;
         const nextAktifSmt = pengaturanRows
-          ? Number(setRes?.data?.aktif) || nextSmtList[nextSmtList.length - 1] || 3
+          ? Number(setRes?.data?.aktif) ||
+            nextSmtList[nextSmtList.length - 1] ||
+            DEFAULT_ACTIVE_SEMESTER
           : prevSnap.aktifSmt;
 
         const nextMatkul =
@@ -1401,6 +1412,10 @@ export function PortalProvider({
       debouncedRefresh();
     };
 
+    const handlePullRefresh = () => {
+      debouncedRefresh();
+    };
+
     const unsubProfile = onPortalEvent(PORTAL_EVENTS.PROFILE_UPDATED, handleProfileEvent);
     const unsubAnggota = onPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED, debouncedRefresh);
     const unsubFitur = onPortalEvent(PORTAL_EVENTS.FITUR_UPDATED, debouncedRefresh);
@@ -1485,6 +1500,7 @@ export function PortalProvider({
     window.addEventListener('storage', handleStorageSync);
     window.addEventListener('online', debouncedRefresh);
     window.addEventListener('tugas-status-changed', handleTaskStatusChanged);
+    window.addEventListener('sifp013-pull-refresh', handlePullRefresh);
 
     return () => {
       cancelled = true;
@@ -1500,6 +1516,7 @@ export function PortalProvider({
       window.removeEventListener('storage', handleStorageSync);
       window.removeEventListener('online', debouncedRefresh);
       window.removeEventListener('tugas-status-changed', handleTaskStatusChanged);
+      window.removeEventListener('sifp013-pull-refresh', handlePullRefresh);
       if (globalChannel) supabase.removeChannel(globalChannel);
     };
   }, [

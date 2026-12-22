@@ -53,11 +53,25 @@ const FULL_FORUM_CACHE_KEY_V3 = 'sifp013_forum_cache_v3';
 const FULL_FORUM_CACHE_KEY_V2 = 'sifp013_forum_cache_v2';
 const LEGACY_FORUM_CACHE_KEY = 'sifp013_forum_cache_v1';
 const SOLUTIONS_STORAGE_KEY = 'sifp013_forum_solutions_v1';
+const HAPTIC_PREF_KEY = 'sifp013_haptic_enabled';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const STRICT_MODE_JOIN_DELAY_MS = 60;
 const THREAD_SELECT_COLUMNS =
   'id, author_email, author_name, kategori, semester, matkul, judul, konten, upvotes, is_pinned, is_locked, solution_comment_id, link_lampiran, created_at, is_anonymous, is_mention_only, mentioned_emails';
 const EMPTY_MAP = {};
+
+function triggerSafeHaptic(duration = 8) {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+  if (typeof navigator.vibrate !== 'function') return;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  try {
+    const saved = window.localStorage.getItem(HAPTIC_PREF_KEY);
+    if (saved === 'false') return;
+    navigator.vibrate(duration);
+  } catch {
+    // Abaikan jika browser membatasi akses vibrate/storage
+  }
+}
 
 function normalizeEmailArray(rawArr) {
   if (!Array.isArray(rawArr)) return [];
@@ -622,6 +636,11 @@ function ForumHotWidget({
     [mahasiswaMap, myEmail]
   );
 
+  const handleSelectKategori = useCallback((kat) => {
+    triggerSafeHaptic(8);
+    setSelectedKategori(kat);
+  }, []);
+
   const handleOpenCard = useCallback(
     (thread, replyCount, isSolved) => {
       if (typeof onQuickPreview === 'function') {
@@ -728,7 +747,7 @@ function ForumHotWidget({
             <button
               type="button"
               onClick={handleGoLogin}
-              className="btn-primary tactile-btn px-4 py-2 text-xs rounded-full"
+              className="btn-primary tactile-btn min-h-[42px] px-4 py-2 text-xs rounded-full"
             >
               <LogIn className="w-3.5 h-3.5" />
               <span>Masuk</span>
@@ -770,8 +789,8 @@ function ForumHotWidget({
                     key={kat}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => setSelectedKategori(kat)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
+                    onClick={() => handleSelectKategori(kat)}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
                       active
                         ? 'bg-[var(--accent-royal)] text-white'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -788,7 +807,7 @@ function ForumHotWidget({
             <button
               type="button"
               onClick={headerAction}
-              className="group inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-extrabold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0 whitespace-nowrap"
+              className="group inline-flex items-center gap-1 min-h-[40px] px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0 whitespace-nowrap"
             >
               <span>{isSidebar ? viewAllLabel : 'Forum'}</span>
               <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -797,7 +816,7 @@ function ForumHotWidget({
         </div>
       </div>
 
-      {/* Filter Horizontal 6 Kategori Umum dengan Edge-Fade (< xl) */}
+      {/* Filter Horizontal 6 Kategori Umum dengan Edge-Fade (< xl, target sentuh >= 40px) */}
       {activeThreadsSource.length > 0 && !isSidebar && (
         <div className="flex xl:hidden scroll-fade-x items-center gap-1.5 px-4 py-2 border-b border-[var(--border-widget)] overflow-x-auto no-scrollbar">
           {KATEGORI_FORUM.map((kat) => {
@@ -807,8 +826,8 @@ function ForumHotWidget({
                 key={kat}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setSelectedKategori(kat)}
-                className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border whitespace-nowrap transition-colors duration-150 shrink-0 cursor-pointer ${
+                onClick={() => handleSelectKategori(kat)}
+                className={`min-h-[38px] px-3 py-1.5 rounded-full text-[11px] font-bold border whitespace-nowrap transition-colors duration-150 active:scale-95 shrink-0 cursor-pointer ${
                   active
                     ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)]'
                     : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:text-[var(--text-primary)]'
@@ -841,10 +860,10 @@ function ForumHotWidget({
           {selectedKategori !== 'Semua' && (
             <button
               type="button"
-              onClick={() => setSelectedKategori('Semua')}
-              className="btn-ghost px-2.5 py-1 text-xs inline-flex items-center gap-1"
+              onClick={() => handleSelectKategori('Semua')}
+              className="btn-ghost min-h-[40px] px-3 py-1.5 text-xs inline-flex items-center gap-1"
             >
-              <RotateCcw className="w-3 h-3" />
+              <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset</span>
             </button>
           )}

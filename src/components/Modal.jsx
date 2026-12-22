@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
@@ -8,6 +8,9 @@ import {
   X,
 } from 'lucide-react';
 import { sanitizePlainText } from '../utils/portalUtils';
+
+const HAPTIC_PREF_KEY = 'sifp013_haptic_enabled';
+const SWIPE_DISMISS_THRESHOLD_PX = 84;
 
 const SIZE_CLASSES = {
   sm: 'max-w-md',
@@ -19,6 +22,19 @@ const SIZE_CLASSES = {
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
+function triggerSafeHaptic(duration = 10) {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+  if (typeof navigator.vibrate !== 'function') return;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  try {
+    const saved = window.localStorage.getItem(HAPTIC_PREF_KEY);
+    if (saved === 'false') return;
+    navigator.vibrate(duration);
+  } catch {
+    // Abaikan jika browser membatasi akses vibrate/storage
+  }
+}
 
 function getPayloadTheme(type) {
   const normalized = String(type || 'info').toLowerCase();
@@ -82,6 +98,7 @@ export default function Modal({
   const dialogRef = useRef(null);
   const previousFocusRef = useRef(null);
   const pointerDownOnBackdropRef = useRef(false);
+  const swipeStateRef = useRef({ active: false, startY: 0, startX: 0, deltaY: 0 });
   const onCloseRef = useRef(onClose);
 
   useEffect(() => {
@@ -169,6 +186,64 @@ export default function Modal({
   );
 
   const maxWidthClass = SIZE_CLASSES[resolvedSize] || SIZE_CLASSES.md;
+
+  // Gestur swipe-down halus untuk menutup Bottom Sheet mobile (tanpa useState di touchmove)
+  const handleSheetTouchStart = useCallback(
+    (e) => {
+      if (!resolvedMobileSheet || !resolvedCloseOnBackdrop) return;
+      if (typeof window !== 'undefined' && window.innerWidth >= 768) return;
+      if (e.touches.length !== 1) return;
+      swipeStateRef.current = {
+        active: true,
+        startY: e.touches[0].clientY,
+        startX: e.touches[0].clientX,
+        deltaY: 0,
+      };
+      if (dialogRef.current) {
+        dialogRef.current.style.transition = 'none';
+      }
+    },
+    [resolvedMobileSheet, resolvedCloseOnBackdrop]
+  );
+
+  const handleSheetTouchMove = useCallback((e) => {
+    const st = swipeStateRef.current;
+    if (!st.active || e.touches.length !== 1) return;
+
+    const dy = e.touches[0].clientY - st.startY;
+    const dx = Math.abs(e.touches[0].clientX - st.startX);
+
+    if (dy <= 0 || dx > dy * 1.2) {
+      st.deltaY = 0;
+      if (dialogRef.current) {
+        dialogRef.current.style.transform = 'translate3d(0, 0, 0)';
+      }
+      return;
+    }
+
+    st.deltaY = dy;
+    if (dialogRef.current) {
+      dialogRef.current.style.transform = `translate3d(0, ${Math.min(240, dy)}px, 0)`;
+    }
+  }, []);
+
+  const handleSheetTouchEnd = useCallback(() => {
+    const st = swipeStateRef.current;
+    if (!st.active) return;
+    const finalDy = st.deltaY;
+    st.active = false;
+    st.deltaY = 0;
+
+    if (dialogRef.current) {
+      dialogRef.current.style.transition = 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
+      dialogRef.current.style.transform = 'translate3d(0, 0, 0)';
+    }
+
+    if (finalDy >= SWIPE_DISMISS_THRESHOLD_PX) {
+      triggerSafeHaptic(10);
+      onCloseRef.current?.();
+    }
+  }, []);
 
   useEffect(() => {
     if (!resolvedIsOpen || typeof document === 'undefined') return undefined;
@@ -279,7 +354,7 @@ export default function Modal({
           <button
             type="button"
             onClick={() => onCloseRef.current?.()}
-            className={`${defaultBtnClass} px-4 py-2 text-xs`}
+            className={`${defaultBtnClass} min-h-[42px] px-4 py-2 text-xs`}
           >
             {safeCloseText}
           </button>
@@ -324,7 +399,7 @@ export default function Modal({
         ref={dialogRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full ${maxWidthClass} flex flex-col bg-[var(--surface-1)] text-[var(--text-primary)] border border-[var(--border-strong)] shadow-[var(--floating-shadow)] overflow-hidden focus:outline-none ${dialogShapeClass}`}
+        className={`surface-overlay relative w-full ${maxWidthClass} flex flex-col overflow-hidden overscroll-contain focus:outline-none ${dialogShapeClass}`}
       >
         {/* Garis Aksen Semantik */}
         <div
@@ -332,67 +407,74 @@ export default function Modal({
           className={`h-[2.5px] w-full bg-gradient-to-r ${accentLineClass} shrink-0`}
         />
 
-        {/* Indikator Grabber Bottom Sheet (Mobile < md) */}
-        {resolvedMobileSheet && (
-          <div aria-hidden="true" className="md:hidden pt-2.5 flex justify-center shrink-0">
-            <span className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
-          </div>
-        )}
-
-        {/* Header Solid */}
-        {(safeTitle || !resolvedHideCloseButton) && (
-          <div className="px-5 py-3.5 sm:py-4 border-b border-[var(--border-solid)] flex items-center justify-between gap-3 shrink-0">
-            <div className="flex items-center gap-3 min-w-0">
-              {resolvedIcon && (
-                <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${iconWrapClass}`}
-                >
-                  {resolvedIcon}
-                </div>
-              )}
-
-              <div className="min-w-0">
-                {safeBadge && (
-                  <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider badge-indigo">
-                    {safeBadge}
-                  </span>
-                )}
-                {safeTitle && (
-                  <h3
-                    id={titleId}
-                    className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] truncate leading-snug"
-                  >
-                    {safeTitle}
-                  </h3>
-                )}
-                {safeSubtitle && (
-                  <p
-                    id={descId}
-                    className="text-xs text-[var(--text-muted)] truncate mt-0.5"
-                  >
-                    {safeSubtitle}
-                  </p>
-                )}
-              </div>
+        {/* Area Swipe-Down Grabber & Header (Mobile Bottom Sheet) */}
+        <div
+          onTouchStart={handleSheetTouchStart}
+          onTouchMove={handleSheetTouchMove}
+          onTouchEnd={handleSheetTouchEnd}
+          onTouchCancel={handleSheetTouchEnd}
+          className="shrink-0"
+        >
+          {resolvedMobileSheet && (
+            <div aria-hidden="true" className="md:hidden pt-2.5 pb-0.5 flex justify-center">
+              <span className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
             </div>
+          )}
 
-            {!resolvedHideCloseButton && (
-              <button
-                type="button"
-                onClick={() => onCloseRef.current?.()}
-                title="Tutup"
-                aria-label="Tutup dialog"
-                className="w-9 h-9 rounded-full bg-[var(--surface-2)] hover:bg-[var(--bg-muted)] border border-[var(--border-solid)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-200 active:scale-95 cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-        )}
+          {(safeTitle || !resolvedHideCloseButton) && (
+            <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[var(--border-solid)] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                {resolvedIcon && (
+                  <div
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${iconWrapClass}`}
+                  >
+                    {resolvedIcon}
+                  </div>
+                )}
+
+                <div className="min-w-0">
+                  {safeBadge && (
+                    <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider badge-indigo">
+                      {safeBadge}
+                    </span>
+                  )}
+                  {safeTitle && (
+                    <h3
+                      id={titleId}
+                      className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] truncate leading-snug"
+                    >
+                      {safeTitle}
+                    </h3>
+                  )}
+                  {safeSubtitle && (
+                    <p
+                      id={descId}
+                      className="text-xs text-[var(--text-muted)] truncate mt-0.5"
+                    >
+                      {safeSubtitle}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {!resolvedHideCloseButton && (
+                <button
+                  type="button"
+                  onClick={() => onCloseRef.current?.()}
+                  title="Tutup"
+                  aria-label="Tutup dialog"
+                  className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
 
         {/* Body */}
         <div
-          className={`flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:py-5 text-[var(--text-primary)] ${resolvedBodyClassName}`}
+          className={`flex-1 overflow-y-auto overscroll-contain px-4 sm:px-5 py-4 sm:py-5 text-[var(--text-primary)] ${resolvedBodyClassName}`}
         >
           {children !== undefined && children !== null ? (
             children
@@ -410,7 +492,7 @@ export default function Modal({
 
         {/* Footer Solid */}
         {resolvedFooter && (
-          <div className="px-5 py-3.5 border-t border-[var(--border-solid)] bg-[var(--surface-2)] flex items-center justify-end gap-2 shrink-0">
+          <div className="px-4 sm:px-5 py-3.5 border-t border-[var(--border-solid)] bg-[var(--surface-sub)] flex items-center justify-end gap-2 shrink-0">
             {resolvedFooter}
           </div>
         )}

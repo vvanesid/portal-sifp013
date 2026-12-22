@@ -26,6 +26,7 @@ import {
   consumePendingPostLoginRoute,
   createDebouncedFn,
   createThrottledFn,
+  emitPortalEvent,
   evaluateRouteAccess,
   isSupabaseAuthCallbackHash,
   normalizeEmail,
@@ -79,6 +80,9 @@ import {
   Sun,
   Moon,
   PenSquare,
+  Download,
+  Share,
+  RefreshCw,
 } from 'lucide-react';
 
 const Jadwal = lazy(() => import('./pages/Jadwal'));
@@ -100,6 +104,10 @@ const PROFILE_CACHE_KEY = 'sifp013_profil_mhs_v1';
 const AUTH_META_CACHE_KEY = 'sifp013_auth_meta_v1';
 const GLOBAL_CACHE_KEY = 'sifp013_portal_global_v2';
 const PENDING_QUICK_MODAL_KEY = 'sifp013_pending_quick_modal';
+const PWA_INSTALL_DISMISS_KEY = 'sifp013_pwa_install_dismissed_at';
+const PWA_INSTALL_DISMISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const PTR_THRESHOLD_PX = 72;
+const PTR_COOLDOWN_MS = 3000;
 const FORUM_CACHE_KEY_V3 = 'sifp013_forum_cache_v3';
 const FORUM_CACHE_KEYS = [
   'sifp013_forum_cache_v3',
@@ -129,6 +137,68 @@ const EMPTY_ADMIN_ACCESS = {
 function clearForumCacheStorage() {
   for (let i = 0; i < FORUM_CACHE_KEYS.length; i += 1) {
     removeStorageKey(FORUM_CACHE_KEYS[i]);
+  }
+}
+
+function isStandaloneMode() {
+  if (typeof window === 'undefined') return false;
+  try {
+    return (
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.navigator?.standalone === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isIosSafariBrowser() {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = String(navigator.userAgent || '');
+  const isIos =
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!isIos) return false;
+  const isOtherBrowser = /CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/i.test(ua);
+  return /Safari/i.test(ua) && !isOtherBrowser;
+}
+
+function isPwaInstallDismissed() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = Number(window.localStorage.getItem(PWA_INSTALL_DISMISS_KEY) || 0);
+    return Number.isFinite(raw) && raw > 0 && Date.now() - raw < PWA_INSTALL_DISMISS_TTL_MS;
+  } catch {
+    return false;
+  }
+}
+
+function savePwaInstallDismissed() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PWA_INSTALL_DISMISS_KEY, String(Date.now()));
+  } catch {
+    // Abaikan bila localStorage dibatasi
+  }
+}
+
+function clearSwUserCachesSafe() {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    navigator.serviceWorker.controller?.postMessage({ type: 'CLEAR_USER_CACHES' });
+  } catch {
+    // Abaikan jika SW belum aktif
+  }
+}
+
+function clearAppBadgeSafe() {
+  if (typeof navigator === 'undefined') return;
+  try {
+    if (typeof navigator.clearAppBadge === 'function') {
+      navigator.clearAppBadge().catch(() => {});
+    }
+  } catch {
+    // Abaikan bila tidak didukung
   }
 }
 
@@ -217,9 +287,75 @@ function sanitizeCachedAuthMeta(raw) {
   };
 }
 
+function isEditableElement(el) {
+  if (!el || !(el instanceof HTMLElement)) return false;
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'textarea' || tag === 'select' || el.isContentEditable) return true;
+  if (tag === 'input') {
+    const type = String(el.getAttribute('type') || 'text').toLowerCase();
+    return !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color'].includes(
+      type
+    );
+  }
+  return false;
+}
+
+/**
+ * Deteksi naiknya keyboard virtual pada perangkat mobile (< 768px)
+ * agar Mobile Capsule Dock, Install Banner, dan Scroll-to-Top disembunyikan sementara.
+ */
+function useVirtualKeyboardOpen() {
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const baselineHeightRef = { current: window.innerHeight };
+
+    const evaluate = () => {
+      if (window.innerWidth >= 768) {
+        setKeyboardOpen(false);
+        return;
+      }
+
+      const vv = window.visualViewport;
+      const vpHeight = vv ? vv.height : window.innerHeight;
+      if (vpHeight > baselineHeightRef.current) {
+        baselineHeightRef.current = vpHeight;
+      }
+
+      const shrunkByKeyboard = baselineHeightRef.current - vpHeight > 140;
+      const activeEl = document.activeElement;
+      const focusedNonModalInput =
+        isEditableElement(activeEl) && !activeEl.closest('[data-portal-modal="true"]');
+
+      setKeyboardOpen(Boolean(shrunkByKeyboard || focusedNonModalInput));
+    };
+
+    const handleResize = createThrottledFn(evaluate, 80);
+    const handleFocusIn = () => window.setTimeout(evaluate, 60);
+    const handleFocusOut = () => window.setTimeout(evaluate, 120);
+
+    window.visualViewport?.addEventListener('resize', handleResize);
+    window.addEventListener('resize', handleResize, { passive: true });
+    document.addEventListener('focusin', handleFocusIn, { passive: true });
+    document.addEventListener('focusout', handleFocusOut, { passive: true });
+
+    return () => {
+      handleResize.cancel();
+      window.visualViewport?.removeEventListener('resize', handleResize);
+      window.removeEventListener('resize', handleResize);
+      document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('focusout', handleFocusOut);
+    };
+  }, []);
+
+  return keyboardOpen;
+}
+
 function RouteVerifyingFallback({ label = 'Memverifikasi...' }) {
   return (
-    <div className="min-h-[calc(100vh-140px)] flex items-center justify-center py-20 animate-fade-in">
+    <div className="min-h-[calc(100dvh-140px)] flex items-center justify-center py-20 animate-fade-in">
       <div className="surface-widget px-6 py-4 rounded-2xl text-sm font-bold text-[var(--text-primary)] flex items-center gap-3">
         <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-royal)] animate-pulse" />
         <span>{label}</span>
@@ -230,7 +366,7 @@ function RouteVerifyingFallback({ label = 'Memverifikasi...' }) {
 
 function TabFallback() {
   return (
-    <div className="min-h-[calc(100vh-140px)] space-y-4 animate-fade-in" aria-hidden="true">
+    <div className="min-h-[calc(100dvh-140px)] space-y-4 animate-fade-in" aria-hidden="true">
       <div className="surface-widget rounded-2xl p-5 sm:p-6 space-y-3">
         <div className="h-5 w-44 rounded-lg skeleton-shimmer" />
         <div className="h-3.5 w-72 max-w-full rounded skeleton-shimmer" />
@@ -287,7 +423,7 @@ class PortalErrorBoundary extends Component {
             <button
               type="button"
               onClick={() => this.setState({ hasError: false })}
-              className="btn-primary tactile-btn px-4 py-2 text-xs"
+              className="btn-primary tactile-btn min-h-[42px] px-4 py-2 text-xs"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Muat Ulang Bagian Ini</span>
@@ -298,7 +434,7 @@ class PortalErrorBoundary extends Component {
                 this.setState({ hasError: false });
                 this.props.onGoHome?.();
               }}
-              className="btn-ghost px-4 py-2 text-xs"
+              className="btn-ghost min-h-[42px] px-4 py-2 text-xs"
             >
               <Home className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
               <span>Beranda</span>
@@ -707,29 +843,33 @@ function CommandPalette({
       aria-label="Pencarian Cepat Portal"
       data-portal-modal="true"
       onClick={onClose}
-      className="fixed inset-0 z-50 portal-modal-backdrop flex items-start justify-center pt-[10vh] sm:pt-[13vh] p-3 sm:p-5 animate-fade-in"
+      className="fixed inset-0 z-50 portal-modal-backdrop flex items-end sm:items-start justify-center sm:pt-[13vh] p-0 sm:p-5 animate-fade-in"
     >
       <div
         ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
-        className="surface-overlay w-full max-w-xl rounded-2xl overflow-hidden flex flex-col animate-card-enter"
+        className="mobile-bottom-sheet sm:surface-overlay w-full max-w-xl sm:rounded-2xl overflow-hidden flex flex-col max-h-[85dvh] sm:max-h-[75dvh] animate-sheet-up sm:animate-card-enter"
       >
+        <div aria-hidden="true" className="sheet-drag-handle sm:hidden" />
+
         <div
           aria-hidden="true"
-          className="h-[2.5px] w-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8] shrink-0"
+          className="hidden sm:block h-[2.5px] w-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8] shrink-0"
         />
 
-        <div className="px-4 py-3.5 border-b border-[var(--border-widget)] flex items-center gap-2.5">
+        <div className="px-4 py-3 border-b border-[var(--border-widget)] flex items-center gap-2.5 shrink-0">
           <Search className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
           <input
             ref={inputRef}
-            type="text"
+            type="search"
+            inputMode="search"
+            enterKeyHint="search"
             maxLength={80}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari..."
+            placeholder="Cari halaman, matkul, atau diskusi..."
             aria-label="Cari di portal"
-            className="w-full bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-xs sm:text-sm font-medium focus:outline-none"
+            className="w-full bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-base sm:text-sm font-medium focus:outline-none"
           />
           {query && (
             <button
@@ -737,16 +877,16 @@ function CommandPalette({
               onClick={() => setQuery('')}
               title="Kosongkan"
               aria-label="Kosongkan pencarian"
-              className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-150 cursor-pointer shrink-0"
+              className="w-10 h-10 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-150 cursor-pointer shrink-0"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
+              <RotateCcw className="w-4 h-4" />
             </button>
           )}
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup pencarian"
-            className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-150 cursor-pointer shrink-0"
+            className="w-10 h-10 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-150 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -760,7 +900,7 @@ function CommandPalette({
           ref={listRef}
           role="listbox"
           aria-label="Daftar hasil pencarian"
-          className="max-h-[56vh] overflow-y-auto overscroll-contain p-2 space-y-1"
+          className="flex-1 overflow-y-auto overscroll-contain p-2 space-y-1"
         >
           {filteredItems.length === 0 ? (
             <div className="py-10 px-4 text-center">
@@ -787,7 +927,7 @@ function CommandPalette({
                     onClose();
                     item.action();
                   }}
-                  className={`w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 border transition-colors duration-150 cursor-pointer ${
+                  className={`w-full min-h-[44px] text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 border transition-colors duration-150 cursor-pointer ${
                     isSelected
                       ? item.isDanger
                         ? 'badge-danger'
@@ -873,6 +1013,11 @@ function AppShell({
   dismissAllAlerts,
   handleLogout,
   onProfileUpdated,
+  commandOpen,
+  setCommandOpen,
+  pwaInstallState,
+  onTriggerPwaInstall,
+  onDismissPwaBanner,
 }) {
   const {
     aktifSmt = PORTAL_IDENTITY.activeSemester,
@@ -880,14 +1025,17 @@ function AppShell({
     prefetchTab,
     isFiturAktif,
   } = usePortalData() || {};
-  const [commandOpen, setCommandOpen] = useState(false);
+  const keyboardOpen = useVirtualKeyboardOpen();
   const [showScrollTop, setShowScrollTop] = useState(false);
+  const [ptrRefreshing, setPtrRefreshing] = useState(false);
   const initialTabRef = useRef(activeTab);
   const [hasSwitchedTab, setHasSwitchedTab] = useState(false);
 
-  // Refs untuk Reading Progress Bar & Circular Scroll Ring (0 React re-render saat scroll)
+  // Refs untuk Reading Progress Bar, Circular Scroll Ring & Pull-to-Refresh (0 React re-render)
   const readingBarRef = useRef(null);
   const scrollRingRef = useRef(null);
+  const ptrIndicatorRef = useRef(null);
+  const ptrLastRefreshRef = useRef(0);
 
   useEffect(() => {
     if (activeTab !== initialTabRef.current) {
@@ -973,7 +1121,7 @@ function AppShell({
     };
     window.addEventListener('keydown', handleGlobalShortcut);
     return () => window.removeEventListener('keydown', handleGlobalShortcut);
-  }, [confirmModal.isOpen, infoModal]);
+  }, [confirmModal.isOpen, infoModal, setCommandOpen]);
 
   // Reading Progress Bar (2px) & Circular Scroll-to-Top Ring via rAF (0 React re-render)
   useEffect(() => {
@@ -1021,6 +1169,113 @@ function AppShell({
       window.removeEventListener('resize', handleScroll);
     };
   }, [activeTab]);
+
+  // Pull-to-Refresh Elastis (khusus pointer: coarse, scrollY === 0, non-modal, 0 useState di touchmove)
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    if (!window.matchMedia?.('(pointer: coarse)').matches) return undefined;
+
+    let startY = 0;
+    let startX = 0;
+    let pulling = false;
+    let pullDist = 0;
+    let resetTimer = null;
+
+    const hideIndicator = () => {
+      const el = ptrIndicatorRef.current;
+      if (!el) return;
+      el.classList.remove('ptr-indicator-dragging');
+      el.style.transform = 'translate3d(-50%, -120%, 0)';
+      el.style.opacity = '0';
+    };
+
+    const onTouchStart = (e) => {
+      if (e.touches.length !== 1) return;
+      if (window.scrollY > 2 || !isOnline) return;
+      if (Date.now() - ptrLastRefreshRef.current < PTR_COOLDOWN_MS) return;
+      if (
+        document.querySelector('[data-portal-modal="true"], [data-confirm-modal="true"]') ||
+        isEditableElement(document.activeElement)
+      ) {
+        return;
+      }
+
+      startY = e.touches[0].clientY;
+      startX = e.touches[0].clientX;
+      pulling = true;
+      pullDist = 0;
+    };
+
+    const onTouchMove = (e) => {
+      if (!pulling || e.touches.length !== 1) return;
+      if (window.scrollY > 2) {
+        pulling = false;
+        hideIndicator();
+        return;
+      }
+
+      const dy = e.touches[0].clientY - startY;
+      const dx = Math.abs(e.touches[0].clientX - startX);
+      if (dy <= 0 || dx > dy) {
+        pullDist = 0;
+        hideIndicator();
+        return;
+      }
+
+      pullDist = Math.min(110, dy * 0.52);
+      const el = ptrIndicatorRef.current;
+      if (el && pullDist > 12) {
+        el.classList.add('ptr-indicator-dragging');
+        const progress = Math.min(1, pullDist / PTR_THRESHOLD_PX);
+        el.style.transform = `translate3d(-50%, ${Math.round(pullDist - 24)}px, 0)`;
+        el.style.opacity = `${progress.toFixed(2)}`;
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (!pulling) return;
+      pulling = false;
+
+      if (pullDist >= PTR_THRESHOLD_PX) {
+        ptrLastRefreshRef.current = Date.now();
+        setPtrRefreshing(true);
+        const el = ptrIndicatorRef.current;
+        if (el) {
+          el.classList.remove('ptr-indicator-dragging');
+          el.style.transform = 'translate3d(-50%, 14px, 0)';
+          el.style.opacity = '1';
+        }
+
+        emitPortalEvent(PORTAL_EVENTS.PENGUMUMAN_UPDATED);
+        emitPortalEvent(PORTAL_EVENTS.JADWAL_UPDATED);
+        emitPortalEvent(PORTAL_EVENTS.TUGAS_UPDATED);
+        emitPortalEvent(PORTAL_EVENTS.FORUM_UPDATED);
+        window.dispatchEvent(new CustomEvent('sifp013-pull-refresh', { detail: { activeTab } }));
+
+        if (resetTimer) window.clearTimeout(resetTimer);
+        resetTimer = window.setTimeout(() => {
+          setPtrRefreshing(false);
+          hideIndicator();
+        }, 700);
+      } else {
+        hideIndicator();
+      }
+      pullDist = 0;
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+    return () => {
+      if (resetTimer) window.clearTimeout(resetTimer);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [activeTab, isOnline]);
 
   const handleRequireLogin = useCallback(
     (sourceRoute, reason, threadId = null) => {
@@ -1235,7 +1490,7 @@ function AppShell({
                 <button
                   type="button"
                   onClick={() => handleRequireLogin('forum')}
-                  className="btn-primary tactile-btn px-4 py-2 text-xs rounded-full"
+                  className="btn-primary tactile-btn min-h-[42px] px-4 py-2 text-xs rounded-full"
                 >
                   <LogIn className="w-3.5 h-3.5" />
                   <span>Masuk</span>
@@ -1243,7 +1498,7 @@ function AppShell({
                 <button
                   type="button"
                   onClick={() => goRoute('beranda')}
-                  className="btn-ghost px-4 py-2 text-xs rounded-full"
+                  className="btn-ghost min-h-[42px] px-4 py-2 text-xs rounded-full"
                 >
                   <Home className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                   <span>Beranda</span>
@@ -1269,7 +1524,7 @@ function AppShell({
               <button
                 type="button"
                 onClick={() => goRoute('beranda')}
-                className="btn-primary tactile-btn px-4 py-2 text-xs"
+                className="btn-primary tactile-btn min-h-[42px] px-4 py-2 text-xs"
               >
                 <Home className="w-3.5 h-3.5" />
                 <span>Beranda</span>
@@ -1304,6 +1559,7 @@ function AppShell({
               showConfirm={showConfirm}
               showAlert={showAlert}
               onProfileUpdated={onProfileUpdated}
+              onLogout={handleLogout}
             />
           </Suspense>
         );
@@ -1387,8 +1643,15 @@ function AppShell({
     ? 'Mode Tamu'
     : 'Peran: Mahasiswa';
 
+  const showInstallBanner =
+    !isAuthPage &&
+    !keyboardOpen &&
+    !pwaInstallState.isInstalled &&
+    !pwaInstallState.dismissed &&
+    (pwaInstallState.canInstall || pwaInstallState.isIosSafari);
+
   return (
-    <div className={`portal-shell ${isAuthPage ? '' : 'pb-24 md:pb-0'}`}>
+    <div className={`portal-shell ${isAuthPage ? '' : 'pb-safe-dock'}`}>
       {/* Tautan Aksesibilitas Skip-to-Content (muncul saat fokus keyboard) */}
       <a href="#main-content" className="skip-to-content">
         Lewati ke konten utama
@@ -1396,6 +1659,14 @@ function AppShell({
 
       {/* Lapisan Latar Beranimasi Global (fixed inset-0 z-0) */}
       <AmbientBackground />
+
+      {/* Indikator Pull-to-Refresh Elastis (khusus perangkat sentuh, z-[34]) */}
+      <div ref={ptrIndicatorRef} aria-hidden="true" className="ptr-indicator">
+        <div className="surface-overlay px-3.5 py-1.5 rounded-full flex items-center gap-2 text-xs font-bold text-[var(--accent-royal)]">
+          <RefreshCw className={`w-3.5 h-3.5 ${ptrRefreshing ? 'animate-spin' : ''}`} />
+          <span>{ptrRefreshing ? 'Memperbarui...' : 'Tarik untuk segarkan'}</span>
+        </div>
+      </div>
 
       {/* Reading Progress Bar Independen 2px (fixed top-0 z-[35]) */}
       {showReadingBar && (
@@ -1418,7 +1689,7 @@ function AppShell({
           <div
             role="status"
             aria-live="polite"
-            className="badge-warning border-x-0 border-t-0 text-xs font-bold px-4 py-1.5 text-center flex items-center justify-center gap-2 sticky top-0 z-[28] animate-fade-in"
+            className="badge-warning border-x-0 border-t-0 text-xs font-bold px-4 py-1.5 pt-safe text-center flex items-center justify-center gap-2 sticky top-0 z-[28] animate-fade-in"
           >
             <WifiOff className="w-3.5 h-3.5 shrink-0" />
             <span>Offline • Data tersimpan</span>
@@ -1429,7 +1700,7 @@ function AppShell({
           <div
             role="status"
             aria-live="polite"
-            className="badge-success border-x-0 border-t-0 text-xs font-bold px-4 py-1.5 text-center flex items-center justify-center gap-2 sticky top-0 z-[28] animate-fade-in"
+            className="badge-success border-x-0 border-t-0 text-xs font-bold px-4 py-1.5 pt-safe text-center flex items-center justify-center gap-2 sticky top-0 z-[28] animate-fade-in"
           >
             <Wifi className="w-3.5 h-3.5 shrink-0" />
             <span>Kembali online</span>
@@ -1460,7 +1731,7 @@ function AppShell({
         <main
           id="main-content"
           tabIndex={-1}
-          className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-7 focus:outline-none"
+          className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 px-safe py-5 sm:py-7 focus:outline-none"
         >
           <PortalErrorBoundary resetKey={pageTransitionKey} onGoHome={() => goRoute('beranda')}>
             <div
@@ -1472,14 +1743,65 @@ function AppShell({
           </PortalErrorBoundary>
         </main>
 
-        {/* Circular Scroll-to-Top (Kiri Bawah z-[36] — Bebas Tabrakan dengan FAB Beranda & Mobile Dock) */}
-        {!isAuthPage && showScrollTop && (
+        {/* Banner Instalasi PWA Non-Intrusif (Android/Chromium + Panduan 2 Langkah iOS Safari) */}
+        {showInstallBanner && (
+          <aside
+            aria-label={`Pasang aplikasi Portal ${kodeKelas}`}
+            className="pwa-install-banner surface-overlay rounded-2xl p-3.5 flex items-center gap-3 animate-sheet-up"
+          >
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#38BDF8] to-[#2563EB] p-[1px] shrink-0">
+              <div className="w-full h-full rounded-[11px] bg-[#0F172A] flex items-center justify-center font-black text-xs text-[#38BDF8]">
+                SI
+              </div>
+            </div>
+
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+                Pasang {kodeKelas}
+              </p>
+              {pwaInstallState.canInstall ? (
+                <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                  Akses cepat seperti aplikasi asli.
+                </p>
+              ) : (
+                <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
+                  Ketuk <Share className="w-3 h-3 inline -mt-0.5 text-[var(--accent-royal)]" />{' '}
+                  Bagikan lalu pilih <strong>Tambahkan ke Layar Utama</strong>.
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {pwaInstallState.canInstall && (
+                <button
+                  type="button"
+                  onClick={onTriggerPwaInstall}
+                  className="btn-primary tactile-btn min-h-[38px] px-3 py-1.5 text-xs rounded-xl"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Install</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onDismissPwaBanner}
+                aria-label="Tutup ajakan pasang aplikasi"
+                className="w-9 h-9 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-150 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </aside>
+        )}
+
+        {/* Circular Scroll-to-Top (Kiri Bawah z-[36] — Bebas Tabrakan & Sembunyi saat Keyboard Aktif) */}
+        {!isAuthPage && showScrollTop && !keyboardOpen && (
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
             aria-label="Kembali ke atas"
             title="Ke atas"
-            className="portal-floating-layer fab-adaptive fixed left-4 sm:left-6 bottom-24 md:bottom-7 z-[36] w-10 h-10 rounded-full hover:-translate-y-0.5 active:scale-95 flex items-center justify-center transition-transform duration-150 cursor-pointer animate-scale-fade"
+            className="portal-floating-layer fab-adaptive fixed left-4 sm:left-6 bottom-safe-fab z-[36] w-10 h-10 rounded-full hover:-translate-y-0.5 active:scale-95 flex items-center justify-center transition-transform duration-150 cursor-pointer animate-scale-fade"
           >
             <svg
               viewBox="0 0 40 40"
@@ -1532,8 +1854,12 @@ function AppShell({
             aria-label="Navigasi Mobile"
             className={
               useFloatingMobileDock
-                ? 'md:hidden fixed bottom-3 inset-x-3 z-30 surface-overlay rounded-2xl pb-safe'
-                : 'md:hidden fixed bottom-0 inset-x-0 z-30 surface-overlay border-x-0 border-b-0 pb-safe'
+                ? `md:hidden fixed z-30 surface-overlay rounded-2xl mobile-dock-capsule ${
+                    keyboardOpen ? 'mobile-dock-hidden' : ''
+                  }`
+                : `md:hidden fixed bottom-0 inset-x-0 z-30 surface-overlay border-x-0 border-b-0 pb-safe transition-transform duration-200 ${
+                    keyboardOpen ? 'translate-y-full pointer-events-none' : ''
+                  }`
             }
           >
             <div className={`grid ${bottomGridClass} h-[60px] px-1.5`}>
@@ -1548,6 +1874,7 @@ function AppShell({
                   <button
                     key={item.id}
                     type="button"
+                    aria-current={active && !item.isSearch ? 'page' : undefined}
                     onMouseEnter={() => !item.isSearch && !item.locked && prefetchTab?.(item.id)}
                     onTouchStart={() => !item.isSearch && !item.locked && prefetchTab?.(item.id)}
                     onClick={() => {
@@ -1559,7 +1886,7 @@ function AppShell({
                         goRoute(item.id);
                       }
                     }}
-                    className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors duration-150 active:scale-95 cursor-pointer ${
+                    className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors duration-150 active:scale-95 cursor-pointer ${
                       active
                         ? 'text-[var(--accent-royal)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -1701,6 +2028,7 @@ export default function App() {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [showBackOnlineBanner, setShowBackOnlineBanner] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [infoModal, setInfoModal] = useState(null);
   const [confirmModal, setConfirmModal] = useState({
     isOpen: false,
@@ -1709,6 +2037,12 @@ export default function App() {
     options: {},
   });
   const [toasts, setToasts] = useState([]);
+  const [pwaInstallState, setPwaInstallState] = useState(() => ({
+    canInstall: false,
+    isInstalled: isStandaloneMode(),
+    isIosSafari: isIosSafariBrowser(),
+    dismissed: isPwaInstallDismissed(),
+  }));
 
   const isMountedRef = useRef(true);
   const lastToastRef = useRef({ signature: '', ts: 0 });
@@ -1719,6 +2053,14 @@ export default function App() {
   const sessionMetaRef = useRef({});
   const activeTabRef = useRef(initialHashInfo.route);
   const initialInvalidHandledRef = useRef(false);
+  const deferredInstallPromptRef = useRef(null);
+  const swReloadingRef = useRef(false);
+  const overlayPushedRef = useRef(false);
+  const overlayStateRef = useRef({
+    commandOpen: false,
+    hasInfoModal: false,
+    hasConfirmModal: false,
+  });
 
   useEffect(() => {
     activeTabRef.current = activeTab;
@@ -1727,6 +2069,14 @@ export default function App() {
   useEffect(() => {
     sessionMetaRef.current = session?.user?.user_metadata || {};
   }, [session]);
+
+  useEffect(() => {
+    overlayStateRef.current = {
+      commandOpen,
+      hasInfoModal: Boolean(infoModal),
+      hasConfirmModal: Boolean(confirmModal.isOpen),
+    };
+  }, [commandOpen, infoModal, confirmModal.isOpen]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -1959,6 +2309,191 @@ export default function App() {
     setConfirmModal((prev) => ({ ...prev, isOpen: false }));
   }, []);
 
+  // Registrasi Service Worker PWA + Update Toast (Anti Force-Reload Kasar)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return undefined;
+    const isSecure =
+      window.location.protocol === 'https:' ||
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1';
+    if (!isSecure) return undefined;
+
+    let cancelled = false;
+    let updateIntervalId = null;
+
+    const notifyUpdateReady = (waitingWorker) => {
+      if (cancelled || !waitingWorker) return;
+      showAlert('Versi baru tersedia.', 'info', {
+        duration: 60000,
+        action: {
+          label: 'Muat Ulang',
+          onClick: () => {
+            try {
+              waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+            } catch {
+              window.location.reload();
+            }
+          },
+        },
+      });
+    };
+
+    const handleControllerChange = () => {
+      if (swReloadingRef.current) return;
+      swReloadingRef.current = true;
+      window.location.reload();
+    };
+
+    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
+
+    const registerSw = async () => {
+      try {
+        const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+        if (cancelled) return;
+
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          notifyUpdateReady(reg.waiting);
+        }
+
+        reg.addEventListener('updatefound', () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener('statechange', () => {
+            if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+              notifyUpdateReady(reg.waiting || installing);
+            }
+          });
+        });
+
+        updateIntervalId = window.setInterval(() => {
+          if (!document.hidden && navigator.onLine) {
+            reg.update().catch(() => {});
+          }
+        }, 30 * 60 * 1000);
+      } catch {
+        // Abaikan bila browser/WebView membatasi Service Worker
+      }
+    };
+
+    if (document.readyState === 'complete') {
+      registerSw();
+    } else {
+      window.addEventListener('load', registerSw, { once: true });
+    }
+
+    return () => {
+      cancelled = true;
+      if (updateIntervalId) window.clearInterval(updateIntervalId);
+      window.removeEventListener('load', registerSw);
+      navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+    };
+  }, [showAlert]);
+
+  // Custom Install Prompt (beforeinstallprompt + appinstalled + bridge untuk Profil.jsx)
+  const triggerPwaInstall = useCallback(async () => {
+    const promptEvt = deferredInstallPromptRef.current;
+    if (!promptEvt) return false;
+    try {
+      await promptEvt.prompt();
+      const choice = await promptEvt.userChoice;
+      deferredInstallPromptRef.current = null;
+      if (choice?.outcome === 'accepted') {
+        setPwaInstallState((prev) => ({ ...prev, canInstall: false, isInstalled: true }));
+        showAlert('Aplikasi terpasang.', 'sukses');
+        return true;
+      }
+      setPwaInstallState((prev) => ({ ...prev, canInstall: false }));
+      return false;
+    } catch {
+      return false;
+    }
+  }, [showAlert]);
+
+  const dismissPwaBanner = useCallback(() => {
+    savePwaInstallDismissed();
+    setPwaInstallState((prev) => ({ ...prev, dismissed: true }));
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const handleBeforeInstallPrompt = (e) => {
+      e.preventDefault();
+      deferredInstallPromptRef.current = e;
+      setPwaInstallState((prev) => ({
+        ...prev,
+        canInstall: true,
+        isInstalled: isStandaloneMode(),
+      }));
+    };
+
+    const handleAppInstalled = () => {
+      deferredInstallPromptRef.current = null;
+      setPwaInstallState((prev) => ({
+        ...prev,
+        canInstall: false,
+        isInstalled: true,
+        dismissed: true,
+      }));
+    };
+
+    const standaloneQuery = window.matchMedia?.('(display-mode: standalone)');
+    const handleStandaloneChange = (e) => {
+      if (e.matches) {
+        setPwaInstallState((prev) => ({ ...prev, canInstall: false, isInstalled: true }));
+      }
+    };
+
+    const handleExternalInstallTrigger = () => {
+      void triggerPwaInstall();
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    window.addEventListener('sifp013-pwa-install', handleExternalInstallTrigger);
+    standaloneQuery?.addEventListener?.('change', handleStandaloneChange);
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+      window.removeEventListener('sifp013-pwa-install', handleExternalInstallTrigger);
+      standaloneQuery?.removeEventListener?.('change', handleStandaloneChange);
+    };
+  }, [triggerPwaInstall]);
+
+  // Ekspos status PWA ke halaman pendamping (mis. Profil.jsx)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const bridge = {
+      canInstall: pwaInstallState.canInstall,
+      isInstalled: pwaInstallState.isInstalled,
+      isIosSafari: pwaInstallState.isIosSafari,
+      promptInstall: triggerPwaInstall,
+    };
+    window.__SIFP013_PWA__ = bridge;
+    window.dispatchEvent(new CustomEvent('sifp013-pwa-state', { detail: bridge }));
+  }, [pwaInstallState, triggerPwaInstall]);
+
+  // Sinkronisasi 1 entri history ringan saat overlay App terbuka agar tombol Back Android menutup overlay
+  const hasAppOverlayOpen = commandOpen || Boolean(infoModal) || confirmModal.isOpen;
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    if (hasAppOverlayOpen && !overlayPushedRef.current) {
+      overlayPushedRef.current = true;
+      window.history.pushState(
+        { route: activeTabRef.current, overlay: 'app-overlay' },
+        '',
+        '/'
+      );
+    } else if (!hasAppOverlayOpen && overlayPushedRef.current) {
+      overlayPushedRef.current = false;
+      if (window.history.state?.overlay === 'app-overlay') {
+        window.history.replaceState({ route: activeTabRef.current }, '', '/');
+      }
+    }
+  }, [hasAppOverlayOpen]);
+
   const derivedManagerRoles = useMemo(() => {
     if (!hasAdminAccess || isSuperAdmin) return [];
     if (Array.isArray(adminAccess.rolesList) && adminAccess.rolesList.length > 0) {
@@ -2077,7 +2612,7 @@ export default function App() {
     }
   }, [authReady]);
 
-  // Tangkap Back/Forward (popstate) & hashchange masuk, lalu bersihkan kembali ke '/'
+  // Tangkap Back/Forward (popstate) — tutup overlay teratas dahulu sebelum ubah rute
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
 
@@ -2100,6 +2635,19 @@ export default function App() {
     };
 
     const handlePopState = (e) => {
+      const ov = overlayStateRef.current;
+      if (ov.hasConfirmModal || ov.hasInfoModal || ov.commandOpen) {
+        overlayPushedRef.current = false;
+        if (ov.hasConfirmModal) {
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+        } else if (ov.hasInfoModal) {
+          setInfoModal(null);
+        } else if (ov.commandOpen) {
+          setCommandOpen(false);
+        }
+        return;
+      }
+
       const rawHash = String(window.location.hash || '').trim();
       if (rawHash && isSupabaseAuthCallbackHash(rawHash)) return;
 
@@ -2371,6 +2919,8 @@ export default function App() {
       if (!email && !uid) {
         clearForumCacheStorage();
         clearPortalSensitiveStorage();
+        clearSwUserCachesSafe();
+        clearAppBadgeSafe();
       }
 
       fetchProfilMhs(email, uid, meta);
@@ -2637,6 +3187,8 @@ export default function App() {
         clearActiveSessionRoute();
         clearForumCacheStorage();
         clearPortalSensitiveStorage();
+        clearSwUserCachesSafe();
+        clearAppBadgeSafe();
         commitTabToHistory('beranda', true);
         showAlert(
           reason === 'idle' ? 'Sesi berakhir otomatis.' : 'Berhasil keluar.',
@@ -2709,6 +3261,11 @@ export default function App() {
         dismissAllAlerts={dismissAllAlerts}
         handleLogout={handleLogout}
         onProfileUpdated={handleProfileUpdated}
+        commandOpen={commandOpen}
+        setCommandOpen={setCommandOpen}
+        pwaInstallState={pwaInstallState}
+        onTriggerPwaInstall={triggerPwaInstall}
+        onDismissPwaBanner={dismissPwaBanner}
       />
     </PortalProvider>
   );

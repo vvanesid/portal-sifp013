@@ -326,7 +326,7 @@ html[data-theme="dark"] {
   --scrollbar-thumb: #24324B;
 }
 
-/* ==================== 3. BASE LAYER & VIEW TRANSITIONS ==================== */
+/* ==================== 3. BASE LAYER, MOBILE ERGONOMICS & VIEW TRANSITIONS ==================== */
 @layer base {
   html.portal-preload,
   html.portal-preload * {
@@ -335,20 +335,67 @@ html[data-theme="dark"] {
 
   html {
     scroll-behavior: smooth;
-    scrollbar-gutter: stable;
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
     scrollbar-width: thin;
     scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  /* Terapkan scrollbar-gutter: stable khusus desktop agar mobile tidak memiliki celah samping */
+  @media (min-width: 768px) {
+    html {
+      scrollbar-gutter: stable;
+    }
+  }
+
+  /* Cegah overscroll bounce ganda pada mode PWA standalone agar Pull-to-Refresh presisi */
+  @media (display-mode: standalone) {
+    html,
+    body {
+      overscroll-behavior-y: contain;
+    }
   }
 
   body {
     background-color: var(--canvas-bg);
     color: var(--canvas-text);
     overflow-x: clip;
+    min-height: 100vh;
+    min-height: 100dvh;
     font-family: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
     transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  button,
+  a,
+  [role="button"],
+  input,
+  select,
+  textarea,
+  summary {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  img,
+  video,
+  canvas,
+  iframe {
+    max-width: 100%;
+  }
+
+  /* Cegah Auto-Zoom iOS Safari pada kolom input di perangkat mobile (< 768px) */
+  @media (max-width: 767px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    textarea,
+    select {
+      font-size: max(16px, 1rem);
+    }
   }
 
   code,
@@ -385,8 +432,8 @@ html[data-theme="dark"] {
 /* Tautan Aksesibilitas Skip-to-Content (WCAG AA+) */
 .skip-to-content {
   position: fixed;
-  top: 0.75rem;
-  left: 0.75rem;
+  top: calc(0.75rem + env(safe-area-inset-top, 0px));
+  left: calc(0.75rem + env(safe-area-inset-left, 0px));
   z-index: 90;
   padding: 0.55rem 1rem;
   border-radius: 0.75rem;
@@ -402,6 +449,19 @@ html[data-theme="dark"] {
 
 .skip-to-content:focus-visible {
   transform: translateY(0);
+}
+
+/* Target sentuh ergonomis mobile (40-44px) */
+.touch-target {
+  min-width: 2.5rem;
+  min-height: 2.5rem;
+}
+
+@media (pointer: coarse) {
+  .touch-target {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
 }
 
 /* Optimasi Render Daftar Panjang (bebas bentrok dengan sticky/tooltip) */
@@ -1046,17 +1106,51 @@ html.dark .nav-ghost-pill {
     transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Lapis 3 — Overlay, Dropdown, Menu ⋮, Tooltip (Opasitas Tinggi >= 96%) */
+/* Lapis 3 — Overlay, Dropdown, Menu ⋮, Tooltip, Bottom Sheet (Opasitas Tinggi >= 96%) */
 .surface-overlay,
 .liquid-glass-strong,
 .portal-dropdown-opaque,
-.portal-tooltip {
+.portal-tooltip,
+.mobile-bottom-sheet {
   background-color: var(--surface-overlay);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
   box-shadow: var(--floating-shadow);
   backdrop-filter: var(--blur-widget);
   -webkit-backdrop-filter: var(--blur-widget);
+}
+
+.mobile-bottom-sheet {
+  overscroll-behavior: contain;
+  border-bottom-width: 0;
+  border-radius: 1.5rem 1.5rem 0 0;
+  padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+}
+
+.sheet-drag-handle {
+  width: 2.5rem;
+  height: 0.25rem;
+  border-radius: 9999px;
+  background-color: var(--border-strong);
+  margin: 0.625rem auto 0.25rem;
+  flex-shrink: 0;
+}
+
+/* Floating Mobile Capsule Dock & Auto-Hide saat Keyboard Virtual Aktif */
+.mobile-dock-capsule {
+  bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  left: calc(0.75rem + env(safe-area-inset-left, 0px));
+  right: calc(0.75rem + env(safe-area-inset-right, 0px));
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+  will-change: transform, opacity;
+}
+
+.mobile-dock-hidden {
+  transform: translate3d(0, 140%, 0);
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* Navbar Frosted (1-Layer) */
@@ -1088,6 +1182,7 @@ html.dark .nav-ghost-pill {
   .liquid-glass-strong,
   .portal-dropdown-opaque,
   .portal-tooltip,
+  .mobile-bottom-sheet,
   .liquid-glass-nav,
   .forum-header-strip {
     background-color: var(--surface-1);
@@ -1643,7 +1738,7 @@ html.dark .tilt-3d-glare {
   }
 }
 
-/* ==================== 7. CORE PORTAL UTILITIES ==================== */
+/* ==================== 7. CORE PORTAL UTILITIES & SAFE AREA ==================== */
 .unpam-blue {
   background: linear-gradient(135deg, #090E17 0%, #0F172A 54%, #172554 100%) !important;
   color: #FFFFFF !important;
@@ -1714,8 +1809,46 @@ html.dark .hero-pattern {
   display: none;
 }
 
+/* Utilitas Safe-Area 4 Sisi (Notch, Dynamic Island, Gesture Bar) */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pl-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+.pr-safe {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+.px-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+.pb-safe-dock {
+  padding-bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .pb-safe-dock {
+    padding-bottom: 0;
+  }
+}
+
+.bottom-safe-fab {
+  bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .bottom-safe-fab {
+    bottom: 1.75rem;
+  }
 }
 
 /* ==================== 8. ADAPTIVE DARK MODE COMPATIBILITY ==================== */
@@ -2075,6 +2208,7 @@ html.dark textarea::placeholder {
   .svg-check-draw,
   .hero-breathing-aura,
   .drawer-slide-in-right,
+  .mobile-dock-capsule,
   .ticker-marquee,
   .skeleton-shimmer,
   .progress-shimmer::after,

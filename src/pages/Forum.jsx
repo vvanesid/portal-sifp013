@@ -22,7 +22,6 @@ import {
   PORTAL_EVENTS,
   PORTAL_IDENTITY,
   UPVOTE_BUTTON_CLASSES,
-  copyToClipboard,
   createActionRateLimiter,
   createDebouncedFn,
   emitPortalEvent,
@@ -37,6 +36,8 @@ import {
   sanitizeAvatarUrl,
   sanitizeHttpUrl,
   sanitizePlainText,
+  shareContent,
+  triggerHaptic,
   verifyAuthorizedAdmin,
   withTransientRetry,
   writeSecureStorageJson,
@@ -121,6 +122,7 @@ import {
   Trash2,
   UploadCloud,
   UserCheck,
+  WifiOff,
   X,
 } from 'lucide-react';
 
@@ -135,8 +137,8 @@ const BOOKMARKS_STORAGE_KEY = 'sifp013_forum_bookmarks_v1';
 const SOLUTIONS_STORAGE_KEY = 'sifp013_forum_solutions_v1';
 const REACTIONS_STORAGE_KEY = 'sifp013_forum_reactions_v1';
 const LAST_VISIT_STORAGE_KEY = 'sifp013_forum_last_visit_v1';
-const HAPTIC_PREF_KEY = 'sifp013_haptic_enabled';
 const STRICT_MODE_JOIN_DELAY_MS = 60;
+const FILTER_SHEET_SWIPE_THRESHOLD_PX = 84;
 const AKADEMIK_EVENT_NAME = PORTAL_EVENTS.AKADEMIK_UPDATED || 'sifp013-akademik-updated';
 
 const THREAD_SELECT_COLUMNS =
@@ -212,19 +214,6 @@ function writeScopedThreadDraft(userEmail, draftObj) {
     return;
   }
   writeStorageJsonWithTTL(key, draftObj);
-}
-
-function triggerSafeHaptic(duration = 10) {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
-  if (typeof navigator.vibrate !== 'function') return;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-  try {
-    const saved = window.localStorage.getItem(HAPTIC_PREF_KEY);
-    if (saved === 'false') return;
-    navigator.vibrate(duration);
-  } catch {
-    // Abaikan jika browser membatasi akses vibrate/storage
-  }
 }
 
 function sanitizeForumInput(rawVal, maxLen, preserveNewlines = true) {
@@ -429,7 +418,7 @@ const AgendaKelasCard = memo(function AgendaKelasCard({
           <button
             type="button"
             onClick={onOpenTugas}
-            className="group inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-extrabold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0"
+            className="group inline-flex items-center gap-1 min-h-[36px] px-2 py-1 rounded-lg text-[11px] font-extrabold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0"
           >
             <span>Semua</span>
             <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
@@ -489,7 +478,7 @@ const AgendaKelasCard = memo(function AgendaKelasCard({
 
 function ForumStreamSkeleton() {
   return (
-    <div className="min-h-[calc(100vh-140px)] space-y-3" aria-hidden="true">
+    <div className="min-h-[calc(100dvh-140px)] space-y-3" aria-hidden="true">
       {[1, 2, 3, 4].map((idx) => (
         <div
           key={idx}
@@ -526,6 +515,7 @@ function ForumStreamSkeleton() {
 const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
   thread,
   authorInfo,
+  isOnline,
   isUpvoted,
   upvoteCount,
   replyCount,
@@ -665,11 +655,11 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
             )}
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-0.5 shrink-0">
             {hasSolution && (
               <span
                 title="Terjawab"
-                className="badge-success inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-extrabold"
+                className="badge-success inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-extrabold mr-0.5"
               >
                 <CheckCircle2 className="w-3 h-3" />
                 <span className="hidden sm:inline">Terjawab</span>
@@ -682,14 +672,14 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
               onClick={(e) => onToggleBookmark(e, thread.id)}
               title={isBookmarked ? 'Hapus dari koleksi' : 'Simpan ke koleksi'}
               aria-label={isBookmarked ? 'Hapus dari koleksi tersimpan' : 'Simpan ke koleksi'}
-              className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer ${
+              className={`w-10 h-10 sm:w-8 sm:h-8 rounded-full flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer ${
                 isBookmarked
                   ? 'text-[var(--accent-royal)] bg-[var(--accent-royal-soft)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]'
               }`}
             >
               <Bookmark
-                className={`w-3.5 h-3.5 ${
+                className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${
                   isBookmarked ? 'fill-current animate-bookmark-pop' : ''
                 }`}
               />
@@ -706,16 +696,16 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
                   e.stopPropagation();
                   setMenuOpen((prev) => !prev);
                 }}
-                className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                className="w-10 h-10 sm:w-8 sm:h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
               >
-                <MoreVertical className="w-3.5 h-3.5" />
+                <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </button>
 
               {menuOpen && (
                 <div
                   role="menu"
                   onClick={(e) => e.stopPropagation()}
-                  className="surface-overlay absolute right-0 mt-1 w-44 rounded-2xl p-1.5 z-30 animate-scale-fade"
+                  className="surface-overlay absolute right-0 mt-1 w-44 rounded-2xl p-1.5 z-[40] animate-scale-fade"
                 >
                   <button
                     type="button"
@@ -724,10 +714,10 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
                       setMenuOpen(false);
                       onShare(e, thread);
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                    className="w-full min-h-[40px] flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
                   >
                     <Share2 className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
-                    <span>Salin Tautan</span>
+                    <span>Bagikan</span>
                   </button>
 
                   <button
@@ -738,7 +728,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
                       setMenuOpen(false);
                       onOpenInNewTab(thread);
                     }}
-                    className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                    className="w-full min-h-[40px] flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
                   >
                     <ExternalLink className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                     <span>Buka di Tab Baru</span>
@@ -748,12 +738,13 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
                     <button
                       type="button"
                       role="menuitem"
+                      disabled={!isOnline}
                       onClick={(e) => {
                         e.stopPropagation();
                         setMenuOpen(false);
                         onReport(thread);
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-warning-text)] hover:bg-[var(--status-warning-bg)] text-left transition-colors duration-150 cursor-pointer"
+                      className="w-full min-h-[40px] flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-warning-text)] hover:bg-[var(--status-warning-bg)] text-left transition-colors duration-150 cursor-pointer disabled:opacity-50"
                     >
                       <Flag className="w-3.5 h-3.5" />
                       <span>Laporkan</span>
@@ -769,7 +760,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
                         setMenuOpen(false);
                         onOpen(thread);
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                      className="w-full min-h-[40px] flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5 text-[var(--status-warning-text)]" />
                       <span>Edit</span>
@@ -780,12 +771,13 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
                     <button
                       type="button"
                       role="menuitem"
+                      disabled={!isOnline}
                       onClick={(e) => {
                         e.stopPropagation();
                         setMenuOpen(false);
                         onDelete(thread);
                       }}
-                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer"
+                      className="w-full min-h-[40px] flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer disabled:opacity-50"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Hapus</span>
@@ -956,10 +948,11 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
             <button
               type="button"
               aria-pressed={isUpvoted}
+              disabled={!isOnline}
               onClick={(e) => onToggleUpvote(e, thread)}
               title={supportLabel}
               aria-label={supportAriaLabel}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer tabular-nums ${
+              className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer tabular-nums disabled:opacity-50 ${
                 isUpvoted
                   ? UPVOTE_BUTTON_CLASSES.active
                   : UPVOTE_BUTTON_CLASSES.inactive
@@ -981,7 +974,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
               }}
               title={replyLabel}
               aria-label={`Lihat balasan (${replyLabel})`}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 active:scale-95 cursor-pointer tabular-nums"
+              className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 active:scale-95 cursor-pointer tabular-nums"
             >
               <MessageSquare className="w-3.5 h-3.5" />
               <span>{replyCount}</span>
@@ -1012,6 +1005,9 @@ export default function Forum({
   const initialCache = useMemo(() => (isGuest ? null : readForumCache()), [isGuest]);
   const previousVisitRef = useRef(readLastVisitTimestamp());
 
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [threads, setThreads] = useState(() => initialCache?.threads || []);
   const [comments, setComments] = useState(() => initialCache?.comments || []);
   const [matkulList, setMatkulList] = useState(() => initialCache?.matkulList || []);
@@ -1115,6 +1111,10 @@ export default function Forum({
   const newKontenRef = useRef(null);
   const linkInputRef = useRef(null);
   const searchInputRef = useRef(null);
+  const filterSheetRef = useRef(null);
+  const filterSheetSwipeRef = useRef({ active: false, startY: 0, startX: 0, deltaY: 0 });
+  const filterHistoryPushedRef = useRef(false);
+  const lightboxHistoryPushedRef = useRef(false);
   const lastFetchRef = useRef(0);
   const lastPostAtRef = useRef(0);
   const lastCommentAtRef = useRef(0);
@@ -1130,14 +1130,105 @@ export default function Forum({
     };
   }, []);
 
+  // Pantau status online/offline untuk menonaktifkan mutasi jaringan tanpa menghapus draf
   useEffect(() => {
-    if (!mobileFilterOpen) return undefined;
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Kunci scroll, Escape, dan Back Android untuk Bottom Sheet Filter Mobile
+  useEffect(() => {
+    if (!mobileFilterOpen || typeof window === 'undefined') return undefined;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    if (!filterHistoryPushedRef.current) {
+      filterHistoryPushedRef.current = true;
+      window.history.pushState({ route: 'forum', overlay: 'forum-filter' }, '', '/');
+    }
+
     const onEsc = (e) => {
       if (e.key === 'Escape') setMobileFilterOpen(false);
     };
+    const onPopState = () => {
+      filterHistoryPushedRef.current = false;
+      setMobileFilterOpen(false);
+    };
+
     window.addEventListener('keydown', onEsc);
-    return () => window.removeEventListener('keydown', onEsc);
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('keydown', onEsc);
+      window.removeEventListener('popstate', onPopState);
+      const otherModals = document.querySelectorAll(
+        '[data-portal-modal="true"], [data-confirm-modal="true"]'
+      );
+      if (otherModals.length === 0) {
+        document.body.style.overflow = prevOverflow === 'hidden' ? '' : prevOverflow;
+      }
+      if (filterHistoryPushedRef.current) {
+        filterHistoryPushedRef.current = false;
+        if (window.history.state?.overlay === 'forum-filter') {
+          window.history.replaceState({ route: 'forum' }, '', '/');
+        }
+      }
+    };
   }, [mobileFilterOpen]);
+
+  // Gestur swipe-down untuk menutup Bottom Sheet Filter Mobile (GPU-only)
+  const handleFilterSheetTouchStart = (e) => {
+    if (e.touches.length !== 1) return;
+    filterSheetSwipeRef.current = {
+      active: true,
+      startY: e.touches[0].clientY,
+      startX: e.touches[0].clientX,
+      deltaY: 0,
+    };
+    if (filterSheetRef.current) {
+      filterSheetRef.current.style.transition = 'none';
+    }
+  };
+
+  const handleFilterSheetTouchMove = (e) => {
+    const st = filterSheetSwipeRef.current;
+    if (!st.active || e.touches.length !== 1) return;
+    const dy = e.touches[0].clientY - st.startY;
+    const dx = Math.abs(e.touches[0].clientX - st.startX);
+    if (dy <= 0 || dx > dy * 1.2) {
+      st.deltaY = 0;
+      if (filterSheetRef.current) {
+        filterSheetRef.current.style.transform = 'translate3d(0, 0, 0)';
+      }
+      return;
+    }
+    st.deltaY = dy;
+    if (filterSheetRef.current) {
+      filterSheetRef.current.style.transform = `translate3d(0, ${Math.min(220, dy)}px, 0)`;
+    }
+  };
+
+  const handleFilterSheetTouchEnd = () => {
+    const st = filterSheetSwipeRef.current;
+    if (!st.active) return;
+    const finalDy = st.deltaY;
+    st.active = false;
+    st.deltaY = 0;
+    if (filterSheetRef.current) {
+      filterSheetRef.current.style.transition = 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
+      filterSheetRef.current.style.transform = 'translate3d(0, 0, 0)';
+    }
+    if (finalDy >= FILTER_SHEET_SWIPE_THRESHOLD_PX) {
+      triggerHaptic(10);
+      setMobileFilterOpen(false);
+    }
+  };
 
   // Bersihkan seluruh state & cache forum segera bila Mode Tamu
   useEffect(() => {
@@ -1219,6 +1310,7 @@ export default function Forum({
   const mobileAcademicFilterCount =
     (filterSemester !== 'Semua' ? 1 : 0) +
     (filterMatkul !== 'Semua' ? 1 : 0) +
+    (sortBy !== 'terbaru' ? 1 : 0) +
     (onlyUnanswered ? 1 : 0);
 
   // Validasi URL real-time untuk input lampiran
@@ -1590,7 +1682,7 @@ export default function Forum({
   const persistBookmarksList = useCallback(
     (nextList) => {
       writeStorageJson(BOOKMARKS_STORAGE_KEY, nextList);
-      if (!isGuest && isSupabaseConfigured) {
+      if (!isGuest && isSupabaseConfigured && navigator.onLine) {
         supabase.auth
           .updateUser({ data: { forum_bookmarks: nextList.slice(0, 100) } })
           .catch(() => {});
@@ -1602,7 +1694,7 @@ export default function Forum({
   const handleToggleBookmark = useCallback(
     (e, threadId) => {
       e?.stopPropagation();
-      triggerSafeHaptic(10);
+      triggerHaptic(10);
       const targetStr = String(threadId);
       let wasSaved = false;
 
@@ -1651,6 +1743,10 @@ export default function Forum({
     async (threadId, reactionKey) => {
       if (isGuest || !normalizedUserEmail) {
         requireLogin?.('forum', 'Masuk untuk memberi reaksi.');
+        return;
+      }
+      if (!isOnline) {
+        notifyAlert('Offline. Coba lagi saat online.', 'warning');
         return;
       }
       if (!isSupabaseConfigured) return;
@@ -1714,13 +1810,17 @@ export default function Forum({
         reactingIdsRef.current.delete(lockKey);
       }
     },
-    [isGuest, normalizedUserEmail, requireLogin, threads, reactionsMap, notifyAlert]
+    [isGuest, isOnline, normalizedUserEmail, requireLogin, threads, reactionsMap, notifyAlert]
   );
 
   const handleToggleSolution = useCallback(
     async (threadId, commentId) => {
       if (isGuest || !normalizedUserEmail) {
         requireLogin?.('forum', 'Masuk terlebih dahulu.');
+        return;
+      }
+      if (!isOnline) {
+        notifyAlert('Offline. Coba lagi saat online.', 'warning');
         return;
       }
       if (!isSupabaseConfigured) return;
@@ -1856,6 +1956,7 @@ export default function Forum({
     },
     [
       isGuest,
+      isOnline,
       requireLogin,
       threads,
       normalizedUserEmail,
@@ -1872,16 +1973,24 @@ export default function Forum({
   const handleShareThreadInfo = useCallback(
     async (e, thread) => {
       e?.stopPropagation();
+      triggerHaptic(10);
       const deepUrl = buildValidatedThreadDeepLink(thread?.id);
       if (!deepUrl) {
         notifyAlert('Tautan diskusi tidak valid.', 'error');
         return;
       }
-      const ok = await copyToClipboard(deepUrl);
-      if (ok) {
+
+      const safeTitle = sanitizeForumInput(thread?.judul || 'Diskusi Kelas', 120, false);
+      const res = await shareContent({
+        title: `${safeTitle} • Forum ${PORTAL_IDENTITY.classSuffix}`,
+        text: `Diskusi kelas: ${safeTitle}`,
+        url: deepUrl,
+      });
+
+      if (res.method === 'clipboard' && res.ok) {
         notifyAlert('Tautan tersalin.', 'sukses', { duration: 2000 });
-      } else {
-        notifyAlert('Gagal menyalin tautan.', 'error');
+      } else if (res.method === 'failed') {
+        notifyAlert('Gagal membagikan tautan.', 'error');
       }
     },
     [notifyAlert]
@@ -1903,6 +2012,10 @@ export default function Forum({
   const handleReportThread = useCallback(
     (thread) => {
       if (isGuest || !normalizedUserEmail || !thread?.id) return;
+      if (!isOnline) {
+        notifyAlert('Offline. Coba lagi saat online.', 'warning');
+        return;
+      }
       const runReport = async () => {
         if (!isSupabaseConfigured || !MODERATOR_EMAIL) {
           notifyAlert('Laporan dicatat.', 'info');
@@ -1951,7 +2064,7 @@ export default function Forum({
         runReport();
       }
     },
-    [isGuest, normalizedUserEmail, currentUserName, showConfirm, notifyAlert]
+    [isGuest, isOnline, normalizedUserEmail, currentUserName, showConfirm, notifyAlert]
   );
 
   const evaluateMentionTrigger = useCallback((textVal, cursorPos) => {
@@ -2386,12 +2499,17 @@ export default function Forum({
       }
     };
 
+    const handlePullRefresh = () => {
+      void fetchForumData(true);
+    };
+
     const unsubProfilEvent = onPortalEvent(PORTAL_EVENTS.PROFILE_UPDATED, debouncedMetaRefresh);
     const unsubAnggotaEvent = onPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED, debouncedMetaRefresh);
     const unsubAkademikEvent = onPortalEvent(AKADEMIK_EVENT_NAME, debouncedMetaRefresh);
 
     document.addEventListener('visibilitychange', handleResume, { passive: true });
     window.addEventListener('pageshow', handleResume, { passive: true });
+    window.addEventListener('sifp013-pull-refresh', handlePullRefresh);
 
     return () => {
       cancelled = true;
@@ -2402,6 +2520,7 @@ export default function Forum({
       unsubAkademikEvent();
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('pageshow', handleResume);
+      window.removeEventListener('sifp013-pull-refresh', handlePullRefresh);
       if (channel) {
         supabase.removeChannel(channel);
       }
@@ -2421,16 +2540,38 @@ export default function Forum({
     if (onClearFocusedThread) onClearFocusedThread();
   }, [isGuest, focusedThreadId, loading, onClearFocusedThread, syncThreadUrlParam]);
 
+  // Escape & Back Android untuk Lightbox Media Lampiran
   useEffect(() => {
-    if (!lightboxMedia) return undefined;
+    if (!lightboxMedia || typeof window === 'undefined') return undefined;
+
+    if (!lightboxHistoryPushedRef.current) {
+      lightboxHistoryPushedRef.current = true;
+      window.history.pushState({ route: 'forum', overlay: 'forum-lightbox' }, '', '/');
+    }
+
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
         setLightboxMedia(null);
       }
     };
+    const handlePopState = () => {
+      lightboxHistoryPushedRef.current = false;
+      setLightboxMedia(null);
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('popstate', handlePopState);
+      if (lightboxHistoryPushedRef.current) {
+        lightboxHistoryPushedRef.current = false;
+        if (window.history.state?.overlay === 'forum-lightbox') {
+          window.history.replaceState({ route: 'forum' }, '', '/');
+        }
+      }
+    };
   }, [lightboxMedia]);
 
   const matkulFormOptions = useMemo(() => {
@@ -2703,6 +2844,10 @@ export default function Forum({
       requireLogin?.('forum', 'Masuk untuk memulai diskusi.');
       return;
     }
+    if (!isOnline) {
+      notifyAlert('Offline. Draf diskusi tersimpan lokal.', 'warning');
+      return;
+    }
 
     const cleanJudul = sanitizeForumInput(newJudul, MAX_JUDUL_LENGTH, false);
     const cleanKonten = sanitizeForumInput(newKonten, MAX_KONTEN_LENGTH, true);
@@ -2815,6 +2960,7 @@ export default function Forum({
       }
 
       if (isMountedRef.current) {
+        triggerHaptic(10);
         handleClearDraft();
         setComposerExpanded(false);
         notifyAlert(
@@ -2839,6 +2985,10 @@ export default function Forum({
   const handleSaveEditThread = useCallback(
     async (threadId, draft) => {
       if (isGuest || !normalizedUserEmail || !isSupabaseConfigured) return false;
+      if (!isOnline) {
+        notifyAlert('Offline. Simpan saat koneksi aktif.', 'warning');
+        return false;
+      }
       const targetThread = threads.find((t) => String(t.id) === String(threadId));
       if (!targetThread) return false;
 
@@ -2920,7 +3070,16 @@ export default function Forum({
         return false;
       }
     },
-    [isGuest, threads, normalizedUserEmail, isAdmin, mahasiswaMap, mentionDirectory, notifyAlert]
+    [
+      isGuest,
+      isOnline,
+      threads,
+      normalizedUserEmail,
+      isAdmin,
+      mahasiswaMap,
+      mentionDirectory,
+      notifyAlert,
+    ]
   );
 
   const handleToggleUpvote = useCallback(
@@ -2930,11 +3089,15 @@ export default function Forum({
         requireLogin?.('forum', 'Masuk untuk memberi dukungan.');
         return;
       }
+      if (!isOnline) {
+        notifyAlert('Offline. Coba lagi saat online.', 'warning');
+        return;
+      }
       if (!isSupabaseConfigured) return;
 
       const tid = String(thread.id);
       if (upvotingIdsRef.current.has(tid)) return;
-      triggerSafeHaptic(10);
+      triggerHaptic(10);
       upvotingIdsRef.current.add(tid);
 
       const currentUpvotes = Array.isArray(thread.upvotes) ? thread.upvotes : [];
@@ -2964,13 +3127,17 @@ export default function Forum({
         upvotingIdsRef.current.delete(tid);
       }
     },
-    [isGuest, normalizedUserEmail, requireLogin]
+    [isGuest, isOnline, normalizedUserEmail, requireLogin, notifyAlert]
   );
 
   const handleTogglePin = useCallback(
     async (thread) => {
       if (!isAdmin || isGuest || !normalizedUserEmail || !isSupabaseConfigured) {
         notifyAlert('Khusus admin.', 'error');
+        return;
+      }
+      if (!isOnline) {
+        notifyAlert('Offline. Coba lagi saat online.', 'warning');
         return;
       }
 
@@ -3014,13 +3181,17 @@ export default function Forum({
         }
       }
     },
-    [isAdmin, isGuest, normalizedUserEmail, notifyAlert]
+    [isAdmin, isGuest, isOnline, normalizedUserEmail, notifyAlert]
   );
 
   const handleToggleLock = useCallback(
     async (thread) => {
       if (!isAdmin || isGuest || !normalizedUserEmail || !isSupabaseConfigured) {
         notifyAlert('Khusus admin.', 'error');
+        return;
+      }
+      if (!isOnline) {
+        notifyAlert('Offline. Coba lagi saat online.', 'warning');
         return;
       }
 
@@ -3064,12 +3235,16 @@ export default function Forum({
         }
       }
     },
-    [isAdmin, isGuest, normalizedUserEmail, notifyAlert]
+    [isAdmin, isGuest, isOnline, normalizedUserEmail, notifyAlert]
   );
 
   const executeDeleteThread = useCallback(
     async (targetThread) => {
       if (!targetThread || isGuest || !normalizedUserEmail || !isSupabaseConfigured) return;
+      if (!isOnline) {
+        notifyAlert('Offline. Coba lagi saat online.', 'warning');
+        return;
+      }
       const authorEmail = normalizeEmail(targetThread.author_email);
       const isOwner = Boolean(authorEmail) && authorEmail === normalizedUserEmail;
       if (!isOwner) {
@@ -3123,6 +3298,7 @@ export default function Forum({
     },
     [
       isGuest,
+      isOnline,
       normalizedUserEmail,
       isAdmin,
       comments,
@@ -3181,6 +3357,10 @@ export default function Forum({
       if (isGuest || !normalizedUserEmail) {
         closeThreadModal();
         requireLogin?.('forum', 'Masuk untuk menyetujui jawaban.');
+        return;
+      }
+      if (!isOnline) {
+        notifyAlert('Offline. Coba lagi saat online.', 'warning');
         return;
       }
       if (!isSupabaseConfigured || votingThreadId === thread.id) return;
@@ -3250,6 +3430,7 @@ export default function Forum({
     },
     [
       isGuest,
+      isOnline,
       closeThreadModal,
       requireLogin,
       votingThreadId,
@@ -3263,6 +3444,10 @@ export default function Forum({
   const handleSaveEditComment = useCallback(
     async (comment, finalContent) => {
       if (isGuest || !normalizedUserEmail || !isSupabaseConfigured) return false;
+      if (!isOnline) {
+        notifyAlert('Offline. Simpan saat koneksi aktif.', 'warning');
+        return false;
+      }
       const authorEmail = normalizeEmail(comment.author_email);
       const isOwner = Boolean(authorEmail) && authorEmail === normalizedUserEmail;
       if (!isOwner) {
@@ -3313,12 +3498,16 @@ export default function Forum({
         return false;
       }
     },
-    [isGuest, normalizedUserEmail, isAdmin, notifyAlert]
+    [isGuest, isOnline, normalizedUserEmail, isAdmin, notifyAlert]
   );
 
   const handleAddComment = useCallback(
     async (thread, text, parentId = null, isAnonymousReply = false) => {
       if (isGuest || !normalizedUserEmail || !isSupabaseConfigured) return false;
+      if (!isOnline) {
+        notifyAlert('Offline. Draf balasan tersimpan lokal.', 'warning');
+        return false;
+      }
       if (thread.is_locked && !isAdmin) {
         notifyAlert('Diskusi ini dikunci.', 'error');
         return false;
@@ -3417,6 +3606,7 @@ export default function Forum({
     },
     [
       isGuest,
+      isOnline,
       normalizedUserEmail,
       isAdmin,
       currentUserName,
@@ -3429,6 +3619,10 @@ export default function Forum({
   const executeDeleteComment = useCallback(
     async (targetComment) => {
       if (!targetComment || isGuest || !normalizedUserEmail || !isSupabaseConfigured) return;
+      if (!isOnline) {
+        notifyAlert('Offline. Coba lagi saat online.', 'warning');
+        return;
+      }
       const authorEmail = normalizeEmail(targetComment.author_email);
       const isOwner = Boolean(authorEmail) && authorEmail === normalizedUserEmail;
       if (!isOwner) {
@@ -3469,7 +3663,7 @@ export default function Forum({
         }
       }
     },
-    [isGuest, normalizedUserEmail, isAdmin, notifyAlert]
+    [isGuest, isOnline, normalizedUserEmail, isAdmin, notifyAlert]
   );
 
   const handleRequestDeleteComment = useCallback(
@@ -3679,7 +3873,7 @@ const filteredThreads = useMemo(() => {
         aria-label={lightboxMedia.label || 'Pratinjau Media'}
         data-forum-lightbox="true"
         onClick={() => setLightboxMedia(null)}
-        className="fixed inset-0 z-[70] portal-modal-backdrop flex flex-col items-center justify-center p-3 sm:p-6 animate-fade-in"
+        className="fixed inset-0 z-[70] portal-modal-backdrop flex flex-col items-center justify-center p-3 sm:p-6 pt-safe pb-safe animate-fade-in"
       >
         <div
           onClick={(e) => e.stopPropagation()}
@@ -3694,7 +3888,7 @@ const filteredThreads = useMemo(() => {
                 href={safeLightboxOriginalHref}
                 target="_blank"
                 rel="noopener noreferrer nofollow"
-                className="btn-hero-solid px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
+                className="btn-hero-solid min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
               >
                 <ExternalLink className="w-3.5 h-3.5 text-[#38BDF8]" />
                 <span>Buka Asli</span>
@@ -3704,7 +3898,7 @@ const filteredThreads = useMemo(() => {
               type="button"
               onClick={() => setLightboxMedia(null)}
               aria-label="Tutup pratinjau media"
-              className="btn-hero-solid w-9 h-9 rounded-full flex items-center justify-center cursor-pointer"
+              className="btn-hero-solid w-10 h-10 rounded-full flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -3716,13 +3910,13 @@ const filteredThreads = useMemo(() => {
           src={lightboxMedia.url}
           alt={lightboxMedia.label}
           referrerPolicy="no-referrer"
-          className="max-h-[80vh] max-w-full object-contain rounded-2xl border border-[#25468A] bg-[#090E17] shadow-[var(--floating-shadow)]"
+          className="max-h-[80dvh] max-w-full object-contain rounded-2xl border border-[#25468A] bg-[#090E17] shadow-[var(--floating-shadow)]"
         />
       </div>,
       document.body
     );
 
-  // Bottom Sheet Filter Akademik Mobile (< lg) — z-50 + surface-overlay 96%
+  // Bottom Sheet Filter Akademik & Urutan Mobile (< lg) — z-50 + swipe-down + safe-area
   const mobileFilterSheet =
     mobileFilterOpen &&
     typeof document !== 'undefined' &&
@@ -3736,25 +3930,70 @@ const filteredThreads = useMemo(() => {
         className="fixed inset-0 z-50 portal-modal-backdrop flex items-end justify-center lg:hidden animate-fade-in"
       >
         <div
+          ref={filterSheetRef}
           onClick={(e) => e.stopPropagation()}
-          className="surface-overlay w-full max-w-lg rounded-t-3xl p-5 pb-7 space-y-4 animate-sheet-up"
+          className="mobile-bottom-sheet w-full max-w-lg max-h-[85dvh] flex flex-col overflow-hidden animate-sheet-up"
         >
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-widget)]">
-            <div className="flex items-center gap-2">
-              <Filter className="w-4 h-4 text-[var(--accent-cyan)]" />
-              <h3 className="text-sm font-extrabold text-[var(--text-primary)]">Filter</h3>
+          <div
+            onTouchStart={handleFilterSheetTouchStart}
+            onTouchMove={handleFilterSheetTouchMove}
+            onTouchEnd={handleFilterSheetTouchEnd}
+            onTouchCancel={handleFilterSheetTouchEnd}
+            className="shrink-0"
+          >
+            <div aria-hidden="true" className="sheet-drag-handle" />
+            <div className="px-5 pt-2 pb-3 border-b border-[var(--border-widget)] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Filter className="w-4 h-4 text-[var(--accent-cyan)]" />
+                <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+                  Filter & Urutan
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileFilterOpen(false)}
+                aria-label="Tutup filter"
+                className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] flex items-center justify-center active:scale-95 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setMobileFilterOpen(false)}
-              aria-label="Tutup filter"
-              className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
           </div>
 
-          <div className="space-y-3">
+          <div className="p-5 overflow-y-auto overscroll-contain space-y-3.5">
+            <div>
+              <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1.5">
+                Urutan Diskusi
+              </label>
+              <div className="segmented-control grid grid-cols-3 w-full" role="group">
+                {[
+                  { id: 'terbaru', label: 'Terbaru' },
+                  { id: 'populer', label: 'Populer' },
+                  { id: 'ramai', label: 'Ramai' },
+                ].map((opt) => {
+                  const active = sortBy === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        triggerHaptic(8);
+                        setSortBy(opt.id);
+                      }}
+                      className={`min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-extrabold transition-colors duration-150 cursor-pointer ${
+                        active
+                          ? 'bg-[var(--accent-royal)] text-white'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
                 Semester
@@ -3766,7 +4005,7 @@ const filteredThreads = useMemo(() => {
                   setFilterSemester(e.target.value);
                   setFilterMatkul('Semua');
                 }}
-                className="w-full px-3.5 py-2.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-base sm:text-xs font-bold text-[var(--text-primary)]"
               >
                 <option value="Semua">Semua Semester</option>
                 {daftarSemester.map((smt) => (
@@ -3785,7 +4024,7 @@ const filteredThreads = useMemo(() => {
                 value={filterMatkul}
                 aria-label="Filter mata kuliah mobile"
                 onChange={(e) => setFilterMatkul(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-xs font-semibold text-[var(--text-primary)]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-base sm:text-xs font-semibold text-[var(--text-primary)]"
               >
                 <option value="Semua">Semua Mata Kuliah</option>
                 <option value="Umum">Umum</option>
@@ -3800,10 +4039,11 @@ const filteredThreads = useMemo(() => {
             <button
               type="button"
               aria-pressed={onlyUnanswered}
-              onClick={() =>
-                handleSelectFeedMode(onlyUnanswered ? 'terbaru' : 'belum_dijawab')
-              }
-              className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-bold border flex items-center justify-between transition-colors duration-150 cursor-pointer tabular-nums ${
+              onClick={() => {
+                triggerHaptic(8);
+                handleSelectFeedMode(onlyUnanswered ? 'terbaru' : 'belum_dijawab');
+              }}
+              className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-bold border flex items-center justify-between transition-colors duration-150 cursor-pointer tabular-nums ${
                 onlyUnanswered
                   ? 'badge-warning'
                   : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border-[var(--border-widget)]'
@@ -3812,25 +4052,25 @@ const filteredThreads = useMemo(() => {
               <span>Belum Dijawab</span>
               {unansweredCount > 0 && <span>{unansweredCount}</span>}
             </button>
-          </div>
 
-          <div className="flex items-center gap-2 pt-2">
-            {hasActiveFilters && (
+            <div className="flex items-center gap-2 pt-2">
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetAllFilters}
+                  className="btn-ghost min-h-[44px] px-4 py-2.5 text-xs"
+                >
+                  Reset
+                </button>
+              )}
               <button
                 type="button"
-                onClick={handleResetAllFilters}
-                className="btn-ghost px-4 py-2.5 text-xs"
+                onClick={() => setMobileFilterOpen(false)}
+                className="btn-primary tactile-btn min-h-[44px] flex-1 py-2.5 text-xs font-extrabold"
               >
-                Reset
+                Terapkan
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setMobileFilterOpen(false)}
-              className="btn-primary tactile-btn flex-1 py-2.5 text-xs font-extrabold"
-            >
-              Terapkan
-            </button>
+            </div>
           </div>
         </div>
       </div>,
@@ -3915,7 +4155,7 @@ const filteredThreads = useMemo(() => {
               <button
                 type="button"
                 onClick={() => requireLogin?.('forum', 'Masuk untuk mengakses forum.')}
-                className="btn-primary tactile-btn px-5 py-2.5 text-xs sm:text-sm rounded-full"
+                className="btn-primary tactile-btn min-h-[42px] px-5 py-2.5 text-xs sm:text-sm rounded-full"
               >
                 <LogIn className="w-4 h-4" />
                 <span>Masuk</span>
@@ -3924,7 +4164,7 @@ const filteredThreads = useMemo(() => {
                 <button
                   type="button"
                   onClick={() => navigateToRoute('beranda')}
-                  className="btn-ghost px-4 py-2.5 text-xs sm:text-sm rounded-full"
+                  className="btn-ghost min-h-[42px] px-4 py-2.5 text-xs sm:text-sm rounded-full"
                 >
                   <span>Beranda</span>
                 </button>
@@ -4131,8 +4371,11 @@ const filteredThreads = useMemo(() => {
                       type="button"
                       role="tab"
                       aria-selected={active}
-                      onClick={() => handleSelectFeedMode(tab.id)}
-                      className={`px-1.5 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
+                      onClick={() => {
+                        triggerHaptic(8);
+                        handleSelectFeedMode(tab.id);
+                      }}
+                      className={`min-h-[38px] px-1.5 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
                         active
                           ? 'bg-[var(--accent-royal)] text-white'
                           : 'text-[var(--text-secondary)]'
@@ -4156,8 +4399,11 @@ const filteredThreads = useMemo(() => {
                         key={kat}
                         type="button"
                         aria-pressed={isActive}
-                        onClick={() => setFilterKategori(kat)}
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors duration-150 active:scale-95 cursor-pointer shrink-0 ${
+                        onClick={() => {
+                          triggerHaptic(8);
+                          setFilterKategori(kat);
+                        }}
+                        className={`min-h-[38px] px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors duration-150 active:scale-95 cursor-pointer shrink-0 ${
                           isActive
                             ? 'bg-[var(--accent-royal)] text-white border border-[var(--accent-royal)]'
                             : isEmpty
@@ -4176,7 +4422,7 @@ const filteredThreads = useMemo(() => {
                     type="button"
                     aria-expanded={mobileFilterOpen}
                     onClick={() => setMobileFilterOpen(true)}
-                    className={`h-9 px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
+                    className={`min-h-[40px] px-3 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
                       mobileAcademicFilterCount > 0
                         ? 'badge-royal'
                         : 'bg-[var(--surface-sub)] border-[var(--border-widget)] text-[var(--text-secondary)]'
@@ -4195,9 +4441,9 @@ const filteredThreads = useMemo(() => {
                     type="button"
                     onClick={openExpandableSearch}
                     aria-label="Cari diskusi"
-                    className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                    className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
                   >
-                    <Search className="w-3.5 h-3.5" />
+                    <Search className="w-4 h-4" />
                   </button>
 
                   <button
@@ -4205,10 +4451,10 @@ const filteredThreads = useMemo(() => {
                     onClick={() => fetchForumData(true)}
                     disabled={refreshing}
                     aria-label="Segarkan forum"
-                    className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
+                    className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
                   >
                     <RefreshCw
-                      className={`w-3.5 h-3.5 ${
+                      className={`w-4 h-4 ${
                         refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''
                       }`}
                     />
@@ -4235,7 +4481,9 @@ const filteredThreads = useMemo(() => {
                   <Search className="w-3.5 h-3.5 text-[var(--accent-cyan)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     ref={searchInputRef}
-                    type="text"
+                    type="search"
+                    inputMode="search"
+                    enterKeyHint="search"
                     maxLength={100}
                     value={searchQuery}
                     aria-label="Cari diskusi forum"
@@ -4290,10 +4538,12 @@ const filteredThreads = useMemo(() => {
           {/* Input Pencarian Mobile Saat Diperluas */}
           {(searchExpanded || searchQuery) && (
             <div className="lg:hidden relative animate-fade-in">
-              <Search className="w-3.5 h-3.5 text-[var(--accent-cyan)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-[var(--accent-cyan)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 ref={searchInputRef}
-                type="text"
+                type="search"
+                inputMode="search"
+                enterKeyHint="search"
                 maxLength={100}
                 value={searchQuery}
                 aria-label="Cari diskusi forum mobile"
@@ -4307,7 +4557,7 @@ const filteredThreads = useMemo(() => {
                   }
                 }}
                 placeholder="Cari judul, isi, atau matkul..."
-                className="w-full pl-9 pr-9 py-2 bg-[var(--surface-widget)] border border-[var(--accent-royal-border)] rounded-2xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                className="w-full min-h-[44px] pl-10 pr-11 py-2.5 bg-[var(--surface-widget)] border border-[var(--accent-royal-border)] rounded-2xl text-base text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
               />
               <button
                 type="button"
@@ -4317,9 +4567,9 @@ const filteredThreads = useMemo(() => {
                   setSearchExpanded(false);
                 }}
                 aria-label="Tutup pencarian"
-                className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                className="w-9 h-9 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
           )}
@@ -4354,7 +4604,7 @@ const filteredThreads = useMemo(() => {
                     ? `Lanjutkan draft: ${newJudul.trim() || 'Diskusi baru...'}`
                     : 'Mulai diskusi...'}
                 </div>
-                <span className="btn-primary tactile-btn px-3.5 py-2 text-xs rounded-full shrink-0">
+                <span className="btn-primary tactile-btn min-h-[40px] px-3.5 py-2 text-xs rounded-full shrink-0">
                   {hasDraft ? 'Lanjut' : 'Buat Post'}
                 </span>
               </div>
@@ -4363,6 +4613,13 @@ const filteredThreads = useMemo(() => {
                 onSubmit={handleCreateThread}
                 className="p-4 sm:p-5 space-y-3.5 animate-fade-in"
               >
+                {!isOnline && (
+                  <div className="badge-warning px-3 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5">
+                    <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                    <span>Offline. Draf diskusi tetap tersimpan lokal.</span>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-widget)]">
                   <div className="flex items-center gap-2.5 min-w-0">
                     {isAnonymousPost ? (
@@ -4398,7 +4655,7 @@ const filteredThreads = useMemo(() => {
                       <button
                         type="button"
                         onClick={handleRequestClearDraft}
-                        className="badge-warning px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer"
+                        className="badge-warning min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer"
                       >
                         <RotateCcw className="w-3 h-3" />
                         <span>Reset</span>
@@ -4411,7 +4668,7 @@ const filteredThreads = useMemo(() => {
                         setMentionState(null);
                       }}
                       aria-label="Tutup composer"
-                      className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                      className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -4424,7 +4681,7 @@ const filteredThreads = useMemo(() => {
                     role="switch"
                     aria-checked={isAnonymousPost}
                     onClick={() => setIsAnonymousPost((prev) => !prev)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
+                    className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
                       isAnonymousPost
                         ? 'bg-[#0C2538] text-[#38BDF8] border-[#154C73]'
                         : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
@@ -4448,7 +4705,7 @@ const filteredThreads = useMemo(() => {
                     role="switch"
                     aria-checked={isMentionOnlyPost}
                     onClick={() => setIsMentionOnlyPost((prev) => !prev)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
+                    className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
                       isMentionOnlyPost
                         ? 'bg-[#4F46E5] text-white border-[#4F46E5] dark:bg-[#1B1F44] dark:text-[#A5B4FC] dark:border-[#4338CA]'
                         : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
@@ -4489,7 +4746,7 @@ const filteredThreads = useMemo(() => {
                     <button
                       type="button"
                       onClick={() => handleInsertSnippet('@', '', '')}
-                      className="btn-ghost px-2 py-0.5 text-[11px] font-extrabold shrink-0"
+                      className="btn-ghost min-h-[32px] px-2.5 py-1 text-[11px] font-extrabold shrink-0"
                     >
                       + Tag
                     </button>
@@ -4501,7 +4758,7 @@ const filteredThreads = useMemo(() => {
                     value={newKategori}
                     onChange={(e) => setNewKategori(e.target.value)}
                     aria-label="Kategori diskusi"
-                    className="px-2.5 py-1.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                    className="min-h-[38px] px-2.5 py-1.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-base sm:text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                   >
                     {kategoriNavItems.map((k) => (
                       <option key={k} value={k}>
@@ -4514,7 +4771,7 @@ const filteredThreads = useMemo(() => {
                     value={newSemester}
                     onChange={(e) => handleChangeNewSemester(e.target.value)}
                     aria-label="Semester diskusi"
-                    className="px-2.5 py-1.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                    className="min-h-[38px] px-2.5 py-1.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-base sm:text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                   >
                     {daftarSemester.map((smt) => (
                       <option key={smt} value={smt}>
@@ -4527,7 +4784,7 @@ const filteredThreads = useMemo(() => {
                     value={newMatkul}
                     onChange={(e) => setNewMatkul(e.target.value)}
                     aria-label="Mata kuliah diskusi"
-                    className="px-2.5 py-1.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-xs font-medium text-[var(--text-primary)] max-w-[180px] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                    className="min-h-[38px] px-2.5 py-1.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-base sm:text-xs font-medium text-[var(--text-primary)] max-w-[180px] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                   >
                     <option value="Umum">Umum</option>
                     {matkulFormOptions.map((m) => (
@@ -4543,7 +4800,7 @@ const filteredThreads = useMemo(() => {
                         key={tpl.id}
                         type="button"
                         onClick={() => handleApplyTemplate(tpl)}
-                        className="btn-ghost px-2 py-1 text-[10.5px]"
+                        className="btn-ghost min-h-[34px] px-2.5 py-1 text-[10.5px]"
                       >
                         + {tpl.label}
                       </button>
@@ -4560,7 +4817,7 @@ const filteredThreads = useMemo(() => {
                     aria-label="Judul diskusi"
                     onChange={(e) => setNewJudul(e.target.value)}
                     placeholder="Judul diskusi..."
-                    className="w-full px-3.5 py-2.5 pr-16 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                    className="w-full px-3.5 py-2.5 pr-16 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                   />
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-[var(--text-muted)] tabular-nums">
                     {newJudul.length}/{MAX_JUDUL_LENGTH}
@@ -4574,30 +4831,30 @@ const filteredThreads = useMemo(() => {
                         type="button"
                         onClick={() => handleInsertSnippet('**', '**', 'teks')}
                         aria-label="Teks tebal"
-                        className="btn-ghost px-2 py-1 text-[11px]"
+                        className="btn-ghost min-h-[34px] px-2.5 py-1 text-[11px]"
                       >
-                        <Bold className="w-3 h-3" />
+                        <Bold className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleInsertSnippet('`', '`', 'kode')}
                         aria-label="Teks kode"
-                        className="btn-ghost px-2 py-1 text-[11px]"
+                        className="btn-ghost min-h-[34px] px-2.5 py-1 text-[11px]"
                       >
-                        <Code className="w-3 h-3" />
+                        <Code className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleInsertSnippet('\n> ', '', 'kutipan')}
                         aria-label="Kutipan"
-                        className="btn-ghost px-2 py-1 text-[11px]"
+                        className="btn-ghost min-h-[34px] px-2.5 py-1 text-[11px]"
                       >
-                        <Quote className="w-3 h-3" />
+                        <Quote className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleInsertSnippet('@', '', '')}
-                        className="btn-ghost px-2 py-1 text-[11px]"
+                        className="btn-ghost min-h-[34px] px-2.5 py-1 text-[11px]"
                       >
                         @Mention
                       </button>
@@ -4615,7 +4872,7 @@ const filteredThreads = useMemo(() => {
                           type="button"
                           aria-pressed={composerTab === 'write'}
                           onClick={() => setComposerTab('write')}
-                          className={`relative z-10 px-2.5 py-0.5 rounded-md text-[10.5px] font-extrabold transition-colors duration-150 cursor-pointer ${
+                          className={`relative z-10 px-2.5 py-1 rounded-md text-[10.5px] font-extrabold transition-colors duration-150 cursor-pointer ${
                             composerTab === 'write'
                               ? 'text-white'
                               : 'text-[var(--text-secondary)]'
@@ -4627,7 +4884,7 @@ const filteredThreads = useMemo(() => {
                           type="button"
                           aria-pressed={composerTab === 'preview'}
                           onClick={() => setComposerTab('preview')}
-                          className={`relative z-10 px-2.5 py-0.5 rounded-md text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
+                          className={`relative z-10 px-2.5 py-1 rounded-md text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
                             composerTab === 'preview'
                               ? 'text-white'
                               : 'text-[var(--text-secondary)]'
@@ -4720,7 +4977,7 @@ const filteredThreads = useMemo(() => {
                           }
                         }}
                         placeholder="Tulis detail diskusi... (@mention)"
-                        className={`w-full p-3.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-150 ${
+                        className={`w-full p-3.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-150 ${
                           isAnonymousPost
                             ? 'border-[#6366F1] ring-1 ring-[#6366F1]/35 focus:ring-[#6366F1]/45 focus:border-[#6366F1]'
                             : 'border-[var(--border-strong)] focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)]'
@@ -4728,7 +4985,7 @@ const filteredThreads = useMemo(() => {
                       />
 
                       {mentionState && filteredMentions.length > 0 && (
-                        <div className="surface-overlay mt-1.5 rounded-xl overflow-hidden z-30 animate-scale-fade">
+                        <div className="surface-overlay mt-1.5 rounded-xl overflow-hidden z-[40] animate-scale-fade">
                           <div className="px-3 py-1.5 bg-[var(--surface-sub)] border-b border-[var(--border-widget)] text-[10px] font-bold text-[var(--text-muted)]">
                             Pilih Anggota
                           </div>
@@ -4750,7 +5007,7 @@ const filteredThreads = useMemo(() => {
                                     e.preventDefault();
                                     handleSelectMention(cand);
                                   }}
-                                  className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors duration-150 cursor-pointer ${
+                                  className={`w-full min-h-[40px] px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors duration-150 cursor-pointer ${
                                     active
                                       ? 'bg-[var(--accent-royal-soft)]'
                                       : 'hover:bg-[var(--surface-sub)]'
@@ -4814,7 +5071,7 @@ const filteredThreads = useMemo(() => {
                     <button
                       type="button"
                       onClick={() => setShowUploadHelper((prev) => !prev)}
-                      className="btn-ghost text-[11px] px-2 py-0.5"
+                      className="btn-ghost min-h-[34px] text-[11px] px-2.5 py-1"
                     >
                       <UploadCloud className="w-3 h-3" />
                       <span>{showUploadHelper ? 'Tutup Host' : 'Host Upload'}</span>
@@ -4829,7 +5086,7 @@ const filteredThreads = useMemo(() => {
                           href={plat.url}
                           target="_blank"
                           rel="noopener noreferrer nofollow"
-                          className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-bold inline-flex items-center gap-1 transition-colors ${plat.badgeCls}`}
+                          className={`px-2 py-1 rounded-lg border text-[10.5px] font-bold inline-flex items-center gap-1 transition-colors ${plat.badgeCls}`}
                         >
                           <span>{plat.name}</span>
                           <ExternalLink className="w-2.5 h-2.5" />
@@ -4846,6 +5103,7 @@ const filteredThreads = useMemo(() => {
                           <input
                             ref={linkInputRef}
                             type="url"
+                            inputMode="url"
                             value={linkInput}
                             aria-label="Tambahkan link lampiran"
                             onChange={(e) => setLinkInput(e.target.value)}
@@ -4860,7 +5118,7 @@ const filteredThreads = useMemo(() => {
                               }
                             }}
                             placeholder="Tempel link HTTPS (YouTube, Instagram, Giphy, Drive)..."
-                            className={`w-full pl-8 pr-24 py-2 bg-[var(--surface-1)] border rounded-xl text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-150 ${
+                            className={`w-full pl-8 pr-24 py-2 bg-[var(--surface-1)] border rounded-xl text-base sm:text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 transition-colors duration-150 ${
                               !linkInputValidation.empty && !linkInputValidation.valid
                                 ? 'border-[var(--status-danger-text)] focus:ring-[var(--status-danger-border)]'
                                 : 'border-[var(--border-strong)] focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)]'
@@ -4877,7 +5135,7 @@ const filteredThreads = useMemo(() => {
                           type="button"
                           disabled={linkInputValidation.empty || !linkInputValidation.valid}
                           onClick={handleCommitLinkInput}
-                          className="btn-ghost px-3 py-2 text-xs shrink-0 disabled:opacity-45"
+                          className="btn-ghost min-h-[40px] px-3 py-2 text-xs shrink-0 disabled:opacity-45"
                         >
                           {editingLinkIdx !== null ? (
                             <>
@@ -4900,7 +5158,7 @@ const filteredThreads = useMemo(() => {
                               setLinkInput('');
                             }}
                             aria-label="Batal edit link"
-                            className="btn-ghost w-8 h-8 p-0 shrink-0"
+                            className="btn-ghost w-10 h-10 p-0 shrink-0"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -4944,7 +5202,7 @@ const filteredThreads = useMemo(() => {
                                   type="button"
                                   onClick={() => handleStartEditLink(idx)}
                                   aria-label="Edit lampiran"
-                                  className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--status-warning-text)] hover:bg-[var(--status-warning-bg)] transition-colors duration-150 cursor-pointer"
+                                  className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--status-warning-text)] hover:bg-[var(--status-warning-bg)] transition-colors duration-150 cursor-pointer"
                                 >
                                   <Edit3 className="w-3.5 h-3.5" />
                                 </button>
@@ -4952,7 +5210,7 @@ const filteredThreads = useMemo(() => {
                                   type="button"
                                   onClick={() => handleRemoveLink(idx)}
                                   aria-label="Hapus lampiran"
-                                  className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] transition-colors duration-150 cursor-pointer"
+                                  className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] transition-colors duration-150 cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -4976,12 +5234,13 @@ const filteredThreads = useMemo(() => {
                   <button
                     type="submit"
                     disabled={
+                      !isOnline ||
                       submitting ||
                       !newJudul.trim() ||
                       !newKonten.trim() ||
                       (isMentionOnlyPost && resolvedMentionEmails.length === 0)
                     }
-                    className="btn-primary tactile-btn px-5 py-2 text-xs rounded-full"
+                    className="btn-primary tactile-btn min-h-[42px] px-5 py-2 text-xs rounded-full"
                   >
                     {submitting ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -5001,14 +5260,14 @@ const filteredThreads = useMemo(() => {
               {activeFilterPills.map((pill) => (
                 <span
                   key={pill.id}
-                  className="badge-royal inline-flex items-center gap-1 pl-2.5 pr-1.5 py-0.5 rounded-full text-[11px] font-bold"
+                  className="badge-royal inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full text-[11px] font-bold"
                 >
                   <span className="truncate max-w-[160px]">{pill.label}</span>
                   <button
                     type="button"
                     onClick={pill.onClear}
                     aria-label={`Hapus filter ${pill.label}`}
-                    className="w-4 h-4 rounded-full hover:bg-[var(--surface-1)] flex items-center justify-center cursor-pointer transition-colors duration-150"
+                    className="w-6 h-6 rounded-full hover:bg-[var(--surface-1)] flex items-center justify-center cursor-pointer transition-colors duration-150"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -5019,7 +5278,7 @@ const filteredThreads = useMemo(() => {
                 <button
                   type="button"
                   onClick={handleResetAllFilters}
-                  className="text-[11px] font-extrabold text-[var(--status-danger-text)] hover:underline px-1.5 py-0.5 cursor-pointer"
+                  className="min-h-[32px] text-[11px] font-extrabold text-[var(--status-danger-text)] hover:underline px-2 py-0.5 cursor-pointer"
                 >
                   Reset
                 </button>
@@ -5046,7 +5305,7 @@ const filteredThreads = useMemo(() => {
                 <button
                   type="button"
                   onClick={handleResetAllFilters}
-                  className="btn-primary tactile-btn px-4 py-1.5 text-xs rounded-full"
+                  className="btn-primary tactile-btn min-h-[40px] px-4 py-1.5 text-xs rounded-full"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reset Filter</span>
@@ -5087,6 +5346,7 @@ const filteredThreads = useMemo(() => {
                     key={thread.id}
                     thread={thread}
                     authorInfo={authorInfo}
+                    isOnline={isOnline}
                     isUpvoted={isUpvoted}
                     upvoteCount={upvoteList.length}
                     replyCount={threadComments.length}
@@ -5118,7 +5378,7 @@ const filteredThreads = useMemo(() => {
                   <button
                     type="button"
                     onClick={() => setVisibleLimit((prev) => prev + THREAD_PAGE_STEP)}
-                    className="btn-ghost px-4 py-2 text-xs rounded-full"
+                    className="btn-ghost min-h-[42px] px-4 py-2 text-xs rounded-full"
                   >
                     <ChevronDown className="w-4 h-4" />
                     <span>

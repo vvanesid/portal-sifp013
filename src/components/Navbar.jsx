@@ -378,7 +378,7 @@ export default function Navbar({
     }`;
 
   const mobileTabClass = (isActive) =>
-    `inline-flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors duration-150 active:scale-95 cursor-pointer ${
+    `inline-flex items-center gap-2 min-h-[44px] px-3 py-2.5 rounded-xl text-xs font-bold transition-colors duration-150 active:scale-95 cursor-pointer ${
       isActive
         ? 'bg-[var(--accent-royal-soft)] text-[var(--accent-royal)] border border-[var(--accent-royal-border)]'
         : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)]'
@@ -386,7 +386,7 @@ export default function Navbar({
 
   return (
     <header
-      className={`sticky top-0 z-30 navbar-headroom ${
+      className={`sticky top-0 z-30 pt-safe navbar-headroom ${
         headroomHidden ? 'navbar-headroom-hidden' : ''
       } ${isCapsule ? 'pt-2 px-2.5 sm:px-5 portal-navbar-capsule-mask' : ''}`}
     >
@@ -398,7 +398,7 @@ export default function Navbar({
         }`}
       >
         <div
-          className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between md:grid md:grid-cols-[1fr_auto_1fr] gap-3 transition-[height] duration-200 ${
+          className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 px-safe flex items-center justify-between md:grid md:grid-cols-[1fr_auto_1fr] gap-3 transition-[height] duration-200 ${
             isCapsule ? 'h-14' : 'h-16'
           }`}
         >
@@ -409,7 +409,7 @@ export default function Navbar({
               onClick={handleLogoClick}
               title={isCapsule ? 'Ke atas' : 'Beranda'}
               aria-label={isCapsule ? 'Kembali ke atas halaman' : 'Ke Beranda'}
-              className="flex items-center gap-2.5 group shrink-0 text-left cursor-pointer rounded-xl active:scale-95 transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
+              className="flex items-center gap-2.5 min-h-[40px] group shrink-0 text-left cursor-pointer rounded-xl active:scale-95 transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
             >
               <div className="logo-si-sweep w-9 h-9 rounded-xl bg-gradient-to-br from-[#38BDF8] to-[#2563EB] p-[1px] shadow-sm">
                 <div className="w-full h-full rounded-[11px] bg-[#0F172A] flex items-center justify-center font-black text-xs tracking-tight text-[#38BDF8] group-hover:text-white transition-colors duration-150">
@@ -577,7 +577,9 @@ export default function Navbar({
                 <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                 <input
                   ref={searchInputRef}
-                  type="text"
+                  type="search"
+                  inputMode="search"
+                  enterKeyHint="search"
                   maxLength={60}
                   value={searchQuery}
                   onFocus={() => setSearchFocused(true)}
@@ -627,7 +629,7 @@ export default function Navbar({
                       )}
                     </div>
                   ) : (
-                    <div className="space-y-0.5 max-h-72 overflow-y-auto">
+                    <div className="space-y-0.5 max-h-72 overflow-y-auto overscroll-contain">
                       {instantSearchResults.map((res) => {
                         const IconComp = res.icon;
                         return (
@@ -705,18 +707,22 @@ export default function Navbar({
               className="hidden md:block w-px h-5 bg-[var(--border-widget)] mx-0.5 shrink-0"
             />
 
-            {/* Auth / Profile Desktop (h-10, rounded-full, avatar presisi + dot status emerald) */}
+            {/* Auth / Profile (Mobile Avatar untuk Mahasiswa + Desktop Chip Profil) */}
             {!isGuest ? (
-              <div className="relative hidden md:block" ref={userMenuRef}>
+              <div
+                className={`relative ${hasAdminAccess ? 'hidden md:block' : 'block'}`}
+                ref={userMenuRef}
+              >
                 <button
                   type="button"
+                  aria-label="Menu akun"
                   aria-expanded={userMenuOpen}
                   aria-haspopup="menu"
                   onClick={() => {
                     setUserMenuOpen((prev) => !prev);
                     setManageMenuOpen(false);
                   }}
-                  className="h-10 flex items-center gap-2 pl-1 pr-3 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] transition-colors duration-150 active:scale-[0.98] cursor-pointer"
+                  className="h-10 w-10 md:w-auto flex items-center justify-center md:justify-start md:gap-2 p-1 md:pl-1 md:pr-3 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] transition-colors duration-150 active:scale-[0.98] cursor-pointer"
                 >
                   <span className="relative shrink-0 inline-flex items-center justify-center">
                     <span className="aspect-square h-8 w-8 shrink-0 overflow-hidden rounded-full block">
@@ -736,11 +742,11 @@ export default function Navbar({
                       className="w-2.5 h-2.5 rounded-full bg-[#10B981] ring-2 ring-[var(--surface-1)] absolute bottom-0 right-0"
                     />
                   </span>
-                  <span className="text-xs font-bold text-[var(--text-primary)] max-w-[110px] truncate">
+                  <span className="hidden md:inline text-xs font-bold text-[var(--text-primary)] max-w-[110px] truncate">
                     {displayName}
                   </span>
                   <ChevronDown
-                    className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-150 ${
+                    className={`hidden md:block w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-150 ${
                       userMenuOpen ? 'rotate-180' : ''
                     }`}
                   />
@@ -772,7 +778,7 @@ export default function Navbar({
                       role="menuitem"
                       onMouseEnter={() => handlePrefetch('profil')}
                       onClick={() => goTab('profil')}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                      className="w-full min-h-[44px] md:min-h-0 flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
                     >
                       <UserCircle2 className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
                       <span>Profil</span>
@@ -785,7 +791,7 @@ export default function Navbar({
                         setUserMenuOpen(false);
                         onLogout?.();
                       }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer"
+                      className="w-full min-h-[44px] md:min-h-0 flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer"
                     >
                       <LogOut className="w-3.5 h-3.5" />
                       <span>Keluar</span>
@@ -834,7 +840,7 @@ export default function Navbar({
 
         {/* Mobile Drawer Legacy — Khusus Admin/Pengurus */}
         {hasAdminAccess && mobileOpen && (
-          <div className="md:hidden surface-overlay border-x-0 border-b-0 rounded-b-2xl px-4 py-4 space-y-3 animate-fade-in">
+          <div className="md:hidden surface-overlay border-x-0 border-b-0 rounded-b-2xl px-4 py-4 space-y-3 max-h-[75dvh] overflow-y-auto overscroll-contain animate-fade-in">
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -905,7 +911,7 @@ export default function Navbar({
               <button
                 type="button"
                 onClick={() => goTab('profil')}
-                className="btn-ghost py-2.5 text-xs"
+                className="btn-ghost min-h-[44px] py-2.5 text-xs"
               >
                 <UserCircle2 className="w-4 h-4 text-[var(--accent-cyan)]" />
                 <span className="truncate">Profil</span>
@@ -916,7 +922,7 @@ export default function Navbar({
                   setMobileOpen(false);
                   onLogout?.();
                 }}
-                className="btn-danger py-2.5 text-xs"
+                className="btn-danger min-h-[44px] py-2.5 text-xs"
               >
                 <LogOut className="w-4 h-4" />
                 <span>Keluar</span>

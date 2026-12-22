@@ -14,7 +14,9 @@ import Modal from '../components/Modal';
 import ContributorBadge from '../components/ContributorBadge';
 import { buildContributorMap, getContributorProgress } from '../utils/contributorUtils';
 import {
+  HAPTIC_PREF_STORAGE_KEY,
   PORTAL_EVENTS,
+  PORTAL_IDENTITY,
   clearPortalSensitiveStorage,
   copyToClipboard,
   emitPortalEvent,
@@ -26,6 +28,7 @@ import {
   sanitizeAvatarUrl,
   sanitizePlainText,
   savePendingPostLoginRoute,
+  triggerHaptic,
   writeSecureStorageJson,
 } from '../utils/portalUtils';
 import {
@@ -62,6 +65,10 @@ import {
   MessageSquare,
   MessagesSquare,
   ArrowBigUp,
+  Smartphone,
+  Share,
+  LogOut,
+  WifiOff,
 } from 'lucide-react';
 
 const ADMIN_EMAIL = normalizeEmail(
@@ -73,7 +80,6 @@ const ROSTER_CACHE_KEY = 'sifp013_mhs_roster_v5';
 const LEGACY_ROSTER_CACHE_KEY = 'sifp013_mhs_roster_v4';
 const ANGGOTA_CACHE_KEY = 'sifp013_anggota_cache_v4';
 const OTP_THROTTLE_PREFIX = 'sifp013_otp_guard_v1_';
-const HAPTIC_PREF_KEY = 'sifp013_haptic_enabled';
 const OTP_COOLDOWN_SECONDS = 60;
 const MAX_OTP_ATTEMPTS = 5;
 
@@ -106,12 +112,13 @@ const WEAK_PASSWORDS = new Set([
   'unpam123',
   'sifp013',
   '03sifp013',
+  '04sifp013',
 ]);
 
 function readHapticPreference() {
   if (typeof window === 'undefined') return true;
   try {
-    return window.localStorage.getItem(HAPTIC_PREF_KEY) !== 'false';
+    return window.localStorage.getItem(HAPTIC_PREF_STORAGE_KEY) !== 'false';
   } catch {
     return true;
   }
@@ -120,21 +127,32 @@ function readHapticPreference() {
 function writeHapticPreference(enabled) {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(HAPTIC_PREF_KEY, enabled ? 'true' : 'false');
+    window.localStorage.setItem(HAPTIC_PREF_STORAGE_KEY, enabled ? 'true' : 'false');
   } catch {
     // Abaikan jika localStorage dibatasi
   }
 }
 
-function triggerTestHaptic(duration = 10) {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
-  if (typeof navigator.vibrate !== 'function') return;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-  try {
-    navigator.vibrate(duration);
-  } catch {
-    // Abaikan jika browser membatasi akses vibrate
+function readPwaBridgeState() {
+  if (typeof window === 'undefined') {
+    return { canInstall: false, isInstalled: false, isIosSafari: false };
   }
+  const bridge = window.__SIFP013_PWA__;
+  if (bridge && typeof bridge === 'object') {
+    return {
+      canInstall: Boolean(bridge.canInstall),
+      isInstalled: Boolean(bridge.isInstalled),
+      isIosSafari: Boolean(bridge.isIosSafari),
+    };
+  }
+  const standalone =
+    Boolean(window.matchMedia?.('(display-mode: standalone)').matches) ||
+    window.navigator?.standalone === true;
+  return {
+    canInstall: false,
+    isInstalled: standalone,
+    isIosSafari: false,
+  };
 }
 
 function getProfilCacheKey(userId, userEmail) {
@@ -515,7 +533,11 @@ async function exportStudentIdCardPng({
   ctx.fillStyle = '#E0F2FE';
   ctx.font = '700 18px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText(isAdmin ? 'ADMIN • SI UNPAM' : 'SI UNPAM', width - 52, 74);
+  ctx.fillText(
+    isAdmin ? `ADMIN • ${PORTAL_IDENTITY.shortLabel}` : PORTAL_IDENTITY.shortLabel,
+    width - 52,
+    74
+  );
   ctx.textAlign = 'left';
 
   // Avatar lingkaran
@@ -651,12 +673,12 @@ const StudentIdCard = memo(function StudentIdCard({
             disabled={uploadingAvatar}
             aria-label="Ganti foto profil"
             title="Ganti foto"
-            className="tactile-btn absolute -bottom-1 -right-1 w-8 h-8 rounded-full bg-[#38BDF8] text-[#090E17] hover:bg-[#7DD3FC] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-60"
+            className="tactile-btn absolute -bottom-1 -right-1 w-10 h-10 rounded-full bg-[#38BDF8] text-[#090E17] hover:bg-[#7DD3FC] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-60"
           >
             {uploadingAvatar ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
-              <Camera className="w-3.5 h-3.5" />
+              <Camera className="w-4 h-4" />
             )}
           </button>
         </div>
@@ -690,7 +712,7 @@ const StudentIdCard = memo(function StudentIdCard({
                 type="button"
                 onClick={() => onCopyText('nim', String(nim))}
                 aria-label="Salin NIM"
-                className="bg-[#1B1F44] hover:bg-[#252B5C] border border-[#373E85] px-2.5 py-0.5 rounded-lg font-mono text-[#E0E7FF] inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer tabular-nums"
+                className="min-h-[34px] bg-[#1B1F44] hover:bg-[#252B5C] border border-[#373E85] px-2.5 py-1 rounded-lg font-mono text-[#E0E7FF] inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer tabular-nums"
               >
                 <span>{nim}</span>
                 {copiedField === 'nim' ? (
@@ -705,7 +727,7 @@ const StudentIdCard = memo(function StudentIdCard({
                 type="button"
                 onClick={() => onCopyText('email', email)}
                 aria-label="Salin email"
-                className="bg-[#16223A] hover:bg-[#1E2E4E] border border-[#24324B] px-2.5 py-0.5 rounded-lg text-[#CBD5E1] truncate max-w-[230px] inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+                className="min-h-[34px] bg-[#16223A] hover:bg-[#1E2E4E] border border-[#24324B] px-2.5 py-1 rounded-lg text-[#CBD5E1] truncate max-w-[230px] inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
               >
                 <span className="truncate">{email}</span>
                 {copiedField === 'email' ? (
@@ -727,6 +749,7 @@ function AvatarCropModal({
   imageUrl,
   uploadStage,
   isSubmitting,
+  isOnline,
   onClose,
   onConfirmCrop,
   onError,
@@ -742,6 +765,11 @@ function AvatarCropModal({
     startY: 0,
     originX: 0,
     originY: 0,
+  });
+  const pinchRef = useRef({
+    active: false,
+    startDist: 0,
+    startZoom: MIN_ZOOM,
   });
 
   const [imgReady, setImgReady] = useState(false);
@@ -888,6 +916,7 @@ function AvatarCropModal({
   const applyRotationDelta = useCallback(
     (deltaDeg) => {
       if (!imgReady || isSubmitting) return;
+      triggerHaptic(8);
       setRotation((prevRot) => {
         const nextRot = normalizeRotationDeg(prevRot + deltaDeg);
         setOffset((prevOffset) =>
@@ -907,16 +936,21 @@ function AvatarCropModal({
   );
 
   const handleResetCrop = useCallback(() => {
+    triggerHaptic(8);
     setRotation(0);
     setZoom(MIN_ZOOM);
     setOffset({ x: 0, y: 0 });
   }, []);
 
   const handlePointerDown = (e) => {
-    if (!imgReady || isSubmitting) return;
+    if (!imgReady || isSubmitting || pinchRef.current.active) return;
     if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
 
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Abaikan jika browser menolak pointer capture
+    }
     dragRef.current = {
       active: true,
       pointerId: e.pointerId,
@@ -929,7 +963,7 @@ function AvatarCropModal({
   };
 
   const handlePointerMove = (e) => {
-    if (!dragRef.current.active || isSubmitting) return;
+    if (!dragRef.current.active || isSubmitting || pinchRef.current.active) return;
     const rect = e.currentTarget.getBoundingClientRect();
     if (!rect.width) return;
 
@@ -962,6 +996,37 @@ function AvatarCropModal({
     setDragging(false);
   };
 
+  // Dukungan Pinch-to-Zoom 2 jari khusus layar sentuh mobile
+  const handleCanvasTouchStart = (e) => {
+    if (!imgReady || isSubmitting) return;
+    if (e.touches.length === 2) {
+      dragRef.current.active = false;
+      setDragging(false);
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchRef.current = {
+        active: true,
+        startDist: Math.max(10, Math.hypot(dx, dy)),
+        startZoom: zoom,
+      };
+    }
+  };
+
+  const handleCanvasTouchMove = (e) => {
+    if (!pinchRef.current.active || e.touches.length !== 2 || isSubmitting) return;
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    const dist = Math.hypot(dx, dy);
+    const ratio = dist / pinchRef.current.startDist;
+    applyZoom(Number((pinchRef.current.startZoom * ratio).toFixed(2)));
+  };
+
+  const handleCanvasTouchEnd = (e) => {
+    if (e.touches.length < 2) {
+      pinchRef.current.active = false;
+    }
+  };
+
   const handleWheelZoom = (e) => {
     if (!imgReady || isSubmitting) return;
     e.preventDefault();
@@ -970,7 +1035,7 @@ function AvatarCropModal({
   };
 
   const handleConfirm = () => {
-    if (!imgReady || !imageRef.current || isSubmitting) return;
+    if (!imgReady || !imageRef.current || isSubmitting || !isOnline) return;
     try {
       const dataUrl = exportCroppedAvatarDataUrl(imageRef.current, zoom, offset, rotation);
       onConfirmCrop?.(dataUrl);
@@ -989,6 +1054,7 @@ function AvatarCropModal({
       badge="1:1"
       icon={<Crop className="w-4 h-4" />}
       size="sm"
+      mobileSheet
       closeOnBackdrop={!isSubmitting}
       closeOnEsc={!isSubmitting}
       hideCloseButton={isSubmitting}
@@ -998,16 +1064,16 @@ function AvatarCropModal({
             type="button"
             disabled={isSubmitting}
             onClick={onClose}
-            className="btn-ghost px-3.5 py-2 text-xs"
+            className="btn-ghost min-h-[42px] px-4 py-2 text-xs"
           >
             Batal
           </button>
           <button
             type="button"
             data-autofocus="true"
-            disabled={!imgReady || isSubmitting}
+            disabled={!imgReady || isSubmitting || !isOnline}
             onClick={handleConfirm}
-            className="btn-primary tactile-btn px-4 py-2 text-xs font-extrabold"
+            className="btn-primary tactile-btn min-h-[42px] px-4 py-2 text-xs font-extrabold"
           >
             {isSubmitting ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1034,8 +1100,12 @@ function AvatarCropModal({
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerEnd}
                 onPointerCancel={handlePointerEnd}
+                onTouchStart={handleCanvasTouchStart}
+                onTouchMove={handleCanvasTouchMove}
+                onTouchEnd={handleCanvasTouchEnd}
+                onTouchCancel={handleCanvasTouchEnd}
                 onWheel={handleWheelZoom}
-                aria-label="Area potong foto profil, geser untuk memposisikan"
+                aria-label="Area potong foto profil, geser atau cubit untuk zoom"
                 className={`w-full h-full block touch-none select-none ${
                   isSubmitting
                     ? 'cursor-wait'
@@ -1058,7 +1128,7 @@ function AvatarCropModal({
 
           <p className="mt-2 text-[11px] font-semibold text-[var(--text-muted)] inline-flex items-center gap-1.5 tabular-nums">
             <Move className="w-3 h-3 text-[var(--accent-cyan)]" />
-            <span>Seret posisi • {rotation}° • 512×512 px</span>
+            <span>Seret / cubit • {rotation}° • 512×512 px</span>
           </p>
         </div>
 
@@ -1071,7 +1141,7 @@ function AvatarCropModal({
                 onClick={() => applyRotationDelta(-90)}
                 aria-label="Putar kiri 90 derajat"
                 title="Putar Kiri (-90°)"
-                className="btn-ghost px-2.5 py-1.5 text-xs"
+                className="btn-ghost min-h-[40px] px-3 py-1.5 text-xs"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                 <span>Kiri</span>
@@ -1083,7 +1153,7 @@ function AvatarCropModal({
                 onClick={() => applyRotationDelta(90)}
                 aria-label="Putar kanan 90 derajat"
                 title="Putar Kanan (+90°)"
-                className="btn-ghost px-2.5 py-1.5 text-xs"
+                className="btn-ghost min-h-[40px] px-3 py-1.5 text-xs"
               >
                 <RotateCw className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
                 <span>Kanan</span>
@@ -1096,7 +1166,7 @@ function AvatarCropModal({
               onClick={handleResetCrop}
               aria-label="Reset sudut, zoom, dan posisi"
               title="Reset"
-              className="btn-ghost px-2.5 py-1.5 text-xs shrink-0"
+              className="btn-ghost min-h-[40px] px-3 py-1.5 text-xs shrink-0"
             >
               <RefreshCcw className="w-3.5 h-3.5" />
               <span>Reset</span>
@@ -1119,9 +1189,9 @@ function AvatarCropModal({
                 disabled={isSubmitting || zoom <= MIN_ZOOM}
                 onClick={() => applyZoom(Number((zoom - 0.15).toFixed(2)))}
                 aria-label="Perkecil"
-                className="w-8 h-8 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-solid)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-45 cursor-pointer"
+                className="w-10 h-10 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-solid)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-45 cursor-pointer shrink-0"
               >
-                <ZoomOut className="w-3.5 h-3.5" />
+                <ZoomOut className="w-4 h-4" />
               </button>
 
               <input
@@ -1133,7 +1203,7 @@ function AvatarCropModal({
                 disabled={isSubmitting || !imgReady}
                 value={zoom}
                 onChange={(e) => applyZoom(e.target.value)}
-                className="flex-1 accent-[var(--accent-royal)] cursor-pointer disabled:opacity-50"
+                className="flex-1 h-2 accent-[var(--accent-royal)] cursor-pointer disabled:opacity-50"
               />
 
               <button
@@ -1141,9 +1211,9 @@ function AvatarCropModal({
                 disabled={isSubmitting || zoom >= MAX_ZOOM}
                 onClick={() => applyZoom(Number((zoom + 0.15).toFixed(2)))}
                 aria-label="Perbesar"
-                className="w-8 h-8 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-solid)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-45 cursor-pointer"
+                className="w-10 h-10 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-solid)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-45 cursor-pointer shrink-0"
               >
-                <ZoomIn className="w-3.5 h-3.5" />
+                <ZoomIn className="w-4 h-4" />
               </button>
             </div>
           </div>
@@ -1159,8 +1229,10 @@ function ProfilContent({
   isAdmin = false,
   profilMhs = null,
   showAlert,
+  showConfirm,
   onProfileUpdated,
   onPasswordChanged,
+  onLogout,
 }) {
   const nicknameFieldId = useId();
   const lockedNamaFieldId = useId();
@@ -1171,10 +1243,10 @@ function ProfilContent({
   const otpFieldId = useId();
 
   const portalCtx = usePortalData();
-  const aktifSmt = Number(portalCtx?.aktifSmt) || 3;
+  const aktifSmt = Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
   const patchLocalProfile = portalCtx?.patchLocalProfile;
   const mahasiswaMap = portalCtx?.mahasiswaMap || {};
-  const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
+  const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
 
   const normalizedEmail = normalizeEmail(userEmail);
   const resolvedIsAdmin = Boolean(isAdmin || (normalizedEmail && normalizedEmail === ADMIN_EMAIL));
@@ -1207,6 +1279,12 @@ function ProfilContent({
   });
 
   const [initialOtpGuard] = useState(() => readOtpGuard(otpGuardKey));
+
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [pwaState, setPwaState] = useState(() => readPwaBridgeState());
+  const [installingPwa, setInstallingPwa] = useState(false);
 
   const [activeSubTab, setActiveSubTab] = useState('profil');
   const [profil, setProfil] = useState(() => initialSeed?.profil || null);
@@ -1277,14 +1355,73 @@ function ProfilContent({
     };
   }, []);
 
+  // Pantau status koneksi online/offline
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Sinkronisasi status instalasi PWA dari bridge App.jsx
+  useEffect(() => {
+    const handlePwaState = (e) => {
+      const detail = e?.detail || readPwaBridgeState();
+      setPwaState({
+        canInstall: Boolean(detail?.canInstall),
+        isInstalled: Boolean(detail?.isInstalled),
+        isIosSafari: Boolean(detail?.isIosSafari),
+      });
+    };
+    handlePwaState({ detail: readPwaBridgeState() });
+    window.addEventListener('sifp013-pwa-state', handlePwaState);
+    return () => window.removeEventListener('sifp013-pwa-state', handlePwaState);
+  }, []);
+
+  const handleInstallPwaClick = useCallback(async () => {
+    if (installingPwa) return;
+    triggerHaptic(10);
+    setInstallingPwa(true);
+    try {
+      const promptFn = window.__SIFP013_PWA__?.promptInstall;
+      if (typeof promptFn === 'function') {
+        await promptFn();
+      } else {
+        window.dispatchEvent(new CustomEvent('sifp013-pwa-install'));
+      }
+    } finally {
+      if (isMountedRef.current) setInstallingPwa(false);
+    }
+  }, [installingPwa]);
+
   const handleToggleHaptic = useCallback(() => {
     setHapticEnabled((prev) => {
       const next = !prev;
       writeHapticPreference(next);
-      if (next) triggerTestHaptic(10);
+      if (next) triggerHaptic(10);
       return next;
     });
   }, []);
+
+  const handleRequestLogout = useCallback(() => {
+    if (typeof onLogout !== 'function') return;
+    triggerHaptic(10);
+    if (typeof showConfirm === 'function') {
+      showConfirm('Keluar dari akun sekarang?', () => onLogout(), {
+        title: 'Keluar Akun?',
+        variant: 'danger',
+        confirmText: 'Keluar',
+        impactNote: null,
+        requireAck: false,
+      });
+    } else {
+      onLogout();
+    }
+  }, [onLogout, showConfirm]);
 
   const closeCropModal = useCallback(() => {
     setCropModalOpen(false);
@@ -1433,7 +1570,7 @@ function ProfilContent({
           setAvatarUrl(synced.avatarUrl);
           setSavedSnapshot({ nickname: synced.nickname, avatarUrl: synced.avatarUrl });
         }
-      } else if (e.key === HAPTIC_PREF_KEY && isMountedRef.current) {
+      } else if (e.key === HAPTIC_PREF_STORAGE_KEY && isMountedRef.current) {
         setHapticEnabled(readHapticPreference());
       }
     };
@@ -1482,11 +1619,13 @@ function ProfilContent({
       notify('Simpan atau reset perubahan profil dulu.', 'warning');
       return;
     }
+    triggerHaptic(8);
     setActiveSubTab(targetTab);
   };
 
   const handleCopyText = useCallback(async (key, text) => {
     if (!text) return;
+    triggerHaptic(10);
     const ok = await copyToClipboard(text);
     if (!ok) return;
 
@@ -1498,8 +1637,12 @@ function ProfilContent({
   }, []);
 
   const handleTriggerPickAvatar = useCallback(() => {
+    if (!isOnline) {
+      notify('Offline. Unggah foto saat koneksi aktif.', 'warning');
+      return;
+    }
     fileInputRef.current?.click();
-  }, []);
+  }, [isOnline, notify]);
 
   const handleSelectAvatar = async (e) => {
     const file = e.target.files?.[0];
@@ -1515,7 +1658,7 @@ function ProfilContent({
       return;
     }
 
-    if (!ALLOWED_AVATAR_MIME_TYPES.has(file.type)) {
+    if (file.type && !ALLOWED_AVATAR_MIME_TYPES.has(file.type)) {
       resetInput();
       notify('Format harus JPG, PNG, atau WebP.', 'error');
       return;
@@ -1530,7 +1673,7 @@ function ProfilContent({
     const validSignature = await hasValidImageMagicBytes(file);
     if (!validSignature) {
       resetInput();
-      notify('File gambar tidak valid.', 'error');
+      notify('File gambar harus JPG, PNG, atau WebP valid.', 'error');
       return;
     }
 
@@ -1548,6 +1691,10 @@ function ProfilContent({
   const handleConfirmCroppedAvatar = useCallback(
     async (croppedDataUrl) => {
       if (uploadingAvatarRef.current || !croppedDataUrl) return;
+      if (!isOnline) {
+        notify('Offline. Unggah foto saat koneksi aktif.', 'warning');
+        return;
+      }
       if (!isSupabaseConfigured) {
         notify('Layanan belum terkonfigurasi.', 'error');
         return;
@@ -1642,6 +1789,7 @@ function ProfilContent({
           avatarUrl: cleanUrl,
         });
 
+        triggerHaptic(10);
         closeCropModal();
         broadcastProfileSync(savedSnapshot.nickname, cleanUrl, updatedRow);
         notify('Foto profil diperbarui.', 'sukses');
@@ -1666,6 +1814,7 @@ function ProfilContent({
       }
     },
     [
+      isOnline,
       userId,
       profil,
       resolvedIsAdmin,
@@ -1680,6 +1829,11 @@ function ProfilContent({
   const handleSaveCustomization = async (e) => {
     e.preventDefault();
     if (savingProfilRef.current || savingProfil || uploadingAvatar) return;
+
+    if (!isOnline) {
+      notify('Offline. Simpan perubahan saat koneksi aktif.', 'warning');
+      return;
+    }
 
     if (!isSupabaseConfigured) {
       notify('Layanan belum terkonfigurasi.', 'error');
@@ -1740,6 +1894,7 @@ function ProfilContent({
         });
       }
 
+      triggerHaptic(10);
       broadcastProfileSync(cleanNick, cleanAvatar, updatedRow);
       notify('Profil disimpan.', 'sukses');
     } catch (err) {
@@ -1752,6 +1907,10 @@ function ProfilContent({
 
   const triggerSendOtp = async () => {
     if (otpActionRef.current) return;
+    if (!isOnline) {
+      notify('Offline. Kirim OTP saat koneksi aktif.', 'warning');
+      return;
+    }
     if (!isSupabaseConfigured) {
       notify('Layanan belum terkonfigurasi.', 'error');
       return;
@@ -1848,6 +2007,10 @@ function ProfilContent({
   const handleVerifyAndSaveSecurity = async (e) => {
     e.preventDefault();
     if (otpActionRef.current) return;
+    if (!isOnline) {
+      notify('Offline. Verifikasi OTP saat koneksi aktif.', 'warning');
+      return;
+    }
     if (otpAttempts >= MAX_OTP_ATTEMPTS) {
       notify('Batas OTP tercapai. Kirim ulang OTP.', 'error');
       return;
@@ -1974,7 +2137,8 @@ function ProfilContent({
 
   const emailFallbackName = normalizedEmail ? normalizedEmail.split('@')[0] : 'Mahasiswa';
   const namaAsli =
-    profil?.nama || (resolvedIsAdmin ? 'Administrator SIFP013' : emailFallbackName);
+    profil?.nama ||
+    (resolvedIsAdmin ? `Administrator ${PORTAL_IDENTITY.classSuffix}` : emailFallbackName);
   const previewName = nickname.trim() || namaAsli;
   const isVerifiedIdentity = Boolean(resolvedIsAdmin || profil?.userId);
   const passStrength = evaluatePasswordStrength(passwordBaru);
@@ -1987,6 +2151,7 @@ function ProfilContent({
 
   const handleExportCardPng = async () => {
     if (exportingCard) return;
+    triggerHaptic(10);
     setExportingCard(true);
     try {
       const ok = await exportStudentIdCardPng({
@@ -2016,8 +2181,8 @@ function ProfilContent({
           className="h-[2.5px] w-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#38BDF8]"
         />
 
-        <div className="p-5 sm:p-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+        <div className="p-4 sm:p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
                 <User className="w-5 h-5" />
@@ -2027,7 +2192,7 @@ function ProfilContent({
                   Profil
                 </h2>
                 <span className="text-[11px] font-bold text-[var(--accent-cyan)]">
-                  {kodeKelas} • UNPAM
+                  {kodeKelas} • {PORTAL_IDENTITY.shortLabel}
                 </span>
               </div>
             </div>
@@ -2038,7 +2203,7 @@ function ProfilContent({
                 role="tab"
                 aria-selected={activeSubTab === 'profil'}
                 onClick={() => handleSwitchTab('profil')}
-                className={`px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                   activeSubTab === 'profil'
                     ? 'bg-[var(--accent-royal)] text-white'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -2052,7 +2217,7 @@ function ProfilContent({
                 role="tab"
                 aria-selected={activeSubTab === 'pengaturan'}
                 onClick={() => handleSwitchTab('pengaturan')}
-                className={`px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                   activeSubTab === 'pengaturan'
                     ? 'bg-[var(--accent-royal)] text-white'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -2063,6 +2228,13 @@ function ProfilContent({
               </button>
             </div>
           </div>
+
+          {!isOnline && (
+            <div className="mb-4 badge-warning px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>Offline. Perubahan akun disimpan saat koneksi aktif.</span>
+            </div>
+          )}
 
           {/* TAB 1: PROFIL */}
           {activeSubTab === 'profil' && (
@@ -2084,7 +2256,7 @@ function ProfilContent({
                 onCopyText={handleCopyText}
               />
 
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] text-[var(--text-muted)]">
                   PNG tanpa email privat atau kode aktivasi.
                 </span>
@@ -2092,7 +2264,7 @@ function ProfilContent({
                   type="button"
                   disabled={exportingCard}
                   onClick={handleExportCardPng}
-                  className="btn-ghost px-3 py-1.5 text-xs shrink-0"
+                  className="btn-ghost min-h-[40px] px-3.5 py-1.5 text-xs shrink-0"
                 >
                   {exportingCard ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-royal)]" />
@@ -2183,15 +2355,15 @@ function ProfilContent({
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/png,image/jpeg,image/webp"
+                    accept="image/*"
                     onChange={handleSelectAvatar}
                     className="hidden"
                   />
                   <button
                     type="button"
                     onClick={handleTriggerPickAvatar}
-                    disabled={uploadingAvatar}
-                    className="btn-ghost px-3.5 py-2 text-xs"
+                    disabled={uploadingAvatar || !isOnline}
+                    className="btn-ghost min-h-[40px] px-3.5 py-2 text-xs"
                   >
                     {uploadingAvatar ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-royal)]" />
@@ -2208,7 +2380,7 @@ function ProfilContent({
                       onClick={() => setAvatarUrl('')}
                       aria-label="Hapus foto profil"
                       title="Hapus foto"
-                      className="badge-danger active:scale-95 px-3 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1 transition-transform duration-150 cursor-pointer disabled:opacity-50"
+                      className="badge-danger min-h-[40px] active:scale-95 px-3 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1 transition-transform duration-150 cursor-pointer disabled:opacity-50"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Hapus</span>
@@ -2233,11 +2405,12 @@ function ProfilContent({
                 <input
                   id={nicknameFieldId}
                   type="text"
+                  enterKeyHint="done"
                   maxLength={25}
                   value={nickname}
                   onChange={(e) => setNickname(sanitizeNickname(e.target.value))}
                   placeholder="Nama panggilan"
-                  className="w-full px-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                 />
               </div>
 
@@ -2301,7 +2474,7 @@ function ProfilContent({
                       setNickname(savedSnapshot.nickname);
                       setAvatarUrl(savedSnapshot.avatarUrl);
                     }}
-                    className="btn-ghost px-4 py-2.5 text-xs"
+                    className="btn-ghost min-h-[44px] px-4 py-2.5 text-xs"
                   >
                     <RefreshCcw className="w-3.5 h-3.5" />
                     <span>Reset</span>
@@ -2310,8 +2483,8 @@ function ProfilContent({
 
                 <button
                   type="submit"
-                  disabled={savingProfil || uploadingAvatar || !hasProfileChanges}
-                  className="btn-primary tactile-btn flex-1 py-2.5 px-4 text-xs font-extrabold"
+                  disabled={!isOnline || savingProfil || uploadingAvatar || !hasProfileChanges}
+                  className="btn-primary tactile-btn min-h-[44px] flex-1 py-2.5 px-4 text-xs font-extrabold"
                 >
                   {savingProfil ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -2329,6 +2502,60 @@ function ProfilContent({
           {/* TAB 2: KEAMANAN & PREFERENSI */}
           {activeSubTab === 'pengaturan' && (
             <div className="space-y-5 animate-fade-in">
+              {/* Kartu Instalasi Aplikasi PWA */}
+              <div className="surface-sub p-4 rounded-xl space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-9 h-9 rounded-xl badge-royal flex items-center justify-center shrink-0">
+                      <Smartphone className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <span className="text-xs font-extrabold text-[var(--text-primary)] block">
+                        Aplikasi Portal
+                      </span>
+                      <span className="text-[11px] text-[var(--text-muted)] block truncate">
+                        {pwaState.isInstalled
+                          ? 'Berjalan dalam mode aplikasi'
+                          : 'Akses cepat dari layar utama'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {pwaState.isInstalled ? (
+                    <span className="badge-success inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1 rounded-full shrink-0">
+                      <BadgeCheck className="w-3.5 h-3.5" />
+                      <span>Sudah terinstal</span>
+                    </span>
+                  ) : pwaState.canInstall ? (
+                    <button
+                      type="button"
+                      disabled={installingPwa}
+                      onClick={handleInstallPwaClick}
+                      className="btn-primary tactile-btn min-h-[40px] px-3.5 py-2 text-xs shrink-0"
+                    >
+                      {installingPwa ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      <span>Install Aplikasi</span>
+                    </button>
+                  ) : (
+                    <span className="badge-info text-[10.5px] font-bold px-2.5 py-1 rounded-full shrink-0">
+                      Web App
+                    </span>
+                  )}
+                </div>
+
+                {!pwaState.isInstalled && !pwaState.canInstall && pwaState.isIosSafari && (
+                  <div className="p-2.5 rounded-lg bg-[var(--surface-1)] border border-[var(--border-widget)] text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                    <span className="font-bold text-[var(--text-primary)]">iOS Safari:</span>{' '}
+                    1. Ketuk <Share className="w-3 h-3 inline -mt-0.5 text-[var(--accent-royal)]" />{' '}
+                    <strong>Bagikan</strong> → 2. Pilih <strong>Tambahkan ke Layar Utama</strong>.
+                  </div>
+                )}
+              </div>
+
               <div className="surface-sub p-4 rounded-xl flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="w-9 h-9 rounded-xl badge-info flex items-center justify-center shrink-0">
@@ -2350,7 +2577,7 @@ function ProfilContent({
                   aria-checked={hapticEnabled}
                   aria-label="Aktifkan atau matikan umpan balik haptik"
                   onClick={handleToggleHaptic}
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${
                     hapticEnabled
                       ? 'bg-[var(--accent-royal)] border-[var(--accent-royal)]'
                       : 'bg-[var(--bg-muted)] border-[var(--border-strong)]'
@@ -2358,7 +2585,7 @@ function ProfilContent({
                 >
                   <span
                     aria-hidden="true"
-                    className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform duration-150 ${
+                    className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform duration-150 ${
                       hapticEnabled ? 'translate-x-6' : 'translate-x-1'
                     }`}
                   />
@@ -2392,13 +2619,14 @@ function ProfilContent({
                   <input
                     id={newEmailFieldId}
                     type="email"
+                    inputMode="email"
                     autoComplete="email"
                     maxLength={100}
                     value={emailBaru}
                     onChange={(e) => setEmailBaru(e.target.value)}
                     disabled={otpSent}
                     placeholder="nama@email.com"
-                    className="w-full px-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors duration-150"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors duration-150"
                   />
                 </div>
 
@@ -2421,13 +2649,13 @@ function ProfilContent({
                         onChange={(e) => setPasswordBaru(e.target.value)}
                         disabled={otpSent}
                         placeholder="Min. 8 karakter"
-                        className="w-full pl-3.5 pr-11 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors duration-150"
+                        className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors duration-150"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPass((prev) => !prev)}
                         aria-label={showPass ? 'Sembunyikan sandi' : 'Lihat sandi'}
-                        className="w-8 h-8 rounded-full absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center cursor-pointer transition-colors duration-150"
+                        className="w-10 h-10 rounded-full absolute right-1 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center cursor-pointer transition-colors duration-150"
                       >
                         {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -2502,7 +2730,7 @@ function ProfilContent({
                       onChange={(e) => setKonfirmasiPassword(e.target.value)}
                       disabled={otpSent}
                       placeholder="Ulangi sandi"
-                      className={`w-full px-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors duration-150 ${
+                      className={`w-full min-h-[44px] px-3.5 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 disabled:bg-[var(--bg-muted)] disabled:text-[var(--text-muted)] transition-colors duration-150 ${
                         isPasswordMismatch
                           ? 'border-[var(--status-danger-text)] focus:ring-[var(--status-danger-border)]'
                           : 'border-[var(--border-strong)] focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)]'
@@ -2525,8 +2753,8 @@ function ProfilContent({
                 {!otpSent && (
                   <button
                     type="submit"
-                    disabled={sendingOtp || isPasswordMismatch}
-                    className="btn-primary tactile-btn w-full py-2.5 px-4 text-xs font-extrabold"
+                    disabled={!isOnline || sendingOtp || isPasswordMismatch}
+                    className="btn-primary tactile-btn min-h-[44px] w-full py-2.5 px-4 text-xs font-extrabold"
                   >
                     {sendingOtp ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -2554,9 +2782,9 @@ function ProfilContent({
 
                     <button
                       type="button"
-                      disabled={otpCooldown > 0 || sendingOtp}
+                      disabled={!isOnline || otpCooldown > 0 || sendingOtp}
                       onClick={triggerSendOtp}
-                      className="text-[11px] font-extrabold text-[var(--accent-royal)] hover:underline disabled:text-[var(--text-muted)] disabled:cursor-not-allowed cursor-pointer tabular-nums"
+                      className="min-h-[34px] text-[11px] font-extrabold text-[var(--accent-royal)] hover:underline disabled:text-[var(--text-muted)] disabled:cursor-not-allowed cursor-pointer tabular-nums"
                     >
                       {sendingOtp
                         ? 'Mengirim...'
@@ -2582,19 +2810,20 @@ function ProfilContent({
                     type="text"
                     inputMode="numeric"
                     autoComplete="one-time-code"
+                    enterKeyHint="done"
                     maxLength={8}
                     disabled={isOtpLocked || verifying}
                     value={otpCode}
                     onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
                     placeholder="12345678"
-                    className="w-full px-4 py-2.5 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] disabled:bg-[var(--bg-muted)] transition-colors duration-150 tabular-nums"
+                    className="w-full min-h-[48px] px-4 py-2.5 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-center font-mono text-lg tracking-widest font-extrabold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] disabled:bg-[var(--bg-muted)] transition-colors duration-150 tabular-nums"
                   />
 
                   <div className="flex gap-2">
                     <button
                       type="submit"
-                      disabled={verifying || isOtpLocked || otpCode.trim().length < 8}
-                      className="btn-success tactile-btn flex-1 py-2.5 px-4 text-xs font-extrabold"
+                      disabled={!isOnline || verifying || isOtpLocked || otpCode.trim().length < 8}
+                      className="btn-success tactile-btn min-h-[44px] flex-1 py-2.5 px-4 text-xs font-extrabold"
                     >
                       {verifying ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -2612,25 +2841,40 @@ function ProfilContent({
                         setOtpCooldown(0);
                         writeOtpGuard(otpGuardKey, { attempts: 0, cooldownUntil: 0 });
                       }}
-                      className="btn-ghost px-4 py-2.5 text-xs"
+                      className="btn-ghost min-h-[44px] px-4 py-2.5 text-xs"
                     >
                       Batal
                     </button>
                   </div>
                 </form>
               )}
+
+              {/* Tombol Keluar Akun (Ergonomis untuk Mobile & PWA) */}
+              {typeof onLogout === 'function' && (
+                <div className="pt-3 border-t border-[var(--border-widget)]">
+                  <button
+                    type="button"
+                    onClick={handleRequestLogout}
+                    className="btn-danger min-h-[44px] w-full py-2.5 px-4 text-xs font-extrabold"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Keluar Akun</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
       </div>
 
-      {/* Modal Crop & Rotasi Foto Profil (HTML5 Canvas 1:1 -> ImgBB) */}
+      {/* Modal Crop & Rotasi Foto Profil (HTML5 Canvas 1:1 -> ImgBB, Bottom Sheet Mobile + Pinch Zoom) */}
       <AvatarCropModal
         key={cropSourceUrl || 'closed'}
         isOpen={cropModalOpen}
         imageUrl={cropSourceUrl}
         uploadStage={uploadStage}
         isSubmitting={uploadingAvatar}
+        isOnline={isOnline}
         onClose={closeCropModal}
         onConfirmCrop={handleConfirmCroppedAvatar}
         onError={(msg) => notify(msg, 'error')}

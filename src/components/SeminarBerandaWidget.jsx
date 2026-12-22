@@ -24,11 +24,11 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
-  Copy,
   ExternalLink,
   MapPin,
   Presentation,
   RefreshCw,
+  Share2,
   Sparkles,
   User,
 } from 'lucide-react';
@@ -440,6 +440,7 @@ export default function SeminarBerandaWidget({
     swipeStartRef.current = { x: null, y: null, dragging: false };
 
     if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      triggerSafeHaptic(8);
       if (dx < 0) {
         goSlide(safeSlideIndex + 1);
       } else {
@@ -455,7 +456,7 @@ export default function SeminarBerandaWidget({
     }));
   }, []);
 
-  const handleCopyInfo = useCallback(
+  const handleShareOrCopyInfo = useCallback(
     async (item) => {
       triggerSafeHaptic(10);
       const badge = getSeminarBadge(item.waktu_mulai, item.waktu_selesai, nowTimestamp);
@@ -466,7 +467,26 @@ export default function SeminarBerandaWidget({
       lines.push(`Lokasi: ${item.lokasi}`);
       if (item.link_daftar) lines.push(`Daftar: ${item.link_daftar}`);
 
-      const ok = await copyToClipboard(lines.join('\n'));
+      const shareText = lines.join('\n');
+      const shareUrl = item.link_daftar || (typeof window !== 'undefined' ? window.location.origin : '');
+
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        try {
+          await navigator.share({
+            title: `${item.kategori}: ${item.judul}`,
+            text: shareText,
+            ...(shareUrl ? { url: shareUrl } : {}),
+          });
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') {
+            return;
+          }
+          // Lanjut ke fallback salin clipboard bila Web Share gagal
+        }
+      }
+
+      const ok = await copyToClipboard(shareText);
       if (!ok) {
         showAlert?.('Gagal menyalin.', 'error');
         return;
@@ -489,7 +509,7 @@ export default function SeminarBerandaWidget({
   const activeItem = upcomingSeminars[safeSlideIndex] || null;
 
   return (
-    <section className="surface-widget rounded-2xl p-5 sm:p-6 space-y-4 animate-fade-in">
+    <section className="surface-widget rounded-2xl p-4 sm:p-6 space-y-4 animate-fade-in">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
@@ -514,7 +534,7 @@ export default function SeminarBerandaWidget({
                 type="button"
                 onClick={() => goSlide(safeSlideIndex - 1)}
                 aria-label="Seminar sebelumnya"
-                className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -522,7 +542,7 @@ export default function SeminarBerandaWidget({
                 type="button"
                 onClick={() => goSlide(safeSlideIndex + 1)}
                 aria-label="Seminar berikutnya"
-                className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -533,7 +553,7 @@ export default function SeminarBerandaWidget({
             <button
               type="button"
               onClick={onOpenAll}
-              className="group inline-flex items-center gap-1 text-xs font-bold text-[var(--accent-royal)] hover:underline px-2 py-1.5 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer"
+              className="group inline-flex items-center gap-1 min-h-[40px] text-xs font-bold text-[var(--accent-royal)] hover:underline px-2.5 py-1.5 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer"
             >
               <span>Semua</span>
               <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -546,10 +566,10 @@ export default function SeminarBerandaWidget({
             disabled={refreshing}
             aria-label="Segarkan agenda seminar"
             title="Segarkan agenda seminar"
-            className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
+            className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''}`}
+              className={`w-4 h-4 ${refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''}`}
             />
           </button>
         </div>
@@ -689,7 +709,7 @@ export default function SeminarBerandaWidget({
                             type="button"
                             aria-expanded={isSpeakerExpanded}
                             onClick={() => handleToggleSpeaker(activeItem.id)}
-                            className="inline-flex items-center gap-0.5 text-[10.5px] font-bold text-[var(--accent-royal)] hover:underline shrink-0 cursor-pointer px-1.5 py-0.5 rounded-md hover:bg-[var(--accent-royal-soft)] transition-colors duration-150"
+                            className="inline-flex items-center gap-0.5 min-h-[32px] text-[10.5px] font-bold text-[var(--accent-royal)] hover:underline shrink-0 cursor-pointer px-2 py-1 rounded-md hover:bg-[var(--accent-royal-soft)] transition-colors duration-150"
                           >
                             <span>{isSpeakerExpanded ? 'Ringkas' : 'Detail'}</span>
                             {isSpeakerExpanded ? (
@@ -724,11 +744,11 @@ export default function SeminarBerandaWidget({
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-widget)]">
                   <button
                     type="button"
-                    onClick={() => handleCopyInfo(activeItem)}
-                    aria-label="Salin info seminar"
+                    onClick={() => handleShareOrCopyInfo(activeItem)}
+                    aria-label="Bagikan atau salin info seminar"
                     className={`${
                       copiedId === activeItem.id ? 'btn-success' : 'btn-ghost'
-                    } px-3 py-1.5 text-xs`}
+                    } min-h-[40px] px-3.5 py-2 text-xs`}
                   >
                     {copiedId === activeItem.id ? (
                       <>
@@ -737,8 +757,8 @@ export default function SeminarBerandaWidget({
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
-                        <span>Salin</span>
+                        <Share2 className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
+                        <span>Bagikan</span>
                       </>
                     )}
                   </button>
@@ -748,10 +768,10 @@ export default function SeminarBerandaWidget({
                       href={activeItem.link_daftar}
                       target="_blank"
                       rel="noopener noreferrer nofollow"
-                      className="btn-primary tactile-btn px-3.5 py-1.5 text-xs whitespace-nowrap"
+                      className="btn-primary tactile-btn min-h-[40px] px-4 py-2 text-xs whitespace-nowrap"
                     >
                       <span>Daftar</span>
-                      <ExternalLink className="w-3 h-3" />
+                      <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   )}
                 </div>
@@ -761,7 +781,7 @@ export default function SeminarBerandaWidget({
 
           {hasStack && (
             <div
-              className="flex items-center justify-center gap-1.5 pt-4"
+              className="flex items-center justify-center gap-1 pt-2"
               role="tablist"
               aria-label="Pilih agenda seminar"
             >
@@ -773,12 +793,16 @@ export default function SeminarBerandaWidget({
                   aria-selected={idx === safeSlideIndex}
                   aria-label={`Seminar ${idx + 1}: ${item.judul}`}
                   onClick={() => goSlide(idx)}
-                  className={`h-1.5 rounded-full transition-all duration-150 cursor-pointer ${
-                    idx === safeSlideIndex
-                      ? 'w-5 bg-[var(--accent-royal)]'
-                      : 'w-1.5 bg-[var(--border-strong)] hover:bg-[var(--text-muted)]'
-                  }`}
-                />
+                  className="min-w-[28px] min-h-[36px] flex items-center justify-center cursor-pointer"
+                >
+                  <span
+                    className={`h-1.5 rounded-full transition-all duration-150 ${
+                      idx === safeSlideIndex
+                        ? 'w-5 bg-[var(--accent-royal)]'
+                        : 'w-1.5 bg-[var(--border-strong)] hover:bg-[var(--text-muted)]'
+                    }`}
+                  />
+                </button>
               ))}
             </div>
           )}

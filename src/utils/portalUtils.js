@@ -36,6 +36,7 @@ const WEAK_PASSWORDS = new Set([
   '04sifp013',
 ]);
 
+export const HAPTIC_PREF_STORAGE_KEY = 'sifp013_haptic_enabled';
 const STORAGE_VAULT_KEY = 'sifp013_vault_seed_v1';
 const PENDING_ROUTE_STORAGE_KEY = 'sifp013_pending_route_v1';
 const PENDING_THREAD_STORAGE_KEY = 'sifp013_pending_forum_thread_v1';
@@ -47,6 +48,10 @@ const SENSITIVE_CACHE_PREFIXES = [
   'tugas_kuliah_cache',
   'tugas_done_',
 ];
+const PRESERVED_UI_PREF_KEYS = new Set([
+  HAPTIC_PREF_STORAGE_KEY,
+  'sifp013_pwa_install_dismissed_at',
+]);
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export const DEFAULT_PRODUCTION_ORIGINS = Object.freeze([
@@ -187,6 +192,86 @@ const DANGEROUS_HASH_RE =
   /(?:[<>"'`\\]|javascript:|vbscript:|data:|%3c|%3e|%22|%27|\.\.|on[a-z]+\s*=|eval\s*\(|alert\s*\()/i;
 
 const SAFE_THREAD_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+/**
+ * Haptic feedback aman (hormati toggle sifp013_haptic_enabled & prefers-reduced-motion).
+ */
+export function triggerHaptic(duration = 10) {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  if (typeof navigator.vibrate !== 'function') return false;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
+  try {
+    const saved = window.localStorage.getItem(HAPTIC_PREF_STORAGE_KEY);
+    if (saved === 'false') return false;
+    const ms = Math.max(4, Math.min(40, Number(duration) || 10));
+    return Boolean(navigator.vibrate(ms));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Web Share API terpusat dengan validasi URL aman, penanganan AbortError senyap,
+ * serta fallback otomatis ke salin clipboard.
+ * Mengembalikan { ok, method: 'share' | 'clipboard' | 'aborted' | 'failed' }.
+ */
+export async function shareContent({ title = '', text = '', url = '' } = {}) {
+  const safeTitle = sanitizePlainText(title, { maxLen: 140, preserveNewlines: false });
+  const safeText = sanitizePlainText(text, { maxLen: 800, preserveNewlines: true });
+
+  let safeUrl = '';
+  const rawUrl = String(url || '').trim();
+  if (rawUrl) {
+    try {
+      const parsed = new URL(
+        rawUrl,
+        typeof window !== 'undefined' ? window.location.origin : 'https://sysverse.site'
+      );
+      const isSameOrigin =
+        typeof window !== 'undefined' && parsed.origin === window.location.origin;
+      if (isSameOrigin || isTrustedOrigin(parsed.origin)) {
+        safeUrl = parsed.href;
+      } else {
+        safeUrl = sanitizeHttpUrl(parsed.href) || '';
+      }
+    } catch {
+      safeUrl = '';
+    }
+  }
+
+  const sharePayload = {};
+  if (safeTitle) sharePayload.title = safeTitle;
+  if (safeText) sharePayload.text = safeText;
+  if (safeUrl) sharePayload.url = safeUrl;
+
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    Object.keys(sharePayload).length > 0
+  ) {
+    try {
+      await navigator.share(sharePayload);
+      return { ok: true, method: 'share' };
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        return { ok: false, method: 'aborted' };
+      }
+      // Lanjut ke fallback clipboard bila share gagal
+    }
+  }
+
+  const fallbackText =
+    safeUrl && safeText && !safeText.includes(safeUrl)
+      ? `${safeText}\n${safeUrl}`
+      : safeUrl || safeText || safeTitle;
+
+  if (!fallbackText) {
+    return { ok: false, method: 'failed' };
+  }
+
+  const copied = await copyToClipboard(fallbackText);
+  return { ok: copied, method: copied ? 'clipboard' : 'failed' };
+}
 
 /**
  * Satu sumber kapitalisasi nama tampilan publik lintas-komponen
@@ -1129,7 +1214,8 @@ export function readSecureStorageJson(key, fallback = null) {
 }
 
 /**
- * Menghapus seluruh cache lokal & draf forum portal saat sesi berakhir (logout / ganti akun).
+ * Menghapus seluruh cache lokal & draf forum portal saat sesi berakhir (logout / ganti akun),
+ * sambil mempertahankan preferensi antarmuka perangkat non-PII (haptic & dismiss banner PWA).
  */
 export function clearPortalSensitiveStorage() {
   if (typeof window === 'undefined') return;
@@ -1137,7 +1223,11 @@ export function clearPortalSensitiveStorage() {
     const keysToRemove = [];
     for (let i = 0; i < window.localStorage.length; i += 1) {
       const k = window.localStorage.key(i);
-      if (k && SENSITIVE_CACHE_PREFIXES.some((prefix) => k.startsWith(prefix))) {
+      if (
+        k &&
+        !PRESERVED_UI_PREF_KEYS.has(k) &&
+        SENSITIVE_CACHE_PREFIXES.some((prefix) => k.startsWith(prefix))
+      ) {
         keysToRemove.push(k);
       }
     }
