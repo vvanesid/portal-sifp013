@@ -248,6 +248,7 @@ function getSubstantiveLength(rawText, maxLen = 5000) {
 
 function resolveAuthorKey(record) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return '';
+  if (record.is_anonymous) return '';
 
   const email = normalizeEmail(record.author_email || record.email || '');
   if (email && !FORBIDDEN_KEYS.has(email)) return `email:${email}`;
@@ -264,8 +265,6 @@ function resolveAuthorKey(record) {
   );
   if (uid) return `uid:${uid}`;
 
-  if (record.is_anonymous) return '';
-
   const name = sanitizePlainText(
     String(record.author_name || record.nama_penulis || record.nama || ''),
     { maxLen: 120, preserveNewlines: false }
@@ -277,32 +276,26 @@ function resolveAuthorKey(record) {
   return '';
 }
 
-// Bangun peringkat kontributor tanpa menyimpan PII sensitif maupun membocorkan akun yang hanya anonim (UU PDP)
+// Bangun peringkat kontributor non-anonim (anti-korelasi identitas UU PDP)
 export function buildContributorLeaderboard(threads = [], replies = [], { limit = 10 } = {}) {
   const map = new Map();
   const threadAuthorById = new Map();
   const solutionIds = new Set();
 
   const ensureEntry = (record, key) => {
-    const isAnon = Boolean(record?.is_anonymous);
     if (!map.has(key)) {
       map.set(key, {
         key,
-        name: isAnon
-          ? 'Mahasiswa'
-          : sanitizePlainText(
-              String(record.author_name || record.nama_penulis || record.nama || 'Mahasiswa'),
-              { maxLen: 120, preserveNewlines: false }
-            ) || 'Mahasiswa',
-        nim: isAnon
-          ? ''
-          : sanitizePlainText(String(record.author_nim || record.nim || ''), {
-              maxLen: 30,
-              preserveNewlines: false,
-            }),
-        avatarUrl: isAnon
-          ? ''
-          : sanitizeAvatarUrl(record.author_avatar || record.avatar_url || ''),
+        name:
+          sanitizePlainText(
+            String(record.author_name || record.nama_penulis || record.nama || 'Mahasiswa'),
+            { maxLen: 120, preserveNewlines: false }
+          ) || 'Mahasiswa',
+        nim: sanitizePlainText(String(record.author_nim || record.nim || ''), {
+          maxLen: 30,
+          preserveNewlines: false,
+        }),
+        avatarUrl: sanitizeAvatarUrl(record.author_avatar || record.avatar_url || ''),
         threadsCount: 0,
         qualifyingThreadsCount: 0,
         repliesCount: 0,
@@ -314,7 +307,7 @@ export function buildContributorLeaderboard(threads = [], replies = [], { limit 
         rank: 0,
         tier: CONTRIBUTOR_TIERS[CONTRIBUTOR_TIERS.length - 1],
       });
-    } else if (!isAnon) {
+    } else {
       const existing = map.get(key);
       if (existing.name === 'Mahasiswa') {
         const nextName = sanitizePlainText(
@@ -347,15 +340,16 @@ export function buildContributorLeaderboard(threads = [], replies = [], { limit 
         solutionIds.add(String(th.solution_comment_id));
       }
 
+      // Lewati postingan anonim agar tidak ada korelasi lonjakan skor ke akun asli
+      if (th.is_anonymous) return;
+
       const key = resolveAuthorKey(th);
       if (!key || (authorEmail && authorEmail === MODERATOR_EMAIL)) return;
       const entry = ensureEntry(th, key);
 
       const contentLen = getSubstantiveLength(th.konten || th.content || '', 5000);
       entry.threadsCount += 1;
-      if (!th.is_anonymous) {
-        entry.publicActivityCount += 1;
-      }
+      entry.publicActivityCount += 1;
       if (contentLen >= SCORE_MIN_LENGTHS.THREAD) {
         entry.qualifyingThreadsCount += 1;
       }
@@ -372,6 +366,10 @@ export function buildContributorLeaderboard(threads = [], replies = [], { limit 
   if (Array.isArray(replies)) {
     replies.forEach((rep) => {
       if (!rep || typeof rep !== 'object') return;
+
+      // Lewati balasan anonim agar identitas asli tetap terisolasi penuh
+      if (rep.is_anonymous) return;
+
       const authorEmail = normalizeEmail(rep.author_email || '');
       const key = resolveAuthorKey(rep);
       if (!key || (authorEmail && authorEmail === MODERATOR_EMAIL)) return;
@@ -382,9 +380,7 @@ export function buildContributorLeaderboard(threads = [], replies = [], { limit 
       const contentLen = getSubstantiveLength(rep.konten || rep.content || '', 3000);
 
       entry.repliesCount += 1;
-      if (!rep.is_anonymous) {
-        entry.publicActivityCount += 1;
-      }
+      entry.publicActivityCount += 1;
       if (!isOwnThread && contentLen >= SCORE_MIN_LENGTHS.REPLY) {
         entry.qualifyingRepliesCount += 1;
       }
@@ -436,7 +432,7 @@ export function buildContributorLeaderboard(threads = [], replies = [], { limit 
 }
 
 /**
- * Membangun peta skor & klasemen kontributor forum berbasis aturan anti-farming:
+ * Membangun peta skor & klasemen kontributor forum (khusus aktivitas non-anonim) berbasis aturan anti-farming:
  * - Thread berbobot (>= 20 karakter): +5p
  * - Komentar substantif di thread orang lain (>= 15 karakter): +2p
  * - Upvote / Setuju valid dari user lain (terdeduplikasi): +3p
@@ -467,14 +463,12 @@ export function buildContributorMap(threads = [], comments = [], mahasiswaMap = 
       ? mahasiswaMap
       : {};
 
-  const ensureAuthor = (email, fallbackName, isAnonymous = false) => {
+  const ensureAuthor = (email, fallbackName) => {
     const cleanEmail = normalizeEmail(email);
-    const cleanFallback = isAnonymous
-      ? ''
-      : sanitizePlainText(String(fallbackName || ''), {
-          maxLen: 120,
-          preserveNewlines: false,
-        });
+    const cleanFallback = sanitizePlainText(String(fallbackName || ''), {
+      maxLen: 120,
+      preserveNewlines: false,
+    });
     const key = cleanEmail || cleanFallback.toLowerCase();
     if (!key || FORBIDDEN_KEYS.has(key)) return null;
 
@@ -512,8 +506,10 @@ export function buildContributorMap(threads = [], comments = [], mahasiswaMap = 
   if (Array.isArray(threads)) {
     threads.forEach((t) => {
       if (!t || typeof t !== 'object') return;
-      const isAnon = Boolean(t.is_anonymous);
-      const entry = ensureAuthor(t.author_email, t.author_name, isAnon);
+      // Abaikan aktivitas anonim dari agregasi skor publik
+      if (t.is_anonymous) return;
+
+      const entry = ensureAuthor(t.author_email, t.author_name);
       if (!entry) return;
 
       const contentLen = getSubstantiveLength(t.konten || '', 5000);
@@ -521,9 +517,7 @@ export function buildContributorMap(threads = [], comments = [], mahasiswaMap = 
       const validUpvotes = countValidExternalVotes(t.upvotes, entry.email);
 
       entry.threadsCount += 1;
-      if (!isAnon) {
-        entry.publicActivityCount += 1;
-      }
+      entry.publicActivityCount += 1;
       if (isSubstantiveThread) {
         entry.qualifyingThreadsCount += 1;
         entry.points += SCORE_WEIGHTS.THREAD;
@@ -536,12 +530,16 @@ export function buildContributorMap(threads = [], comments = [], mahasiswaMap = 
   if (Array.isArray(comments)) {
     comments.forEach((c) => {
       if (!c || typeof c !== 'object') return;
-      const isAnon = Boolean(c.is_anonymous);
-      const entry = ensureAuthor(c.author_email, c.author_name, isAnon);
+      // Abaikan balasan anonim dari agregasi skor publik
+      if (c.is_anonymous) return;
+
+      const entry = ensureAuthor(c.author_email, c.author_name);
       if (!entry) return;
 
       const threadOwnerEmail = threadAuthorById.get(String(c.thread_id || '')) || '';
-      const isOwnThread = Boolean(entry.email && threadOwnerEmail && entry.email === threadOwnerEmail);
+      const isOwnThread = Boolean(
+        entry.email && threadOwnerEmail && entry.email === threadOwnerEmail
+      );
       const contentLen = getSubstantiveLength(c.konten || '', 3000);
       const isSubstantiveReply = !isOwnThread && contentLen >= SCORE_MIN_LENGTHS.REPLY;
 
@@ -549,9 +547,7 @@ export function buildContributorMap(threads = [], comments = [], mahasiswaMap = 
       const isSol = Boolean(c.is_solution) || solutionIds.has(String(c.id));
 
       entry.repliesCount += 1;
-      if (!isAnon) {
-        entry.publicActivityCount += 1;
-      }
+      entry.publicActivityCount += 1;
       if (isSubstantiveReply) {
         entry.qualifyingRepliesCount += 1;
         entry.points += SCORE_WEIGHTS.REPLY;

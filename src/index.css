@@ -24,6 +24,7 @@ html[data-theme="light"] {
   --surface-sub: rgba(241, 245, 249, 0.92);
   --surface-overlay: rgba(255, 255, 255, 0.96);
   --border-widget: rgba(148, 163, 184, 0.28);
+  --hairline-canvas: rgba(148, 163, 184, 0.28);
   --rim-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.90);
   --shadow-widget: 0 8px 24px -6px rgba(15, 23, 42, 0.08);
   --blur-widget: blur(10px) saturate(135%);
@@ -73,6 +74,23 @@ html[data-theme="light"] {
   --accent-gold: #0284C7;
   --accent-gold-soft: #F0F9FF;
   --accent-gold-border: #BAE6FD;
+
+  /* Token Glow Dual-Mode — Light (Soft Ambient Halo, Kontras AA+) */
+  --glow-primary: 0 0 0 1px rgba(37, 99, 235, 0.20), 0 8px 20px -8px rgba(37, 99, 235, 0.24);
+  --glow-cyan: 0 0 0 1px rgba(2, 132, 199, 0.20), 0 8px 18px -8px rgba(14, 165, 233, 0.22);
+  --glow-indigo: 0 0 0 1px rgba(79, 70, 229, 0.20), 0 8px 18px -8px rgba(79, 70, 229, 0.20);
+  --glow-emerald: 0 0 0 1px rgba(5, 150, 105, 0.22), 0 6px 16px -6px rgba(5, 150, 105, 0.20);
+  --glow-amber: 0 0 0 1px rgba(217, 119, 6, 0.24), 0 6px 16px -6px rgba(217, 119, 6, 0.20);
+  --glow-rose: 0 0 0 1px rgba(225, 29, 72, 0.22), 0 6px 16px -6px rgba(225, 29, 72, 0.20);
+  --glow-focus: 0 0 0 3px rgba(37, 99, 235, 0.20);
+  --glow-border-primary: rgba(37, 99, 235, 0.34);
+  --glow-border-cyan: rgba(2, 132, 199, 0.32);
+  --glow-border-indigo: rgba(79, 70, 229, 0.32);
+  --glow-border-emerald: rgba(5, 150, 105, 0.32);
+  --glow-border-amber: rgba(217, 119, 6, 0.34);
+  --glow-border-rose: rgba(225, 29, 72, 0.32);
+  --dot-glow-emerald: rgba(5, 150, 105, 0.32);
+  --dot-glow-amber: rgba(217, 119, 6, 0.34);
 
   /* Surface Elevation Shadows */
   --surface-shadow: var(--rim-highlight), var(--shadow-widget);
@@ -185,6 +203,7 @@ html[data-theme="dark"] {
   --surface-sub: rgba(30, 41, 59, 0.72);
   --surface-overlay: rgba(15, 23, 42, 0.96);
   --border-widget: rgba(148, 163, 184, 0.18);
+  --hairline-canvas: rgba(148, 163, 184, 0.18);
   --rim-highlight: inset 0 1px 0 rgba(125, 211, 252, 0.14);
   --shadow-widget: 0 18px 40px -12px rgba(2, 6, 23, 0.72);
   --blur-widget: blur(12px) saturate(140%);
@@ -229,6 +248,23 @@ html[data-theme="dark"] {
   --accent-indigo: #818CF8;
   --accent-indigo-soft: #1B1F44;
   --accent-indigo-border: #373E85;
+
+  /* Token Glow Dual-Mode — Dark (Electric Cyan & Semantic Luminous Halo) */
+  --glow-primary: 0 0 0 1px rgba(59, 130, 246, 0.42), 0 0 18px -4px rgba(59, 130, 246, 0.45);
+  --glow-cyan: 0 0 0 1px rgba(56, 189, 248, 0.42), 0 0 18px -4px rgba(56, 189, 248, 0.44);
+  --glow-indigo: 0 0 0 1px rgba(129, 140, 248, 0.40), 0 0 16px -4px rgba(129, 140, 248, 0.38);
+  --glow-emerald: 0 0 0 1px rgba(52, 211, 153, 0.40), 0 0 16px -4px rgba(52, 211, 153, 0.38);
+  --glow-amber: 0 0 0 1px rgba(251, 191, 36, 0.40), 0 0 16px -4px rgba(251, 191, 36, 0.36);
+  --glow-rose: 0 0 0 1px rgba(251, 113, 133, 0.40), 0 0 16px -4px rgba(251, 113, 133, 0.38);
+  --glow-focus: 0 0 0 3px rgba(56, 189, 248, 0.30);
+  --glow-border-primary: rgba(96, 165, 250, 0.56);
+  --glow-border-cyan: rgba(56, 189, 248, 0.58);
+  --glow-border-indigo: rgba(129, 140, 248, 0.52);
+  --glow-border-emerald: rgba(52, 211, 153, 0.52);
+  --glow-border-amber: rgba(251, 191, 36, 0.52);
+  --glow-border-rose: rgba(251, 113, 133, 0.52);
+  --dot-glow-emerald: rgba(52, 211, 153, 0.65);
+  --dot-glow-amber: rgba(251, 191, 36, 0.65);
 
   /* Surface Elevation Shadows */
   --surface-shadow: var(--rim-highlight), var(--shadow-widget);
@@ -407,6 +443,7 @@ html[data-theme="dark"] {
   :focus-visible {
     outline: 2px solid var(--accent-royal);
     outline-offset: 2px;
+    box-shadow: var(--glow-focus);
   }
 
   ::-webkit-scrollbar {
@@ -468,6 +505,18 @@ html[data-theme="dark"] {
 .portal-list-opt {
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
+}
+
+/* Jeda seluruh animasi looping saat tab/PWA sedang di background */
+html.portal-tab-hidden .ambient-orb,
+html.portal-tab-hidden .border-beam-card::before,
+html.portal-tab-hidden .badge-urgent-pulse,
+html.portal-tab-hidden .hero-breathing-aura,
+html.portal-tab-hidden .ticker-marquee,
+html.portal-tab-hidden .progress-shimmer::after,
+html.portal-tab-hidden .skeleton-shimmer,
+html.portal-tab-hidden .auth-brand-aura {
+  animation-play-state: paused !important;
 }
 
 ::view-transition-old(root),
@@ -585,7 +634,7 @@ html.dark .ambient-orb-cobalt {
   mask-image: radial-gradient(ellipse 84% 78% at 50% 42%, #000 42%, transparent 100%);
 }
 
-/* Dinonaktifkan demi 60fps — kontrak kelas tetap dipertahankan agar kompatibel dengan AmbientBackground.jsx */
+/* Dinonaktifkan demi efisiensi 60fps — kontrak kelas tetap disimpan */
 .ambient-light-sweep,
 .ambient-data-waves,
 .ambient-cursor-glow {
@@ -933,7 +982,7 @@ html.dark .nav-ghost-pill {
   animation: bellPendulum 600ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Animated Border Beam (Maks. 1 Elemen Prioritas per Layar) */
+/* Animated Border Beam (Maks. 1 Elemen Prioritas per Layar, fallback border statis) */
 @keyframes borderBeamSpin {
   from {
     --beam-angle: 0deg;
@@ -958,14 +1007,45 @@ html.dark .nav-ghost-pill {
     from var(--beam-angle),
     transparent 0deg,
     transparent 265deg,
-    rgba(56, 189, 248, 0.72) 315deg,
-    rgba(37, 99, 235, 0.85) 345deg,
+    rgba(37, 99, 235, 0.42) 315deg,
+    rgba(2, 132, 199, 0.56) 345deg,
     transparent 360deg
   );
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
-  animation: borderBeamSpin 6.5s linear infinite;
+  animation: borderBeamSpin 7s linear infinite;
+}
+
+html.dark .border-beam-card::before {
+  background: conic-gradient(
+    from var(--beam-angle),
+    transparent 0deg,
+    transparent 265deg,
+    rgba(56, 189, 248, 0.72) 315deg,
+    rgba(59, 130, 246, 0.88) 345deg,
+    transparent 360deg
+  );
+}
+
+@supports not (background: conic-gradient(from 0deg, #000, #fff)) {
+  .border-beam-card::before {
+    display: none;
+  }
+  .border-beam-card {
+    border-color: var(--glow-border-cyan);
+    box-shadow: var(--rim-highlight), var(--glow-cyan);
+  }
+}
+
+@supports not (mask-composite: exclude) {
+  .border-beam-card::before {
+    display: none;
+  }
+  .border-beam-card {
+    border-color: var(--glow-border-cyan);
+    box-shadow: var(--rim-highlight), var(--glow-cyan);
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1075,7 +1155,7 @@ html.dark .nav-ghost-pill {
   will-change: transform, opacity;
 }
 
-/* ==================== 4. SISTEM PERMUKAAN 3-LAPIS (BLUR 1 LAPIS SAJA + SOLID FALLBACK) ==================== */
+/* ==================== 4. SISTEM PERMUKAAN 3-LAPIS + OPEN CANVAS BERANDA ==================== */
 /* Lapis 1 — Wadah Widget Utama (1-Layer Frosted) */
 .surface-widget,
 .surface-card,
@@ -1118,6 +1198,97 @@ html.dark .nav-ghost-pill {
   box-shadow: var(--floating-shadow);
   backdrop-filter: var(--blur-widget);
   -webkit-backdrop-filter: var(--blur-widget);
+}
+
+/* Open Canvas Khusus Beranda (Anti-"Tembok Widget", Tanpa Nested Blur & Tanpa Kotak Berat) */
+.open-canvas-section {
+  background-color: transparent;
+  color: var(--text-primary);
+  border-top: 1px solid var(--hairline-canvas);
+  padding-top: 1.125rem;
+}
+
+.open-canvas-divider {
+  border-color: var(--hairline-canvas);
+}
+
+.open-canvas-item {
+  border-bottom: 1px solid var(--hairline-canvas);
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.open-canvas-item:last-child {
+  border-bottom-width: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .open-canvas-item:hover {
+    border-bottom-color: var(--glow-border-primary);
+  }
+}
+
+/* Adaptive Collapse 1-Baris (Tenang, Tanpa Neon Glow, Tanpa Kotak Besar p-6) */
+.open-canvas-collapse-row {
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.25rem;
+  border-top: 1px solid var(--hairline-canvas);
+  border-bottom: 1px solid var(--hairline-canvas);
+  color: var(--text-secondary);
+  background-color: transparent;
+  transition: border-color 160ms ease, color 160ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .open-canvas-collapse-row:hover {
+    border-top-color: var(--accent-royal-border);
+    border-bottom-color: var(--accent-royal-border);
+  }
+}
+
+/* Empty State 1-Baris Ringkas untuk Widget Sekunder */
+.empty-line-compact {
+  min-height: 2.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  padding: 0.5rem 0.25rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+/* Sticky Split-View Kondisional Beranda Desktop (>= lg) */
+@media (min-width: 1024px) {
+  .split-scroll-pane {
+    max-height: 380px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    padding-right: 0.25rem;
+  }
+
+  .split-scroll-fade {
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      #000 0%,
+      #000 calc(100% - 28px),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      #000 0%,
+      #000 calc(100% - 28px),
+      transparent 100%
+    );
+  }
 }
 
 .mobile-bottom-sheet {
@@ -1173,6 +1344,47 @@ html.dark .nav-ghost-pill {
   transition: background-color 180ms ease, border-color 180ms ease;
 }
 
+/* Collapsible Sticky Inline Composer Bar di Forum Mobile (< md, tanpa height: 0 / scroll jump) */
+.forum-composer-sticky {
+  position: relative;
+}
+
+@media (max-width: 767px) {
+  .forum-composer-sticky {
+    position: sticky;
+    top: calc(0.5rem + env(safe-area-inset-top, 0px));
+    z-index: 20;
+    transition:
+      transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 180ms ease;
+    will-change: transform, opacity;
+  }
+
+  .forum-composer-collapsed {
+    transform: translate3d(0, -118%, 0);
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+/* FAB Buat Post (+) khusus Forum Mobile (< md, tepat di atas Mobile Capsule Dock) */
+.forum-fab-post {
+  position: fixed;
+  z-index: 36;
+  right: calc(1rem + env(safe-area-inset-right, 0px));
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    bottom 180ms ease;
+  will-change: transform, opacity;
+}
+
+.forum-fab-hidden {
+  transform: translate3d(0, 140%, 0) scale(0.92);
+  opacity: 0;
+  pointer-events: none;
+}
+
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .surface-widget,
   .surface-card,
@@ -1209,11 +1421,203 @@ html.dark .nav-ghost-pill {
 html.dark .fab-adaptive {
   background-color: rgba(15, 23, 42, 0.96);
   color: #38BDF8;
-  border-color: rgba(125, 211, 252, 0.32);
+  border-color: rgba(125, 211, 252, 0.36);
   box-shadow:
-    0 0 0 1px rgba(125, 211, 252, 0.32),
+    0 0 0 1px rgba(125, 211, 252, 0.34),
     inset 0 1px 0 rgba(125, 211, 252, 0.24),
     0 14px 30px -8px rgba(2, 6, 23, 0.85);
+}
+
+/* ==================== 4B. EFEK NEON / GLOWING SELEKTIF (GPU OPACITY/TRANSFORM ONLY) ==================== */
+/* Rim statis tipis untuk Pop-Up Install PWA (tanpa pulse/bounce) */
+.glow-rim-pwa {
+  border-color: var(--border-strong);
+  box-shadow: var(--rim-highlight), var(--floating-shadow);
+}
+
+html.dark .glow-rim-pwa {
+  border-color: var(--glow-border-cyan);
+  box-shadow: var(--rim-highlight), var(--glow-cyan), var(--floating-shadow);
+}
+
+/* Rim tipis untuk Student ID Card 3D & Kartu Sorotan */
+.glow-rim-card-cyan {
+  position: relative;
+  border-color: var(--glow-border-cyan);
+}
+
+.glow-rim-card-cyan::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0.45;
+  box-shadow: var(--glow-cyan);
+  transition: opacity 180ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .glow-rim-card-cyan:hover::after {
+    opacity: 0.92;
+  }
+}
+
+/* Rim tipis untuk Shell ThreadDetailModal Portal (nol neon di dalam blok baca) */
+.glow-rim-modal {
+  box-shadow: var(--rim-highlight), var(--floating-shadow);
+}
+
+html.dark .glow-rim-modal {
+  box-shadow: var(--rim-highlight), 0 0 0 1px rgba(56, 189, 248, 0.26), var(--floating-shadow);
+}
+
+/* Penanda halus Jadwal Berlangsung real-time */
+.glow-status-live {
+  position: relative;
+  border-left: 3px solid var(--status-success-text);
+  box-shadow: var(--glow-emerald);
+}
+
+/* Micro-glow badge mendesak (<24j / terlewat) */
+.glow-badge-urgent-amber {
+  box-shadow: var(--glow-amber);
+}
+
+.glow-badge-urgent-rose {
+  box-shadow: var(--glow-rose);
+}
+
+/* Micro-glow titik status Online / Tersinkron / Menyinkronkan */
+.glow-dot-emerald {
+  box-shadow: 0 0 0 2px var(--dot-glow-emerald);
+}
+
+.glow-dot-amber {
+  box-shadow: 0 0 0 2px var(--dot-glow-amber);
+}
+
+/* Quick Action ✓ di sebelah Mentari (hover/focus desktop saja) */
+.glow-quick-check {
+  transition: opacity 160ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .glow-quick-check:hover,
+  .glow-quick-check:focus-visible {
+    box-shadow: var(--glow-emerald);
+  }
+}
+
+/* Garis aksen vertikal kiri 3px bercahaya tipis (Seragam mode Nyaman & Ringkas Forum; netral bagi anonim) */
+.glow-accent-left {
+  position: relative;
+}
+
+.glow-accent-left::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 9999px;
+  background-color: var(--stripe-color, var(--accent-royal));
+  box-shadow: var(--stripe-glow, none);
+  pointer-events: none;
+}
+
+.glow-stripe-emerald {
+  --stripe-color: var(--status-success-text);
+}
+html.dark .glow-stripe-emerald {
+  --stripe-glow: 0 0 10px 0 rgba(52, 211, 153, 0.55);
+}
+
+.glow-stripe-cyan {
+  --stripe-color: var(--accent-cyan);
+}
+html.dark .glow-stripe-cyan {
+  --stripe-glow: 0 0 10px 0 rgba(56, 189, 248, 0.55);
+}
+
+.glow-stripe-indigo {
+  --stripe-color: var(--accent-indigo);
+}
+html.dark .glow-stripe-indigo {
+  --stripe-glow: 0 0 10px 0 rgba(129, 140, 248, 0.50);
+}
+
+.glow-stripe-rose {
+  --stripe-color: var(--status-danger-text);
+}
+html.dark .glow-stripe-rose {
+  --stripe-glow: 0 0 10px 0 rgba(251, 113, 133, 0.50);
+}
+
+.glow-stripe-royal {
+  --stripe-color: var(--accent-royal);
+}
+html.dark .glow-stripe-royal {
+  --stripe-glow: 0 0 10px 0 rgba(59, 130, 246, 0.50);
+}
+
+/* Halo Upvote aktif & Density Toggle aktif */
+.glow-upvote-active {
+  box-shadow: var(--glow-primary);
+}
+
+.glow-density-active {
+  border-color: var(--glow-border-primary);
+  box-shadow: var(--glow-primary);
+}
+
+/* Ujung bercahaya halus (Luminous Tip) pada fill progress bar kontributor */
+.glow-progress-tip {
+  position: relative;
+}
+
+.glow-progress-tip::after {
+  content: '';
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 9999px;
+  background-color: rgba(37, 99, 235, 0.55);
+  pointer-events: none;
+}
+
+html.dark .glow-progress-tip::after {
+  background-color: #FFFFFF;
+  opacity: 0.85;
+  box-shadow: 0 0 8px 1px rgba(56, 189, 248, 0.72);
+}
+
+/* Area reveal emerald progresif untuk gestur Swipe-to-Complete Tugas (GPU transform/opacity) */
+.swipe-task-shell {
+  position: relative;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+
+.swipe-task-reveal-emerald {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding-left: 1.25rem;
+  color: #FFFFFF;
+  background: linear-gradient(90deg, #059669 0%, #10B981 100%);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+}
+
+html.dark .swipe-task-reveal-emerald {
+  box-shadow: inset 0 0 24px rgba(52, 211, 153, 0.35);
 }
 
 /* Kartu postingan Forum: Tanpa backdrop-filter agar scroll 60fps pada daftar panjang */
@@ -1229,8 +1633,17 @@ html.dark .fab-adaptive {
     transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.forum-card-elevated:hover {
-  border-color: var(--accent-royal-border);
+/* Varian Mode Ringkas 1-baris di Forum (tinggi presisi ~50px selaras .skeleton-forum-compact) */
+.forum-card-compact {
+  min-height: 3.125rem;
+  padding: 0.55rem 0.75rem 0.55rem 0.9rem;
+  border-radius: 0.875rem;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .forum-card-elevated:hover {
+    border-color: var(--accent-royal-border);
+  }
 }
 
 .forum-card-special-pinned {
@@ -1851,6 +2264,17 @@ html.dark .hero-pattern {
   }
 }
 
+/* Offset aman Scroll-to-Top & FAB mobile ketika pop-up Install PWA sedang tampil */
+.bottom-safe-fab-pwa {
+  bottom: calc(10.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .bottom-safe-fab-pwa {
+    bottom: 6.75rem;
+  }
+}
+
 /* ==================== 8. ADAPTIVE DARK MODE COMPATIBILITY ==================== */
 html.dark .bg-white,
 html.dark .bg-white\/95,
@@ -1937,7 +2361,7 @@ html.dark textarea::placeholder {
   color: #64748B;
 }
 
-/* ==================== 9. SHIMMER SKELETON & MICRO-INTERACTION ANIMATIONS ==================== */
+/* ==================== 9. SHIMMER SKELETON (CLS ~ 0) & MICRO-INTERACTION ANIMATIONS ==================== */
 @keyframes fadeSlideUp {
   from {
     opacity: 0;
@@ -2110,6 +2534,33 @@ html.dark textarea::placeholder {
   animation: shimmerSweep 1.5s ease-in-out infinite;
 }
 
+/* Kelas Dimensi Skeleton Presisi (CLS mendekati 0) */
+.skeleton-hero-mobile {
+  min-height: 5.5rem;
+}
+
+@media (min-width: 640px) {
+  .skeleton-hero-mobile {
+    min-height: 6.75rem;
+  }
+}
+
+.skeleton-open-row {
+  min-height: 2.75rem;
+}
+
+.skeleton-forum-comfortable {
+  min-height: 7.25rem;
+}
+
+.skeleton-forum-compact {
+  min-height: 3.125rem;
+}
+
+.skeleton-stat-strip {
+  min-height: 3.5rem;
+}
+
 .progress-shimmer {
   position: relative;
   overflow: hidden;
@@ -2209,6 +2660,11 @@ html.dark textarea::placeholder {
   .hero-breathing-aura,
   .drawer-slide-in-right,
   .mobile-dock-capsule,
+  .forum-composer-sticky,
+  .forum-fab-post,
+  .forum-fab-hidden,
+  .glow-rim-card-cyan::after,
+  .glow-quick-check,
   .ticker-marquee,
   .skeleton-shimmer,
   .progress-shimmer::after,
@@ -2230,6 +2686,14 @@ html.dark textarea::placeholder {
   .animate-bounce {
     animation: none !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .border-beam-card::before {
+    display: none !important;
+  }
+
+  .border-beam-card {
+    border-color: var(--glow-border-cyan) !important;
   }
 
   .hero-breathing-aura {

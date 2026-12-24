@@ -9,7 +9,7 @@ import {
   GripHorizontal,
   RotateCcw,
 } from 'lucide-react';
-import { createThrottledFn, sanitizePlainText } from '../utils/portalUtils';
+import { createThrottledFn, sanitizePlainText, triggerHaptic } from '../utils/portalUtils';
 
 const TOAST_POS_STORAGE_KEY = 'sifp013_alert_toast_pos_v1';
 const DEFAULT_DURATION_MS = 2500;
@@ -225,6 +225,7 @@ const SingleToastCard = memo(function SingleToastCard({
       e.stopPropagation();
       if (!safeAction || actionTriggeredRef.current) return;
       actionTriggeredRef.current = true;
+      triggerHaptic(8);
       try {
         safeAction.onClick();
       } finally {
@@ -284,7 +285,7 @@ const SingleToastCard = memo(function SingleToastCard({
     };
 
     startLoop();
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('visibilitychange', handleVisibilityChange, { passive: true });
     return () => {
       stopLoop();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -300,6 +301,7 @@ const SingleToastCard = memo(function SingleToastCard({
 
   // Handler Tombol X: sekali klik tutup; tahan ~420ms tutup semua
   const handleClosePointerDown = (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.stopPropagation();
     holdTriggeredRef.current = false;
     setHoldingClose(true);
@@ -309,6 +311,7 @@ const SingleToastCard = memo(function SingleToastCard({
       holdTimerRef.current = window.setTimeout(() => {
         holdTriggeredRef.current = true;
         setHoldingClose(false);
+        triggerHaptic(10);
         triggerDismissAll();
       }, HOLD_CLEAR_ALL_MS);
     }
@@ -377,7 +380,7 @@ const SingleToastCard = memo(function SingleToastCard({
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={handleTriggerAction}
-                className="badge-royal hover:bg-[var(--accent-royal)] hover:text-white active:scale-95 min-h-[36px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
+                className="badge-royal hover:bg-[var(--accent-royal)] hover:text-white active:scale-95 min-h-[40px] sm:min-h-[36px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>{safeAction.label}</span>
@@ -397,7 +400,7 @@ const SingleToastCard = memo(function SingleToastCard({
               }}
               title="Reset posisi"
               aria-label="Reset posisi notifikasi"
-              className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+              className="w-10 h-10 sm:w-9 sm:h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -560,6 +563,7 @@ export default function AlertToast({ toasts = [], onDismiss, onDismissAll }) {
 
     // Swipe horizontal cepat (>135px dengan gerakan vertikal minimal) -> tutup notifikasi
     if (Math.abs(lastDx) > 135 && Math.abs(lastDy) < 55 && typeof onSwipeDismiss === 'function') {
+      triggerHaptic(8);
       onSwipeDismiss(lastDx < 0 ? 'left' : 'right');
       return;
     }

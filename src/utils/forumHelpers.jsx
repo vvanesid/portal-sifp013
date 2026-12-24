@@ -259,15 +259,16 @@ export function getThreadCardVisualSpec({
     cardSurfaceCls = 'forum-card-special-pinned';
   }
 
+  // Garis aksen kiri 3px bercahaya tipis — murni mengikuti status utas (aman bagi mode anonim)
   let leftAccentCls = '';
   if (isMentionOnly) {
-    leftAccentCls = 'border-l-[3px] border-l-[var(--accent-indigo)]';
+    leftAccentCls = 'glow-accent-left glow-stripe-indigo';
+  } else if (isOfficialMod || isPinned) {
+    leftAccentCls = 'glow-accent-left glow-stripe-rose';
   } else if (hasSolution) {
-    leftAccentCls = 'border-l-[3px] border-l-[var(--status-success-text)]';
+    leftAccentCls = 'glow-accent-left glow-stripe-emerald';
   } else if (normalizedKat === 'Berbagi Info') {
-    leftAccentCls = 'border-l-[3px] border-l-[var(--accent-cyan)]';
-  } else if (isOfficialMod && isPinned) {
-    leftAccentCls = 'border-l-[3px] border-l-[#E11D48] dark:border-l-[#FB7185]';
+    leftAccentCls = 'glow-accent-left glow-stripe-cyan';
   }
 
   return {
@@ -1096,7 +1097,7 @@ export const FormattedText = memo(function FormattedText({
     const grouped = [];
     displayText.split('\n').forEach((line) => {
       const isQuoteLine = /^\s*>/.test(line);
-      const cleanedLine = isQuoteLine ? line.replace(/^\s*>\s?/, '') : line;
+      const cleanedLine = isQuoteLine ? line.replace(/^\s*>/.exec(line)?.[0] || '', '').trimStart() : line;
       const prevBlock = grouped[grouped.length - 1];
 
       if (prevBlock && prevBlock.type === (isQuoteLine ? 'quote' : 'text')) {
@@ -1376,14 +1377,9 @@ export const MediaEmbed = memo(function MediaEmbed({
   if (!info) return null;
 
   const activeType = info.type === 'pixeldrain-auto' ? pdStage : info.type;
-  const isHeavyPlayer = [
-    'youtube',
-    'video',
-    'social-ig',
-    'gdrive',
-    'pdf',
-    'office',
-  ].includes(activeType);
+  const isHeavyPlayer = ['youtube', 'video', 'social-ig', 'gdrive', 'office'].includes(
+    activeType
+  );
 
   if (isHeavyPlayer && !activated) {
     return (
@@ -1422,7 +1418,7 @@ export const MediaEmbed = memo(function MediaEmbed({
                   <Film className="w-4 h-4" />
                 ) : activeType === 'social-ig' ? (
                   <Share2 className="w-4 h-4" />
-                ) : activeType === 'gdrive' || activeType === 'pdf' || activeType === 'office' ? (
+                ) : activeType === 'gdrive' || activeType === 'office' ? (
                   <FileText className="w-4 h-4" />
                 ) : (
                   <Play className="w-4 h-4" />
@@ -1747,8 +1743,8 @@ export const MediaEmbed = memo(function MediaEmbed({
         </div>
       )}
 
-      {/* 6. Dokumen (Google Drive / Docs / PDF / Office) */}
-      {(activeType === 'gdrive' || activeType === 'pdf' || activeType === 'office') && (
+      {/* 6. Dokumen (Google Drive / Docs / Office via Google Viewer) */}
+      {(activeType === 'gdrive' || activeType === 'office') && (
         <div className="surface-subcard rounded-2xl overflow-hidden">
           <div className="px-3.5 py-2 bg-[var(--bg-muted)] border-b border-[var(--border-solid)] flex items-center justify-between gap-2 text-xs">
             <span className="font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
@@ -1784,6 +1780,50 @@ export const MediaEmbed = memo(function MediaEmbed({
             referrerPolicy="no-referrer"
             loading="lazy"
           />
+        </div>
+      )}
+
+      {/* 6b. PDF Eksternal — Kartu Tautan HTTPS Aman (hindari iframe kosong akibat CSP frame-src) */}
+      {activeType === 'pdf' && (
+        <div className="surface-subcard rounded-2xl p-3 hover:border-[var(--accent-royal-border)] transition-colors duration-150 flex items-center justify-between gap-3">
+          <a
+            href={info.originalUrl}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="flex items-center gap-3 min-w-0 flex-1 group"
+          >
+            <div className="w-9 h-9 rounded-xl badge-info flex items-center justify-center shrink-0">
+              <FileText className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] truncate transition-colors duration-150">
+                {info.platformLabel || 'PDF'}
+              </p>
+              <p className="text-[11px] text-[var(--text-muted)] truncate">
+                {extractReadableHost(info.originalUrl)} · Buka dokumen di tab baru
+              </p>
+            </div>
+          </a>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleCopyUrl}
+              aria-label="Salin tautan PDF"
+              className={`${copied ? 'btn-success' : 'btn-ghost'} px-2.5 py-1.5 text-[11px]`}
+            >
+              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+            <a
+              href={info.originalUrl}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              aria-label="Buka PDF di tab baru"
+              className="btn-ghost px-2.5 py-1.5 text-[11px]"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
         </div>
       )}
 

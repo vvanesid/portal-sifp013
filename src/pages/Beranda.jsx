@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -12,7 +13,6 @@ import { usePortalData } from '../context/PortalContext';
 import {
   PORTAL_EVENTS,
   PORTAL_IDENTITY,
-  copyToClipboard,
   createActionRateLimiter,
   createDebouncedFn,
   createThrottledFn,
@@ -28,6 +28,8 @@ import {
   sanitizeHttpUrl,
   sanitizePlainText,
   savePendingPostLoginRoute,
+  shareContent,
+  triggerHaptic,
   verifyAuthorizedAdmin,
   withTransientRetry,
   writeSecureStorageJson,
@@ -69,6 +71,7 @@ import {
   BarChart2,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Search,
   Square,
   RotateCcw,
@@ -79,7 +82,6 @@ import {
   Loader2,
   MessageSquare,
   HelpCircle,
-  History,
 } from 'lucide-react';
 
 const NAMA_HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -88,10 +90,10 @@ const BERANDA_CACHE_KEY = 'beranda_dashboard_cache_v4';
 const MAKRAB_STATUS_CACHE_KEY = 'makrab_status_cache';
 const QUICK_WIDGET_POS_KEY = 'sifp013_quick_widget_pos_v3';
 const PENDING_QUICK_MODAL_KEY = 'sifp013_pending_quick_modal';
-const HAPTIC_PREF_KEY = 'sifp013_haptic_enabled';
 const WIDGET_BTN_SIZE = 52;
 const STRICT_MODE_JOIN_DELAY_MS = 60;
 const SWIPE_SHEET_THRESHOLD_PX = 84;
+const SWIPE_COMPLETE_THRESHOLD_PX = 82;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -158,19 +160,6 @@ const WEEKDAY_EN_TO_IDX = {
   Fri: 5,
   Sat: 6,
 };
-
-function triggerSafeHaptic(duration = 10) {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
-  if (typeof navigator.vibrate !== 'function') return;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-  try {
-    const saved = window.localStorage.getItem(HAPTIC_PREF_KEY);
-    if (saved === 'false') return;
-    navigator.vibrate(duration);
-  } catch {
-    // Abaikan jika browser membatasi akses vibrate/storage
-  }
-}
 
 function isEditableTarget(el) {
   if (!el || !(el instanceof HTMLElement)) return false;
@@ -248,12 +237,20 @@ function getWibTimeSnapshot(timestamp) {
       year: 'numeric',
     }).format(dateObj);
 
+    const compactDate = new Intl.DateTimeFormat('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+    }).format(dateObj);
+
     return {
       todayIdx: idx,
       todayName: NAMA_HARI[idx],
       tomorrowName: NAMA_HARI[nextIdx],
       currentMinutes: hourVal * 60 + minVal,
       formattedDate,
+      compactDate,
     };
   } catch {
     const idx = dateObj.getDay();
@@ -268,6 +265,11 @@ function getWibTimeSnapshot(timestamp) {
         day: 'numeric',
         month: 'long',
         year: 'numeric',
+      }),
+      compactDate: dateObj.toLocaleDateString('id-ID', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
       }),
     };
   }
@@ -368,8 +370,7 @@ function resolveSubmissionButton(tugasItem) {
     '';
   const cleanUrl = sanitizeHttpUrl(rawUrl);
   const rawLabel = sanitizePlainText(tugasItem.label || '', { maxLen: 32 });
-  const cleanLabel =
-    rawLabel && rawLabel.toUpperCase() !== 'MENTARI' ? rawLabel : '';
+  const cleanLabel = rawLabel && rawLabel.toUpperCase() !== 'MENTARI' ? rawLabel : '';
   const kategoriUpper = String(tugasItem.kategori || 'MENTARI')
     .trim()
     .toUpperCase();
@@ -511,23 +512,29 @@ function getDeadlineBadge(deadlineStr) {
   if (Number.isNaN(target.getTime())) {
     return {
       text: 'Terjadwal',
+      tone: 'normal',
       cls: 'bg-[var(--bg-muted)] text-[var(--text-primary)] border border-[var(--border-solid)]',
     };
   }
   const diffMs = target - now;
   if (diffMs < 0) {
-    return { text: 'Terlewat', cls: 'badge-danger' };
+    return { text: 'Terlewat', tone: 'overdue', cls: 'badge-danger glow-badge-urgent-rose' };
   }
   const diffHours = diffMs / (1000 * 60 * 60);
   if (diffHours <= 24) {
-    return { text: diffHours <= 6 ? 'Mendesak' : 'Hari Ini', cls: 'badge-warning' };
+    return {
+      text: diffHours <= 6 ? 'Mendesak' : 'Hari Ini',
+      tone: 'urgent',
+      cls: 'badge-warning glow-badge-urgent-amber',
+    };
   }
   const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
   if (diffDays === 1) {
-    return { text: 'Besok', cls: 'badge-warning' };
+    return { text: 'Besok', tone: 'soon', cls: 'badge-warning' };
   }
   return {
     text: `H-${diffDays}`,
+    tone: 'normal',
     cls: 'badge-royal',
   };
 }
@@ -542,6 +549,7 @@ function getTugasScheduleBadge(tugasItem) {
           day: 'numeric',
           month: 'short',
         })}`,
+        tone: 'future',
         cls: 'badge-indigo',
       };
     }
@@ -561,7 +569,7 @@ function formatCompactDeadline(deadlineStr) {
     hour: '2-digit',
     minute: '2-digit',
   });
-  return `${tanggal} • ${jam} WIB`;
+  return `${tanggal} · ${jam} WIB`;
 }
 
 // Prioritas otomatis tugas paling mendesak: overdue -> <24j -> mendatang
@@ -592,7 +600,7 @@ function selectUpcomingTugasList(allTugas, targetSmt, doneIds) {
     }
   }
 
-  return [...overdue, ...urgent24h, ...upcoming].slice(0, 4);
+  return [...overdue, ...urgent24h, ...upcoming].slice(0, 6);
 }
 
 function getKelasStatusBadge(statusKelas) {
@@ -620,7 +628,7 @@ function readBerandaCache() {
   const safePengumuman =
     raw.pengumuman && typeof raw.pengumuman === 'object'
       ? {
-          judul: sanitizeAnnouncementText(raw.pengumuman.judul || 'Info Kelas', 120),
+          judul: sanitizeAnnouncementText(raw.pengumuman.judul || 'Pengumuman SIFP013', 120),
           isi: sanitizeAnnouncementText(
             raw.pengumuman.isi || 'Belum ada pengumuman.',
             500,
@@ -682,6 +690,129 @@ function getOrCreatePresenceKey(userId, userEmail) {
   }
 }
 
+/**
+ * Wrapper baris tugas dengan gestur Swipe-to-Complete (geser kanan) untuk layar sentuh mobile.
+ * Menggerakkan DOM via transform: translate3d(...) & opacity tanpa useState di touchmove.
+ */
+const SwipeableTugasRow = memo(function SwipeableTugasRow({
+  disabled = false,
+  isDone = false,
+  onSwipeComplete,
+  onHorizontalSwipeChange,
+  children,
+}) {
+  const contentRef = useRef(null);
+  const revealRef = useRef(null);
+  const gestureRef = useRef({
+    active: false,
+    lockedHorizontal: false,
+    cancelled: false,
+    startX: 0,
+    startY: 0,
+    dx: 0,
+  });
+
+  const resetVisuals = useCallback(() => {
+    if (contentRef.current) {
+      contentRef.current.style.transition = 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
+      contentRef.current.style.transform = 'translate3d(0, 0, 0)';
+    }
+    if (revealRef.current) {
+      revealRef.current.style.transition = 'opacity 160ms ease';
+      revealRef.current.style.opacity = '0';
+    }
+  }, []);
+
+  const handleTouchStart = (e) => {
+    if (disabled || isDone || e.touches.length !== 1) return;
+    gestureRef.current = {
+      active: true,
+      lockedHorizontal: false,
+      cancelled: false,
+      startX: e.touches[0].clientX,
+      startY: e.touches[0].clientY,
+      dx: 0,
+    };
+  };
+
+  const handleTouchMove = (e) => {
+    const g = gestureRef.current;
+    if (!g.active || g.cancelled || e.touches.length !== 1) return;
+
+    const dx = e.touches[0].clientX - g.startX;
+    const dy = e.touches[0].clientY - g.startY;
+
+    if (!g.lockedHorizontal) {
+      if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) {
+        g.cancelled = true;
+        return;
+      }
+      if (dx > 12 && dx > Math.abs(dy) * 1.25) {
+        g.lockedHorizontal = true;
+        onHorizontalSwipeChange?.(true);
+        if (contentRef.current) contentRef.current.style.transition = 'none';
+        if (revealRef.current) revealRef.current.style.transition = 'none';
+      } else {
+        return;
+      }
+    }
+
+    const clampedDx = Math.max(0, Math.min(132, dx));
+    g.dx = clampedDx;
+    const progress = Math.min(1, clampedDx / SWIPE_COMPLETE_THRESHOLD_PX);
+
+    if (contentRef.current) {
+      contentRef.current.style.transform = `translate3d(${Math.round(clampedDx)}px, 0, 0)`;
+    }
+    if (revealRef.current) {
+      revealRef.current.style.opacity = `${progress.toFixed(2)}`;
+    }
+  };
+
+  const handleTouchEnd = () => {
+    const g = gestureRef.current;
+    if (!g.active) return;
+    const shouldTrigger = g.lockedHorizontal && !g.cancelled && g.dx >= SWIPE_COMPLETE_THRESHOLD_PX;
+    const wasLocked = g.lockedHorizontal;
+
+    g.active = false;
+    g.lockedHorizontal = false;
+    g.cancelled = false;
+    g.dx = 0;
+
+    if (wasLocked) {
+      onHorizontalSwipeChange?.(false);
+    }
+    resetVisuals();
+
+    if (shouldTrigger) {
+      onSwipeComplete?.();
+    }
+  };
+
+  return (
+    <div
+      className="swipe-task-shell rounded-xl"
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
+    >
+      {!disabled && !isDone && (
+        <div ref={revealRef} aria-hidden="true" className="swipe-task-reveal-emerald rounded-xl">
+          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold">
+            <Check className="w-4 h-4" />
+            <span>Selesai</span>
+          </span>
+        </div>
+      )}
+      <div ref={contentRef} className="relative z-10">
+        {children}
+      </div>
+    </div>
+  );
+});
+
 export default function Beranda({
   userEmail,
   userId,
@@ -712,12 +843,14 @@ export default function Beranda({
   const prevModalFocusRef = useRef(null);
   const modalCardRef = useRef(null);
   const modalSwipeRef = useRef({ active: false, startY: 0, startX: 0, deltaY: 0 });
+  const taskHorizontalSwipeRef = useRef(false);
   const overlayHistoryPushedRef = useRef(false);
   const [hasVisibleSeminar, setHasVisibleSeminar] = useState(true);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [jadwalCollapseExpanded, setJadwalCollapseExpanded] = useState(false);
 
   const [loading, setLoading] = useState(!initialCache && isSupabaseConfigured);
   const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
@@ -782,6 +915,9 @@ export default function Beranda({
       if (freshKelompokTimerRef.current) {
         window.clearTimeout(freshKelompokTimerRef.current);
       }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sifp013-fab-state', { detail: { open: false } }));
+      }
     };
   }, []);
 
@@ -835,7 +971,7 @@ export default function Beranda({
     };
   }, []);
 
-  // Sinkronisasi checklist tugas dari storage scoped maupun PortalContext (0 channel tambahan)
+  // Sinkronisasi checklist tugas dari storage scoped maupun PortalContext
   useEffect(() => {
     const nextIds = readMergedDoneIds(doneStorageKey, doneMapKey);
     if (Array.isArray(ctxDoneTugasIds) && ctxDoneTugasIds.length > 0 && !isGuest) {
@@ -852,10 +988,10 @@ export default function Beranda({
     setUpcomingTugas(selectUpcomingTugasList(allTugasList, aktifSmt, doneTugasIds));
   }, [allTugasList, aktifSmt, doneTugasIds]);
 
-  // State Papan Pengumuman
+  // State Papan Pengumuman (pertahankan judul default "Pengumuman SIFP013" tanpa prefiks 04)
   const [pengumuman, setPengumuman] = useState(
     initialCache?.pengumuman || {
-      judul: 'Info Kelas',
+      judul: 'Pengumuman SIFP013',
       isi: 'Belum ada pengumuman.',
       updatedAt: null,
     }
@@ -881,6 +1017,12 @@ export default function Beranda({
     originY: 0,
     latestPos: null,
   });
+
+  // Beri tahu App.jsx saat panel FAB terbuka agar Pop-Up Install PWA tersembunyi sementara
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(new CustomEvent('sifp013-fab-state', { detail: { open: floatingOpen } }));
+  }, [floatingOpen]);
 
   const resolvedWidgetPos = useMemo(
     () =>
@@ -1305,7 +1447,7 @@ export default function Beranda({
   // Gestur swipe-down pada header Bottom Sheet mobile (< md)
   const handleModalHeaderTouchStart = (e) => {
     if (typeof window === 'undefined' || window.innerWidth >= 768) return;
-    if (e.touches.length !== 1) return;
+    if (taskHorizontalSwipeRef.current || e.touches.length !== 1) return;
     modalSwipeRef.current = {
       active: true,
       startY: e.touches[0].clientY,
@@ -1319,7 +1461,7 @@ export default function Beranda({
 
   const handleModalHeaderTouchMove = (e) => {
     const st = modalSwipeRef.current;
-    if (!st.active || e.touches.length !== 1) return;
+    if (!st.active || taskHorizontalSwipeRef.current || e.touches.length !== 1) return;
     const dy = e.touches[0].clientY - st.startY;
     const dx = Math.abs(e.touches[0].clientX - st.startX);
     if (dy <= 0 || dx > dy * 1.2) {
@@ -1344,10 +1486,14 @@ export default function Beranda({
       modalCardRef.current.style.transform = 'translate3d(0,0,0)';
     }
     if (finalDy >= SWIPE_SHEET_THRESHOLD_PX) {
-      triggerSafeHaptic(10);
+      triggerHaptic(10);
       setQuickDetailModal(null);
     }
   };
+
+  const handleTaskHorizontalSwipeChange = useCallback((isSwiping) => {
+    taskHorizontalSwipeRef.current = Boolean(isSwiping);
+  }, []);
 
   const safeKelompokIndex =
     randomList.length > 0 ? Math.min(activeKelompokIndex, randomList.length - 1) : 0;
@@ -1385,7 +1531,7 @@ export default function Beranda({
     kelompokSwipeRef.current.startX = null;
 
     if (Math.abs(diff) >= 40) {
-      triggerSafeHaptic(8);
+      triggerHaptic(8);
       if (diff < 0) {
         goToKelompokSlide(safeKelompokIndex + 1);
       } else {
@@ -1446,7 +1592,7 @@ export default function Beranda({
 
       if (setInfoData) {
         const normalizedInfo = {
-          judul: sanitizeAnnouncementText(setInfoData.judul || 'Info Kelas', 120),
+          judul: sanitizeAnnouncementText(setInfoData.judul || 'Pengumuman SIFP013', 120),
           isi: sanitizeAnnouncementText(
             setInfoData.isi || 'Belum ada pengumuman.',
             500,
@@ -1928,7 +2074,7 @@ export default function Beranda({
       }
 
       const payload = {
-        judul: sanitizeAnnouncementText(editJudul, 120) || 'Info Kelas',
+        judul: sanitizeAnnouncementText(editJudul, 120) || 'Pengumuman SIFP013',
         isi: sanitizeAnnouncementText(editIsi, 500, true) || 'Belum ada pengumuman.',
         updatedAt: new Date().toISOString(),
       };
@@ -1993,25 +2139,13 @@ export default function Beranda({
 
   const handleShareNonPii = useCallback(
     async ({ title, text, toastMsg }) => {
-      triggerSafeHaptic(10);
+      triggerHaptic(10);
       const origin = typeof window !== 'undefined' ? window.location.origin : '';
-      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-        try {
-          await navigator.share({
-            title,
-            text,
-            ...(origin ? { url: origin } : {}),
-          });
-          return;
-        } catch (err) {
-          if (err && err.name === 'AbortError') return;
-        }
-      }
-      const ok = await copyToClipboard(text);
-      if (ok) {
+      const res = await shareContent({ title, text, url: origin });
+      if (res.method === 'clipboard' && res.ok) {
         showAlert?.(toastMsg || 'Tersalin.', 'sukses');
-      } else {
-        showAlert?.('Gagal menyalin.', 'error');
+      } else if (res.method === 'failed') {
+        showAlert?.('Gagal membagikan.', 'error');
       }
     },
     [showAlert]
@@ -2066,7 +2200,7 @@ export default function Beranda({
       setUpcomingTugas(filtered);
       writeCachePatch({ upcomingTugas: filtered });
 
-      if (validUserId && isSupabaseConfigured && navigator.onLine) {
+      if (!isGuest && validUserId && isSupabaseConfigured && navigator.onLine) {
         const seq = ++tugasSyncSeqRef.current;
         try {
           const { data: sessionRes } = await supabase.auth.getSession();
@@ -2087,31 +2221,47 @@ export default function Beranda({
         }
       }
     },
-    [doneStorageKey, doneMapKey, allTugasList, aktifSmt, writeCachePatch, validUserId, userEmail]
+    [
+      doneStorageKey,
+      doneMapKey,
+      allTugasList,
+      aktifSmt,
+      writeCachePatch,
+      isGuest,
+      validUserId,
+      userEmail,
+    ]
   );
 
-  const handleToggleTugasInModal = (tugasId) => {
-    const cleanTaskId = String(tugasId ?? '').trim();
-    if (!cleanTaskId || FORBIDDEN_KEYS.has(cleanTaskId)) return;
-    triggerSafeHaptic(10);
+  const handleToggleTugasInModal = useCallback(
+    (tugasId) => {
+      if (isGuest) {
+        showAlert?.('Masuk untuk menandai tugas selesai.', 'info');
+        return;
+      }
+      const cleanTaskId = String(tugasId ?? '').trim();
+      if (!cleanTaskId || FORBIDDEN_KEYS.has(cleanTaskId)) return;
+      triggerHaptic(10);
 
-    const prevDone = latestDoneIdsRef.current.map(String).includes(cleanTaskId);
-    const nextDone = !prevDone;
+      const prevDone = latestDoneIdsRef.current.map(String).includes(cleanTaskId);
+      const nextDone = !prevDone;
 
-    void commitTugasToggleInModal(cleanTaskId, nextDone);
+      void commitTugasToggleInModal(cleanTaskId, nextDone);
 
-    showAlert?.(nextDone ? 'Tugas selesai.' : 'Tugas belum selesai.', nextDone ? 'sukses' : 'info', {
-      duration: 4000,
-      action: {
-        label: 'Urungkan',
-        onClick: () => {
-          void commitTugasToggleInModal(cleanTaskId, prevDone);
+      showAlert?.(nextDone ? 'Tugas selesai' : 'Tugas belum selesai', nextDone ? 'sukses' : 'info', {
+        duration: 4000,
+        action: {
+          label: 'Urungkan',
+          onClick: () => {
+            void commitTugasToggleInModal(cleanTaskId, prevDone);
+          },
         },
-      },
-    });
-  };
+      });
+    },
+    [isGuest, commitTugasToggleInModal, showAlert]
+  );
 
-  const { todayIdx, todayName, tomorrowName, currentMinutes, formattedDate } = useMemo(
+  const { todayIdx, todayName, tomorrowName, currentMinutes, formattedDate, compactDate } = useMemo(
     () => getWibTimeSnapshot(nowTimestamp),
     [nowTimestamp]
   );
@@ -2353,7 +2503,7 @@ export default function Beranda({
         };
       case 'pengumuman':
         return {
-          title: pengumuman.judul || 'Pengumuman',
+          title: pengumuman.judul || 'Pengumuman SIFP013',
           subtitle: pengumuman.updatedAt
             ? new Date(pengumuman.updatedAt).toLocaleDateString('id-ID', {
                 day: 'numeric',
@@ -2397,21 +2547,540 @@ export default function Beranda({
   const doneIdSet = useMemo(() => new Set(doneTugasIds.map(String)), [doneTugasIds]);
   const showSeminarColumn = showSeminarWidget && hasVisibleSeminar;
 
+  // Kondisi Split-View & Adaptive Collapse
+  const hasActiveJadwal = !loading && displayedSchedule.length > 0;
+  const hasActiveTugas = !loading && upcomingTugas.length > 0;
+  const useSplitViewDesktop = hasActiveJadwal && hasActiveTugas;
+
+  // Blok Jadwal Kuliah (Open Canvas / Adaptive Collapse)
+  const renderJadwalSection = () => {
+    if (loading) {
+      return (
+        <section className="open-canvas-section space-y-2.5" aria-hidden="true">
+          <div className="flex items-center justify-between gap-2">
+            <div className="h-4 w-32 rounded skeleton-shimmer" />
+            <div className="h-4 w-16 rounded skeleton-shimmer" />
+          </div>
+          <div className="skeleton-open-row w-full rounded-xl skeleton-shimmer" />
+          <div className="skeleton-open-row w-full rounded-xl skeleton-shimmer" />
+        </section>
+      );
+    }
+
+    if (displayedSchedule.length === 0) {
+      return (
+        <section className="space-y-2">
+          <div className="open-canvas-collapse-row">
+            <div className="flex items-center gap-2 min-w-0">
+              <Calendar className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
+              <span className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
+                Jadwal
+              </span>
+              <span className="text-xs text-[var(--text-muted)] truncate">
+                · {targetDayName} kosong
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {nearestUpcomingDay && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(8);
+                    setScheduleTab('upcoming');
+                  }}
+                  className="min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-bold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer"
+                >
+                  {nearestUpcomingDay}
+                </button>
+              )}
+              <button
+                type="button"
+                aria-expanded={jadwalCollapseExpanded}
+                aria-label="Pilih hari jadwal"
+                onClick={() => setJadwalCollapseExpanded((prev) => !prev)}
+                className="w-9 h-9 rounded-full hover:bg-[var(--surface-sub)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 cursor-pointer"
+              >
+                <ChevronDown
+                  className={`w-4 h-4 transition-transform duration-150 ${
+                    jadwalCollapseExpanded ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {jadwalCollapseExpanded && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-0.5 animate-fade-in">
+              <div className="segmented-control" role="group" aria-label="Filter hari kuliah">
+                {scheduleFilterTabs.map((tab) => {
+                  const isSelected = effectiveMode === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        triggerHaptic(8);
+                        setScheduleTab(tab.id === autoMode ? 'auto' : tab.id);
+                      }}
+                      className={`min-h-[36px] px-3 py-1 rounded-lg text-[11px] font-bold transition-colors duration-150 cursor-pointer ${
+                        isSelected
+                          ? 'bg-[var(--accent-royal)] text-white'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleOpenJadwalModal('Semua')}
+                className="group inline-flex items-center gap-1 min-h-[36px] text-xs font-bold text-[var(--accent-royal)] hover:underline px-2 py-1 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer"
+              >
+                <span>Semua</span>
+                <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+              </button>
+            </div>
+          )}
+        </section>
+      );
+    }
+
+    return (
+      <section className="open-canvas-section flex flex-col">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Calendar className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
+            <h2 className="text-sm sm:text-base font-extrabold text-[var(--text-primary)]">
+              Jadwal Kuliah
+            </h2>
+            <span className="text-xs font-semibold text-[var(--text-muted)] truncate">
+              ·{' '}
+              {effectiveMode === 'today'
+                ? targetDayName
+                : effectiveMode === 'tomorrow'
+                ? `Besok (${targetDayName})`
+                : targetDayName}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="segmented-control" role="group" aria-label="Filter hari kuliah">
+              {scheduleFilterTabs.map((tab) => {
+                const isSelected = effectiveMode === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      triggerHaptic(8);
+                      setScheduleTab(tab.id === autoMode ? 'auto' : tab.id);
+                    }}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors duration-150 cursor-pointer ${
+                      isSelected
+                        ? 'bg-[var(--accent-royal)] text-white'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleOpenJadwalModal('Semua')}
+              className="group inline-flex items-center gap-1 min-h-[36px] text-xs font-bold text-[var(--accent-royal)] hover:underline px-2 py-1 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0"
+            >
+              <span>Semua</span>
+              <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+            </button>
+          </div>
+        </div>
+
+        {effectiveMode === 'upcoming' && emptyOffDaysNote && (
+          <p className="mb-2 text-[11px] font-semibold text-[var(--status-warning-text)]">
+            {emptyOffDaysNote} · Berikutnya: {targetDayName}
+          </p>
+        )}
+
+        <div
+          key={effectiveMode}
+          className={`hover-dim-list animate-fade-in ${
+            useSplitViewDesktop ? 'split-scroll-pane' : ''
+          } ${useSplitViewDesktop && displayedSchedule.length > 3 ? 'split-scroll-fade' : ''}`}
+        >
+          {displayedSchedule.map((item) => {
+            const statusBadge = getKelasStatusBadge(item.status_kelas);
+            const cleanLinkCatatan = sanitizeHttpUrl(item.catatan_kelas);
+            const safeTextCatatan = !cleanLinkCatatan
+              ? sanitizePlainText(item.catatan_kelas, { maxLen: 250 })
+              : '';
+
+            const startMin = parseStartMinutes(item.jam);
+            const endMin = parseEndMinutes(item.jam);
+            const isOngoing =
+              effectiveMode === 'today' &&
+              item.status_kelas !== 'Diliburkan' &&
+              startMin !== null &&
+              endMin !== null &&
+              currentMinutes >= startMin &&
+              currentMinutes < endMin;
+            const ongoingRemainingMins = isOngoing ? endMin - currentMinutes : 0;
+            const isNextClass =
+              !isOngoing &&
+              effectiveMode === 'today' &&
+              item.id === nextUpcomingClassInfo.id;
+
+            return (
+              <div
+                key={item.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => handleOpenJadwalModal(item.hari || targetDayName)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleOpenJadwalModal(item.hari || targetDayName);
+                  }
+                }}
+                className={`hover-dim-item open-canvas-item group py-3 px-2.5 -mx-1 rounded-xl cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${
+                  item.status_kelas === 'Diliburkan'
+                    ? 'opacity-70'
+                    : isOngoing
+                    ? 'glow-status-live bg-[var(--status-success-bg)]/60 pl-3'
+                    : isNextClass
+                    ? 'border-l-[3px] border-l-[var(--accent-royal)] pl-3'
+                    : 'hover:bg-[var(--surface-sub)]/60'
+                }`}
+              >
+                <div className="space-y-1 flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <h3
+                      className={`font-extrabold text-sm transition-colors duration-150 ${
+                        item.status_kelas === 'Diliburkan'
+                          ? 'line-through text-[var(--text-muted)]'
+                          : 'text-[var(--text-primary)] group-hover:text-[var(--accent-royal)]'
+                      }`}
+                    >
+                      {item.matkul}
+                    </h3>
+
+                    {isOngoing && (
+                      <span className="badge-success text-[10px] font-extrabold px-2 py-0.5 rounded-full inline-flex items-center gap-1 tabular-nums">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-success-text)] glow-dot-emerald" />
+                        <span>Berlangsung · {formatDurationMinutes(ongoingRemainingMins)}</span>
+                      </span>
+                    )}
+
+                    {isNextClass && (
+                      <span className="badge-royal text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums">
+                        {formatDurationMinutes(nextUpcomingClassInfo.startsInMins)} lagi
+                      </span>
+                    )}
+
+                    {statusBadge && (
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${statusBadge.cls}`}
+                      >
+                        {statusBadge.icon}
+                        <span>{statusBadge.label}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Metadata sekunder polos bertitik (maks. 2-3 pill per kartu) */}
+                  <p className="text-xs text-[var(--text-muted)] truncate tabular-nums">
+                    {item.dosen || '-'} · R.{item.ruang || '-'}
+                  </p>
+
+                  {item.catatan_kelas && (
+                    <div className="pt-0.5">
+                      {cleanLinkCatatan ? (
+                        <a
+                          href={cleanLinkCatatan}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--accent-royal)] hover:underline"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>Link Kelas</span>
+                        </a>
+                      ) : (
+                        <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                          {safeTextCatatan}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-extrabold text-[var(--accent-royal)] tabular-nums whitespace-nowrap inline-flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5 shrink-0" />
+                    <span>{item.jam}</span>
+                  </span>
+                  <ChevronRight className="hidden sm:block w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] group-hover:translate-x-0.5 transition-transform duration-150 shrink-0" />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
+
+  // Blok Deadline Tugas (Open Canvas / Adaptive Collapse + Quick Action Hover ✓)
+  const renderTugasSection = () => {
+    if (loading) {
+      return (
+        <section className="open-canvas-section space-y-2.5" aria-hidden="true">
+          <div className="flex items-center justify-between gap-2">
+            <div className="h-4 w-28 rounded skeleton-shimmer" />
+            <div className="h-4 w-14 rounded skeleton-shimmer" />
+          </div>
+          <div className="skeleton-open-row w-full rounded-xl skeleton-shimmer" />
+        </section>
+      );
+    }
+
+    if (upcomingTugas.length === 0) {
+      return (
+        <section className="open-canvas-collapse-row">
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckSquare className="w-4 h-4 text-[var(--status-success-text)] shrink-0" />
+            <span className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
+              Tugas
+            </span>
+            <span className="text-xs text-[var(--text-muted)] truncate tabular-nums">
+              ·{' '}
+              {modalTugasSemester.length === 0
+                ? 'Tidak ada tenggat aktif'
+                : `${modalTugasDoneCount}/${modalTugasSemester.length} selesai`}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleOpenTugasModal}
+            className="group inline-flex items-center gap-1 min-h-[36px] text-xs font-bold text-[var(--accent-royal)] hover:underline px-2 py-1 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0"
+          >
+            <span>Semua</span>
+            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+          </button>
+        </section>
+      );
+    }
+
+    return (
+      <section className="open-canvas-section flex flex-col">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckSquare className="w-4 h-4 text-[var(--status-warning-text)] shrink-0" />
+            <h2 className="font-extrabold text-[var(--text-primary)] text-sm sm:text-base">
+              Deadline Tugas
+            </h2>
+            <span className="badge-warning text-[10.5px] font-extrabold px-2 py-0.5 rounded-full tabular-nums">
+              {upcomingTugas.length}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleOpenTugasModal}
+            className="group inline-flex items-center gap-1 min-h-[36px] text-xs font-bold text-[var(--accent-royal)] hover:underline px-2 py-1 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0"
+          >
+            <span>Semua</span>
+            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+          </button>
+        </div>
+
+        <div
+          className={`hover-dim-list ${useSplitViewDesktop ? 'split-scroll-pane' : ''} ${
+            useSplitViewDesktop && upcomingTugas.length > 3 ? 'split-scroll-fade' : ''
+          }`}
+        >
+          {upcomingTugas.map((t) => {
+            const badge = getTugasScheduleBadge(t);
+            const submitBtn = resolveSubmissionButton(t);
+            const safeSubmitHref = submitBtn ? sanitizeHttpUrl(submitBtn.href) : null;
+            const SubmitIcon = submitBtn?.icon || ExternalLink;
+            const deadlineText = formatCompactDeadline(t.deadline);
+
+            return (
+              <div
+                key={t.id}
+                role="button"
+                tabIndex={0}
+                onClick={handleOpenTugasModal}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleOpenTugasModal();
+                  }
+                }}
+                className="hover-dim-item open-canvas-item group py-3 px-2.5 -mx-1 rounded-xl hover:bg-[var(--surface-sub)]/60 cursor-pointer space-y-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <h3 className="font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-150 text-xs sm:text-sm leading-snug line-clamp-1">
+                    {t.matkul}
+                  </h3>
+                  <span
+                    className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${badge.cls}`}
+                  >
+                    {badge.text}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11.5px] text-[var(--text-muted)] truncate tabular-nums">
+                    <span className="font-semibold text-[var(--text-secondary)]">{t.judul}</span>
+                    {deadlineText ? ` · ${deadlineText}` : ''}
+                  </p>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {/* Quick Action Hover ✓ (khusus pointer presisi desktop & user login) */}
+                    {!isGuest && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleTugasInModal(t.id);
+                        }}
+                        aria-label={`Tandai tugas ${t.judul} selesai`}
+                        title="Tandai Selesai"
+                        className="glow-quick-check hidden [@media(hover:hover)_and_(pointer:fine)]:inline-flex w-8 h-8 rounded-lg badge-success items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 active:scale-95 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {submitBtn && safeSubmitHref && (
+                      <a
+                        href={safeSubmitHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="btn-primary min-h-[32px] text-[10.5px] px-2.5 py-1 shrink-0"
+                      >
+                        <SubmitIcon className="w-3 h-3" />
+                        <span>{submitBtn.label}</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
+
   return (
-    <div className="space-y-5">
-      {/* 1. HERO HEADER — RINGAN 0-JS (TIME-OF-DAY CSS ONLY) */}
+    <div className="space-y-4 sm:space-y-5">
+      {/* 1. HERO HEADER — PADAT 2 BARIS DI MOBILE (< sm), LEGA DI DESKTOP (>= sm) */}
       <div
-        className={`hero-pattern ${heroTimeTheme.cls} hero-glow-border rounded-2xl p-5 sm:p-6 text-white relative overflow-hidden`}
+        className={`hero-pattern ${heroTimeTheme.cls} hero-glow-border rounded-2xl p-4 sm:p-6 text-white relative overflow-hidden`}
       >
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
+        {/* Mobile Compact 2-Row Hero (< sm) */}
+        <div className="sm:hidden relative z-10 space-y-3">
+          {/* Baris 1: Avatar rounded-full + Sapaan singkat + Badge kelas aktif */}
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {!isGuest && (
+                <SafeAvatar
+                  src={customAvatar}
+                  alt={displayName}
+                  className="w-9 h-9 rounded-full object-cover border-2 border-[#38BDF8] shrink-0 bg-[#0F172A]"
+                  fallback={
+                    <div className="w-9 h-9 rounded-full bg-[#162033] border border-[#25468A] flex items-center justify-center font-black text-xs text-[#38BDF8] shrink-0">
+                      {displayName.charAt(0).toUpperCase()}
+                    </div>
+                  }
+                />
+              )}
+              <h1 className="text-base font-extrabold tracking-tight text-white truncate">
+                {heroTimeTheme.greeting}, {displayName}
+              </h1>
+            </div>
+
+            <span className="bg-gradient-to-r from-[#38BDF8] to-[#0284C7] text-white text-[10px] px-2 py-0.5 rounded-full font-extrabold tracking-wide shrink-0">
+              {kodeKelasDinamis}
+            </span>
+          </div>
+
+          {/* Baris 2: Tanggal ringkas + titik Online + 1 Primary CTA + ikon Pengingat bulat */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[11px] text-[#CBD5E1] min-w-0">
+              <span className="truncate">{compactDate}</span>
+              <span className="text-[#475569]">·</span>
+              <span className="inline-flex items-center gap-1 text-[#34D399] font-semibold tabular-nums shrink-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] glow-dot-emerald" />
+                <span>{onlineCount}</span>
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                aria-pressed={reminderEnabled}
+                aria-label="Pengingat"
+                title="Pengingat"
+                onClick={toggleReminder}
+                className={`w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors duration-150 active:scale-95 ${
+                  reminderEnabled
+                    ? 'bg-[#0B2A24] border border-[#145343] text-[#34D399]'
+                    : 'btn-hero-solid text-slate-100'
+                }`}
+              >
+                {reminderEnabled ? (
+                  <Bell className="w-4 h-4 text-[#34D399]" />
+                ) : (
+                  <BellOff className="w-4 h-4 text-slate-300" />
+                )}
+              </button>
+
+              {isGuest ? (
+                <button
+                  type="button"
+                  onClick={() => handleOpenJadwalModal('Semua')}
+                  className="btn-primary tactile-btn min-h-[40px] px-3.5 py-2 text-xs whitespace-nowrap"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>Jadwal</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleOpenTugasModal}
+                  className="btn-primary tactile-btn min-h-[40px] px-3.5 py-2 text-xs whitespace-nowrap"
+                >
+                  <CheckSquare className="w-3.5 h-3.5" />
+                  <span>Tugas</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Desktop Hero (>= sm) */}
+        <div className="hidden sm:flex relative z-10 flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
             {!isGuest && (
               <SafeAvatar
                 src={customAvatar}
                 alt={displayName}
-                className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover border-2 border-[#38BDF8] shrink-0 bg-[#0F172A]"
+                className="w-14 h-14 rounded-full object-cover border-2 border-[#38BDF8] shrink-0 bg-[#0F172A]"
                 fallback={
-                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[#162033] border border-[#25468A] flex items-center justify-center font-black text-xl text-[#38BDF8] shrink-0">
+                  <div className="w-14 h-14 rounded-full bg-[#162033] border border-[#25468A] flex items-center justify-center font-black text-xl text-[#38BDF8] shrink-0">
                     {displayName.charAt(0).toUpperCase()}
                   </div>
                 }
@@ -2423,11 +3092,6 @@ export default function Beranda({
                 <span className="bg-gradient-to-r from-[#38BDF8] to-[#0284C7] text-white text-[10.5px] px-2.5 py-0.5 rounded-full font-extrabold tracking-wide">
                   {kodeKelasDinamis}
                 </span>
-                {profilMhs?.nim && (
-                  <span className="bg-[#1B1F44] border border-[#373E85] text-[#E0E7FF] text-[10.5px] px-2.5 py-0.5 rounded-full font-mono tabular-nums">
-                    {profilMhs.nim}
-                  </span>
-                )}
                 {isAdmin && (
                   <span className="bg-[#E11D48] text-white text-[10.5px] px-2.5 py-0.5 rounded-full font-extrabold">
                     ADMIN
@@ -2439,14 +3103,14 @@ export default function Beranda({
                 {heroTimeTheme.greeting}, {displayName}!
               </h1>
 
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#CBD5E1] mt-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#CBD5E1] mt-1">
                 <span>{formattedDate}</span>
-                <span className="text-[#475569]">•</span>
+                <span className="text-[#475569]">·</span>
                 <span className="inline-flex items-center gap-1.5 text-[#34D399] font-semibold tabular-nums">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] glow-dot-emerald" />
                   <span>{onlineCount} Online</span>
                 </span>
-                <span className="text-[#475569]">•</span>
+                <span className="text-[#475569]">·</span>
                 {isAdmin ? (
                   <button
                     type="button"
@@ -2466,7 +3130,6 @@ export default function Beranda({
             </div>
           </div>
 
-          {/* Kelompok Tombol Aksi — Maksimal 1 Primary CTA */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
@@ -2543,13 +3206,11 @@ export default function Beranda({
         </div>
       </div>
 
-      {/* 2. PENGUMUMAN KELAS */}
-      <div className="surface-widget border-l-[3px] border-l-[var(--accent-indigo)] rounded-2xl p-4 sm:px-5 sm:py-4">
+      {/* 2. PENGUMUMAN SIFP013 — OPEN CANVAS HAIRLINE (TANPA KOTAK BERAT, JUDUL TETAP UTUH) */}
+      <section className="py-2.5 border-y open-canvas-divider">
         <div className="flex items-start sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3 flex-1 min-w-0">
-            <div className="w-9 h-9 rounded-xl badge-indigo flex items-center justify-center shrink-0">
-              <Megaphone className="w-4 h-4" />
-            </div>
+          <div className="flex items-start gap-2.5 flex-1 min-w-0">
+            <Megaphone className="w-4 h-4 text-[var(--accent-indigo)] shrink-0 mt-0.5" />
 
             {!isEditingInfo ? (
               <div
@@ -2565,16 +3226,13 @@ export default function Beranda({
                 className="group flex-1 min-w-0 cursor-pointer rounded-lg flex items-center justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="badge-indigo text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full">
-                      Pengumuman
-                    </span>
-                    <h2 className="font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-150 text-sm">
-                      {pengumuman.judul}
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <h2 className="font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-150 text-xs sm:text-sm">
+                      {pengumuman.judul || 'Pengumuman SIFP013'}
                     </h2>
                     {pengumuman.updatedAt && (
                       <span className="text-[11px] text-[var(--text-muted)] font-medium tabular-nums">
-                        •{' '}
+                        ·{' '}
                         {new Date(pengumuman.updatedAt).toLocaleDateString('id-ID', {
                           day: 'numeric',
                           month: 'short',
@@ -2584,7 +3242,7 @@ export default function Beranda({
                       </span>
                     )}
                   </div>
-                  <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1 line-clamp-2 whitespace-pre-line leading-relaxed">
+                  <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] mt-0.5 line-clamp-1 sm:line-clamp-2 whitespace-pre-line leading-relaxed">
                     {pengumuman.isi}
                   </p>
                 </div>
@@ -2608,8 +3266,8 @@ export default function Beranda({
                     if (e.key === 'Escape') setIsEditingInfo(false);
                   }}
                   aria-label="Judul pengumuman"
-                  className="w-full px-3 py-2 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
-                  placeholder="Judul..."
+                  className="w-full px-3 py-2 bg-[var(--surface-widget)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                  placeholder="Pengumuman SIFP013"
                 />
                 <textarea
                   rows="2"
@@ -2620,7 +3278,7 @@ export default function Beranda({
                     if (e.key === 'Escape') setIsEditingInfo(false);
                   }}
                   aria-label="Isi pengumuman"
-                  className="w-full px-3 py-2 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                  className="w-full px-3 py-2 bg-[var(--surface-widget)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                   placeholder="Isi pengumuman..."
                 />
                 <div className="flex gap-2">
@@ -2656,437 +3314,92 @@ export default function Beranda({
               onClick={handleStartEditInfo}
               title="Edit pengumuman"
               aria-label="Edit pengumuman"
-              className="btn-warning min-h-[40px] text-xs px-3 py-1.5 shrink-0"
+              className="btn-warning min-h-[38px] text-xs px-3 py-1.5 shrink-0"
             >
               <Edit3 className="w-3.5 h-3.5" />
               <span>Edit</span>
             </button>
           )}
         </div>
-      </div>
+      </section>
 
-      {/* 3. BARIS UTAMA: JADWAL KULIAH & DEADLINE TUGAS */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* JADWAL KULIAH */}
-        <div className="lg:col-span-7 surface-widget rounded-2xl p-5 sm:p-6 flex flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
-                <Calendar className="w-5 h-5" />
-              </div>
-              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
-                  Jadwal Kuliah
-                </h2>
-                <span className="badge-indigo text-[11px] font-bold px-2.5 py-0.5 rounded-full">
-                  {effectiveMode === 'today'
-                    ? `Hari Ini • ${targetDayName}`
-                    : effectiveMode === 'tomorrow'
-                    ? `Besok • ${targetDayName}`
-                    : `Terdekat • ${targetDayName}`}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 flex-wrap">
-              <div
-                className="segmented-control"
-                role="group"
-                aria-label="Filter hari kuliah"
-              >
-                {scheduleFilterTabs.map((tab) => {
-                  const isSelected = effectiveMode === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      aria-pressed={isSelected}
-                      onClick={() =>
-                        setScheduleTab(tab.id === autoMode ? 'auto' : tab.id)
-                      }
-                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors duration-150 cursor-pointer ${
-                        isSelected
-                          ? 'bg-[var(--accent-royal)] text-white'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => handleOpenJadwalModal('Semua')}
-                className="group inline-flex items-center gap-1 min-h-[38px] text-xs font-bold text-[var(--accent-royal)] hover:underline px-2.5 py-1.5 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0"
-              >
-                <span>Semua</span>
-                <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-              </button>
-            </div>
-          </div>
-
-          {effectiveMode === 'upcoming' && emptyOffDaysNote && (
-            <div className="mb-3 px-3.5 py-2 rounded-xl badge-warning flex items-center gap-2 text-xs font-semibold">
-              <Calendar className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {emptyOffDaysNote} • Berikutnya: {targetDayName}
-              </span>
-            </div>
+      {/* 3. TATA LETAK ADAPTIF: MODE TAMU (FRONT PAGE) VS MAHASISWA/ADMIN (WORKSPACE) */}
+      {isGuest ? (
+        <div className="space-y-5">
+          {/* Sorotan Publik Aktif (Kartu Elevated Tunggal di Mode Tamu) */}
+          {showSeminarWidget && (
+            <SeminarBerandaWidget
+              showAlert={showAlert}
+              onHasItemsChange={setHasVisibleSeminar}
+            />
           )}
 
-          <div className="flex-1 flex flex-col justify-center">
-            {loading ? (
-              <div className="space-y-2.5" aria-hidden="true">
-                {[1, 2, 3].map((n) => (
-                  <div
-                    key={n}
-                    className="surface-sub p-4 rounded-xl flex items-center justify-between gap-3"
-                  >
-                    <div className="space-y-2 flex-1">
-                      <div className="h-4 w-48 max-w-[70%] rounded skeleton-shimmer" />
-                      <div className="h-3 w-64 max-w-[85%] rounded skeleton-shimmer" />
-                    </div>
-                    <div className="h-7 w-24 rounded-lg skeleton-shimmer shrink-0" />
-                  </div>
-                ))}
-              </div>
-            ) : displayedSchedule.length === 0 ? (
-              <div className="surface-sub p-6 border-dashed border-[var(--border-strong)] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 text-xs font-semibold text-[var(--text-secondary)]">
-                  <Calendar className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-                  <span>Kosong pada hari {targetDayName}.</span>
-                </div>
-                {nearestUpcomingDay && (
-                  <button
-                    type="button"
-                    onClick={() => setScheduleTab('upcoming')}
-                    className="btn-primary tactile-btn min-h-[40px] text-xs px-3.5 py-1.5 self-start sm:self-auto"
-                  >
-                    <span>Jadwal {nearestUpcomingDay}</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div
-                key={effectiveMode}
-                className="hover-dim-list space-y-2.5 animate-fade-in"
-              >
-                {displayedSchedule.map((item) => {
-                  const statusBadge = getKelasStatusBadge(item.status_kelas);
-                  const cleanLinkCatatan = sanitizeHttpUrl(item.catatan_kelas);
-                  const safeTextCatatan = !cleanLinkCatatan
-                    ? sanitizePlainText(item.catatan_kelas, { maxLen: 250 })
-                    : '';
-
-                  const startMin = parseStartMinutes(item.jam);
-                  const endMin = parseEndMinutes(item.jam);
-                  const isOngoing =
-                    effectiveMode === 'today' &&
-                    item.status_kelas !== 'Diliburkan' &&
-                    startMin !== null &&
-                    endMin !== null &&
-                    currentMinutes >= startMin &&
-                    currentMinutes < endMin;
-                  const ongoingRemainingMins = isOngoing ? endMin - currentMinutes : 0;
-                  const isNextClass =
-                    !isOngoing &&
-                    effectiveMode === 'today' &&
-                    item.id === nextUpcomingClassInfo.id;
-
-                  return (
-                    <div
-                      key={item.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => handleOpenJadwalModal(item.hari || targetDayName)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          handleOpenJadwalModal(item.hari || targetDayName);
-                        }
-                      }}
-                      className={`hover-dim-item group p-4 rounded-xl border transition-[opacity,border-color,transform] duration-150 hover:-translate-y-0.5 cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                        item.status_kelas === 'Diliburkan'
-                          ? 'badge-danger'
-                          : isOngoing
-                          ? 'bg-[var(--status-success-bg)] border-[var(--status-success-border)] border-l-[3px] border-l-[var(--status-success-text)]'
-                          : isNextClass
-                          ? 'surface-sub border-[var(--accent-royal-border)] border-l-[3px] border-l-[var(--accent-royal)]'
-                          : 'surface-sub hover:border-[var(--accent-royal-border)]'
-                      }`}
-                    >
-                      <div className="space-y-1.5 flex-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3
-                            className={`font-extrabold text-sm sm:text-[15px] transition-colors duration-150 ${
-                              item.status_kelas === 'Diliburkan'
-                                ? 'line-through opacity-75'
-                                : 'text-[var(--text-primary)] group-hover:text-[var(--accent-royal)]'
-                            }`}
-                          >
-                            {item.matkul}
-                          </h3>
-
-                          {isOngoing && (
-                            <span className="badge-success text-[10px] font-extrabold px-2 py-0.5 rounded-full inline-flex items-center gap-1 tabular-nums">
-                              <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-success-text)]" />
-                              <span>Berlangsung • sisa {formatDurationMinutes(ongoingRemainingMins)}</span>
-                            </span>
-                          )}
-
-                          {isNextClass && (
-                            <span className="badge-royal text-[10px] font-extrabold px-2 py-0.5 rounded-full inline-flex items-center gap-1 tabular-nums">
-                              <span>Berikutnya • {formatDurationMinutes(nextUpcomingClassInfo.startsInMins)} lagi</span>
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)]">
-                          <span className="inline-flex items-center gap-1">
-                            <User className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                            <span>{item.dosen || '-'}</span>
-                          </span>
-                          <span className="badge-indigo text-[10.5px] font-bold px-2 py-0.5 rounded-md inline-flex items-center gap-1">
-                            <MapPin className="w-3 h-3" />
-                            <span>Ruang {item.ruang || '-'}</span>
-                          </span>
-                        </div>
-
-                        {item.catatan_kelas && (
-                          <div className="pt-0.5">
-                            {cleanLinkCatatan ? (
-                              <a
-                                href={cleanLinkCatatan}
-                                target="_blank"
-                                rel="noopener noreferrer nofollow"
-                                onClick={(e) => e.stopPropagation()}
-                                className="btn-ghost text-xs px-2.5 py-1"
-                              >
-                                <ExternalLink className="w-3 h-3 text-[var(--accent-royal)]" />
-                                <span>Link Kelas</span>
-                              </a>
-                            ) : (
-                              <p className="text-xs text-[var(--text-secondary)] bg-[var(--surface-1)] border border-[var(--border-solid)] px-2.5 py-1 rounded-lg inline-block">
-                                {safeTextCatatan}
-                              </p>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        {statusBadge && (
-                          <span
-                            className={`text-xs font-bold px-2.5 py-1.5 rounded-lg inline-flex items-center justify-center gap-1 ${statusBadge.cls}`}
-                          >
-                            {statusBadge.icon}
-                            <span>{statusBadge.label}</span>
-                          </span>
-                        )}
-
-                        <div className="pill-time px-3 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5 shrink-0" />
-                          <span>{item.jam}</span>
-                        </div>
-
-                        <ChevronRight className="hidden sm:block w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] group-hover:translate-x-0.5 transition-transform duration-150 shrink-0" />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* DEADLINE TUGAS */}
-        <div className="lg:col-span-5 surface-widget rounded-2xl p-5 sm:p-6 flex flex-col">
-          <div className="flex items-center justify-between gap-2 mb-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl badge-warning flex items-center justify-center shrink-0">
-                <CheckSquare className="w-5 h-5" />
-              </div>
-              <div className="flex items-center gap-2">
-                <h2 className="font-extrabold text-[var(--text-primary)] text-base sm:text-lg">
-                  Deadline Tugas
-                </h2>
-                {upcomingTugas.length > 0 && (
-                  <span className="badge-warning text-[11px] font-extrabold px-2 py-0.5 rounded-full tabular-nums">
-                    {upcomingTugas.length}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleOpenTugasModal}
-              className="group inline-flex items-center gap-1 min-h-[38px] text-xs font-bold text-[var(--accent-royal)] hover:underline px-2.5 py-1.5 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0"
-            >
-              <span>Semua</span>
-              <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-            </button>
-          </div>
-
-          <div className="flex-1 flex flex-col justify-center">
-            {loading ? (
-              <div className="space-y-2.5" aria-hidden="true">
-                {[1, 2].map((n) => (
-                  <div key={n} className="surface-sub p-3.5 rounded-xl space-y-2">
-                    <div className="flex justify-between gap-2">
-                      <div className="h-4 w-40 rounded skeleton-shimmer" />
-                      <div className="h-4 w-14 rounded-full skeleton-shimmer" />
-                    </div>
-                    <div className="h-3 w-48 rounded skeleton-shimmer" />
-                  </div>
-                ))}
-              </div>
-            ) : upcomingTugas.length === 0 ? (
-              <div className="surface-sub rounded-2xl p-6 text-center flex flex-col items-center justify-center gap-3 my-auto">
-                <div className="w-14 h-14 clay-icon badge-success flex items-center justify-center">
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="w-7 h-7"
-                    aria-hidden="true"
-                  >
-                    <circle cx="12" cy="12" r="9" opacity="0.3" />
-                    <path d="M8.5 12.5l2.3 2.3 4.8-5.2" className="svg-check-draw" />
-                  </svg>
-                </div>
-                <div className="space-y-1 max-w-xs">
-                  <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
-                    {modalTugasSemester.length === 0 ? 'Belum Ada Tugas' : 'Semua Tugas Selesai'}
-                  </h3>
-                  <p className="text-xs text-[var(--text-secondary)] leading-relaxed tabular-nums">
-                    {modalTugasSemester.length === 0
-                      ? 'Belum ada tenggat.'
-                      : `${modalTugasDoneCount}/${modalTugasSemester.length} tugas selesai.`}
-                  </p>
-                </div>
-                {modalTugasSemester.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleOpenTugasModal}
-                    className="btn-ghost min-h-[40px] px-3.5 py-2 text-xs mt-1"
-                  >
-                    <History className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
-                    <span>Riwayat</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="hover-dim-list space-y-2.5">
-                {upcomingTugas.map((t) => {
-                  const badge = getTugasScheduleBadge(t);
-                  const submitBtn = resolveSubmissionButton(t);
-                  const safeSubmitHref = submitBtn ? sanitizeHttpUrl(submitBtn.href) : null;
-                  const SubmitIcon = submitBtn?.icon || ExternalLink;
-                  const deadlineText = formatCompactDeadline(t.deadline);
-
-                  return (
-                    <div
-                      key={t.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={handleOpenTugasModal}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          handleOpenTugasModal();
-                        }
-                      }}
-                      className="hover-dim-item group surface-sub p-3.5 rounded-xl hover:border-[var(--accent-royal-border)] hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer transition-[opacity,border-color,transform] duration-150 space-y-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-150 text-xs sm:text-sm leading-snug line-clamp-1">
-                          {t.matkul}
-                        </h3>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span
-                            className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full whitespace-nowrap ${badge.cls}`}
-                          >
-                            {badge.text}
-                          </span>
-                          <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] group-hover:translate-x-0.5 transition-transform duration-150" />
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                          <span className="text-[11px] font-bold bg-[var(--surface-1)] text-[var(--text-primary)] border border-[var(--border-solid)] px-2 py-0.5 rounded-md truncate max-w-[140px]">
-                            {t.judul}
-                          </span>
-                          {deadlineText && (
-                            <span className="text-[11px] font-medium text-[var(--text-secondary)] inline-flex items-center gap-1 truncate tabular-nums">
-                              <Clock className="w-3 h-3 text-[var(--status-warning-text)] shrink-0" />
-                              <span>{deadlineText}</span>
-                            </span>
-                          )}
-                        </div>
-
-                        {submitBtn && safeSubmitHref && (
-                          <a
-                            href={safeSubmitHref}
-                            target="_blank"
-                            rel="noopener noreferrer nofollow"
-                            onClick={(e) => e.stopPropagation()}
-                            className="btn-primary text-[10px] px-2.5 py-1.5 shrink-0"
-                          >
-                            <SubmitIcon className="w-3 h-3" />
-                            <span>{submitBtn.label}</span>
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* 4. BARIS SEKUNDER: URUTAN MOBILE SEMINAR -> FORUM, DESKTOP FORUM (8) + SEMINAR (4) */}
-      {(showForumWidget || showSeminarColumn) && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {showForumWidget && (
-            <div
-              className={`order-2 lg:order-1 ${
-                showSeminarColumn ? 'lg:col-span-8' : 'lg:col-span-12'
-              }`}
-            >
+          {/* Blok Akademik & Forum Terkunci Turun Rapi (Open Canvas + Adaptive Collapse) */}
+          <div className="space-y-4">
+            {renderJadwalSection()}
+            {renderTugasSection()}
+            {showForumWidget && (
               <ForumHotWidget
-                isGuest={isGuest}
+                openCanvas
+                isGuest
                 onOpenForum={handleOpenForumSafe}
                 onOpenThread={handleOpenThreadSafe}
                 onOpenLogin={handleGoForumLogin}
               />
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {/* Baris Akademik: Split-View Kondisional (>= lg) bila keduanya aktif, atau Adaptive Stack */}
+          {useSplitViewDesktop ? (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-7 min-w-0">{renderJadwalSection()}</div>
+              <div className="lg:col-span-5 min-w-0">{renderTugasSection()}</div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {renderJadwalSection()}
+              {renderTugasSection()}
             </div>
           )}
-          {showSeminarWidget && (
-            <div
-              className={`order-1 lg:order-2 ${
-                showForumWidget ? 'lg:col-span-4' : 'lg:col-span-12'
-              }`}
-            >
-              <SeminarBerandaWidget
-                showAlert={showAlert}
-                onHasItemsChange={setHasVisibleSeminar}
-              />
+
+          {/* Baris Sekunder: Forum Terhangat (Open Canvas) + Seminar (Kartu Sorotan Frosted Elevated) */}
+          {(showForumWidget || showSeminarColumn) && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {showForumWidget && (
+                <div
+                  className={`order-2 lg:order-1 min-w-0 ${
+                    showSeminarColumn ? 'lg:col-span-8' : 'lg:col-span-12'
+                  }`}
+                >
+                  <ForumHotWidget
+                    openCanvas
+                    isGuest={false}
+                    onOpenForum={handleOpenForumSafe}
+                    onOpenThread={handleOpenThreadSafe}
+                    onOpenLogin={handleGoForumLogin}
+                  />
+                </div>
+              )}
+              {showSeminarWidget && (
+                <div
+                  className={`order-1 lg:order-2 min-w-0 ${
+                    showForumWidget ? 'lg:col-span-4' : 'lg:col-span-12'
+                  }`}
+                >
+                  <SeminarBerandaWidget
+                    showAlert={showAlert}
+                    onHasItemsChange={setHasVisibleSeminar}
+                  />
+                </div>
+              )}
             </div>
           )}
         </div>
       )}
 
-      {/* 5. DRAGGABLE FLOATING AKSES CEPAT (z-[36], auto-hide saat keyboard aktif) */}
+      {/* 4. DRAGGABLE FLOATING AKSES CEPAT (z-[36], auto-hide saat keyboard aktif) */}
       {typeof document !== 'undefined' &&
         !keyboardOpen &&
         createPortal(
@@ -3119,7 +3432,7 @@ export default function Beranda({
                 <div className="px-3.5 pt-3 pb-2.5 border-b border-[var(--border-solid)] shrink-0 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-extrabold text-[var(--text-primary)] tracking-wide uppercase truncate">
-                      Akses Cepat
+                      Menu Cepat
                     </span>
 
                     <div className="flex items-center gap-1 shrink-0">
@@ -3136,7 +3449,7 @@ export default function Beranda({
                       <button
                         type="button"
                         onClick={() => setFloatingOpen(false)}
-                        aria-label="Tutup Akses Cepat"
+                        aria-label="Tutup Menu Cepat"
                         className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 cursor-pointer"
                       >
                         <X className="w-4 h-4" />
@@ -3216,8 +3529,11 @@ export default function Beranda({
                       </div>
 
                       {!hasActiveEvents ? (
-                        <div className="px-3.5 py-3 bg-[var(--surface-1)] border border-dashed border-[var(--border-strong)] rounded-xl text-xs font-semibold text-[var(--text-muted)] text-center">
-                          Tidak ada event aktif.
+                        <div className="empty-line-compact px-2">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Tent className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                            <span>Tidak ada event aktif.</span>
+                          </span>
                         </div>
                       ) : (
                         <div className="space-y-2.5">
@@ -3240,7 +3556,7 @@ export default function Beranda({
                               </div>
                               <p className="text-[11px] text-[var(--text-secondary)] tabular-nums">
                                 <b className="text-[var(--text-primary)]">{makrabStats.lunas}</b>{' '}
-                                Lunas •{' '}
+                                Lunas ·{' '}
                                 <b className="text-[var(--text-primary)]">{makrabStats.dp}</b> DP
                                 50%
                               </p>
@@ -3318,7 +3634,7 @@ export default function Beranda({
 
                           {hasMultipleKelompok && (
                             <>
-                              <span className="badge-indigo text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums">
+                              <span className="text-[10.5px] font-bold text-[var(--text-muted)] tabular-nums">
                                 {safeKelompokIndex + 1}/{randomList.length}
                               </span>
                               <button
@@ -3352,8 +3668,11 @@ export default function Beranda({
                       </div>
 
                       {!activeRandomItem ? (
-                        <div className="px-3.5 py-3 text-xs font-semibold text-[var(--text-muted)] bg-[var(--surface-1)] rounded-xl border border-dashed border-[var(--border-strong)] text-center">
-                          Belum ada kelompok.
+                        <div className="empty-line-compact px-2">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Dices className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                            <span>Belum ada kelompok.</span>
+                          </span>
                         </div>
                       ) : (
                         <>
@@ -3464,7 +3783,7 @@ export default function Beranda({
                             Portal UNPAM
                           </h3>
                         </div>
-                        <span className="badge-indigo text-[10px] font-extrabold px-2 py-0.5 rounded-full">
+                        <span className="text-[10.5px] font-bold text-[var(--text-muted)]">
                           Kampus
                         </span>
                       </div>
@@ -3477,7 +3796,7 @@ export default function Beranda({
                               key={portal.id}
                               href={portal.href}
                               target="_blank"
-                              rel="noopener noreferrer nofollow"
+                              rel="noopener noreferrer"
                               className="group p-3 rounded-xl border border-[var(--border-solid)] bg-[var(--surface-1)] hover:border-[var(--accent-royal-border)] hover:-translate-y-0.5 active:scale-95 transition-transform duration-150 flex flex-col justify-between gap-2.5"
                             >
                               <div className="flex items-center justify-between">
@@ -3505,7 +3824,7 @@ export default function Beranda({
               </div>
             )}
 
-            {/* FAB Akses Cepat */}
+            {/* FAB Menu Cepat */}
             <div className="relative group">
               {!floatingOpen && !isDraggingWidget && (
                 <span
@@ -3514,7 +3833,7 @@ export default function Beranda({
                     alignPopoverRight ? 'right-full mr-2.5' : 'left-full ml-2.5'
                   }`}
                 >
-                  Akses Cepat
+                  Menu Cepat
                 </span>
               )}
 
@@ -3525,7 +3844,7 @@ export default function Beranda({
                 onPointerUp={handleWidgetPointerUp}
                 onPointerCancel={handleWidgetPointerUp}
                 aria-expanded={floatingOpen}
-                aria-label="Menu Akses Cepat"
+                aria-label="Buka Menu Cepat"
                 style={{
                   width: `${WIDGET_BTN_SIZE}px`,
                   height: `${WIDGET_BTN_SIZE}px`,
@@ -3549,7 +3868,7 @@ export default function Beranda({
           document.body
         )}
 
-      {/* 6. POP-UP MODAL DETAIL (z-50 — Bottom Sheet di Mobile < md + Swipe-Down + Back Android) */}
+      {/* 5. POP-UP MODAL DETAIL (z-50 — Bottom Sheet di Mobile < md + Swipe-Down + Back Android) */}
       {quickDetailModal &&
         modalMeta &&
         typeof document !== 'undefined' &&
@@ -3574,7 +3893,7 @@ export default function Beranda({
             <div
               ref={modalCardRef}
               onClick={(e) => e.stopPropagation()}
-              className={`mobile-bottom-sheet md:surface-overlay md:rounded-2xl md:border md:border-[var(--border-strong)] md:shadow-[var(--floating-shadow)] ring-1 ring-[#38BDF8]/25 w-full ${modalMeta.maxWidthClass} max-h-[88dvh] md:max-h-[88vh] flex flex-col overflow-hidden my-auto animate-sheet-up md:animate-card-enter`}
+              className={`mobile-bottom-sheet md:surface-overlay md:rounded-2xl md:border md:border-[var(--border-strong)] md:shadow-[var(--floating-shadow)] glow-rim-modal w-full ${modalMeta.maxWidthClass} max-h-[88dvh] md:max-h-[88vh] flex flex-col overflow-hidden my-auto animate-sheet-up md:animate-card-enter`}
             >
               <div
                 aria-hidden="true"
@@ -3611,7 +3930,7 @@ export default function Beranda({
                         type="button"
                         onClick={() =>
                           void handleShareNonPii({
-                            title: pengumuman.judul || 'Pengumuman Kelas',
+                            title: pengumuman.judul || 'Pengumuman SIFP013',
                             text: `${pengumuman.judul}\n${pengumuman.isi}`,
                             toastMsg: 'Pengumuman tersalin.',
                           })
@@ -3696,8 +4015,8 @@ export default function Beranda({
                       <span className="badge-indigo text-[10.5px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full">
                         Pengumuman
                       </span>
-                      <span className="badge-info text-[10.5px] font-bold px-2.5 py-0.5 rounded-full">
-                        {kodeKelasDinamis}
+                      <span className="text-xs font-bold text-[var(--text-muted)]">
+                        · {kodeKelasDinamis}
                       </span>
                     </div>
                     <div className="surface-sub rounded-xl p-4">
@@ -3713,10 +4032,7 @@ export default function Beranda({
                     {PANDUAN_ITEMS.map((item) => {
                       const GuideIcon = item.icon;
                       return (
-                        <div
-                          key={item.title}
-                          className="surface-sub rounded-xl p-4 space-y-2"
-                        >
+                        <div key={item.title} className="surface-sub rounded-xl p-4 space-y-2">
                           <div className="w-8 h-8 rounded-lg badge-info flex items-center justify-center">
                             <GuideIcon className="w-4 h-4" />
                           </div>
@@ -3760,14 +4076,12 @@ export default function Beranda({
                     </span>
 
                     {modalJadwalFiltered.length === 0 ? (
-                      <div className="surface-sub p-6 border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-2.5">
-                        <p className="text-xs font-bold text-[var(--text-secondary)]">
-                          Kosong pada hari {modalJadwalHari}.
-                        </p>
+                      <div className="empty-line-compact px-2">
+                        <span>Kosong pada hari {modalJadwalHari}.</span>
                         <button
                           type="button"
                           onClick={() => setModalJadwalHari('Semua')}
-                          className="btn-ghost min-h-[40px] px-3.5 py-1.5 text-xs"
+                          className="text-xs font-bold text-[var(--accent-royal)] hover:underline cursor-pointer"
                         >
                           Semua Hari
                         </button>
@@ -3784,7 +4098,7 @@ export default function Beranda({
                           return (
                             <div
                               key={item.id}
-                              className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors duration-150 ${
+                              className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-colors duration-150 ${
                                 item.status_kelas === 'Diliburkan'
                                   ? 'badge-danger'
                                   : 'surface-sub hover:border-[var(--accent-royal-border)]'
@@ -3806,7 +4120,7 @@ export default function Beranda({
                                 </div>
 
                                 <h4
-                                  className={`font-extrabold text-sm sm:text-base ${
+                                  className={`font-extrabold text-sm ${
                                     item.status_kelas === 'Diliburkan'
                                       ? 'line-through opacity-75'
                                       : 'text-[var(--text-primary)]'
@@ -3815,31 +4129,32 @@ export default function Beranda({
                                   {item.matkul}
                                 </h4>
 
-                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-secondary)]">
-                                  <span className="flex items-center gap-1">
-                                    <User className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                                    {item.dosen || '-'}
+                                <p className="text-xs text-[var(--text-muted)] flex flex-wrap items-center gap-1.5 tabular-nums">
+                                  <span className="inline-flex items-center gap-1">
+                                    <User className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{item.dosen || '-'}</span>
                                   </span>
-                                  <span className="badge-indigo text-[10.5px] font-bold px-2 py-0.5 rounded-md inline-flex items-center gap-1">
-                                    <MapPin className="w-3 h-3" />
-                                    <span>Ruang {item.ruang || '-'}</span>
+                                  <span>·</span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <MapPin className="w-3 h-3 shrink-0" />
+                                    <span>R.{item.ruang || '-'}</span>
                                   </span>
-                                </div>
+                                </p>
 
                                 {item.catatan_kelas && (
-                                  <div className="pt-1">
+                                  <div className="pt-0.5">
                                     {cleanLinkCatatan ? (
                                       <a
                                         href={cleanLinkCatatan}
                                         target="_blank"
-                                        rel="noopener noreferrer nofollow"
+                                        rel="noopener noreferrer"
                                         className="btn-ghost text-xs px-2.5 py-1"
                                       >
                                         <ExternalLink className="w-3 h-3 text-[var(--accent-royal)]" />
                                         <span>Link Kelas</span>
                                       </a>
                                     ) : (
-                                      <p className="text-xs text-[var(--text-secondary)] bg-[var(--surface-1)] border border-[var(--border-solid)] px-2.5 py-1 rounded-lg inline-block">
+                                      <p className="text-xs text-[var(--text-secondary)]">
                                         {safeTextCatatan}
                                       </p>
                                     )}
@@ -3887,14 +4202,12 @@ export default function Beranda({
                     </span>
 
                     {modalTugasFiltered.length === 0 ? (
-                      <div className="surface-sub p-6 border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-2.5">
-                        <p className="text-xs font-bold text-[var(--text-secondary)]">
-                          Tidak ada tugas {modalTugasKategori}.
-                        </p>
+                      <div className="empty-line-compact px-2">
+                        <span>Tidak ada tugas {modalTugasKategori}.</span>
                         <button
                           type="button"
                           onClick={() => setModalTugasKategori('Semua')}
-                          className="btn-ghost min-h-[40px] px-3.5 py-1.5 text-xs"
+                          className="text-xs font-bold text-[var(--accent-royal)] hover:underline cursor-pointer"
                         >
                           Semua Tugas
                         </button>
@@ -3912,7 +4225,7 @@ export default function Beranda({
                             startDateObj && !Number.isNaN(startDateObj.getTime());
                           const kategoriUpper = (t.kategori || 'MENTARI').toUpperCase();
                           const bentukText = normalizeBentukLabel(t.label);
-                          const showBentukBadge =
+                          const showBentukMeta =
                             kategoriUpper !== 'MENTARI' || bentukText !== 'Digital/Online';
 
                           const deadlineFormatted = new Date(t.deadline).toLocaleDateString(
@@ -3927,102 +4240,105 @@ export default function Beranda({
                           );
 
                           return (
-                            <div
+                            <SwipeableTugasRow
                               key={t.id}
-                              className={`p-4 rounded-xl border transition-colors duration-150 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                                isDone
-                                  ? 'bg-[var(--bg-muted)] border-[var(--border-solid)]'
-                                  : 'surface-sub hover:border-[var(--accent-royal-border)]'
-                              }`}
+                              disabled={isGuest}
+                              isDone={isDone}
+                              onSwipeComplete={() => handleToggleTugasInModal(t.id)}
+                              onHorizontalSwipeChange={handleTaskHorizontalSwipeChange}
                             >
-                              <div className="flex items-start gap-3 min-w-0 flex-1">
-                                <button
-                                  type="button"
-                                  aria-pressed={isDone}
-                                  onClick={() => handleToggleTugasInModal(t.id)}
-                                  className="w-10 h-10 -ml-2 -mt-1.5 rounded-full flex items-center justify-center hover:bg-[var(--bg-muted)] active:scale-95 transition-transform cursor-pointer shrink-0"
-                                  aria-label={isDone ? 'Tandai belum selesai' : 'Tandai selesai'}
-                                >
-                                  {isDone ? (
-                                    <CheckSquare className="w-5 h-5 text-[var(--status-success-text)]" />
-                                  ) : (
-                                    <Square className="w-5 h-5 text-[var(--text-muted)] hover:text-[var(--accent-royal)]" />
-                                  )}
-                                </button>
-
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="text-[10px] font-extrabold bg-[var(--surface-1)] text-[var(--text-primary)] border border-[var(--border-solid)] px-2 py-0.5 rounded-md">
-                                      {t.matkul}
-                                    </span>
-                                    <span className="badge-indigo text-[10px] font-bold px-2 py-0.5 rounded-full">
-                                      {t.kategori || 'MENTARI'}
-                                    </span>
-                                    {showBentukBadge && (
-                                      <span className="text-[10px] font-bold bg-[var(--surface-1)] text-[var(--text-secondary)] border border-[var(--border-solid)] px-2 py-0.5 rounded-full">
-                                        {bentukText}
-                                      </span>
+                              <div
+                                className={`p-3.5 rounded-xl border transition-colors duration-150 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                                  isDone
+                                    ? 'bg-[var(--bg-muted)] border-[var(--border-solid)]'
+                                    : 'surface-sub hover:border-[var(--accent-royal-border)]'
+                                }`}
+                              >
+                                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                  <button
+                                    type="button"
+                                    aria-pressed={isDone}
+                                    onClick={() => handleToggleTugasInModal(t.id)}
+                                    className="w-10 h-10 -ml-2 -mt-1.5 rounded-full flex items-center justify-center hover:bg-[var(--bg-muted)] active:scale-95 transition-transform cursor-pointer shrink-0"
+                                    aria-label={isDone ? 'Tandai belum selesai' : 'Tandai selesai'}
+                                  >
+                                    {isDone ? (
+                                      <CheckSquare className="w-5 h-5 text-[var(--status-success-text)]" />
+                                    ) : (
+                                      <Square className="w-5 h-5 text-[var(--text-muted)] hover:text-[var(--accent-royal)]" />
                                     )}
-                                    <span
-                                      className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                                        isDone ? 'badge-success' : badge.cls
+                                  </button>
+
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="badge-indigo text-[10px] font-bold px-2 py-0.5 rounded-full">
+                                        {t.kategori || 'MENTARI'}
+                                      </span>
+                                      <span
+                                        className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                                          isDone ? 'badge-success' : badge.cls
+                                        }`}
+                                      >
+                                        {isDone ? 'Selesai' : badge.text}
+                                      </span>
+                                      <span className="text-[11px] font-bold text-[var(--text-muted)] truncate">
+                                        · {t.matkul}
+                                        {showBentukMeta ? ` · ${bentukText}` : ''}
+                                      </span>
+                                    </div>
+
+                                    <h4
+                                      className={`font-bold text-sm mt-1 ${
+                                        isDone
+                                          ? 'line-through text-[var(--text-muted)]'
+                                          : 'text-[var(--text-primary)]'
                                       }`}
                                     >
-                                      {isDone ? 'Selesai' : badge.text}
-                                    </span>
-                                  </div>
+                                      {t.judul}
+                                    </h4>
 
-                                  <h4
-                                    className={`font-bold text-sm mt-1 ${
-                                      isDone
-                                        ? 'line-through text-[var(--text-muted)]'
-                                        : 'text-[var(--text-primary)]'
-                                    }`}
-                                  >
-                                    {t.judul}
-                                  </h4>
-
-                                  {t.deskripsi && (
-                                    <p className="text-xs text-[var(--text-secondary)] mt-1 whitespace-pre-line">
-                                      {t.deskripsi}
-                                    </p>
-                                  )}
-
-                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)] mt-1.5 tabular-nums">
-                                    {hasValidStart && (
-                                      <span className="inline-flex items-center gap-1">
-                                        <CalendarRange className="w-3.5 h-3.5" />
-                                        <span>
-                                          Mulai:{' '}
-                                          {startDateObj.toLocaleDateString('id-ID', {
-                                            day: 'numeric',
-                                            month: 'short',
-                                            hour: '2-digit',
-                                            minute: '2-digit',
-                                          })}
-                                        </span>
-                                      </span>
+                                    {t.deskripsi && (
+                                      <p className="text-xs text-[var(--text-secondary)] mt-1 whitespace-pre-line">
+                                        {t.deskripsi}
+                                      </p>
                                     )}
-                                    <span className="inline-flex items-center gap-1">
-                                      <Clock className="w-3.5 h-3.5 text-[var(--status-warning-text)]" />
-                                      <span>Tenggat: {deadlineFormatted}</span>
-                                    </span>
+
+                                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--text-muted)] mt-1.5 tabular-nums">
+                                      {hasValidStart && (
+                                        <span className="inline-flex items-center gap-1">
+                                          <CalendarRange className="w-3 h-3" />
+                                          <span>
+                                            Mulai{' '}
+                                            {startDateObj.toLocaleDateString('id-ID', {
+                                              day: 'numeric',
+                                              month: 'short',
+                                              hour: '2-digit',
+                                              minute: '2-digit',
+                                            })}
+                                          </span>
+                                        </span>
+                                      )}
+                                      <span className="inline-flex items-center gap-1">
+                                        <Clock className="w-3 h-3 text-[var(--status-warning-text)]" />
+                                        <span>Tenggat {deadlineFormatted}</span>
+                                      </span>
+                                    </div>
                                   </div>
                                 </div>
-                              </div>
 
-                              {submitBtn && safeSubmitHref && (
-                                <a
-                                  href={safeSubmitHref}
-                                  target="_blank"
-                                  rel="noopener noreferrer nofollow"
-                                  className="btn-primary min-h-[40px] text-xs px-3.5 py-2 whitespace-nowrap self-start sm:self-center shrink-0"
-                                >
-                                  <SubmitIcon className="w-3.5 h-3.5" />
-                                  <span>{submitBtn.label}</span>
-                                </a>
-                              )}
-                            </div>
+                                {submitBtn && safeSubmitHref && (
+                                  <a
+                                    href={safeSubmitHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="btn-primary min-h-[40px] text-xs px-3.5 py-2 whitespace-nowrap self-start sm:self-center shrink-0"
+                                  >
+                                    <SubmitIcon className="w-3.5 h-3.5" />
+                                    <span>{submitBtn.label}</span>
+                                  </a>
+                                )}
+                              </div>
+                            </SwipeableTugasRow>
                           );
                         })}
                       </div>
@@ -4073,10 +4389,8 @@ export default function Beranda({
                     </div>
 
                     {randomList.length === 0 ? (
-                      <div className="surface-sub p-6 border-dashed border-[var(--border-strong)] rounded-2xl text-center">
-                        <p className="text-xs font-semibold text-[var(--text-muted)]">
-                          Belum ada kelompok.
-                        </p>
+                      <div className="empty-line-compact px-2">
+                        <span>Belum ada kelompok.</span>
                       </div>
                     ) : (
                       <>
@@ -4162,7 +4476,7 @@ export default function Beranda({
                                           Kelompokmu
                                         </span>
                                       )}
-                                      <span className="text-[10px] font-bold text-[var(--text-muted)] bg-[var(--surface-1)] border border-[var(--border-solid)] px-2 py-0.5 rounded-full tabular-nums">
+                                      <span className="text-[10.5px] font-bold text-[var(--text-muted)] tabular-nums">
                                         {g.anggota?.length || 0} org
                                       </span>
                                     </div>

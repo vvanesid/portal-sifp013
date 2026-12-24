@@ -16,7 +16,8 @@ export const PORTAL_IDENTITY = Object.freeze({
 });
 
 export const UPVOTE_BUTTON_CLASSES = Object.freeze({
-  active: 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)]',
+  active:
+    'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)] glow-upvote-active',
   inactive:
     'bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] text-[var(--text-primary)] border-[var(--border-widget)]',
 });
@@ -37,6 +38,14 @@ const WEAK_PASSWORDS = new Set([
 ]);
 
 export const HAPTIC_PREF_STORAGE_KEY = 'sifp013_haptic_enabled';
+export const PWA_DISMISS_AT_KEY = 'sifp013_pwa_dismissed_at';
+export const PWA_DISMISS_COUNT_KEY = 'sifp013_pwa_dismiss_count';
+export const FORUM_DENSITY_STORAGE_KEY = 'sifp013_forum_density';
+
+const LEGACY_PWA_DISMISS_AT_KEY = 'sifp013_pwa_install_dismissed_at';
+const PWA_COOLDOWN_FIRST_MS = 7 * 24 * 60 * 60 * 1000;
+const PWA_COOLDOWN_REPEAT_MS = 30 * 24 * 60 * 60 * 1000;
+
 const STORAGE_VAULT_KEY = 'sifp013_vault_seed_v1';
 const PENDING_ROUTE_STORAGE_KEY = 'sifp013_pending_route_v1';
 const PENDING_THREAD_STORAGE_KEY = 'sifp013_pending_forum_thread_v1';
@@ -50,7 +59,10 @@ const SENSITIVE_CACHE_PREFIXES = [
 ];
 const PRESERVED_UI_PREF_KEYS = new Set([
   HAPTIC_PREF_STORAGE_KEY,
-  'sifp013_pwa_install_dismissed_at',
+  PWA_DISMISS_AT_KEY,
+  PWA_DISMISS_COUNT_KEY,
+  LEGACY_PWA_DISMISS_AT_KEY,
+  FORUM_DENSITY_STORAGE_KEY,
 ]);
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -207,6 +219,76 @@ export function triggerHaptic(duration = 10) {
     return Boolean(navigator.vibrate(ms));
   } catch {
     return false;
+  }
+}
+
+/**
+ * Mengecek apakah Pop-Up Install PWA sedang berada dalam masa cooldown bertingkat
+ * (tutup ke-1: 7 hari, tutup ke-2 dan seterusnya: 30 hari).
+ */
+export function isPwaInstallInCooldown() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const rawAt =
+      window.localStorage.getItem(PWA_DISMISS_AT_KEY) ||
+      window.localStorage.getItem(LEGACY_PWA_DISMISS_AT_KEY);
+    const dismissedAt = Number(rawAt || 0);
+    if (!Number.isFinite(dismissedAt) || dismissedAt <= 0) return false;
+
+    const count = Math.max(
+      1,
+      Math.floor(Number(window.localStorage.getItem(PWA_DISMISS_COUNT_KEY) || 1))
+    );
+    const ttlMs = count >= 2 ? PWA_COOLDOWN_REPEAT_MS : PWA_COOLDOWN_FIRST_MS;
+    return Date.now() - dismissedAt < ttlMs;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Mencatat penutupan Pop-Up Install PWA (baik dari tombol × maupun batal dialog browser).
+ */
+export function recordPwaInstallDismiss() {
+  if (typeof window === 'undefined') return 1;
+  try {
+    const prevCount = Math.max(
+      0,
+      Math.floor(Number(window.localStorage.getItem(PWA_DISMISS_COUNT_KEY) || 0))
+    );
+    const nextCount = Math.min(99, prevCount + 1);
+    window.localStorage.setItem(PWA_DISMISS_AT_KEY, String(Date.now()));
+    window.localStorage.setItem(PWA_DISMISS_COUNT_KEY, String(nextCount));
+    window.localStorage.removeItem(LEGACY_PWA_DISMISS_AT_KEY);
+    return nextCount;
+  } catch {
+    return 1;
+  }
+}
+
+/**
+ * Membaca preferensi kepadatan kartu Forum ('comfortable' | 'compact').
+ */
+export function readForumDensity() {
+  if (typeof window === 'undefined') return 'comfortable';
+  try {
+    const saved = window.localStorage.getItem(FORUM_DENSITY_STORAGE_KEY);
+    return saved === 'compact' ? 'compact' : 'comfortable';
+  } catch {
+    return 'comfortable';
+  }
+}
+
+/**
+ * Menyimpan preferensi kepadatan kartu Forum ('comfortable' | 'compact').
+ */
+export function writeForumDensity(mode) {
+  if (typeof window === 'undefined') return;
+  const safeMode = mode === 'compact' ? 'compact' : 'comfortable';
+  try {
+    window.localStorage.setItem(FORUM_DENSITY_STORAGE_KEY, safeMode);
+  } catch {
+    // Abaikan jika localStorage dibatasi
   }
 }
 
@@ -1215,7 +1297,7 @@ export function readSecureStorageJson(key, fallback = null) {
 
 /**
  * Menghapus seluruh cache lokal & draf forum portal saat sesi berakhir (logout / ganti akun),
- * sambil mempertahankan preferensi antarmuka perangkat non-PII (haptic & dismiss banner PWA).
+ * sambil mempertahankan preferensi antarmuka perangkat non-PII (haptic, density & cooldown PWA).
  */
 export function clearPortalSensitiveStorage() {
   if (typeof window === 'undefined') return;
@@ -1400,7 +1482,10 @@ function isRestrictedHost(hostname) {
  * Memastikan URL eksternal hanya memakai protokol http/https yang aman
  * serta bebas kredensial tertanam maupun host jaringan lokal.
  */
-export function sanitizeHttpUrl(rawUrl, { autoProtocol = false } = {}) {
+export function sanitizeHttpUrl(
+  rawUrl,
+  { autoProtocol = false, httpsOnly = false } = {}
+) {
   let trimmed = stripControlChars(rawUrl, false).trim();
   if (!trimmed || trimmed.length > 2048) return null;
 
@@ -1414,7 +1499,10 @@ export function sanitizeHttpUrl(rawUrl, { autoProtocol = false } = {}) {
 
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    const allowedProtocol = httpsOnly
+      ? parsed.protocol === 'https:'
+      : parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    if (!allowedProtocol) {
       return null;
     }
     if (parsed.username || parsed.password) {
@@ -1431,7 +1519,7 @@ export function sanitizeHttpUrl(rawUrl, { autoProtocol = false } = {}) {
 
 /**
  * Memvalidasi URL avatar secara ketat: hanya menerima protokol HTTPS pada hostname
- * CDN terpercaya (i.ibb.co) atau domain resmi portal, serta URL blob: satu-origin.
+ * CDN terpercaya (i.ibb.co / i.ibb.co.com) atau domain resmi portal, serta URL blob: satu-origin.
  */
 export function sanitizeAvatarUrl(rawUrl, { allowBlob = false } = {}) {
   const trimmed = stripControlChars(rawUrl, false).trim();

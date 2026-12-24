@@ -12,6 +12,7 @@ import {
   readStorageJson,
   removeStorageKey,
   sanitizePlainText,
+  triggerHaptic,
   verifyAuthorizedAdmin,
   withTransientRetry,
   writeStorageJson,
@@ -24,7 +25,6 @@ import {
   Lock,
   LogIn,
   Plus,
-  Radio,
   RefreshCw,
   Sparkles,
   Trash2,
@@ -36,7 +36,6 @@ import {
 
 const POLLING_CACHE_KEY = 'sifp013_polling_cache_v3';
 const LEGACY_POLLING_CACHE_KEY = 'sifp013_polling_cache_v2';
-const HAPTIC_PREF_KEY = 'sifp013_haptic_enabled';
 const POLLING_EVENT_NAME = PORTAL_EVENTS.POLLING_UPDATED || 'sifp013-polling-updated';
 const POLLS_SELECT_COLUMNS = 'id, pertanyaan, opsi, is_active, created_by, created_at';
 const VOTES_SELECT_COLUMNS = 'poll_id, user_id, opsi_id';
@@ -49,19 +48,6 @@ const HEAD_CHECK_INTERVAL_MS = 8000;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-function triggerSafeHaptic(duration = 10) {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
-  if (typeof navigator.vibrate !== 'function') return;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-  try {
-    const saved = window.localStorage.getItem(HAPTIC_PREF_KEY);
-    if (saved === 'false') return;
-    navigator.vibrate(duration);
-  } catch {
-    // Abaikan jika browser membatasi akses vibrate/storage
-  }
-}
 
 function parseValidDate(raw) {
   if (!raw) return null;
@@ -240,6 +226,9 @@ export default function PollingWidget({
   const showAlert = propShowAlert || portalCtx?.showAlert || null;
 
   const initialCache = useMemo(() => readPollingCache(), []);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [polls, setPolls] = useState(() => initialCache?.polls || []);
   const [votes, setVotes] = useState(() => initialCache?.votes || []);
   const [loading, setLoading] = useState(() => !initialCache && isSupabaseConfigured);
@@ -286,6 +275,18 @@ export default function PollingWidget({
       isMountedRef.current = false;
       if (deleteResetTimerRef.current) window.clearTimeout(deleteResetTimerRef.current);
       if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  // Pantau status online/offline agar mutasi nonaktif saat offline tanpa menghapus input
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
     };
   }, []);
 
@@ -499,6 +500,10 @@ export default function PollingWidget({
       }
     };
 
+    const handlePullRefresh = () => {
+      void fetchPollingData(true);
+    };
+
     const handleStorageSync = (e) => {
       if (e.key === POLLING_CACHE_KEY) {
         const synced = readPollingCache();
@@ -511,6 +516,7 @@ export default function PollingWidget({
 
     document.addEventListener('visibilitychange', handleResume, { passive: true });
     window.addEventListener('pageshow', handleResume, { passive: true });
+    window.addEventListener('sifp013-pull-refresh', handlePullRefresh);
     window.addEventListener('storage', handleStorageSync);
 
     return () => {
@@ -520,6 +526,7 @@ export default function PollingWidget({
       unsubEvent();
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('pageshow', handleResume);
+      window.removeEventListener('sifp013-pull-refresh', handlePullRefresh);
       window.removeEventListener('storage', handleStorageSync);
       if (channel) {
         supabase.removeChannel(channel);
@@ -589,13 +596,18 @@ export default function PollingWidget({
       return;
     }
 
+    if (!isOnline) {
+      showAlert?.('Offline. Coba lagi saat online.', 'warning');
+      return;
+    }
+
     if (!poll.is_active) {
       showAlert?.('Polling sudah ditutup.', 'warning');
       return;
     }
 
     if (!isSupabaseConfigured || votingLockRef.current.has(poll.id)) return;
-    triggerSafeHaptic(10);
+    triggerHaptic(10);
     votingLockRef.current.add(poll.id);
     setVotingPollId(poll.id);
     markLocalMutation(`vote:${poll.id}:${activeUserId}`);
@@ -665,6 +677,10 @@ export default function PollingWidget({
   const handleCreatePoll = async (e) => {
     e.preventDefault();
     if (submittingPoll || actionLockRef.current || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Draf tetap aman, publikasikan saat online.', 'warning');
+      return;
+    }
 
     const cleanQuestion = sanitizePlainText(newQuestion, { maxLen: 220 });
     const cleanedOpts = [];
@@ -727,6 +743,7 @@ export default function PollingWidget({
         }
       }
 
+      triggerHaptic(10);
       setNewQuestion('');
       setNewOptions(['', '']);
       setShowCreateForm(false);
@@ -744,6 +761,10 @@ export default function PollingWidget({
 
   const handleTogglePollStatus = async (poll) => {
     if (actionLockRef.current || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Coba lagi saat online.', 'warning');
+      return;
+    }
     actionLockRef.current = true;
     setTogglingPollId(poll.id);
     markLocalMutation(`poll:${poll.id}`);
@@ -796,6 +817,10 @@ export default function PollingWidget({
     }
 
     if (actionLockRef.current || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Coba lagi saat online.', 'warning');
+      return;
+    }
     actionLockRef.current = true;
     setDeletingPollId(pollId);
     setConfirmDeleteId('');
@@ -857,27 +882,10 @@ export default function PollingWidget({
     return map;
   }, [polls, votes, activeUserId]);
 
-  const liveBadge =
-    realtimeStatus === 'live'
-      ? {
-          label: 'Live',
-          cls: 'badge-success',
-          icon: <Radio className="w-2.5 h-2.5" />,
-        }
-      : realtimeStatus === 'connecting' || realtimeStatus === 'reconnecting'
-      ? {
-          label: 'Sinkron...',
-          cls: 'badge-warning',
-          icon: <Loader2 className="w-2.5 h-2.5 animate-spin" />,
-        }
-      : {
-          label: 'Offline',
-          cls: 'badge-danger',
-          icon: <WifiOff className="w-2.5 h-2.5" />,
-        };
+  const effectiveLiveState = !isOnline ? 'offline' : realtimeStatus;
 
   return (
-    <section className="surface-sub rounded-2xl p-4 space-y-3.5 animate-fade-in">
+    <section className="surface-sub rounded-2xl p-3.5 sm:p-4 space-y-3 animate-fade-in">
       {/* Header + Live Status */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -888,11 +896,23 @@ export default function PollingWidget({
             <h3 className="text-sm font-extrabold text-[var(--text-primary)] truncate">
               Polling
             </h3>
-            <span
-              className={`inline-flex items-center gap-1 text-[9.5px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ${liveBadge.cls}`}
-            >
-              {liveBadge.icon}
-              <span>{liveBadge.label}</span>
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[var(--text-muted)] shrink-0">
+              {effectiveLiveState === 'live' ? (
+                <>
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-success-text)] glow-dot-emerald" />
+                  <span className="text-[var(--status-success-text)]">Live</span>
+                </>
+              ) : effectiveLiveState === 'offline' ? (
+                <>
+                  <WifiOff className="w-3 h-3 text-[var(--status-danger-text)]" />
+                  <span className="text-[var(--status-danger-text)]">Offline</span>
+                </>
+              ) : (
+                <>
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-warning-text)] glow-dot-amber" />
+                  <span className="text-[var(--status-warning-text)]">Sinkron...</span>
+                </>
+              )}
             </span>
           </div>
         </div>
@@ -904,7 +924,7 @@ export default function PollingWidget({
               onClick={() => setShowCreateForm((prev) => !prev)}
               className={`${
                 showCreateForm ? 'btn-ghost' : 'btn-primary tactile-btn'
-              } px-2.5 py-1.5 text-[11px]`}
+              } min-h-[38px] px-3 py-1.5 text-xs`}
             >
               {showCreateForm ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
               <span>{showCreateForm ? 'Batal' : 'Buat'}</span>
@@ -914,10 +934,10 @@ export default function PollingWidget({
           <button
             type="button"
             onClick={() => fetchPollingData(true)}
-            disabled={refreshing}
+            disabled={refreshing || !isOnline}
             aria-label="Segarkan polling"
             title="Segarkan polling"
-            className="w-8 h-8 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
+            className="w-9 h-9 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw
               className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''}`}
@@ -939,7 +959,7 @@ export default function PollingWidget({
             onChange={(e) => setNewQuestion(e.target.value)}
             placeholder="Pertanyaan polling..."
             aria-label="Pertanyaan polling"
-            className="w-full px-3 py-2 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+            className="w-full min-h-[42px] px-3 py-2 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
           />
 
           <div className="space-y-1.5">
@@ -954,14 +974,14 @@ export default function PollingWidget({
                   }
                   placeholder={`Opsi ${idx + 1}`}
                   aria-label={`Opsi ${idx + 1}`}
-                  className="flex-1 px-3 py-1.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-lg text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                  className="flex-1 min-h-[40px] px-3 py-1.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-lg text-base sm:text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                 />
                 {newOptions.length > 2 && (
                   <button
                     type="button"
                     onClick={() => handleRemoveOptionField(idx)}
                     aria-label={`Hapus opsi ${idx + 1}`}
-                    className="w-8 h-8 rounded-full badge-danger flex items-center justify-center transition-transform duration-150 active:scale-95 cursor-pointer shrink-0"
+                    className="w-10 h-10 rounded-full badge-danger flex items-center justify-center transition-transform duration-150 active:scale-95 cursor-pointer shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -975,9 +995,9 @@ export default function PollingWidget({
               <button
                 type="button"
                 onClick={handleAddOptionField}
-                className="btn-ghost px-2.5 py-1.5 text-[11px]"
+                className="btn-ghost min-h-[38px] px-3 py-1.5 text-xs"
               >
-                <Plus className="w-3 h-3" />
+                <Plus className="w-3.5 h-3.5" />
                 <span>Opsi</span>
               </button>
             ) : (
@@ -988,8 +1008,8 @@ export default function PollingWidget({
 
             <button
               type="submit"
-              disabled={submittingPoll}
-              className="btn-success tactile-btn px-3.5 py-1.5 text-xs font-extrabold"
+              disabled={submittingPoll || !isOnline}
+              className="btn-success tactile-btn min-h-[38px] px-3.5 py-1.5 text-xs font-extrabold"
             >
               {submittingPoll && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>{submittingPoll ? 'Menyimpan...' : 'Publikasikan'}</span>
@@ -1000,16 +1020,16 @@ export default function PollingWidget({
 
       {/* Daftar Polling */}
       {loading ? (
-        <div className="space-y-2.5" aria-hidden="true">
-          <div className="p-3.5 rounded-xl bg-[var(--surface-1)] border border-[var(--border-widget)] space-y-2.5">
-            <div className="h-4 w-3/4 rounded skeleton-shimmer" />
-            <div className="h-9 w-full rounded-xl skeleton-shimmer" />
-            <div className="h-9 w-full rounded-xl skeleton-shimmer" />
-          </div>
+        <div className="space-y-2" aria-hidden="true">
+          <div className="skeleton-open-row w-full rounded-xl skeleton-shimmer" />
+          <div className="skeleton-open-row w-full rounded-xl skeleton-shimmer" />
         </div>
       ) : polls.length === 0 ? (
-        <div className="p-5 rounded-xl bg-[var(--surface-1)] border border-dashed border-[var(--border-strong)] text-center">
-          <p className="text-xs font-bold text-[var(--text-muted)]">Belum ada polling.</p>
+        <div className="empty-line-compact px-1">
+          <span className="inline-flex items-center gap-1.5">
+            <BarChart3 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+            <span>Belum ada polling.</span>
+          </span>
         </div>
       ) : (
         <div className="space-y-3">
@@ -1056,11 +1076,11 @@ export default function PollingWidget({
                       <>
                         <button
                           type="button"
-                          disabled={isTogglingThis}
+                          disabled={isTogglingThis || !isOnline}
                           onClick={() => handleTogglePollStatus(poll)}
                           aria-label={closed ? 'Buka polling' : 'Tutup polling'}
                           title={closed ? 'Buka polling' : 'Tutup polling'}
-                          className="badge-warning w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-50 transition-transform duration-150 active:scale-95"
+                          className="badge-warning w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-50 transition-transform duration-150 active:scale-95"
                         >
                           {isTogglingThis ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1073,11 +1093,11 @@ export default function PollingWidget({
 
                         <button
                           type="button"
-                          disabled={isDeletingThis}
+                          disabled={isDeletingThis || !isOnline}
                           onClick={() => handleDeletePoll(poll.id)}
                           aria-label="Hapus polling"
                           title="Hapus polling"
-                          className={`h-8 px-2 rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 transition-transform duration-150 active:scale-95 ${
+                          className={`min-h-[36px] min-w-[36px] px-2 rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 transition-transform duration-150 active:scale-95 ${
                             confirmDeleteId === poll.id ? 'btn-danger' : 'badge-danger'
                           }`}
                         >
@@ -1103,16 +1123,16 @@ export default function PollingWidget({
                       <button
                         key={opt.id}
                         type="button"
-                        disabled={closed || isVotingThis}
+                        disabled={closed || isVotingThis || !isOnline}
                         aria-pressed={selected}
                         onClick={() => handleVote(poll, opt.id)}
-                        className={`hover-dim-item w-full text-left relative overflow-hidden rounded-xl border px-3 py-2 transition-[opacity,border-color,transform] duration-150 active:scale-[0.99] ${
+                        className={`hover-dim-item w-full min-h-[40px] text-left relative overflow-hidden rounded-xl border px-3 py-2 transition-[opacity,border-color,transform] duration-150 active:scale-[0.99] disabled:opacity-60 ${
                           closed
                             ? 'cursor-default'
                             : 'cursor-pointer hover:border-[var(--accent-royal-border)]'
                         } ${
                           selected
-                            ? 'bg-[var(--surface-sub)] border-[var(--accent-royal)]'
+                            ? 'bg-[var(--surface-sub)] glow-density-active'
                             : 'bg-[var(--surface-sub)] border-[var(--border-widget)]'
                         }`}
                       >

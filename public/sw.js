@@ -1,15 +1,10 @@
 /* Service Worker Produksi — Portal 04SIFP013 (BSSN / UU PDP Safe Cache) */
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const STATIC_CACHE = `sifp013-static-${CACHE_VERSION}`;
-const MEDIA_CACHE = `sifp013-media-${CACHE_VERSION}`;
-const ALLOWED_CACHES = new Set([STATIC_CACHE, MEDIA_CACHE]);
+const ALLOWED_CACHES = new Set([STATIC_CACHE]);
 
 const MAX_STATIC_ENTRIES = 60;
-const MAX_MEDIA_ENTRIES = 40;
-const MEDIA_TTL_MS = 24 * 60 * 60 * 1000;
-const MEDIA_TIMESTAMP_HEADER = 'x-sw-cached-at';
 
-const TRUSTED_MEDIA_HOSTS = new Set(['i.ibb.co']);
 const MUTABLE_SHELL_PATHS = new Set([
   '/offline.html',
   '/manifest.webmanifest',
@@ -36,7 +31,7 @@ const SENSITIVE_HEADERS = ['authorization', 'apikey', 'x-client-info', 'range'];
 
 function isLocalhostHost(hostname) {
   const host = String(hostname || '').toLowerCase();
-  return host === 'localhost' || host === '127.0.0.1';
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
 }
 
 function isSupabaseHost(hostname) {
@@ -67,7 +62,12 @@ function matchesExpectedContentType(pathname, contentType) {
   if (path.endsWith('.webp')) return type.includes('image/webp');
   if (path.endsWith('.avif')) return type.includes('image/avif');
   if (path.endsWith('.ico')) return type.includes('icon') || type.includes('image/');
-  if (path.endsWith('.woff2') || path.endsWith('.woff') || path.endsWith('.ttf') || path.endsWith('.otf')) {
+  if (
+    path.endsWith('.woff2') ||
+    path.endsWith('.woff') ||
+    path.endsWith('.ttf') ||
+    path.endsWith('.otf')
+  ) {
     return type.includes('font') || type.includes('octet-stream');
   }
   return Boolean(type) && !type.includes('text/html');
@@ -97,15 +97,8 @@ function shouldBypass(request, url) {
     return false;
   }
 
-  // Host eksternal selain CDN avatar tepercaya tidak pernah di-cache SW
+  // Bypass seluruh host eksternal (termasuk avatar ImgBB) agar dimuat langsung via img-src dan bebas blokir CSP connect-src
   return true;
-}
-
-function isTrustedAvatarRequest(request, url) {
-  if (!request || !url) return false;
-  if (url.protocol !== 'https:') return false;
-  if (!TRUSTED_MEDIA_HOSTS.has(url.hostname.toLowerCase())) return false;
-  return request.destination === 'image' || STATIC_EXT_RE.test(url.pathname);
 }
 
 function isMutableShellFile(url) {
@@ -129,14 +122,6 @@ function isCacheableStaticResponse(response, pathname) {
   return matchesExpectedContentType(pathname, response.headers.get('content-type'));
 }
 
-function isCacheableMediaResponse(response) {
-  if (!response || !response.ok || response.status !== 200 || response.type === 'opaque') {
-    return false;
-  }
-  const contentType = String(response.headers.get('content-type') || '').toLowerCase();
-  return contentType.startsWith('image/');
-}
-
 async function trimCache(cacheName, maxEntries) {
   if (!globalThis.caches) return;
   try {
@@ -147,37 +132,6 @@ async function trimCache(cacheName, maxEntries) {
     await Promise.all(keys.slice(0, overflow).map((req) => cache.delete(req)));
   } catch {
     // Abaikan gangguan kuota penyimpanan
-  }
-}
-
-async function cloneWithTimestamp(response) {
-  const headers = new Headers(response.headers);
-  headers.set(MEDIA_TIMESTAMP_HEADER, String(Date.now()));
-  const body = await response.arrayBuffer();
-  return new Response(body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  });
-}
-
-function isMediaExpired(cachedResponse) {
-  if (!cachedResponse) return true;
-  const rawTs = cachedResponse.headers.get(MEDIA_TIMESTAMP_HEADER);
-  if (!rawTs) return true;
-  const cachedAt = Number(rawTs);
-  if (!Number.isFinite(cachedAt) || cachedAt <= 0) return true;
-  return Date.now() - cachedAt > MEDIA_TTL_MS;
-}
-
-async function storeMediaResponse(cache, request, response) {
-  if (!isCacheableMediaResponse(response)) return;
-  try {
-    const stamped = await cloneWithTimestamp(response);
-    await cache.put(request, stamped);
-    await trimCache(MEDIA_CACHE, MAX_MEDIA_ENTRIES);
-  } catch {
-    // Abaikan bila gagal menulis ke CacheStorage
   }
 }
 
@@ -278,7 +232,7 @@ async function handleNetworkFirstShell(request, url) {
         const cached = await cache.match(url.pathname);
         if (cached) return cached;
       } catch {
-        // Lanjut lempar error asli
+        // Lanjut ke respons offline darurat atau lempar error jaringan
       }
     }
     if (url.pathname === '/offline.html') {
@@ -313,40 +267,6 @@ async function handleCacheFirstStatic(request, url) {
   return networkRes;
 }
 
-async function handleStaleWhileRevalidateMedia(event, request) {
-  if (!globalThis.caches) {
-    return globalThis.fetch(request);
-  }
-
-  const cache = await globalThis.caches.open(MEDIA_CACHE);
-  let cached = null;
-  try {
-    cached = await cache.match(request);
-  } catch {
-    cached = null;
-  }
-
-  const fetchAndUpdate = globalThis
-    .fetch(request)
-    .then(async (networkRes) => {
-      if (isCacheableMediaResponse(networkRes)) {
-        await storeMediaResponse(cache, request, networkRes.clone());
-      }
-      return networkRes;
-    })
-    .catch(() => null);
-
-  if (cached && !isMediaExpired(cached)) {
-    event.waitUntil(fetchAndUpdate);
-    return cached;
-  }
-
-  const fresh = await fetchAndUpdate;
-  if (fresh) return fresh;
-  if (cached) return cached;
-  return Response.error();
-}
-
 function isTrustedMessageEvent(event) {
   const sourceUrl = event?.source?.url;
   if (!sourceUrl) return false;
@@ -363,7 +283,7 @@ async function clearUserCaches() {
     const names = await globalThis.caches.keys();
     await Promise.all(
       names.map((name) => {
-        if (name === MEDIA_CACHE || !ALLOWED_CACHES.has(name)) {
+        if (!ALLOWED_CACHES.has(name)) {
           return globalThis.caches.delete(name);
         }
         return Promise.resolve(false);
@@ -393,7 +313,6 @@ globalThis.addEventListener('activate', (event) => {
         );
       }
       await trimCache(STATIC_CACHE, MAX_STATIC_ENTRIES);
-      await trimCache(MEDIA_CACHE, MAX_MEDIA_ENTRIES);
       if (globalThis.clients && typeof globalThis.clients.claim === 'function') {
         await globalThis.clients.claim();
       }
@@ -438,12 +357,6 @@ globalThis.addEventListener('fetch', (event) => {
   }
 
   if (shouldBypass(request, url)) return;
-
-  if (isTrustedAvatarRequest(request, url)) {
-    event.respondWith(handleStaleWhileRevalidateMedia(event, request));
-    return;
-  }
-
   if (url.origin !== globalThis.location.origin) return;
 
   if (request.mode === 'navigate') {

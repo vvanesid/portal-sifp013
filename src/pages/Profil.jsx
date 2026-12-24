@@ -62,13 +62,11 @@ import {
   Vibrate,
   Download,
   Award,
-  MessageSquare,
-  MessagesSquare,
-  ArrowBigUp,
   Smartphone,
   Share,
   LogOut,
   WifiOff,
+  ChevronRight,
 } from 'lucide-react';
 
 const ADMIN_EMAIL = normalizeEmail(
@@ -171,17 +169,7 @@ function getOtpGuardKey(userId, userEmail) {
 }
 
 function isTrustedUploadedAvatarUrl(rawUrl) {
-  const clean = sanitizeAvatarUrl(rawUrl);
-  if (
-      parsed.protocol === 'https:' &&
-      (host === 'i.ibb.co' ||
-        host.endsWith('.ibb.co') ||
-        host === 'i.ibb.co.com' ||
-        host.endsWith('.ibb.co.com'))
-    ) {
-      return parsed.href;
-    }
-  return '';
+  return sanitizeAvatarUrl(rawUrl);
 }
 
 function sanitizeNickname(rawNick) {
@@ -485,7 +473,7 @@ function getInitials(name) {
   return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase() || 'SI';
 }
 
-// Export Kartu Anggota PNG (tanpa email privat maupun kode aktivasi)
+// Export Kartu Anggota PNG (bersih dari email privat, kode aktivasi, dan artefak shadow DOM)
 async function exportStudentIdCardPng({
   kodeKelas,
   avatarUrl,
@@ -627,115 +615,182 @@ const StudentIdCard = memo(function StudentIdCard({
   isAdmin,
   hasProfileChanges,
   uploadingAvatar,
+  exportingCard,
   copiedField,
   onPickAvatar,
+  onExportPng,
   onCopyText,
 }) {
+  const cardRef = useRef(null);
+
+  const handleCardPointerMove = useCallback((e) => {
+    if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const el = cardRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const px = (e.clientX - rect.left) / rect.width;
+    const py = (e.clientY - rect.top) / rect.height;
+    const rotY = (px - 0.5) * 6;
+    const rotX = (0.5 - py) * 5;
+    el.style.transform = `rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`;
+    el.style.setProperty('--holo-x', `${Math.round(px * 100)}%`);
+    el.style.setProperty('--holo-y', `${Math.round(py * 100)}%`);
+  }, []);
+
+  const handleCardPointerLeave = useCallback(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    el.style.transform = 'rotateX(0deg) rotateY(0deg)';
+  }, []);
+
   return (
-    <div className="p-5 rounded-2xl hero-pattern hero-glow-border text-white relative overflow-hidden">
-      <div className="flex items-center justify-between gap-2 pb-3 mb-3.5 border-b border-[#24324B]">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="w-6 h-6 rounded-lg bg-gradient-to-br from-[#38BDF8] to-[#2563EB] p-[1px] shrink-0">
-            <span className="w-full h-full rounded-[7px] bg-[#0F172A] flex items-center justify-center text-[9px] font-black text-[#38BDF8]">
-              SI
-            </span>
-          </span>
-          <span className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#93C5FD] truncate">
-            Kartu Anggota • {kodeKelas}
-          </span>
-        </div>
+    <div className="holo-stage">
+      <div
+        ref={cardRef}
+        onPointerMove={handleCardPointerMove}
+        onPointerLeave={handleCardPointerLeave}
+        className="holo-card-3d glow-rim-card-cyan rounded-2xl"
+      >
+        <div className="p-5 rounded-2xl hero-pattern text-white relative overflow-hidden">
+          <div aria-hidden="true" className="holo-foil-layer" />
 
-        <span className="inline-flex items-center gap-1 text-[9.5px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#16223A] border border-[#334C78] text-[#E0F2FE] shrink-0">
-          <Sparkles className="w-2.5 h-2.5 text-[#38BDF8]" />
-          <span>{isAdmin ? 'Admin' : 'UNPAM'}</span>
-        </span>
-      </div>
-
-      <div className="flex flex-col sm:flex-row items-center gap-4">
-        <div className="relative shrink-0">
-          <SafeAvatar
-            src={avatarUrl}
-            alt={previewName}
-            previewName={namaAsli}
-            enablePreview
-            className="w-20 h-20 rounded-full object-cover border-2 border-[#38BDF8] bg-[#0F172A]"
-            fallback={
-              <div className="w-20 h-20 rounded-full bg-[#162033] text-[#38BDF8] font-extrabold text-2xl flex items-center justify-center border-2 border-[#38BDF8]">
-                {getInitials(previewName)}
-              </div>
-            }
-          />
-
-          <button
-            type="button"
-            onClick={onPickAvatar}
-            disabled={uploadingAvatar}
-            aria-label="Ganti foto profil"
-            title="Ganti foto"
-            className="tactile-btn absolute -bottom-1 -right-1 w-10 h-10 rounded-full bg-[#38BDF8] text-[#090E17] hover:bg-[#7DD3FC] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-60"
-          >
-            {uploadingAvatar ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Camera className="w-4 h-4" />
-            )}
-          </button>
-        </div>
-
-        <div className="text-center sm:text-left min-w-0 flex-1">
-          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-            <h3 className="font-extrabold text-lg truncate text-white">{previewName}</h3>
-            {isVerifiedIdentity && (
-              <span className="inline-flex items-center gap-1 text-[10px] bg-[#0B2A24] text-[#34D399] border border-[#145343] px-2 py-0.5 rounded-full font-extrabold">
-                <BadgeCheck className="w-3 h-3 text-[#34D399]" />
-                <span>Terverifikasi</span>
+          <div className="relative z-10 flex items-center justify-between gap-2 pb-3 mb-3.5 border-b border-[#24324B]">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-6 h-6 rounded-lg bg-gradient-to-br from-[#38BDF8] to-[#2563EB] p-[1px] shrink-0">
+                <span className="w-full h-full rounded-[7px] bg-[#0F172A] flex items-center justify-center text-[9px] font-black text-[#38BDF8]">
+                  SI
+                </span>
               </span>
-            )}
-            {nickname.trim() && (
-              <span className="text-[11px] bg-[#0C2538] text-[#38BDF8] border border-[#154C73] px-2 py-0.5 rounded-full font-bold">
-                @{nickname.trim()}
+              <span className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#93C5FD] truncate">
+                Kartu Anggota · {kodeKelas}
               </span>
-            )}
-            {hasProfileChanges && (
-              <span className="text-[10px] bg-[#FBBF24] text-[#090E17] px-2 py-0.5 rounded-full font-extrabold">
-                Draft
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="inline-flex items-center gap-1 text-[9.5px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#16223A] border border-[#334C78] text-[#E0F2FE]">
+                <Sparkles className="w-2.5 h-2.5 text-[#38BDF8]" />
+                <span>{isAdmin ? 'Admin' : 'UNPAM'}</span>
               </span>
-            )}
+
+              <button
+                type="button"
+                disabled={exportingCard}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onExportPng?.();
+                }}
+                title="Simpan Kartu PNG (tanpa email privat)"
+                aria-label="Simpan Kartu Anggota sebagai gambar PNG"
+                className="w-9 h-9 rounded-full bg-[#16223A] hover:bg-[#1E2E4E] border border-[#334C78] hover:border-[#38BDF8] text-[#7DD3FC] hover:text-white flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-50"
+              >
+                {exportingCard ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
           </div>
 
-          <p className="text-xs text-[#94A3B8] mt-0.5 truncate">{namaAsli}</p>
+          <div className="relative z-10 holo-depth-sm flex flex-col sm:flex-row items-center gap-4">
+            <div className="relative shrink-0">
+              <SafeAvatar
+                src={avatarUrl}
+                alt={previewName}
+                previewName={namaAsli}
+                enablePreview
+                className="w-20 h-20 rounded-full object-cover border-2 border-[#38BDF8] bg-[#0F172A]"
+                fallback={
+                  <div className="w-20 h-20 rounded-full bg-[#162033] text-[#38BDF8] font-extrabold text-2xl flex items-center justify-center border-2 border-[#38BDF8]">
+                    {getInitials(previewName)}
+                  </div>
+                }
+              />
 
-          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mt-2.5 text-[11px]">
-            {nim && (
               <button
                 type="button"
-                onClick={() => onCopyText('nim', String(nim))}
-                aria-label="Salin NIM"
-                className="min-h-[34px] bg-[#1B1F44] hover:bg-[#252B5C] border border-[#373E85] px-2.5 py-1 rounded-lg font-mono text-[#E0E7FF] inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer tabular-nums"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPickAvatar?.();
+                }}
+                disabled={uploadingAvatar}
+                aria-label="Ganti foto profil"
+                title="Ganti foto"
+                className="tactile-btn absolute -bottom-1 -right-1 w-10 h-10 rounded-full bg-[#38BDF8] text-[#090E17] hover:bg-[#7DD3FC] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-60"
               >
-                <span>{nim}</span>
-                {copiedField === 'nim' ? (
-                  <Check className="w-3 h-3 text-[#34D399]" />
+                {uploadingAvatar ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <Copy className="w-3 h-3 text-[#A5B4FC]" />
+                  <Camera className="w-4 h-4" />
                 )}
               </button>
-            )}
-            {email && (
-              <button
-                type="button"
-                onClick={() => onCopyText('email', email)}
-                aria-label="Salin email"
-                className="min-h-[34px] bg-[#16223A] hover:bg-[#1E2E4E] border border-[#24324B] px-2.5 py-1 rounded-lg text-[#CBD5E1] truncate max-w-[230px] inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
-              >
-                <span className="truncate">{email}</span>
-                {copiedField === 'email' ? (
-                  <Check className="w-3 h-3 text-[#34D399] shrink-0" />
-                ) : (
-                  <Copy className="w-3 h-3 text-[#94A3B8] shrink-0" />
+            </div>
+
+            <div className="text-center sm:text-left min-w-0 flex-1">
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                <h3 className="font-extrabold text-lg truncate text-white">{previewName}</h3>
+                {isVerifiedIdentity && (
+                  <span className="inline-flex items-center gap-1 text-[10px] bg-[#0B2A24] text-[#34D399] border border-[#145343] px-2 py-0.5 rounded-full font-extrabold">
+                    <BadgeCheck className="w-3 h-3 text-[#34D399]" />
+                    <span>Terverifikasi</span>
+                  </span>
                 )}
-              </button>
-            )}
+                {nickname.trim() && (
+                  <span className="text-[11px] bg-[#0C2538] text-[#38BDF8] border border-[#154C73] px-2 py-0.5 rounded-full font-bold">
+                    @{nickname.trim()}
+                  </span>
+                )}
+                {hasProfileChanges && (
+                  <span className="text-[10px] bg-[#FBBF24] text-[#090E17] px-2 py-0.5 rounded-full font-extrabold">
+                    Draft
+                  </span>
+                )}
+              </div>
+
+              <p className="text-xs text-[#94A3B8] mt-0.5 truncate">{namaAsli}</p>
+
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mt-2.5 text-[11px]">
+                {nim && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCopyText('nim', String(nim));
+                    }}
+                    aria-label="Salin NIM"
+                    className="min-h-[36px] bg-[#1B1F44] hover:bg-[#252B5C] border border-[#373E85] px-2.5 py-1 rounded-lg font-mono text-[#E0E7FF] inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer tabular-nums"
+                  >
+                    <span>{nim}</span>
+                    {copiedField === 'nim' ? (
+                      <Check className="w-3 h-3 text-[#34D399]" />
+                    ) : (
+                      <Copy className="w-3 h-3 text-[#A5B4FC]" />
+                    )}
+                  </button>
+                )}
+                {email && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCopyText('email', email);
+                    }}
+                    aria-label="Salin email"
+                    className="min-h-[36px] bg-[#16223A] hover:bg-[#1E2E4E] border border-[#24324B] px-2.5 py-1 rounded-lg text-[#CBD5E1] truncate max-w-[230px] inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+                  >
+                    <span className="truncate">{email}</span>
+                    {copiedField === 'email' ? (
+                      <Check className="w-3 h-3 text-[#34D399] shrink-0" />
+                    ) : (
+                      <Copy className="w-3 h-3 text-[#94A3B8] shrink-0" />
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1127,7 +1182,7 @@ function AvatarCropModal({
 
           <p className="mt-2 text-[11px] font-semibold text-[var(--text-muted)] inline-flex items-center gap-1.5 tabular-nums">
             <Move className="w-3 h-3 text-[var(--accent-cyan)]" />
-            <span>Seret / cubit • {rotation}° • 512×512 px</span>
+            <span>Seret / cubit · {rotation}° · 512×512 px</span>
           </p>
         </div>
 
@@ -1244,6 +1299,7 @@ function ProfilContent({
   const portalCtx = usePortalData();
   const aktifSmt = Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
   const patchLocalProfile = portalCtx?.patchLocalProfile;
+  const navigateToRoute = portalCtx?.navigateToRoute;
   const mahasiswaMap = portalCtx?.mahasiswaMap || {};
   const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
 
@@ -1282,6 +1338,7 @@ function ProfilContent({
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
+  const [syncingProfil, setSyncingProfil] = useState(false);
   const [pwaState, setPwaState] = useState(() => readPwaBridgeState());
   const [installingPwa, setInstallingPwa] = useState(false);
 
@@ -1366,7 +1423,7 @@ function ProfilContent({
     };
   }, []);
 
-  // Sinkronisasi status instalasi PWA dari bridge App.jsx
+  // Sinkronisasi status instalasi PWA dari bridge App.jsx (tanpa listener ganda)
   useEffect(() => {
     const handlePwaState = (e) => {
       const detail = e?.detail || readPwaBridgeState();
@@ -1386,16 +1443,18 @@ function ProfilContent({
     triggerHaptic(10);
     setInstallingPwa(true);
     try {
-      const promptFn = window.__SIFP013_PWA__?.promptInstall;
-      if (typeof promptFn === 'function') {
-        await promptFn();
+      const bridge = window.__SIFP013_PWA__;
+      if (pwaState.canInstall && typeof bridge?.promptInstall === 'function') {
+        await bridge.promptInstall();
+      } else if (pwaState.isIosSafari && typeof bridge?.openIosGuide === 'function') {
+        bridge.openIosGuide();
       } else {
         window.dispatchEvent(new CustomEvent('sifp013-pwa-install'));
       }
     } finally {
       if (isMountedRef.current) setInstallingPwa(false);
     }
-  }, [installingPwa]);
+  }, [installingPwa, pwaState.canInstall, pwaState.isIosSafari]);
 
   const handleToggleHaptic = useCallback(() => {
     setHapticEnabled((prev) => {
@@ -1473,6 +1532,7 @@ function ProfilContent({
     if (!isSupabaseConfigured) return;
 
     const seq = ++fetchSeqRef.current;
+    if (isMountedRef.current) setSyncingProfil(true);
 
     try {
       const { data: authData } = await supabase.auth.getUser();
@@ -1517,6 +1577,7 @@ function ProfilContent({
     } finally {
       if (isMountedRef.current && seq === fetchSeqRef.current) {
         setLoading(false);
+        setSyncingProfil(false);
       }
     }
   }, [userId, resolvedIsAdmin, cacheKey]);
@@ -2122,13 +2183,17 @@ function ProfilContent({
   if (loading) {
     return (
       <div className="max-w-2xl mx-auto">
-        <div className="surface-widget rounded-2xl p-5 sm:p-6 space-y-5" aria-hidden="true">
+        <div className="surface-widget rounded-2xl p-5 sm:p-6 space-y-4" aria-hidden="true">
           <div className="flex justify-between items-center gap-3">
-            <div className="h-10 w-40 rounded-xl skeleton-shimmer" />
+            <div className="h-4 w-28 rounded skeleton-shimmer" />
+            <div className="h-4 w-20 rounded-full skeleton-shimmer" />
+          </div>
+          <div className="flex justify-between items-center gap-3">
+            <div className="h-10 w-36 rounded-xl skeleton-shimmer" />
             <div className="h-10 w-44 rounded-xl skeleton-shimmer" />
           </div>
-          <div className="h-36 rounded-2xl skeleton-shimmer" />
-          <div className="h-16 rounded-xl skeleton-shimmer" />
+          <div className="h-44 rounded-2xl skeleton-shimmer" />
+          <div className="skeleton-stat-strip rounded-xl skeleton-shimmer" />
         </div>
       </div>
     );
@@ -2147,6 +2212,24 @@ function ProfilContent({
     passwordBaru.trim() !== konfirmasiPassword.trim();
   const isOtpLocked = otpAttempts >= MAX_OTP_ATTEMPTS;
   const progress = getContributorProgress(contribStats.points);
+
+  const syncStatusMeta = !isOnline
+    ? {
+        label: 'Offline',
+        dotCls: 'bg-[var(--text-muted)]',
+        textCls: 'text-[var(--text-muted)]',
+      }
+    : syncingProfil || savingProfil || uploadingAvatar
+    ? {
+        label: 'Menyinkronkan...',
+        dotCls: 'bg-[var(--status-warning-text)] glow-dot-amber',
+        textCls: 'text-[var(--status-warning-text)]',
+      }
+    : {
+        label: 'Tersinkron',
+        dotCls: 'bg-[var(--status-success-text)] glow-dot-emerald',
+        textCls: 'text-[var(--status-success-text)]',
+      };
 
   const handleExportCardPng = async () => {
     if (exportingCard) return;
@@ -2181,6 +2264,33 @@ function ProfilContent({
         />
 
         <div className="p-4 sm:p-6">
+          {/* Baris Breadcrumb Ringkas + Indikator Status Sinkron */}
+          <div className="flex items-center justify-between gap-2 pb-3 mb-4 border-b border-[var(--border-widget)] text-[11px]">
+            <nav aria-label="Breadcrumb" className="flex items-center gap-1 font-bold min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(8);
+                  navigateToRoute?.('beranda');
+                }}
+                className="text-[var(--text-muted)] hover:text-[var(--accent-royal)] transition-colors duration-150 cursor-pointer"
+              >
+                Beranda
+              </button>
+              <ChevronRight className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+              <span className="text-[var(--text-primary)] truncate">Profil</span>
+            </nav>
+
+            <span
+              role="status"
+              aria-live="polite"
+              className={`inline-flex items-center gap-1.5 font-bold shrink-0 ${syncStatusMeta.textCls}`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full ${syncStatusMeta.dotCls}`} />
+              <span>{syncStatusMeta.label}</span>
+            </span>
+          </div>
+
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
@@ -2191,7 +2301,7 @@ function ProfilContent({
                   Profil
                 </h2>
                 <span className="text-[11px] font-bold text-[var(--accent-cyan)]">
-                  {kodeKelas} • {PORTAL_IDENTITY.shortLabel}
+                  {kodeKelas} · {PORTAL_IDENTITY.shortLabel}
                 </span>
               </div>
             </div>
@@ -2204,7 +2314,7 @@ function ProfilContent({
                 onClick={() => handleSwitchTab('profil')}
                 className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                   activeSubTab === 'profil'
-                    ? 'bg-[var(--accent-royal)] text-white'
+                    ? 'bg-[var(--accent-royal)] text-white glow-density-active'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -2218,7 +2328,7 @@ function ProfilContent({
                 onClick={() => handleSwitchTab('pengaturan')}
                 className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                   activeSubTab === 'pengaturan'
-                    ? 'bg-[var(--accent-royal)] text-white'
+                    ? 'bg-[var(--accent-royal)] text-white glow-density-active'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -2250,31 +2360,14 @@ function ProfilContent({
                 isAdmin={resolvedIsAdmin}
                 hasProfileChanges={hasProfileChanges}
                 uploadingAvatar={uploadingAvatar}
+                exportingCard={exportingCard}
                 copiedField={copiedField}
                 onPickAvatar={handleTriggerPickAvatar}
+                onExportPng={handleExportCardPng}
                 onCopyText={handleCopyText}
               />
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  PNG tanpa email privat atau kode aktivasi.
-                </span>
-                <button
-                  type="button"
-                  disabled={exportingCard}
-                  onClick={handleExportCardPng}
-                  className="btn-ghost min-h-[40px] px-3.5 py-1.5 text-xs shrink-0"
-                >
-                  {exportingCard ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-royal)]" />
-                  ) : (
-                    <Download className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
-                  )}
-                  <span>Simpan Kartu PNG</span>
-                </button>
-              </div>
-
-              {/* Ringkasan Kontribusi Forum Pribadi */}
+              {/* Ringkasan Kontribusi Forum Pribadi + Strip Statistik Horizontal 1 Baris (flex divide-x) */}
               <div className="surface-sub p-4 rounded-xl space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <ContributorBadge
@@ -2293,7 +2386,9 @@ function ProfilContent({
                   <div className="space-y-1">
                     <div className="w-full neu-track rounded-full h-1.5">
                       <div
-                        className={`bg-gradient-to-r ${progress.tier.barClass} h-1.5 rounded-full transition-all duration-300`}
+                        className={`bg-gradient-to-r ${progress.tier.barClass} h-1.5 rounded-full transition-all duration-300 ${
+                          progress.progressPct > 0 ? 'glow-progress-tip' : ''
+                        }`}
                         style={{ width: `${progress.progressPct}%` }}
                       />
                     </div>
@@ -2308,34 +2403,38 @@ function ProfilContent({
                   </div>
                 )}
 
-                <div className="grid grid-cols-4 gap-2 text-center">
-                  <div className="bg-[var(--surface-1)] border border-[var(--border-widget)] rounded-xl p-2">
-                    <MessagesSquare className="w-3.5 h-3.5 text-[var(--accent-cyan)] mx-auto mb-0.5" />
-                    <p className="text-xs font-black text-[var(--text-primary)] tabular-nums">
+                <div className="flex divide-x divide-[var(--border-widget)] rounded-xl bg-[var(--surface-1)] border border-[var(--border-widget)] py-2 text-center">
+                  <div className="min-w-0 flex-1 px-1">
+                    <p className="text-xs sm:text-sm font-black text-[var(--text-primary)] tabular-nums leading-tight">
                       {contribStats.threadsCount}
                     </p>
-                    <p className="text-[10px] text-[var(--text-muted)]">Diskusi</p>
+                    <p className="text-[10px] font-semibold text-[var(--text-muted)] truncate mt-0.5">
+                      Diskusi
+                    </p>
                   </div>
-                  <div className="bg-[var(--surface-1)] border border-[var(--border-widget)] rounded-xl p-2">
-                    <MessageSquare className="w-3.5 h-3.5 text-[var(--accent-indigo)] mx-auto mb-0.5" />
-                    <p className="text-xs font-black text-[var(--text-primary)] tabular-nums">
+                  <div className="min-w-0 flex-1 px-1">
+                    <p className="text-xs sm:text-sm font-black text-[var(--text-primary)] tabular-nums leading-tight">
                       {contribStats.repliesCount}
                     </p>
-                    <p className="text-[10px] text-[var(--text-muted)]">Balasan</p>
+                    <p className="text-[10px] font-semibold text-[var(--text-muted)] truncate mt-0.5">
+                      Balasan
+                    </p>
                   </div>
-                  <div className="bg-[var(--surface-1)] border border-[var(--border-widget)] rounded-xl p-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[var(--status-success-text)] mx-auto mb-0.5" />
-                    <p className="text-xs font-black text-[var(--text-primary)] tabular-nums">
+                  <div className="min-w-0 flex-1 px-1">
+                    <p className="text-xs sm:text-sm font-black text-[var(--text-primary)] tabular-nums leading-tight">
                       {contribStats.solvedCount}
                     </p>
-                    <p className="text-[10px] text-[var(--text-muted)]">Solusi</p>
+                    <p className="text-[10px] font-semibold text-[var(--text-muted)] truncate mt-0.5">
+                      Solusi
+                    </p>
                   </div>
-                  <div className="bg-[var(--surface-1)] border border-[var(--border-widget)] rounded-xl p-2">
-                    <ArrowBigUp className="w-3.5 h-3.5 text-[var(--accent-royal)] mx-auto mb-0.5" />
-                    <p className="text-xs font-black text-[var(--text-primary)] tabular-nums">
+                  <div className="min-w-0 flex-1 px-1">
+                    <p className="text-xs sm:text-sm font-black text-[var(--text-primary)] tabular-nums leading-tight">
                       {contribStats.likesCount}
                     </p>
-                    <p className="text-[10px] text-[var(--text-muted)]">Dukungan</p>
+                    <p className="text-[10px] font-semibold text-[var(--text-muted)] truncate mt-0.5">
+                      Dukungan
+                    </p>
                   </div>
                 </div>
               </div>
@@ -2346,7 +2445,7 @@ function ProfilContent({
                     Foto Profil
                   </span>
                   <span className="text-[11px] text-[var(--text-muted)]">
-                    JPG / PNG / WebP • Maks. 10 MB • 1:1
+                    JPG / PNG / WebP · Maks. 10 MB · 1:1
                   </span>
                 </div>
 
@@ -2501,7 +2600,7 @@ function ProfilContent({
           {/* TAB 2: KEAMANAN & PREFERENSI */}
           {activeSubTab === 'pengaturan' && (
             <div className="space-y-5 animate-fade-in">
-              {/* Kartu Instalasi Aplikasi PWA */}
+              {/* Baris Status & Instalasi Aplikasi PWA (terhubung ke state terpusat App.jsx) */}
               <div className="surface-sub p-4 rounded-xl space-y-2.5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -2515,7 +2614,7 @@ function ProfilContent({
                       <span className="text-[11px] text-[var(--text-muted)] block truncate">
                         {pwaState.isInstalled
                           ? 'Berjalan dalam mode aplikasi'
-                          : 'Akses cepat dari layar utama'}
+                          : 'Buka cepat dari layar utama'}
                       </span>
                     </div>
                   </div>
@@ -2525,7 +2624,7 @@ function ProfilContent({
                       <BadgeCheck className="w-3.5 h-3.5" />
                       <span>Sudah terinstal</span>
                     </span>
-                  ) : pwaState.canInstall ? (
+                  ) : pwaState.canInstall || pwaState.isIosSafari ? (
                     <button
                       type="button"
                       disabled={installingPwa}

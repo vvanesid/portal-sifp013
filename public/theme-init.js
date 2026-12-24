@@ -5,16 +5,26 @@
     var prefersDark =
       window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
     var theme = saved === 'dark' || saved === 'light' ? saved : prefersDark ? 'dark' : 'light';
+    var isDark = theme === 'dark';
+    var bgHex = isDark ? '#050914' : '#E8F0FA';
     var root = document.documentElement;
+
     root.classList.add('portal-preload');
-    if (theme === 'dark') {
+    if (isDark) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
     root.setAttribute('data-theme', theme);
     root.style.colorScheme = theme;
-    root.style.backgroundColor = theme === 'dark' ? '#060A14' : '#F3F7FC';
+    root.style.backgroundColor = bgHex;
+
+    var metas = document.querySelectorAll('meta[name="theme-color"]');
+    for (var i = 0; i < metas.length; i += 1) {
+      if (!metas[i].hasAttribute('media')) {
+        metas[i].setAttribute('content', bgHex);
+      }
+    }
 
     // Pengaman: pastikan kelas preload selalu dilepas meski bundle gagal dimuat
     window.setTimeout(function releasePreloadFallback() {

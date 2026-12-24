@@ -3,7 +3,6 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { usePortalData } from '../context/PortalContext';
 import {
   PORTAL_EVENTS,
-  copyToClipboard,
   createActionRateLimiter,
   createDebouncedFn,
   onPortalEvent,
@@ -12,6 +11,8 @@ import {
   removeStorageKey,
   sanitizeHttpUrl,
   sanitizePlainText,
+  shareContent,
+  triggerHaptic,
   withTransientRetry,
   writeStorageJson,
 } from '../utils/portalUtils';
@@ -23,7 +24,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Clock,
   ExternalLink,
   MapPin,
   Presentation,
@@ -35,26 +35,12 @@ import {
 
 const SEMINAR_CACHE_KEY = 'sifp013_seminar_beranda_v3';
 const LEGACY_SEMINAR_CACHE_KEY = 'sifp013_seminar_beranda_v2';
-const HAPTIC_PREF_KEY = 'sifp013_haptic_enabled';
 const SEMINAR_EVENT_NAME = PORTAL_EVENTS.SEMINAR_UPDATED || 'sifp013-seminar-updated';
 const SEMINAR_SELECT_COLUMNS =
   'id, judul, kategori, pembicara, lokasi, waktu_mulai, waktu_selesai, deskripsi, link_daftar, created_at';
 const STRICT_MODE_JOIN_DELAY_MS = 60;
 const BENEFIT_KEYWORD_RE =
   /(sertifikat|e-sertifikat|kak|poin|skpi|doorprize|gratis|free|snack|konsumsi|modul|materi|networking|relasi|merchandise|hadiah)/i;
-
-function triggerSafeHaptic(duration = 10) {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
-  if (typeof navigator.vibrate !== 'function') return;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-  try {
-    const saved = window.localStorage.getItem(HAPTIC_PREF_KEY);
-    if (saved === 'false') return;
-    navigator.vibrate(duration);
-  } catch {
-    // Abaikan jika browser membatasi akses vibrate/storage
-  }
-}
 
 function parseValidDate(raw) {
   if (!raw) return null;
@@ -102,9 +88,9 @@ function formatPembicaraSummary(rawPembicara) {
     .join(', ');
 }
 
-function extractBenefitChips(deskripsi) {
+function extractBenefitSummary(deskripsi) {
   const clean = sanitizePlainText(deskripsi || '', { maxLen: 260 });
-  if (!clean) return { chips: [], remainingText: '' };
+  if (!clean) return { benefits: [], remainingText: '' };
 
   const segments = clean
     .split(/[•|,;\n]+/)
@@ -112,22 +98,22 @@ function extractBenefitChips(deskripsi) {
     .filter(Boolean);
 
   if (segments.length >= 2) {
-    const chips = [];
+    const benefits = [];
     const rest = [];
     for (let i = 0; i < segments.length; i += 1) {
       const seg = segments[i];
-      if (seg.length <= 28 && BENEFIT_KEYWORD_RE.test(seg) && chips.length < 4) {
-        chips.push(seg);
+      if (seg.length <= 28 && BENEFIT_KEYWORD_RE.test(seg) && benefits.length < 3) {
+        benefits.push(seg);
       } else {
         rest.push(seg);
       }
     }
-    if (chips.length > 0) {
-      return { chips, remainingText: rest.join(' • ') };
+    if (benefits.length > 0) {
+      return { benefits, remainingText: rest.join(' · ') };
     }
   }
 
-  return { chips: [], remainingText: clean };
+  return { benefits: [], remainingText: clean };
 }
 
 function normalizeSeminarRow(row) {
@@ -349,6 +335,10 @@ export default function SeminarBerandaWidget({
       }
     };
 
+    const handlePullRefresh = () => {
+      void fetchSeminars(true);
+    };
+
     const handleStorageSync = (e) => {
       if (e.key === SEMINAR_CACHE_KEY && isMountedRef.current) {
         setSeminars(readSeminarCache());
@@ -357,6 +347,7 @@ export default function SeminarBerandaWidget({
 
     document.addEventListener('visibilitychange', handleResume, { passive: true });
     window.addEventListener('pageshow', handleResume, { passive: true });
+    window.addEventListener('sifp013-pull-refresh', handlePullRefresh);
     window.addEventListener('storage', handleStorageSync);
 
     return () => {
@@ -367,6 +358,7 @@ export default function SeminarBerandaWidget({
       unsubKegiatanEvent();
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('pageshow', handleResume);
+      window.removeEventListener('sifp013-pull-refresh', handlePullRefresh);
       window.removeEventListener('storage', handleStorageSync);
       if (channel) {
         supabase.removeChannel(channel);
@@ -440,7 +432,7 @@ export default function SeminarBerandaWidget({
     swipeStartRef.current = { x: null, y: null, dragging: false };
 
     if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-      triggerSafeHaptic(8);
+      triggerHaptic(8);
       if (dx < 0) {
         goSlide(safeSlideIndex + 1);
       } else {
@@ -458,46 +450,35 @@ export default function SeminarBerandaWidget({
 
   const handleShareOrCopyInfo = useCallback(
     async (item) => {
-      triggerSafeHaptic(10);
+      triggerHaptic(10);
       const badge = getSeminarBadge(item.waktu_mulai, item.waktu_selesai, nowTimestamp);
       const jamRange = formatTimeRangeWib(item.waktu_mulai, item.waktu_selesai);
-      const lines = [`*INFO ${item.kategori.toUpperCase()}: ${item.judul}*`];
+      const lines = [`INFO ${item.kategori.toUpperCase()}: ${item.judul}`];
       if (item.pembicara_text) lines.push(`Pembicara: ${item.pembicara_text}`);
       lines.push(`Tanggal: ${badge.formatted}${jamRange ? ` (${jamRange})` : ''}`);
       lines.push(`Lokasi: ${item.lokasi}`);
       if (item.link_daftar) lines.push(`Daftar: ${item.link_daftar}`);
 
       const shareText = lines.join('\n');
-      const shareUrl = item.link_daftar || (typeof window !== 'undefined' ? window.location.origin : '');
+      const shareUrl =
+        item.link_daftar || (typeof window !== 'undefined' ? window.location.origin : '');
 
-      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-        try {
-          await navigator.share({
-            title: `${item.kategori}: ${item.judul}`,
-            text: shareText,
-            ...(shareUrl ? { url: shareUrl } : {}),
-          });
-          return;
-        } catch (err) {
-          if (err && err.name === 'AbortError') {
-            return;
-          }
-          // Lanjut ke fallback salin clipboard bila Web Share gagal
-        }
+      const res = await shareContent({
+        title: `${item.kategori}: ${item.judul}`,
+        text: shareText,
+        url: shareUrl,
+      });
+
+      if (res.method === 'clipboard' && res.ok) {
+        setCopiedId(item.id);
+        showAlert?.('Info seminar tersalin.', 'sukses');
+        if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => {
+          if (isMountedRef.current) setCopiedId('');
+        }, 2000);
+      } else if (res.method === 'failed') {
+        showAlert?.('Gagal membagikan.', 'error');
       }
-
-      const ok = await copyToClipboard(shareText);
-      if (!ok) {
-        showAlert?.('Gagal menyalin.', 'error');
-        return;
-      }
-
-      setCopiedId(item.id);
-      showAlert?.('Info seminar tersalin.', 'sukses');
-      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = window.setTimeout(() => {
-        if (isMountedRef.current) setCopiedId('');
-      }, 2000);
     },
     [nowTimestamp, showAlert]
   );
@@ -509,32 +490,36 @@ export default function SeminarBerandaWidget({
   const activeItem = upcomingSeminars[safeSlideIndex] || null;
 
   return (
-    <section className="surface-widget rounded-2xl p-4 sm:p-6 space-y-4 animate-fade-in">
+    <section
+      className={`surface-widget rounded-2xl p-4 sm:p-5 space-y-3.5 animate-fade-in ${
+        activeItem ? 'border-beam-card' : ''
+      }`}
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
-            <Presentation className="w-5 h-5" />
+          <div className="w-9 h-9 rounded-xl badge-info flex items-center justify-center shrink-0">
+            <Presentation className="w-4 h-4" />
           </div>
           <div className="flex items-center gap-1.5 min-w-0">
-            <h3 className="text-base font-extrabold text-[var(--text-primary)] truncate">
+            <h3 className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] truncate">
               Seminar
             </h3>
             {hasStack && (
-              <span className="badge-indigo text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums shrink-0">
-                {safeSlideIndex + 1}/{upcomingSeminars.length}
+              <span className="text-[11px] font-bold text-[var(--text-muted)] tabular-nums shrink-0">
+                · {safeSlideIndex + 1}/{upcomingSeminars.length}
               </span>
             )}
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {hasStack && (
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => goSlide(safeSlideIndex - 1)}
                 aria-label="Seminar sebelumnya"
-                className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -542,7 +527,7 @@ export default function SeminarBerandaWidget({
                 type="button"
                 onClick={() => goSlide(safeSlideIndex + 1)}
                 aria-label="Seminar berikutnya"
-                className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -553,7 +538,7 @@ export default function SeminarBerandaWidget({
             <button
               type="button"
               onClick={onOpenAll}
-              className="group inline-flex items-center gap-1 min-h-[40px] text-xs font-bold text-[var(--accent-royal)] hover:underline px-2.5 py-1.5 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer"
+              className="group inline-flex items-center gap-1 min-h-[38px] text-xs font-bold text-[var(--accent-royal)] hover:underline px-2 py-1.5 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer"
             >
               <span>Semua</span>
               <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -566,10 +551,10 @@ export default function SeminarBerandaWidget({
             disabled={refreshing}
             aria-label="Segarkan agenda seminar"
             title="Segarkan agenda seminar"
-            className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
+            className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw
-              className={`w-4 h-4 ${refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''}`}
+              className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''}`}
             />
           </button>
         </div>
@@ -582,7 +567,7 @@ export default function SeminarBerandaWidget({
       )}
 
       {loading ? (
-        <div className="space-y-3" aria-hidden="true">
+        <div className="space-y-2.5" aria-hidden="true">
           <div className="surface-sub p-4 rounded-xl space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="h-4 w-16 rounded-full skeleton-shimmer" />
@@ -621,33 +606,32 @@ export default function SeminarBerandaWidget({
             const badgeCls = isLive
               ? 'badge-success'
               : isUrgent
-              ? 'badge-danger badge-urgent-pulse'
+              ? 'badge-danger glow-badge-urgent-rose badge-urgent-pulse'
               : badge.tone === 'soon'
               ? 'badge-warning'
               : badge.tone === 'past'
               ? 'bg-[var(--bg-muted)] text-[var(--text-muted)] border border-[var(--border-widget)]'
               : 'badge-royal';
 
-            const { chips: benefitChips, remainingText } = extractBenefitChips(
-              activeItem.deskripsi
-            );
+            const { benefits, remainingText } = extractBenefitSummary(activeItem.deskripsi);
             const isLongSpeaker = activeItem.pembicara_text.length > 42;
             const isSpeakerExpanded = Boolean(expandedSpeakers[activeItem.id]);
 
             return (
               <article
                 key={activeItem.id}
-                className={`relative z-10 surface-sub p-4 rounded-xl overflow-hidden flex flex-col gap-3 transition-colors duration-150 ${
+                className={`relative z-10 surface-sub p-3.5 sm:p-4 rounded-xl overflow-hidden flex flex-col gap-2.5 transition-colors duration-150 ${
                   slideDir === 'right' ? 'animate-slide-in-right' : 'animate-slide-in-left'
                 } ${
                   isLive
-                    ? 'border-[var(--status-success-border)] border-l-[3px] border-l-[var(--status-success-text)]'
+                    ? 'glow-status-live border-[var(--status-success-border)]'
                     : isUrgent
                     ? 'border-[var(--status-danger-border)] border-l-[3px] border-l-[var(--status-danger-text)]'
                     : 'hover:border-[var(--accent-royal-border)]'
                 }`}
               >
                 <div className="space-y-1.5 min-w-0">
+                  {/* Maks. 2 pill utama: Kategori + Status Waktu */}
                   <div className="flex items-center justify-between gap-2">
                     <span className="badge-indigo text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full">
                       {activeItem.kategori}
@@ -657,7 +641,7 @@ export default function SeminarBerandaWidget({
                       className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 tabular-nums ${badgeCls}`}
                     >
                       {isLive && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-success-text)]" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-success-text)] glow-dot-emerald" />
                       )}
                       <span>{badge.label}</span>
                     </span>
@@ -667,18 +651,11 @@ export default function SeminarBerandaWidget({
                     {activeItem.judul}
                   </h4>
 
-                  {benefitChips.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      {benefitChips.map((chip) => (
-                        <span
-                          key={chip}
-                          className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--surface-1)] text-[var(--text-secondary)] border border-[var(--border-widget)]"
-                        >
-                          <Sparkles className="w-2.5 h-2.5 text-[var(--accent-cyan)] shrink-0" />
-                          <span>{chip}</span>
-                        </span>
-                      ))}
-                    </div>
+                  {benefits.length > 0 && (
+                    <p className="text-[11px] font-semibold text-[var(--accent-cyan)] inline-flex items-center gap-1 flex-wrap">
+                      <Sparkles className="w-3 h-3 shrink-0" />
+                      <span>{benefits.join(' · ')}</span>
+                    </p>
                   )}
 
                   {remainingText && (
@@ -687,7 +664,8 @@ export default function SeminarBerandaWidget({
                     </p>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)] pt-1">
+                  {/* Metadata sekunder polos bertitik (·) + tabular-nums */}
+                  <div className="space-y-1 text-xs text-[var(--text-secondary)] pt-0.5">
                     {activeItem.pembicara_text && (
                       <div className="w-full flex items-start justify-between gap-1.5 min-w-0">
                         <span
@@ -722,22 +700,23 @@ export default function SeminarBerandaWidget({
                       </div>
                     )}
 
-                    <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
-                      <Calendar className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-                      <span>{badge.formatted}</span>
-                    </span>
-
-                    {jamRange && (
-                      <span className="pill-time text-[11px] font-bold px-2 py-0.5 rounded-lg inline-flex items-center gap-1">
-                        <Clock className="w-3 h-3 shrink-0" />
-                        <span>{jamRange}</span>
+                    <p className="text-[11.5px] text-[var(--text-muted)] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                      <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
+                        <Calendar className="w-3 h-3 text-[var(--accent-cyan)] shrink-0" />
+                        <span>{badge.formatted}</span>
                       </span>
-                    )}
-
-                    <span className="badge-indigo text-[10.5px] font-bold px-2 py-0.5 rounded-md inline-flex items-center gap-1">
-                      <MapPin className="w-3 h-3 shrink-0" />
-                      <span>{activeItem.lokasi}</span>
-                    </span>
+                      {jamRange && (
+                        <>
+                          <span>·</span>
+                          <span>{jamRange}</span>
+                        </>
+                      )}
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-1 truncate">
+                        <MapPin className="w-3 h-3 shrink-0" />
+                        <span>{activeItem.lokasi}</span>
+                      </span>
+                    </p>
                   </div>
                 </div>
 
@@ -767,7 +746,7 @@ export default function SeminarBerandaWidget({
                     <a
                       href={activeItem.link_daftar}
                       target="_blank"
-                      rel="noopener noreferrer nofollow"
+                      rel="noopener noreferrer"
                       className="btn-primary tactile-btn min-h-[40px] px-4 py-2 text-xs whitespace-nowrap"
                     >
                       <span>Daftar</span>

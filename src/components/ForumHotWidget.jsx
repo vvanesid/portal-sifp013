@@ -13,6 +13,7 @@ import {
   resolveCanonicalDisplayName,
   sanitizeAvatarUrl,
   sanitizePlainText,
+  triggerHaptic,
   withTransientRetry,
   writeStorageJson,
 } from '../utils/portalUtils';
@@ -53,25 +54,11 @@ const FULL_FORUM_CACHE_KEY_V3 = 'sifp013_forum_cache_v3';
 const FULL_FORUM_CACHE_KEY_V2 = 'sifp013_forum_cache_v2';
 const LEGACY_FORUM_CACHE_KEY = 'sifp013_forum_cache_v1';
 const SOLUTIONS_STORAGE_KEY = 'sifp013_forum_solutions_v1';
-const HAPTIC_PREF_KEY = 'sifp013_haptic_enabled';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const STRICT_MODE_JOIN_DELAY_MS = 60;
 const THREAD_SELECT_COLUMNS =
   'id, author_email, author_name, kategori, semester, matkul, judul, konten, upvotes, is_pinned, is_locked, solution_comment_id, link_lampiran, created_at, is_anonymous, is_mention_only, mentioned_emails';
 const EMPTY_MAP = {};
-
-function triggerSafeHaptic(duration = 8) {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
-  if (typeof navigator.vibrate !== 'function') return;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-  try {
-    const saved = window.localStorage.getItem(HAPTIC_PREF_KEY);
-    if (saved === 'false') return;
-    navigator.vibrate(duration);
-  } catch {
-    // Abaikan jika browser membatasi akses vibrate/storage
-  }
-}
 
 function normalizeEmailArray(rawArr) {
   if (!Array.isArray(rawArr)) return [];
@@ -217,6 +204,42 @@ function formatReplyTitle(count) {
   return count === 0 ? 'Belum ada komentar' : `${count} komentar`;
 }
 
+function getHotRowAccentClasses({
+  thread,
+  isSolved,
+  isPrivateMention,
+  isModPost,
+  openCanvas,
+}) {
+  // Garis aksen hanya mengikuti status utas (bukan sidik penulis) sehingga postingan anonim tetap terlindungi
+  let stripeCls = '';
+  if (isPrivateMention) {
+    stripeCls = 'glow-accent-left glow-stripe-indigo';
+  } else if (isModPost || thread.is_pinned) {
+    stripeCls = 'glow-accent-left glow-stripe-rose';
+  } else if (isSolved) {
+    stripeCls = 'glow-accent-left glow-stripe-emerald';
+  } else if (normalizeForumCategory(thread.kategori) === 'Berbagi Info') {
+    stripeCls = 'glow-accent-left glow-stripe-cyan';
+  }
+
+  let tintCls = openCanvas
+    ? 'open-canvas-item bg-transparent hover:bg-[var(--surface-sub)]/60 rounded-xl'
+    : 'bg-transparent hover:bg-[var(--surface-sub)]';
+
+  if (isPrivateMention) {
+    tintCls = openCanvas
+      ? 'open-canvas-item forum-card-special-private rounded-xl'
+      : 'forum-card-special-private hover:bg-[var(--surface-sub)]';
+  } else if (isModPost) {
+    tintCls = openCanvas
+      ? 'open-canvas-item forum-card-special-mod rounded-xl'
+      : 'forum-card-special-mod hover:bg-[var(--surface-sub)]';
+  }
+
+  return { stripeCls, tintCls };
+}
+
 function ForumHotWidget({
   onOpenThread,
   onQuickPreview,
@@ -226,6 +249,7 @@ function ForumHotWidget({
   viewAllLabel = 'Semua',
   limit = 3,
   variant = 'default',
+  openCanvas = false,
   isGuest: isGuestProp,
   externalThreads,
   externalComments,
@@ -242,6 +266,7 @@ function ForumHotWidget({
 
   const hasExternalData = Array.isArray(externalThreads);
   const isSidebar = variant === 'sidebar';
+  const useOpenCanvas = Boolean(openCanvas && !isSidebar);
   const widgetTitle = 'Terhangat';
   const headerAction = onViewAll || onOpenForum;
 
@@ -488,6 +513,10 @@ function ForumHotWidget({
       }
     };
 
+    const handlePullRefresh = () => {
+      void fetchHotForumData();
+    };
+
     const handleStorage = (e) => {
       if (
         e.key === HOT_FORUM_CACHE_KEY ||
@@ -507,6 +536,7 @@ function ForumHotWidget({
 
     document.addEventListener('visibilitychange', handleResume, { passive: true });
     window.addEventListener('pageshow', handleResume, { passive: true });
+    window.addEventListener('sifp013-pull-refresh', handlePullRefresh);
     window.addEventListener('storage', handleStorage);
 
     return () => {
@@ -518,6 +548,7 @@ function ForumHotWidget({
       unsubAnggotaEvent();
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('pageshow', handleResume);
+      window.removeEventListener('sifp013-pull-refresh', handlePullRefresh);
       window.removeEventListener('storage', handleStorage);
       if (channel) {
         supabase.removeChannel(channel);
@@ -637,7 +668,7 @@ function ForumHotWidget({
   );
 
   const handleSelectKategori = useCallback((kat) => {
-    triggerSafeHaptic(8);
+    triggerHaptic(8);
     setSelectedKategori(kat);
   }, []);
 
@@ -671,12 +702,18 @@ function ForumHotWidget({
     }
   }, [onOpenLogin, portalData, headerAction]);
 
-  const skeletonRows = (
+  const skeletonRows = useOpenCanvas ? (
+    <div className="space-y-2 pt-1" aria-hidden="true">
+      <div className="skeleton-open-row w-full rounded-xl skeleton-shimmer" />
+      <div className="skeleton-open-row w-full rounded-xl skeleton-shimmer" />
+      <div className="skeleton-open-row w-full rounded-xl skeleton-shimmer" />
+    </div>
+  ) : (
     <div className="divide-y divide-[var(--border-widget)]" aria-hidden="true">
       {[1, 2, 3].map((idx) => (
         <div
           key={idx}
-          className={`${isSidebar ? 'px-3.5 py-2.5' : 'px-4 sm:px-5 py-3.5'} flex items-start gap-2.5`}
+          className={`${isSidebar ? 'px-3.5 py-2.5' : 'px-4 sm:px-5 py-3'} flex items-start gap-2.5`}
         >
           <div className="w-7 h-7 rounded-full skeleton-shimmer shrink-0" />
           <div className="flex-1 min-w-0 space-y-2">
@@ -691,6 +728,18 @@ function ForumHotWidget({
 
   // Shimmer ringan saat status autentikasi awal belum selesai (hindari flicker terkunci -> terbuka)
   if (isAuthChecking) {
+    if (useOpenCanvas) {
+      return (
+        <section className="open-canvas-collapse-row animate-fade-in" aria-hidden="true">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <div className="w-4 h-4 rounded skeleton-shimmer shrink-0" />
+            <div className="h-3.5 w-40 rounded skeleton-shimmer" />
+          </div>
+          <div className="h-3.5 w-14 rounded skeleton-shimmer shrink-0" />
+        </section>
+      );
+    }
+
     return (
       <section className="surface-widget rounded-2xl overflow-hidden animate-fade-in">
         <div
@@ -712,11 +761,36 @@ function ForumHotWidget({
     );
   }
 
-  // LOCKED STATE UNTUK MODE TAMU (TIDAK ADA KUERI ATAU CUPLIKAN THREAD)
+  // LOCKED STATE UNTUK MODE TAMU (NOL KUERI & NOL CUPLIKAN THREAD)
   if (!isLoggedIn) {
+    if (useOpenCanvas) {
+      return (
+        <section className="open-canvas-collapse-row animate-fade-in">
+          <div className="flex items-center gap-2 min-w-0">
+            <Lock className="w-4 h-4 text-[var(--accent-royal)] shrink-0" />
+            <span className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
+              Forum
+            </span>
+            <span className="text-xs text-[var(--text-muted)] truncate">
+              · Terkunci untuk Mode Tamu
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleGoLogin}
+            className="group inline-flex items-center gap-1 min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-bold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <span>Masuk</span>
+            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+          </button>
+        </section>
+      );
+    }
+
     return (
       <section className="surface-widget rounded-2xl overflow-hidden animate-fade-in">
-        <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-widget)] flex items-center justify-between gap-2">
+        <div className="px-4 sm:px-5 py-3 border-b border-[var(--border-widget)] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
               <Flame className="w-3.5 h-3.5" />
@@ -731,51 +805,82 @@ function ForumHotWidget({
           </span>
         </div>
 
-        <div className="p-5 sm:p-6 text-center space-y-3">
-          <div className="w-12 h-12 clay-icon badge-royal flex items-center justify-center mx-auto">
-            <Lock className="w-5 h-5" />
-          </div>
-          <div className="space-y-1 max-w-xs mx-auto">
-            <h4 className="text-sm font-extrabold text-[var(--text-primary)]">
-              Forum Terkunci
-            </h4>
-            <p className="text-xs text-[var(--text-secondary)]">
+        <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Lock className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+            <span className="text-xs font-semibold text-[var(--text-secondary)] truncate">
               Masuk untuk membuka forum.
-            </p>
+            </span>
           </div>
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={handleGoLogin}
-              className="btn-primary tactile-btn min-h-[42px] px-4 py-2 text-xs rounded-full"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>Masuk</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={handleGoLogin}
+            className="btn-primary tactile-btn min-h-[40px] px-3.5 py-1.5 text-xs rounded-full shrink-0"
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            <span>Masuk</span>
+          </button>
         </div>
       </section>
     );
   }
 
+  // Adaptive Collapse 1-baris bila mode Open Canvas dan belum ada diskusi sama sekali
+  if (useOpenCanvas && !loading && activeThreadsSource.length === 0 && selectedKategori === 'Semua') {
+    return (
+      <section className="open-canvas-collapse-row animate-fade-in">
+        <div className="flex items-center gap-2 min-w-0">
+          <Flame className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+          <span className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
+            {widgetTitle}
+          </span>
+          <span className="text-xs text-[var(--text-muted)] truncate">
+            · Belum ada diskusi
+          </span>
+        </div>
+
+        {headerAction && (
+          <button
+            type="button"
+            onClick={headerAction}
+            className="group inline-flex items-center gap-1 min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-bold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <span>Forum</span>
+            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+          </button>
+        )}
+      </section>
+    );
+  }
+
+  const wrapperCls = useOpenCanvas
+    ? 'open-canvas-section animate-fade-in'
+    : 'surface-widget rounded-2xl overflow-hidden animate-fade-in';
+
+  const headerCls = useOpenCanvas
+    ? 'pb-2.5 flex items-center justify-between gap-3 sm:gap-4'
+    : `${
+        isSidebar ? 'px-4 py-3' : 'px-4 sm:px-5 py-3.5'
+      } border-b border-[var(--border-widget)] flex items-center justify-between gap-3 sm:gap-4`;
+
   return (
-    <section className="surface-widget rounded-2xl overflow-hidden animate-fade-in">
-      {/* Header Kompak dengan jarak aman antara tab kategori dan tombol Forum -> */}
-      <div
-        className={`${
-          isSidebar ? 'px-4 py-3' : 'px-4 sm:px-5 py-3.5'
-        } border-b border-[var(--border-widget)] flex items-center justify-between gap-3 sm:gap-4`}
-      >
+    <section className={wrapperCls}>
+      {/* Header Kompak dengan jarak aman antara tab kategori dan tautan Forum -> */}
+      <div className={headerCls}>
         <div className="flex items-center gap-2 shrink-0">
-          <div className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
-            <Flame className="w-3.5 h-3.5" />
-          </div>
-          <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] whitespace-nowrap">
+          {useOpenCanvas ? (
+            <Flame className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
+          ) : (
+            <div className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
+              <Flame className="w-3.5 h-3.5" />
+            </div>
+          )}
+          <h3 className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] whitespace-nowrap">
             {widgetTitle}
           </h3>
         </div>
 
-        <div className="flex items-center gap-3 min-w-0 justify-end">
+        <div className="flex items-center gap-2.5 min-w-0 justify-end">
           {!isSidebar && activeThreadsSource.length > 0 && (
             <div
               className="hidden xl:inline-flex segmented-control max-w-full overflow-x-auto no-scrollbar"
@@ -790,9 +895,9 @@ function ForumHotWidget({
                     type="button"
                     aria-pressed={active}
                     onClick={() => handleSelectKategori(kat)}
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
                       active
-                        ? 'bg-[var(--accent-royal)] text-white'
+                        ? 'bg-[var(--accent-royal)] text-white glow-density-active'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -807,7 +912,7 @@ function ForumHotWidget({
             <button
               type="button"
               onClick={headerAction}
-              className="group inline-flex items-center gap-1 min-h-[40px] px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-extrabold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0 whitespace-nowrap"
+              className="group inline-flex items-center gap-1 min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-extrabold text-[var(--accent-royal)] hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0 whitespace-nowrap"
             >
               <span>{isSidebar ? viewAllLabel : 'Forum'}</span>
               <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
@@ -818,7 +923,13 @@ function ForumHotWidget({
 
       {/* Filter Horizontal 6 Kategori Umum dengan Edge-Fade (< xl, target sentuh >= 40px) */}
       {activeThreadsSource.length > 0 && !isSidebar && (
-        <div className="flex xl:hidden scroll-fade-x items-center gap-1.5 px-4 py-2 border-b border-[var(--border-widget)] overflow-x-auto no-scrollbar">
+        <div
+          className={`flex xl:hidden scroll-fade-x items-center gap-1.5 overflow-x-auto no-scrollbar ${
+            useOpenCanvas
+              ? 'pb-2.5 mb-1 border-b open-canvas-divider'
+              : 'px-4 py-2 border-b border-[var(--border-widget)]'
+          }`}
+        >
           {KATEGORI_FORUM.map((kat) => {
             const active = selectedKategori === kat;
             return (
@@ -827,9 +938,9 @@ function ForumHotWidget({
                 type="button"
                 aria-pressed={active}
                 onClick={() => handleSelectKategori(kat)}
-                className={`min-h-[38px] px-3 py-1.5 rounded-full text-[11px] font-bold border whitespace-nowrap transition-colors duration-150 active:scale-95 shrink-0 cursor-pointer ${
+                className={`min-h-[40px] px-3 py-1.5 rounded-full text-[11px] font-bold border whitespace-nowrap transition-colors duration-150 active:scale-95 shrink-0 cursor-pointer ${
                   active
-                    ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)]'
+                    ? 'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)] glow-density-active'
                     : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -850,18 +961,21 @@ function ForumHotWidget({
       ) : hotThreads.length === 0 ? (
         <div
           key={`empty-${selectedKategori}`}
-          className="px-4 py-4 flex flex-wrap items-center justify-between gap-2 animate-fade-in"
+          className={`empty-line-compact animate-fade-in ${useOpenCanvas ? 'px-1' : 'px-4'}`}
         >
-          <span className="text-xs font-semibold text-[var(--text-muted)]">
-            {selectedKategori === 'Semua'
-              ? 'Belum ada diskusi.'
-              : `Kosong di ${getKategoriShortLabel(selectedKategori)}.`}
+          <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+            <MessageSquare className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+            <span className="truncate">
+              {selectedKategori === 'Semua'
+                ? 'Belum ada diskusi.'
+                : `Kosong di ${getKategoriShortLabel(selectedKategori)}.`}
+            </span>
           </span>
           {selectedKategori !== 'Semua' && (
             <button
               type="button"
               onClick={() => handleSelectKategori('Semua')}
-              className="btn-ghost min-h-[40px] px-3 py-1.5 text-xs inline-flex items-center gap-1"
+              className="btn-ghost min-h-[40px] px-3 py-1.5 text-xs inline-flex items-center gap-1 shrink-0"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset</span>
@@ -882,6 +996,13 @@ function ForumHotWidget({
             );
             const isPrivateMention = Boolean(thread.is_mention_only);
             const isModPost = !thread.is_anonymous && isModeratorEmail(thread.author_email);
+            const { stripeCls, tintCls } = getHotRowAccentClasses({
+              thread,
+              isSolved,
+              isPrivateMention,
+              isModPost,
+              openCanvas: false,
+            });
 
             return (
               <article
@@ -895,13 +1016,7 @@ function ForumHotWidget({
                     handleOpenCard(thread, replyCount, isSolved);
                   }
                 }}
-                className={`hover-dim-item group px-3.5 py-2.5 flex items-center gap-2.5 transition-[opacity,background-color] duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-royal)] ${
-                  isPrivateMention
-                    ? 'forum-card-special-private hover:bg-[var(--surface-sub)]'
-                    : isModPost
-                    ? 'forum-card-special-mod hover:bg-[var(--surface-sub)]'
-                    : 'bg-transparent hover:bg-[var(--surface-sub)]'
-                }`}
+                className={`hover-dim-item group pl-4 pr-3.5 py-2.5 flex items-center gap-2.5 transition-[opacity,background-color] duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-royal)] ${stripeCls} ${tintCls}`}
               >
                 {author.isAnonymous ? (
                   <span
@@ -979,7 +1094,9 @@ function ForumHotWidget({
       ) : (
         <div
           key={`list-${selectedKategori}`}
-          className="hover-dim-list divide-y divide-[var(--border-widget)] animate-fade-in"
+          className={`hover-dim-list animate-fade-in ${
+            useOpenCanvas ? '' : 'divide-y divide-[var(--border-widget)]'
+          }`}
         >
           {hotThreads.map((thread) => {
             const author = resolveAuthor(thread);
@@ -993,6 +1110,13 @@ function ForumHotWidget({
             const attachmentLinks = parseAttachmentLinks(thread.link_lampiran);
             const attachmentSummary =
               attachmentLinks.length > 0 ? getAttachmentSummaryLabel(thread.link_lampiran) : '';
+            const { stripeCls, tintCls } = getHotRowAccentClasses({
+              thread,
+              isSolved,
+              isPrivateMention,
+              isModPost,
+              openCanvas: useOpenCanvas,
+            });
 
             return (
               <article
@@ -1006,13 +1130,9 @@ function ForumHotWidget({
                     handleOpenCard(thread, replyCount, isSolved);
                   }
                 }}
-                className={`hover-dim-item group px-4 sm:px-5 py-3.5 flex items-start gap-2.5 transition-[opacity,background-color] duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-royal)] ${
-                  isPrivateMention
-                    ? 'forum-card-special-private hover:bg-[var(--surface-sub)]'
-                    : isModPost
-                    ? 'forum-card-special-mod hover:bg-[var(--surface-sub)]'
-                    : 'bg-transparent hover:bg-[var(--surface-sub)]'
-                }`}
+                className={`hover-dim-item group flex items-start gap-2.5 transition-[opacity,background-color] duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-royal)] ${
+                  useOpenCanvas ? 'pl-3.5 pr-2.5 py-3 -mx-1' : 'pl-4 pr-4 sm:pr-5 py-3'
+                } ${stripeCls} ${tintCls}`}
               >
                 {author.isAnonymous ? (
                   <span
@@ -1042,28 +1162,10 @@ function ForumHotWidget({
                       </span>
                       <span
                         title={formatFullTimestamp(thread.created_at)}
-                        className="text-[10.5px] text-[var(--text-muted)] shrink-0"
+                        className="text-[10.5px] text-[var(--text-muted)] shrink-0 tabular-nums"
                       >
                         · {formatTimeShort(thread.created_at)}
                       </span>
-                      {isModPost && (
-                        <span
-                          title="Mod Kelas"
-                          className="badge-danger inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full shrink-0"
-                        >
-                          <ShieldCheck className="w-2.5 h-2.5" />
-                          <span className="hidden sm:inline">Mod</span>
-                        </span>
-                      )}
-                      {isPrivateMention && (
-                        <span
-                          title="Khusus Mention"
-                          className="badge-indigo inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full shrink-0"
-                        >
-                          <Lock className="w-2.5 h-2.5" />
-                          <span className="hidden sm:inline">Privat</span>
-                        </span>
-                      )}
                       {thread.is_pinned && (
                         <Pin
                           title="Disematkan"
@@ -1084,13 +1186,34 @@ function ForumHotWidget({
                       )}
                     </div>
 
-                    <span
-                      className={`text-[9.5px] font-bold px-1.5 py-0.2 rounded-full border shrink-0 ${getKategoriStyle(
-                        thread.kategori
-                      )}`}
-                    >
-                      {getKategoriShortLabel(thread.kategori)}
-                    </span>
+                    {/* Maks. 2 pill per kartu: Status Khusus (Privat / Mod) + Kategori */}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isPrivateMention ? (
+                        <span
+                          title="Khusus Mention"
+                          className="badge-indigo inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full"
+                        >
+                          <Lock className="w-2.5 h-2.5" />
+                          <span className="hidden sm:inline">Privat</span>
+                        </span>
+                      ) : isModPost ? (
+                        <span
+                          title="Mod Kelas"
+                          className="badge-danger inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full"
+                        >
+                          <ShieldCheck className="w-2.5 h-2.5" />
+                          <span className="hidden sm:inline">Mod</span>
+                        </span>
+                      ) : null}
+
+                      <span
+                        className={`text-[9.5px] font-bold px-1.5 py-0.2 rounded-full border shrink-0 ${getKategoriStyle(
+                          thread.kategori
+                        )}`}
+                      >
+                        {getKategoriShortLabel(thread.kategori)}
+                      </span>
+                    </div>
                   </div>
 
                   <h4 className="text-[13.5px] line-clamp-1 font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-150 leading-snug">
@@ -1104,9 +1227,10 @@ function ForumHotWidget({
                     />
                   </p>
 
+                  {/* Metadata sekunder polos bertitik (·) + tabular-nums */}
                   <div className="pt-0.5 flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
-                    <div className="flex items-center gap-1 min-w-0">
-                      <span className="font-bold text-[var(--accent-indigo)] shrink-0 tabular-nums">
+                    <div className="flex items-center gap-1 min-w-0 tabular-nums">
+                      <span className="shrink-0">
                         SMT {thread.semester || PORTAL_IDENTITY.activeSemester}
                       </span>
                       {thread.matkul && thread.matkul !== 'Umum' && (
@@ -1117,7 +1241,7 @@ function ForumHotWidget({
                       {attachmentLinks.length > 0 && (
                         <span
                           title={attachmentSummary}
-                          className="inline-flex items-center gap-0.5 font-semibold text-[var(--text-secondary)] shrink-0 tabular-nums"
+                          className="inline-flex items-center gap-0.5 shrink-0"
                         >
                           · <Paperclip className="w-2.5 h-2.5" />
                           {attachmentLinks.length}

@@ -28,12 +28,14 @@ import {
   createThrottledFn,
   emitPortalEvent,
   evaluateRouteAccess,
+  isPwaInstallInCooldown,
   isSupabaseAuthCallbackHash,
   normalizeEmail,
   onPortalEvent,
   parseSafeRouteFromHash,
   readActiveSessionRoute,
   readSecureStorageJson,
+  recordPwaInstallDismiss,
   removeStorageKey,
   resolvePortalRouteId,
   sanitizeAvatarUrl,
@@ -82,6 +84,8 @@ import {
   PenSquare,
   Download,
   Share,
+  PlusSquare,
+  Loader2,
   RefreshCw,
 } from 'lucide-react';
 
@@ -104,8 +108,8 @@ const PROFILE_CACHE_KEY = 'sifp013_profil_mhs_v1';
 const AUTH_META_CACHE_KEY = 'sifp013_auth_meta_v1';
 const GLOBAL_CACHE_KEY = 'sifp013_portal_global_v2';
 const PENDING_QUICK_MODAL_KEY = 'sifp013_pending_quick_modal';
-const PWA_INSTALL_DISMISS_KEY = 'sifp013_pwa_install_dismissed_at';
-const PWA_INSTALL_DISMISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const PWA_PROMPT_DELAY_MS = 12000;
+const PWA_PROMPT_SCROLL_RATIO = 0.35;
 const PTR_THRESHOLD_PX = 72;
 const PTR_COOLDOWN_MS = 3000;
 const FORUM_CACHE_KEY_V3 = 'sifp013_forum_cache_v3';
@@ -161,25 +165,6 @@ function isIosSafariBrowser() {
   if (!isIos) return false;
   const isOtherBrowser = /CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/i.test(ua);
   return /Safari/i.test(ua) && !isOtherBrowser;
-}
-
-function isPwaInstallDismissed() {
-  if (typeof window === 'undefined') return false;
-  try {
-    const raw = Number(window.localStorage.getItem(PWA_INSTALL_DISMISS_KEY) || 0);
-    return Number.isFinite(raw) && raw > 0 && Date.now() - raw < PWA_INSTALL_DISMISS_TTL_MS;
-  } catch {
-    return false;
-  }
-}
-
-function savePwaInstallDismissed() {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(PWA_INSTALL_DISMISS_KEY, String(Date.now()));
-  } catch {
-    // Abaikan bila localStorage dibatasi
-  }
 }
 
 function clearSwUserCachesSafe() {
@@ -1016,6 +1001,11 @@ function AppShell({
   commandOpen,
   setCommandOpen,
   pwaInstallState,
+  pwaBannerReady,
+  pwaInstalling,
+  pwaBannerExiting,
+  iosGuideOpen,
+  setIosGuideOpen,
   onTriggerPwaInstall,
   onDismissPwaBanner,
 }) {
@@ -1028,6 +1018,8 @@ function AppShell({
   const keyboardOpen = useVirtualKeyboardOpen();
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [ptrRefreshing, setPtrRefreshing] = useState(false);
+  const [fabMenuOpen, setFabMenuOpen] = useState(false);
+  const [hasExternalModalOpen, setHasExternalModalOpen] = useState(false);
   const initialTabRef = useRef(activeTab);
   const [hasSwitchedTab, setHasSwitchedTab] = useState(false);
 
@@ -1042,6 +1034,40 @@ function AppShell({
       setHasSwitchedTab(true);
     }
   }, [activeTab]);
+
+  // Koordinasi status FAB Speed Dial & modal halaman agar pop-up Install PWA tidak bertumpuk
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const handleFabState = (e) => {
+      setFabMenuOpen(Boolean(e?.detail?.open));
+    };
+
+    const syncExternalModal = () => {
+      const activeModal = Boolean(
+        document.querySelector(
+          '[data-portal-modal="true"], [data-confirm-modal="true"], [data-avatar-lightbox="true"], [data-forum-lightbox="true"]'
+        )
+      );
+      setHasExternalModalOpen(activeModal);
+    };
+
+    const observer =
+      typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(syncExternalModal)
+        : null;
+
+    if (observer && document.body) {
+      observer.observe(document.body, { childList: true, subtree: false });
+    }
+    syncExternalModal();
+
+    window.addEventListener('sifp013-fab-state', handleFabState);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('sifp013-fab-state', handleFabState);
+    };
+  }, []);
 
   const goRoute = navigateToRoute || setActiveTab;
 
@@ -1590,6 +1616,7 @@ function AppShell({
 
   const canAccessForum = !isGuest && (forumEnabled || isSuperAdmin);
   const isAuthPage = ['login', 'register', 'register-eksternal'].includes(activeTab);
+  const isAdminPanelPage = activeTab === 'admin-panel';
   const showReadingBar = READING_BAR_ROUTES.has(activeTab);
 
   // Morphing Mobile Dock (Non-Admin) vs Legacy Docked Bottom Nav (Admin / Pengurus)
@@ -1643,9 +1670,20 @@ function AppShell({
     ? 'Mode Tamu'
     : 'Peran: Mahasiswa';
 
+  const hasAnyModalOpen =
+    commandOpen ||
+    Boolean(infoModal) ||
+    confirmModal.isOpen ||
+    iosGuideOpen ||
+    hasExternalModalOpen;
+
   const showInstallBanner =
+    pwaBannerReady &&
     !isAuthPage &&
+    !isAdminPanelPage &&
     !keyboardOpen &&
+    !fabMenuOpen &&
+    !hasAnyModalOpen &&
     !pwaInstallState.isInstalled &&
     !pwaInstallState.dismissed &&
     (pwaInstallState.canInstall || pwaInstallState.isIosSafari);
@@ -1743,50 +1781,55 @@ function AppShell({
           </PortalErrorBoundary>
         </main>
 
-        {/* Banner Instalasi PWA Non-Intrusif (Android/Chromium + Panduan 2 Langkah iOS Safari) */}
+        {/* Smart Pop-Up Install PWA (Kiri Bawah Desktop, Di Atas Mobile Dock, Delayed & Anti-Spam) */}
         {showInstallBanner && (
           <aside
-            aria-label={`Pasang aplikasi Portal ${kodeKelas}`}
-            className="pwa-install-banner surface-overlay rounded-2xl p-3.5 flex items-center gap-3 animate-sheet-up"
+            aria-label={`Pasang ${kodeKelas}`}
+            className={`pwa-install-banner surface-overlay glow-rim-pwa rounded-2xl p-3 flex items-center gap-2.5 ${
+              pwaBannerExiting ? 'pwa-install-exit' : 'pwa-install-enter'
+            }`}
           >
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#38BDF8] to-[#2563EB] p-[1px] shrink-0">
+            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-[#38BDF8] to-[#2563EB] p-[1px] shrink-0">
               <div className="w-full h-full rounded-[11px] bg-[#0F172A] flex items-center justify-center font-black text-xs text-[#38BDF8]">
                 SI
               </div>
             </div>
 
             <div className="flex-1 min-w-0">
-              <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+              <p className="text-xs font-extrabold text-[var(--text-primary)] leading-tight">
                 Pasang {kodeKelas}
               </p>
-              {pwaInstallState.canInstall ? (
-                <p className="text-[11px] text-[var(--text-secondary)] truncate">
-                  Akses cepat seperti aplikasi asli.
-                </p>
-              ) : (
-                <p className="text-[11px] text-[var(--text-secondary)] leading-snug">
-                  Ketuk <Share className="w-3 h-3 inline -mt-0.5 text-[var(--accent-royal)]" />{' '}
-                  Bagikan lalu pilih <strong>Tambahkan ke Layar Utama</strong>.
-                </p>
-              )}
+              <p className="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                Buka cepat dari layar utama.
+              </p>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              {pwaInstallState.canInstall && (
-                <button
-                  type="button"
-                  onClick={onTriggerPwaInstall}
-                  className="btn-primary tactile-btn min-h-[38px] px-3 py-1.5 text-xs rounded-xl"
-                >
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                disabled={pwaInstalling}
+                onClick={() => {
+                  if (pwaInstallState.canInstall) {
+                    onTriggerPwaInstall();
+                  } else if (pwaInstallState.isIosSafari) {
+                    setIosGuideOpen(true);
+                  }
+                }}
+                className="btn-primary tactile-btn min-h-[38px] px-3 py-1.5 text-xs rounded-xl whitespace-nowrap"
+              >
+                {pwaInstalling ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
                   <Download className="w-3.5 h-3.5" />
-                  <span>Install</span>
-                </button>
-              )}
+                )}
+                <span>Pasang</span>
+              </button>
+
               <button
                 type="button"
                 onClick={onDismissPwaBanner}
-                aria-label="Tutup ajakan pasang aplikasi"
-                className="w-9 h-9 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-150 cursor-pointer"
+                aria-label="Tutup"
+                className="w-9 h-9 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1794,14 +1837,16 @@ function AppShell({
           </aside>
         )}
 
-        {/* Circular Scroll-to-Top (Kiri Bawah z-[36] — Bebas Tabrakan & Sembunyi saat Keyboard Aktif) */}
+        {/* Circular Scroll-to-Top (Kiri Bawah z-[36] — Bebas Tabrakan dengan Banner PWA & Keyboard) */}
         {!isAuthPage && showScrollTop && !keyboardOpen && (
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
             aria-label="Kembali ke atas"
             title="Ke atas"
-            className="portal-floating-layer fab-adaptive fixed left-4 sm:left-6 bottom-safe-fab z-[36] w-10 h-10 rounded-full hover:-translate-y-0.5 active:scale-95 flex items-center justify-center transition-transform duration-150 cursor-pointer animate-scale-fade"
+            className={`portal-floating-layer fab-adaptive fixed left-4 sm:left-6 z-[36] w-10 h-10 rounded-full hover:-translate-y-0.5 active:scale-95 flex items-center justify-center transition-transform duration-150 cursor-pointer animate-scale-fade ${
+              showInstallBanner ? 'bottom-safe-fab-pwa' : 'bottom-safe-fab'
+            }`}
           >
             <svg
               viewBox="0 0 40 40"
@@ -1909,6 +1954,48 @@ function AppShell({
           </nav>
         )}
       </div>
+
+      {/* Panduan Visual 2 Langkah Pemasangan iOS Safari (Bottom Sheet Mobile) */}
+      <Modal
+        isOpen={iosGuideOpen}
+        onClose={() => setIosGuideOpen(false)}
+        title={`Pasang ${kodeKelas}`}
+        subtitle="Panduan iOS Safari"
+        icon={<Download className="w-4 h-4" />}
+        size="sm"
+        mobileSheet
+        footer={
+          <button
+            type="button"
+            onClick={() => setIosGuideOpen(false)}
+            className="btn-primary tactile-btn min-h-[42px] px-4 py-2 text-xs"
+          >
+            Mengerti
+          </button>
+        }
+      >
+        <ol className="space-y-3 text-xs sm:text-sm text-[var(--text-secondary)]">
+          <li className="surface-sub rounded-xl p-3 flex items-center gap-3">
+            <span className="w-8 h-8 rounded-lg badge-royal flex items-center justify-center shrink-0">
+              <Share className="w-4 h-4" />
+            </span>
+            <span>
+              1. Ketuk ikon <strong className="text-[var(--text-primary)]">Bagikan</strong> di bilah
+              bawah Safari.
+            </span>
+          </li>
+          <li className="surface-sub rounded-xl p-3 flex items-center gap-3">
+            <span className="w-8 h-8 rounded-lg badge-info flex items-center justify-center shrink-0">
+              <PlusSquare className="w-4 h-4" />
+            </span>
+            <span>
+              2. Pilih{' '}
+              <strong className="text-[var(--text-primary)]">Tambahkan ke Layar Utama</strong>, lalu
+              ketuk <strong className="text-[var(--text-primary)]">Tambah</strong>.
+            </span>
+          </li>
+        </ol>
+      </Modal>
 
       <CommandPalette
         isOpen={commandOpen}
@@ -2041,8 +2128,12 @@ export default function App() {
     canInstall: false,
     isInstalled: isStandaloneMode(),
     isIosSafari: isIosSafariBrowser(),
-    dismissed: isPwaInstallDismissed(),
+    dismissed: isPwaInstallInCooldown(),
   }));
+  const [pwaBannerReady, setPwaBannerReady] = useState(false);
+  const [pwaInstalling, setPwaInstalling] = useState(false);
+  const [pwaBannerExiting, setPwaBannerExiting] = useState(false);
+  const [iosGuideOpen, setIosGuideOpen] = useState(false);
 
   const isMountedRef = useRef(true);
   const lastToastRef = useRef({ signature: '', ts: 0 });
@@ -2054,12 +2145,14 @@ export default function App() {
   const activeTabRef = useRef(initialHashInfo.route);
   const initialInvalidHandledRef = useRef(false);
   const deferredInstallPromptRef = useRef(null);
+  const pwaExitTimerRef = useRef(null);
   const swReloadingRef = useRef(false);
   const overlayPushedRef = useRef(false);
   const overlayStateRef = useRef({
     commandOpen: false,
     hasInfoModal: false,
     hasConfirmModal: false,
+    iosGuideOpen: false,
   });
 
   useEffect(() => {
@@ -2075,15 +2168,66 @@ export default function App() {
       commandOpen,
       hasInfoModal: Boolean(infoModal),
       hasConfirmModal: Boolean(confirmModal.isOpen),
+      iosGuideOpen,
     };
-  }, [commandOpen, infoModal, confirmModal.isOpen]);
+  }, [commandOpen, infoModal, confirmModal.isOpen, iosGuideOpen]);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (pwaExitTimerRef.current) window.clearTimeout(pwaExitTimerRef.current);
     };
   }, []);
+
+  // Jeda animasi CSS looping saat tab/PWA sedang tersembunyi (document.hidden)
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const syncVisibilityClass = () => {
+      document.documentElement.classList.toggle('portal-tab-hidden', Boolean(document.hidden));
+    };
+    syncVisibilityClass();
+    document.addEventListener('visibilitychange', syncVisibilityClass, { passive: true });
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibilityClass);
+      document.documentElement.classList.remove('portal-tab-hidden');
+    };
+  }, []);
+
+  // Delayed Trigger Pop-Up Install PWA: 12 detik aktif ATAU scroll >= 35% (lepas listener begitu terpicu)
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    if (pwaBannerReady || pwaInstallState.isInstalled || pwaInstallState.dismissed) {
+      return undefined;
+    }
+
+    let triggered = false;
+    const triggerNow = () => {
+      if (triggered) return;
+      triggered = true;
+      window.removeEventListener('scroll', onScroll);
+      window.clearTimeout(timerId);
+      if (isMountedRef.current) setPwaBannerReady(true);
+    };
+
+    const onScroll = () => {
+      const scrollable = Math.max(
+        1,
+        (document.documentElement?.scrollHeight || 0) - window.innerHeight
+      );
+      if (scrollable > 120 && (window.scrollY || 0) / scrollable >= PWA_PROMPT_SCROLL_RATIO) {
+        triggerNow();
+      }
+    };
+
+    const timerId = window.setTimeout(triggerNow, PWA_PROMPT_DELAY_MS);
+    window.addEventListener('scroll', onScroll, { passive: true });
+
+    return () => {
+      window.clearTimeout(timerId);
+      window.removeEventListener('scroll', onScroll);
+    };
+  }, [pwaBannerReady, pwaInstallState.isInstalled, pwaInstallState.dismissed]);
 
   // Sinkronisasi feature flags di lapisan App
   useEffect(() => {
@@ -2389,29 +2533,44 @@ export default function App() {
     };
   }, [showAlert]);
 
+  const dismissPwaBanner = useCallback(() => {
+    recordPwaInstallDismiss();
+    setPwaBannerExiting(true);
+    if (pwaExitTimerRef.current) window.clearTimeout(pwaExitTimerRef.current);
+    pwaExitTimerRef.current = window.setTimeout(() => {
+      if (!isMountedRef.current) return;
+      setPwaInstallState((prev) => ({ ...prev, dismissed: true }));
+      setPwaBannerExiting(false);
+    }, 150);
+  }, []);
+
   // Custom Install Prompt (beforeinstallprompt + appinstalled + bridge untuk Profil.jsx)
   const triggerPwaInstall = useCallback(async () => {
     const promptEvt = deferredInstallPromptRef.current;
     if (!promptEvt) return false;
+    setPwaInstalling(true);
     try {
       await promptEvt.prompt();
       const choice = await promptEvt.userChoice;
       deferredInstallPromptRef.current = null;
       if (choice?.outcome === 'accepted') {
-        setPwaInstallState((prev) => ({ ...prev, canInstall: false, isInstalled: true }));
-        showAlert('Aplikasi terpasang.', 'sukses');
+        setPwaInstallState((prev) => ({
+          ...prev,
+          canInstall: false,
+          isInstalled: true,
+          dismissed: true,
+        }));
         return true;
       }
-      setPwaInstallState((prev) => ({ ...prev, canInstall: false }));
+      // Batal dialog browser diperlakukan sebagai penutupan cooldown tanpa error toast
+      recordPwaInstallDismiss();
+      setPwaInstallState((prev) => ({ ...prev, canInstall: false, dismissed: true }));
       return false;
     } catch {
       return false;
+    } finally {
+      if (isMountedRef.current) setPwaInstalling(false);
     }
-  }, [showAlert]);
-
-  const dismissPwaBanner = useCallback(() => {
-    savePwaInstallDismissed();
-    setPwaInstallState((prev) => ({ ...prev, dismissed: true }));
   }, []);
 
   useEffect(() => {
@@ -2429,12 +2588,14 @@ export default function App() {
 
     const handleAppInstalled = () => {
       deferredInstallPromptRef.current = null;
+      setIosGuideOpen(false);
       setPwaInstallState((prev) => ({
         ...prev,
         canInstall: false,
         isInstalled: true,
         dismissed: true,
       }));
+      showAlert('Aplikasi terpasang', 'sukses');
     };
 
     const standaloneQuery = window.matchMedia?.('(display-mode: standalone)');
@@ -2459,7 +2620,7 @@ export default function App() {
       window.removeEventListener('sifp013-pwa-install', handleExternalInstallTrigger);
       standaloneQuery?.removeEventListener?.('change', handleStandaloneChange);
     };
-  }, [triggerPwaInstall]);
+  }, [triggerPwaInstall, showAlert]);
 
   // Ekspos status PWA ke halaman pendamping (mis. Profil.jsx)
   useEffect(() => {
@@ -2469,13 +2630,15 @@ export default function App() {
       isInstalled: pwaInstallState.isInstalled,
       isIosSafari: pwaInstallState.isIosSafari,
       promptInstall: triggerPwaInstall,
+      openIosGuide: () => setIosGuideOpen(true),
     };
     window.__SIFP013_PWA__ = bridge;
     window.dispatchEvent(new CustomEvent('sifp013-pwa-state', { detail: bridge }));
   }, [pwaInstallState, triggerPwaInstall]);
 
   // Sinkronisasi 1 entri history ringan saat overlay App terbuka agar tombol Back Android menutup overlay
-  const hasAppOverlayOpen = commandOpen || Boolean(infoModal) || confirmModal.isOpen;
+  const hasAppOverlayOpen =
+    commandOpen || Boolean(infoModal) || confirmModal.isOpen || iosGuideOpen;
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
@@ -2636,12 +2799,14 @@ export default function App() {
 
     const handlePopState = (e) => {
       const ov = overlayStateRef.current;
-      if (ov.hasConfirmModal || ov.hasInfoModal || ov.commandOpen) {
+      if (ov.hasConfirmModal || ov.hasInfoModal || ov.iosGuideOpen || ov.commandOpen) {
         overlayPushedRef.current = false;
         if (ov.hasConfirmModal) {
           setConfirmModal((prev) => ({ ...prev, isOpen: false }));
         } else if (ov.hasInfoModal) {
           setInfoModal(null);
+        } else if (ov.iosGuideOpen) {
+          setIosGuideOpen(false);
         } else if (ov.commandOpen) {
           setCommandOpen(false);
         }
@@ -3264,6 +3429,11 @@ export default function App() {
         commandOpen={commandOpen}
         setCommandOpen={setCommandOpen}
         pwaInstallState={pwaInstallState}
+        pwaBannerReady={pwaBannerReady}
+        pwaInstalling={pwaInstalling}
+        pwaBannerExiting={pwaBannerExiting}
+        iosGuideOpen={iosGuideOpen}
+        setIosGuideOpen={setIosGuideOpen}
         onTriggerPwaInstall={triggerPwaInstall}
         onDismissPwaBanner={dismissPwaBanner}
       />
