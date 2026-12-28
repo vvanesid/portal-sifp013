@@ -530,11 +530,11 @@ function getViewportSize() {
   return { width, height };
 }
 
-function getDefaultWidgetPos(viewport = null) {
+function getDefaultWidgetPos(viewport = null, pwaVisible = false) {
   const { width, height } = viewport || getViewportSize();
   const isMobile = width < 768;
   const marginX = width < 640 ? 18 : 28;
-  const marginBottom = isMobile ? 104 : 28;
+  const marginBottom = isMobile ? (pwaVisible ? 188 : 104) : 28;
   return {
     x: Math.max(16, width - WIDGET_BTN_SIZE - marginX),
     y: Math.max(76, height - WIDGET_BTN_SIZE - marginBottom),
@@ -943,6 +943,30 @@ export default function Beranda({
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [pwaBannerVisible, setPwaBannerVisible] = useState(false);
+
+  // Deteksi banner Install PWA agar FAB Menu Cepat otomatis naik bebas tabrakan di mobile
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return undefined;
+
+    const checkBanner = () => {
+      setPwaBannerVisible(Boolean(document.querySelector('.pwa-install-banner')));
+    };
+
+    checkBanner();
+    const host = document.querySelector('.portal-content-layer') || document.body;
+    const observer =
+      typeof MutationObserver !== 'undefined' ? new MutationObserver(checkBanner) : null;
+
+    observer?.observe(host, {
+      childList: true,
+      subtree: host === document.body,
+    });
+
+    return () => {
+      observer?.disconnect();
+    };
+  }, []);
   const [jadwalCollapseExpanded, setJadwalCollapseExpanded] = useState(false);
 
   const [loading, setLoading] = useState(!initialCache && isSupabaseConfigured);
@@ -1186,8 +1210,8 @@ export default function Beranda({
     () =>
       savedWidgetPos
         ? clampWidgetPos(savedWidgetPos.x, savedWidgetPos.y, viewportSize)
-        : getDefaultWidgetPos(viewportSize),
-    [savedWidgetPos, viewportSize]
+        : getDefaultWidgetPos(viewportSize, pwaBannerVisible),
+    [savedWidgetPos, viewportSize, pwaBannerVisible]
   );
 
   // State Gallery Kelompok di Akses Cepat

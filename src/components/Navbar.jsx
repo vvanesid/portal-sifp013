@@ -899,7 +899,19 @@ export default function Navbar({
                 onNavigateTab={goTab}
                 onOpenTask={handleOpenTaskDestination}
                 onOpenLogin={() => (onOpenLogin ? onOpenLogin() : goTab('login'))}
-              />
+              /> 
+              {/* Tombol Keluar khusus Mobile / PWA (< md) */}
+              {!isGuest && (
+                <button
+                  type="button"
+                  onClick={() => onLogout?.()}
+                  aria-label="Keluar dari akun"
+                  title="Keluar"
+                  className="md:hidden w-10 h-10 rounded-full bg-transparent hover:bg-[var(--status-danger-bg)] text-[var(--status-danger-text)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              )}
 
               {/* Pemisah vertikal tipis 1px sebelum chip profil / tombol auth (Desktop) */}
               <span
