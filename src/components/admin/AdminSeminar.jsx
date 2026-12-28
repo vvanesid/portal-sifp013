@@ -13,6 +13,7 @@ import {
   createActionRateLimiter,
   createDebouncedFn,
   emitPortalEvent,
+  getWibDateInfo,
   mapSupabaseError,
   normalizeEmail,
   parsePembicaraList,
@@ -25,12 +26,14 @@ import {
   writeStorageJson,
 } from '../../utils/portalUtils';
 import {
+  AlertCircle,
   ArrowLeft,
   CalendarClock,
   Check,
   Copy,
   Edit3,
   ExternalLink,
+  Eye,
   Loader2,
   MapPin,
   MoreVertical,
@@ -109,6 +112,22 @@ function getSeminarRuntimeState(item, nowMs = Date.now()) {
   return 'upcoming';
 }
 
+function getSeminarCountdownLabel(waktuMulai, nowMs = Date.now()) {
+  if (!waktuMulai) return 'Mendatang';
+  const startMs = new Date(waktuMulai).getTime();
+  if (!Number.isFinite(startMs) || startMs <= 0) return 'Mendatang';
+
+  const todayWib = getWibDateInfo(nowMs).isoDate;
+  const startWib = getWibDateInfo(startMs).isoDate;
+  const todayMidnight = new Date(`${todayWib}T00:00:00+07:00`).getTime();
+  const startMidnight = new Date(`${startWib}T00:00:00+07:00`).getTime();
+  const diffDays = Math.round((startMidnight - todayMidnight) / 86400000);
+
+  if (diffDays <= 0) return 'Hari Ini';
+  if (diffDays === 1) return 'Besok';
+  return `H-${diffDays}`;
+}
+
 function normalizeSeminarRow(row) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
   if (row.id === null || row.id === undefined) return null;
@@ -124,7 +143,7 @@ function normalizeSeminarRow(row) {
     waktu_mulai: row.waktu_mulai || '',
     waktu_selesai: row.waktu_selesai || '',
     deskripsi: sanitizeMulti(row.deskripsi || '', MAX_DESK_LEN),
-    link_daftar: sanitizeHttpUrl(row.link_daftar || '') || '',
+    link_daftar: sanitizeHttpUrl(row.link_daftar || '', { httpsOnly: true }) || '',
     created_at: row.created_at || null,
   };
 }
@@ -236,6 +255,29 @@ export default function AdminSeminar({
       deskripsi.trim() ||
       editingId
   );
+
+  // Validasi inline real-time untuk form tambah seminar
+  const inlineValidation = useMemo(() => {
+    let timeError = '';
+    if (waktuMulai && waktuSelesai) {
+      const sMs = new Date(waktuMulai).getTime();
+      const eMs = new Date(waktuSelesai).getTime();
+      if (!Number.isNaN(sMs) && !Number.isNaN(eMs) && eMs <= sMs) {
+        timeError = 'Waktu selesai harus setelah waktu mulai.';
+      }
+    }
+
+    const rawLink = linkDaftar.trim();
+    const safeLink = rawLink ? sanitizeHttpUrl(rawLink, { httpsOnly: true }) : null;
+    const linkError = rawLink && !safeLink ? 'Tautan wajib diawali https://.' : '';
+
+    return {
+      timeError,
+      linkError,
+      safeLink,
+      hasError: Boolean(timeError || linkError),
+    };
+  }, [waktuMulai, waktuSelesai, linkDaftar]);
 
   const handleSafeBack = useCallback(() => {
     if (hasUnsavedChanges && typeof showConfirm === 'function') {
@@ -421,9 +463,9 @@ export default function AdminSeminar({
     }
 
     const rawLink = linkDaftar.trim();
-    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink) : null;
+    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink, { httpsOnly: true }) : null;
     if (rawLink && !safeUrl) {
-      showAlert?.('Link harus diawali http:// atau https://.', 'error');
+      showAlert?.('Link harus diawali https://.', 'error');
       return;
     }
 
@@ -546,9 +588,9 @@ export default function AdminSeminar({
     }
 
     const rawLink = String(editDraft.link_daftar || '').trim();
-    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink) : null;
+    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink, { httpsOnly: true }) : null;
     if (rawLink && !safeUrl) {
-      showAlert?.('Link harus diawali http:// atau https://.', 'error');
+      showAlert?.('Link harus diawali https://.', 'error');
       return;
     }
 
@@ -644,7 +686,7 @@ export default function AdminSeminar({
       const startObj = new Date(item.waktu_mulai);
       const endObj = new Date(item.waktu_selesai || item.waktu_mulai);
       const speakers = parsePembicaraList(item.pembicara);
-      const safeUrl = sanitizeHttpUrl(item.link_daftar);
+      const safeUrl = sanitizeHttpUrl(item.link_daftar, { httpsOnly: true });
 
       const scheduleStr = !Number.isNaN(startObj.getTime())
         ? `${startObj.toLocaleDateString('id-ID', {
@@ -732,6 +774,29 @@ export default function AdminSeminar({
       sortedFilteredList: filtered,
     };
   }, [seminarList, filterState, deferredSearch, nowMs]);
+
+  const previewStartObj = waktuMulai ? new Date(waktuMulai) : null;
+  const previewEndObj = waktuSelesai ? new Date(waktuSelesai) : null;
+  const previewCountdown = getSeminarCountdownLabel(waktuMulai, nowMs);
+  const previewScheduleStr =
+    previewStartObj && !Number.isNaN(previewStartObj.getTime())
+      ? `${previewStartObj.toLocaleDateString('id-ID', {
+          weekday: 'short',
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+        })} • ${previewStartObj.toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })}${
+          previewEndObj && !Number.isNaN(previewEndObj.getTime())
+            ? ` - ${previewEndObj.toLocaleTimeString('id-ID', {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}`
+            : ''
+        } WIB`
+      : '';
 
   const inputCls =
     'w-full px-3.5 py-2 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150';
@@ -853,8 +918,16 @@ export default function AdminSeminar({
               min={waktuMulai || undefined}
               value={waktuSelesai}
               onChange={(e) => setWaktuSelesai(e.target.value)}
-              className={inputCls}
+              className={`${inputCls} ${
+                inlineValidation.timeError ? 'border-[var(--status-danger-text)]' : ''
+              }`}
             />
+            {inlineValidation.timeError && (
+              <p className="mt-1 text-[11px] font-semibold text-[var(--status-danger-text)] inline-flex items-center gap-1">
+                <AlertCircle className="w-3 h-3 shrink-0" />
+                <span>{inlineValidation.timeError}</span>
+              </p>
+            )}
           </div>
 
           <div>
@@ -873,15 +946,23 @@ export default function AdminSeminar({
 
           <div>
             <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-              Link Daftar
+              Link Daftar (HTTPS)
             </label>
             <input
               type="url"
               value={linkDaftar}
               onChange={(e) => setLinkDaftar(e.target.value)}
               placeholder="https://..."
-              className={inputCls}
+              className={`${inputCls} ${
+                inlineValidation.linkError ? 'border-[var(--status-danger-text)]' : ''
+              }`}
             />
+            {inlineValidation.linkError && (
+              <p className="mt-1 text-[11px] font-semibold text-[var(--status-danger-text)] inline-flex items-center gap-1">
+                <AlertCircle className="w-3 h-3 shrink-0" />
+                <span>{inlineValidation.linkError}</span>
+              </p>
+            )}
           </div>
 
           <div className="sm:col-span-2 lg:col-span-4">
@@ -899,9 +980,42 @@ export default function AdminSeminar({
           </div>
         </div>
 
+        {/* Pratinjau Kartu Sebelum Publikasi */}
+        {judul.trim() && (
+          <div className="surface-widget p-3.5 rounded-xl space-y-1.5 animate-fade-in">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] inline-flex items-center gap-1">
+                <Eye className="w-3 h-3 text-[var(--accent-cyan)]" />
+                <span>Pratinjau</span>
+              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="badge-indigo text-[10px] font-extrabold px-2 py-0.5 rounded-full">
+                  {kategori}
+                </span>
+                <span className="badge-royal text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums">
+                  {previewCountdown}
+                </span>
+              </div>
+            </div>
+            <p className="text-sm font-extrabold text-[var(--text-primary)]">
+              {sanitizeSingle(judul, MAX_JUDUL_LEN)}
+            </p>
+            {deskripsi.trim() && (
+              <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
+                {sanitizeMulti(deskripsi, MAX_DESK_LEN)}
+              </p>
+            )}
+            <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
+              {previewScheduleStr || 'Waktu belum diatur'} ·{' '}
+              {sanitizeSingle(lokasi, MAX_LOKASI_LEN) || 'Online / Menyesuaikan'}
+              {pembicara.trim() ? ` · ${sanitizeSingle(pembicara, MAX_PEMBICARA_LEN)}` : ''}
+            </p>
+          </div>
+        )}
+
         <button
           type="submit"
-          disabled={saving}
+          disabled={saving || inlineValidation.hasError}
           className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
         >
           {saving ? (
@@ -997,10 +1111,11 @@ export default function AdminSeminar({
             const runtimeState = getSeminarRuntimeState(item, nowMs);
             const isEnded = runtimeState === 'ended';
             const isLive = runtimeState === 'live';
+            const countdownLabel = getSeminarCountdownLabel(item.waktu_mulai, nowMs);
             const startObj = new Date(item.waktu_mulai);
             const endObj = new Date(item.waktu_selesai || item.waktu_mulai);
             const speakers = parsePembicaraList(item.pembicara);
-            const safeRegisterUrl = sanitizeHttpUrl(item.link_daftar);
+            const safeRegisterUrl = sanitizeHttpUrl(item.link_daftar, { httpsOnly: true });
             const isMenuOpen = openMenuId === item.id;
 
             return (
@@ -1024,7 +1139,7 @@ export default function AdminSeminar({
 
                         {isLive ? (
                           <span className="badge-success inline-flex items-center gap-1.5 text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-success-text)]" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-success-text)] glow-dot-emerald" />
                             <span>LIVE</span>
                           </span>
                         ) : isEnded ? (
@@ -1032,8 +1147,8 @@ export default function AdminSeminar({
                             Selesai
                           </span>
                         ) : (
-                          <span className="badge-royal text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full">
-                            Mendatang
+                          <span className="badge-royal text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full tabular-nums">
+                            {countdownLabel}
                           </span>
                         )}
                       </div>
@@ -1138,7 +1253,7 @@ export default function AdminSeminar({
                       {isMenuOpen && (
                         <div
                           role="menu"
-                          className="surface-overlay absolute right-0 mt-1.5 w-40 rounded-2xl p-1.5 z-30 animate-scale-fade"
+                          className="surface-overlay absolute right-0 mt-1.5 w-40 rounded-2xl p-1.5 z-[40] menu-origin-tr"
                         >
                           <button
                             type="button"
@@ -1295,7 +1410,7 @@ export default function AdminSeminar({
 
                       <div>
                         <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
-                          Link Daftar
+                          Link Daftar (HTTPS)
                         </label>
                         <input
                           type="url"

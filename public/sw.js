@@ -1,5 +1,5 @@
 /* Service Worker Produksi — Portal 04SIFP013 (BSSN / UU PDP Safe Cache) */
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v4';
 const STATIC_CACHE = `sifp013-static-${CACHE_VERSION}`;
 const ALLOWED_CACHES = new Set([STATIC_CACHE]);
 
@@ -244,7 +244,11 @@ async function handleNetworkFirstShell(request, url) {
 
 async function handleCacheFirstStatic(request, url) {
   if (!globalThis.caches) {
-    return globalThis.fetch(request);
+    try {
+      return await globalThis.fetch(request);
+    } catch {
+      return Response.error();
+    }
   }
 
   const cache = await globalThis.caches.open(STATIC_CACHE);
@@ -255,16 +259,20 @@ async function handleCacheFirstStatic(request, url) {
     // Lanjut ambil dari jaringan
   }
 
-  const networkRes = await globalThis.fetch(request);
-  if (isCacheableStaticResponse(networkRes, url.pathname)) {
-    try {
-      await cache.put(request, networkRes.clone());
-      await trimCache(STATIC_CACHE, MAX_STATIC_ENTRIES);
-    } catch {
-      // Abaikan jika gagal menyimpan cache
+  try {
+    const networkRes = await globalThis.fetch(request);
+    if (isCacheableStaticResponse(networkRes, url.pathname)) {
+      try {
+        await cache.put(request, networkRes.clone());
+        await trimCache(STATIC_CACHE, MAX_STATIC_ENTRIES);
+      } catch {
+        // Abaikan jika gagal menyimpan cache
+      }
     }
+    return networkRes;
+  } catch {
+    return Response.error();
   }
-  return networkRes;
 }
 
 function isTrustedMessageEvent(event) {

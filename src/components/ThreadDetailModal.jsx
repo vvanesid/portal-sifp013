@@ -6,10 +6,12 @@ import ContributorBadge from './ContributorBadge';
 import {
   UPVOTE_BUTTON_CLASSES,
   normalizeEmail,
+  readStorageJson,
   readStorageJsonWithTTL,
   removeStorageKey,
   sanitizePlainText,
   triggerHaptic,
+  writeStorageJson,
   writeStorageJsonWithTTL,
 } from '../utils/portalUtils';
 import { triggerMicroCelebration } from '../utils/contributorUtils';
@@ -83,7 +85,10 @@ const MAX_VISUAL_NEST_DEPTH = 3;
 const TYPING_THROTTLE_MS = 1800;
 const TYPING_EXPIRE_MS = 3500;
 const REPLY_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+const EDITED_COMMENTS_STORAGE_KEY = 'sifp013_forum_edited_comments_v1';
 const STRICT_MODE_JOIN_DELAY_MS = 60;
+const MODAL_FOCUSABLE_SELECTOR =
+  'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
 const REACTION_ITEMS = [
   { key: 'like', emoji: '👍', label: 'Suka', tintCls: 'badge-royal' },
@@ -103,6 +108,11 @@ function isRecordEdited(createdAt, updatedAt) {
   const cTs = new Date(createdAt).getTime();
   const uTs = new Date(updatedAt).getTime();
   return Number.isFinite(cTs) && Number.isFinite(uTs) && uTs - cTs > 60000;
+}
+
+function readEditedCommentIds() {
+  const raw = readStorageJson(EDITED_COMMENTS_STORAGE_KEY, []);
+  return Array.isArray(raw) ? Array.from(new Set(raw.map(String))).slice(0, 200) : [];
 }
 
 // Draf balasan terisolasi per akun + thread (prefix sifp013_forum_draft_ di-flush otomatis saat logout)
@@ -246,6 +256,7 @@ const CommentNode = memo(function CommentNode({
   editingCommentId,
   editingCommentText,
   savingCommentEdit,
+  editedCommentIdSet,
   mentionDirectory,
   resolveAuthorProfile,
   onStartEditComment,
@@ -268,7 +279,9 @@ const CommentNode = memo(function CommentNode({
   const isCommentOwner = Boolean(commentAuthorEmail) && commentAuthorEmail === normalizedUserEmail;
   const isThreadCreator = Boolean(commentAuthorEmail) && commentAuthorEmail === threadAuthorEmail;
   const showOpBadge = isThreadCreator && (!isCommentAnonymous || Boolean(thread.is_anonymous));
-  const isEdited = isRecordEdited(node.created_at, node.updated_at);
+  const isEdited =
+    Boolean(editedCommentIdSet?.has(String(node.id))) ||
+    isRecordEdited(node.created_at, node.updated_at);
 
   const authorInfo = resolveAuthorProfile(node.author_email, node.author_name, {
     isAnonymous: isCommentAnonymous,
@@ -534,7 +547,7 @@ const CommentNode = memo(function CommentNode({
                     }
                     className={`min-h-[40px] sm:min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-50 ${
                       hasAgreed
-                        ? UPVOTE_BUTTON_CLASSES.active
+                        ? `${UPVOTE_BUTTON_CLASSES.active} liquid-pop-active`
                         : 'bg-[var(--surface-1)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]'
                     }`}
                   >
@@ -667,6 +680,7 @@ const CommentNode = memo(function CommentNode({
                       editingCommentId={editingCommentId}
                       editingCommentText={editingCommentText}
                       savingCommentEdit={savingCommentEdit}
+                      editedCommentIdSet={editedCommentIdSet}
                       mentionDirectory={mentionDirectory}
                       resolveAuthorProfile={resolveAuthorProfile}
                       onStartEditComment={onStartEditComment}
@@ -700,6 +714,7 @@ export default function ThreadDetailModal({
   currentUserName,
   isAdmin,
   isBookmarked,
+  isThreadEditedProp = false,
   solutionCommentId,
   reactionsMap,
   localAgrees,
@@ -741,7 +756,8 @@ export default function ThreadDetailModal({
   const canEditThread = !isGuest && (isAdmin || isThreadOwner);
   const canDeleteThread = !isGuest && (isAdmin || isThreadOwner);
   const hasThreadMenuActions = Boolean(canEditThread || isAdmin || canDeleteThread);
-  const isThreadEdited = isRecordEdited(thread?.created_at, thread?.updated_at);
+  const isThreadEdited =
+    Boolean(isThreadEditedProp) || isRecordEdited(thread?.created_at, thread?.updated_at);
 
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -767,6 +783,7 @@ export default function ThreadDetailModal({
   const [editingCommentId, setEditingCommentId] = useState(null);
   const [editingCommentText, setEditingCommentText] = useState('');
   const [savingCommentEdit, setSavingCommentEdit] = useState(false);
+  const [editedCommentIds, setEditedCommentIds] = useState(() => readEditedCommentIds());
 
   // State Form Balasan Baru (terisolasi per user + thread)
   const [replyText, setReplyText] = useState(() =>
@@ -785,6 +802,7 @@ export default function ThreadDetailModal({
   const [typingUsers, setTypingUsers] = useState({});
 
   const modalBackdropRef = useRef(null);
+  const modalDialogRef = useRef(null);
   const previousFocusRef = useRef(null);
   const scrollContainerRef = useRef(null);
   const readingProgressRef = useRef(null);
@@ -825,16 +843,17 @@ export default function ThreadDetailModal({
     };
   }, []);
 
-  // Sinkronisasi 1 entri history ringan agar tombol Back Android menutup ThreadDetailModal
+  // Sinkronisasi 1 entri history ringan agar tombol Back Android menutup ThreadDetailModal sambil menjaga hash #forum?thread={id}
   useEffect(() => {
     if (isGuest || !threadId || typeof window === 'undefined') return undefined;
 
+    const targetHash = `#forum?thread=${encodeURIComponent(String(threadId))}`;
     if (!historyPushedRef.current) {
       historyPushedRef.current = true;
       window.history.pushState(
-        { route: 'forum', overlay: 'thread-detail' },
+        { route: 'forum', overlay: 'thread-detail', threadId: String(threadId) },
         '',
-        '/'
+        targetHash
       );
     }
 
@@ -856,7 +875,7 @@ export default function ThreadDetailModal({
       if (historyPushedRef.current) {
         historyPushedRef.current = false;
         if (window.history.state?.overlay === 'thread-detail') {
-          window.history.replaceState({ route: 'forum' }, '', '/');
+          window.history.replaceState({ route: 'forum' }, '', '#forum');
         }
       }
     };
@@ -912,7 +931,7 @@ export default function ThreadDetailModal({
     };
   }, [reactionPickerOpen]);
 
-  // Kunci scroll halaman latar tanpa double-shift (hormati scrollbar-gutter: stable di html)
+  // Kunci scroll halaman latar tanpa double-shift + fokus awal ke dialog modal
   useEffect(() => {
     if (isGuest || typeof document === 'undefined') return undefined;
     const currentBackdrop = modalBackdropRef.current;
@@ -931,7 +950,12 @@ export default function ThreadDetailModal({
       document.body.style.paddingRight = `${scrollbarWidth}px`;
     }
 
+    const focusTimer = window.setTimeout(() => {
+      modalDialogRef.current?.focus({ preventScroll: true });
+    }, 30);
+
     return () => {
+      window.clearTimeout(focusTimer);
       const otherModals = Array.from(
         document.querySelectorAll('[data-confirm-modal="true"], [data-portal-modal="true"]')
       ).filter((el) => el !== currentBackdrop);
@@ -1118,7 +1142,7 @@ export default function ThreadDetailModal({
       .catch(() => {});
   }, [isGuest, isOnline, normalizedUserEmail, isAnonymousReply, currentUserName, userEmail]);
 
-  // Listener keyboard diam-diam dengan stacking guard
+  // Listener keyboard diam-diam + Focus Trap WCAG AA+ dengan stacking guard
   useEffect(() => {
     if (isGuest) return undefined;
     const handleKeyDown = (e) => {
@@ -1134,6 +1158,24 @@ export default function ThreadDetailModal({
       const topModal = portalModals[portalModals.length - 1];
       if (modalBackdropRef.current && topModal && topModal !== modalBackdropRef.current) {
         return;
+      }
+
+      if (e.key === 'Tab' && modalDialogRef.current) {
+        const focusables = modalDialogRef.current.querySelectorAll(MODAL_FOCUSABLE_SELECTOR);
+        if (focusables.length > 0) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+            return;
+          }
+          if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+            return;
+          }
+        }
       }
 
       const tag = (e.target?.tagName || '').toLowerCase();
@@ -1213,6 +1255,7 @@ export default function ThreadDetailModal({
   }, []);
 
   const badgeSpec = useMemo(() => getThreadBadgeSpec(thread), [thread]);
+  const editedCommentIdSet = useMemo(() => new Set(editedCommentIds), [editedCommentIds]);
 
   const authorInfo = useMemo(
     () =>
@@ -1609,6 +1652,13 @@ export default function ThreadDetailModal({
       try {
         const ok = await onSaveEditComment(comment, editingCommentText);
         if (ok && isMountedRef.current) {
+          const cidStr = String(comment.id);
+          setEditedCommentIds((prev) => {
+            if (prev.includes(cidStr)) return prev;
+            const next = [cidStr, ...prev].slice(0, 200);
+            writeStorageJson(EDITED_COMMENTS_STORAGE_KEY, next);
+            return next;
+          });
           setEditingCommentId(null);
           setEditingCommentText('');
         }
@@ -1883,8 +1933,10 @@ export default function ThreadDetailModal({
           className="fixed inset-0 z-50 portal-modal-backdrop flex items-end sm:items-center justify-center p-0 sm:p-5 animate-fade-in"
         >
           <div
+            ref={modalDialogRef}
+            tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
-            className="surface-overlay glow-rim-modal w-full max-w-3xl h-[100dvh] sm:h-auto sm:max-h-[90dvh] rounded-none sm:rounded-3xl flex flex-col overflow-hidden animate-sheet-up sm:animate-card-enter"
+            className="surface-overlay glow-rim-modal w-full max-w-3xl h-[100dvh] sm:h-auto sm:max-h-[90dvh] rounded-none sm:rounded-3xl flex flex-col overflow-hidden animate-sheet-up sm:animate-card-enter focus:outline-none"
           >
             {/* Garis Aksen Semantik */}
             <div
@@ -2020,7 +2072,7 @@ export default function ThreadDetailModal({
                   </div>
 
                   <div className="flex-1 min-w-0 space-y-3 pb-2">
-                    {/* Baris Author & Menu Moderasi (⋮, z-[60]) */}
+                    {/* Baris Author & Menu Moderasi (⋮, z-[60], Origin Aware Menu) */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -2085,7 +2137,7 @@ export default function ThreadDetailModal({
                           {threadMenuOpen && (
                             <div
                               role="menu"
-                              className="surface-overlay absolute right-0 mt-1.5 w-44 rounded-2xl p-1.5 z-[60] animate-scale-fade"
+                              className="surface-overlay absolute right-0 mt-1.5 w-44 rounded-2xl p-1.5 z-[60] menu-origin-tr"
                             >
                               {canEditThread && (
                                 <button
@@ -2493,7 +2545,7 @@ export default function ThreadDetailModal({
                           }
                           className={`min-h-[40px] sm:min-h-[38px] inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-50 ${
                             isUpvoted
-                              ? UPVOTE_BUTTON_CLASSES.active
+                              ? `${UPVOTE_BUTTON_CLASSES.active} liquid-pop-active`
                               : UPVOTE_BUTTON_CLASSES.inactive
                           }`}
                         >
@@ -2556,7 +2608,9 @@ export default function ThreadDetailModal({
                           title={isBookmarked ? 'Hapus dari tersimpan' : 'Simpan diskusi'}
                           aria-label={isBookmarked ? 'Hapus dari tersimpan' : 'Simpan diskusi'}
                           className={`min-h-[40px] sm:min-h-[38px] px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1 transition-colors duration-150 active:scale-95 cursor-pointer ${
-                            isBookmarked ? 'badge-royal' : 'btn-ghost'
+                            isBookmarked
+                              ? 'badge-warning liquid-pop-active liquid-pop-amber'
+                              : 'btn-ghost'
                           }`}
                         >
                           <Bookmark
@@ -2755,6 +2809,7 @@ export default function ThreadDetailModal({
                           editingCommentId={editingCommentId}
                           editingCommentText={editingCommentText}
                           savingCommentEdit={savingCommentEdit}
+                          editedCommentIdSet={editedCommentIdSet}
                           mentionDirectory={mentionDirectory}
                           resolveAuthorProfile={resolveAuthorProfile}
                           onStartEditComment={handleStartEditComment}
@@ -2878,10 +2933,13 @@ export default function ThreadDetailModal({
                         type="button"
                         role="switch"
                         aria-checked={isAnonymousReply}
-                        onClick={() => setIsAnonymousReply((prev) => !prev)}
+                        onClick={() => {
+                          triggerHaptic(8);
+                          setIsAnonymousReply((prev) => !prev);
+                        }}
                         className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold border inline-flex items-center gap-1 transition-colors duration-150 active:scale-95 cursor-pointer ${
                           isAnonymousReply
-                            ? 'bg-[#4F46E5] text-white border-[#6366F1] dark:bg-[#1B1F44] dark:text-[#A5B4FC] dark:border-[#6366F1]'
+                            ? 'bg-[#4F46E5] text-white border-[#6366F1] dark:bg-[#1B1F44] dark:text-[#A5B4FC] dark:border-[#6366F1] toggle-squash-active'
                             : 'bg-[var(--surface-1)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:text-[var(--text-primary)]'
                         }`}
                       >

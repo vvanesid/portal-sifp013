@@ -39,14 +39,31 @@
   box-shadow: var(--floating-shadow);
 }
 
-/* Masker atas halus di belakang Floating Capsule Navbar agar kartu tidak mengintip di atas sudut membulat */
+/* Masker atas halus (z-29) di belakang Floating Capsule Navbar agar kartu tidak mengintip di atas sudut membulat */
 .portal-navbar-capsule-mask {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 29;
+  pointer-events: none;
   background: linear-gradient(
     to bottom,
     var(--canvas-bg) 0%,
     var(--canvas-bg) 56%,
     transparent 100%
   );
+}
+
+/* Transisi Dynamic Scroll Morph Navbar (GPU-only transform/border-radius/opacity, tanpa animasi blur per frame) */
+.navbar-morph-shell {
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    opacity 180ms ease;
+  will-change: transform;
 }
 
 /* Smart Navbar Scrolled & Floating Capsule (1-Layer Frosted) */
@@ -65,6 +82,21 @@
   box-shadow: var(--floating-shadow);
   backdrop-filter: var(--blur-widget);
   -webkit-backdrop-filter: var(--blur-widget);
+}
+
+/* Top Notice Strip tipis non-blocking (z-10) untuk Time-Bounded Notice info umum / masa libur */
+.top-notice-strip {
+  position: relative;
+  z-index: 10;
+  border-radius: 0.875rem;
+  border: 1px solid var(--border-widget);
+  background-color: var(--surface-widget);
+  color: var(--text-primary);
+  box-shadow: var(--rim-highlight);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    border-color 180ms ease;
 }
 
 /* Efek kilap cahaya diagonal cepat pada logo SI saat hover */
@@ -223,7 +255,8 @@ html.dark .portal-footer-surface {
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .portal-navbar-scrolled,
-  .portal-navbar-capsule {
+  .portal-navbar-capsule,
+  .top-notice-strip {
     background-color: var(--surface-1) !important;
   }
 }
@@ -235,6 +268,8 @@ html.dark .portal-footer-surface {
 
 @media (prefers-reduced-motion: reduce) {
   .portal-shell,
+  .navbar-morph-shell,
+  .top-notice-strip,
   .portal-footer-surface,
   .hero-spotlight-layer,
   .logo-si-sweep::after,

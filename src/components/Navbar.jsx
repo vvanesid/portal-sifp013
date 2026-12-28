@@ -32,7 +32,6 @@ import { usePortalData } from '../context/PortalContext';
 import {
   PORTAL_IDENTITY,
   PORTAL_ROUTE_TITLES,
-  createThrottledFn,
   readSecureStorageJson,
   resolveCanonicalDisplayName,
   resolvePortalRouteId,
@@ -102,15 +101,20 @@ export default function Navbar({
   const [isCapsule, setIsCapsule] = useState(false);
   const [headroomHidden, setHeadroomHidden] = useState(false);
 
-  // Inline Expanding Search Desktop
-  const [searchFocused, setSearchFocused] = useState(false);
+  // Inline Expanding Search Desktop (Search Expand GPU)
+  const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
   const userMenuRef = useRef(null);
   const manageMenuRef = useRef(null);
   const searchBoxRef = useRef(null);
   const searchInputRef = useRef(null);
+  const navTrackRef = useRef(null);
+  const activePillRef = useRef(null);
+  const ghostPillRef = useRef(null);
   const lastScrollYRef = useRef(0);
+  const isCapsuleRef = useRef(false);
+  const headroomHiddenRef = useRef(false);
 
   const isGuest = !userEmail;
   const isDark = theme === 'dark';
@@ -123,45 +127,138 @@ export default function Navbar({
 
   const isManageActive = ADMIN_MANAGE_ITEMS.some((item) => item.id === currentTab);
   const isInteractiveOpen =
-    searchFocused || userMenuOpen || manageMenuOpen || mobileOpen;
+    searchOpen || userMenuOpen || manageMenuOpen || mobileOpen;
 
-  // Smart Floating Capsule Shrink & Headroom (Auto-Hide & Peek)
+  // Tap Pill Glide: ukur posisi tombol aktif di track tengah (GPU translate3d)
+  const syncActivePill = useCallback(() => {
+    const track = navTrackRef.current;
+    const pill = activePillRef.current;
+    if (!track || !pill) return;
+
+    const activeEl = track.querySelector('[data-nav-active="true"]');
+    if (!activeEl) {
+      pill.style.opacity = '0';
+      return;
+    }
+
+    const trackRect = track.getBoundingClientRect();
+    const targetRect = activeEl.getBoundingClientRect();
+    const left = targetRect.left - trackRect.left;
+    pill.style.width = `${targetRect.width}px`;
+    pill.style.transform = `translate3d(${left}px, 0, 0)`;
+    pill.style.opacity = '1';
+  }, []);
+
   useEffect(() => {
-    const handleScroll = createThrottledFn(() => {
+    syncActivePill();
+    const track = navTrackRef.current;
+    if (!track || typeof ResizeObserver === 'undefined') return undefined;
+
+    const observer = new ResizeObserver(() => {
+      syncActivePill();
+    });
+    observer.observe(track);
+    return () => observer.disconnect();
+  }, [syncActivePill, currentTab, canAccessForum, isAdmin, hasAdminAccess, isManageActive]);
+
+  // Hover Ghost Pill berbasis ref (khusus desktop pointer presisi, 0 React re-render)
+  const handleNavItemHover = useCallback((e) => {
+    if (
+      typeof window !== 'undefined' &&
+      !window.matchMedia?.('(hover: hover) and (pointer: fine)').matches
+    ) {
+      return;
+    }
+    const track = navTrackRef.current;
+    const pill = ghostPillRef.current;
+    const target = e.currentTarget;
+    if (!track || !pill || !target) return;
+    const trackRect = track.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const left = targetRect.left - trackRect.left;
+    pill.style.width = `${targetRect.width}px`;
+    pill.style.transform = `translate3d(${left}px, 0, 0)`;
+    pill.style.opacity = '1';
+  }, []);
+
+  const handleNavTrackLeave = useCallback(() => {
+    const pill = ghostPillRef.current;
+    if (pill) {
+      pill.style.opacity = '0';
+    }
+  }, []);
+
+  // Dynamic Scroll Morph (RAF + hysteresis >44px / <20px) & Smart Headroom di Forum
+  useEffect(() => {
+    let rafId = null;
+
+    const evaluateScroll = () => {
+      rafId = null;
       const y = window.scrollY || 0;
       const prevY = lastScrollYRef.current;
       lastScrollYRef.current = y;
 
-      setIsCapsule(y > 96);
+      // Hysteresis untuk mencegah jitter di batas ambang
+      if (!isCapsuleRef.current && y > 44) {
+        isCapsuleRef.current = true;
+        setIsCapsule(true);
+      } else if (isCapsuleRef.current && y < 20) {
+        isCapsuleRef.current = false;
+        setIsCapsule(false);
+      }
 
       const notifOpen = Boolean(document.querySelector('[data-notif-open="true"]'));
-      if (isInteractiveOpen || notifOpen || y < 220) {
-        setHeadroomHidden(false);
+      if (isInteractiveOpen || notifOpen || y < 180) {
+        if (headroomHiddenRef.current) {
+          headroomHiddenRef.current = false;
+          setHeadroomHidden(false);
+        }
         return;
       }
 
       const delta = y - prevY;
       if (delta > 12 && (currentTab === 'forum' || y > 360)) {
-        setHeadroomHidden(true);
+        if (!headroomHiddenRef.current) {
+          headroomHiddenRef.current = true;
+          setHeadroomHidden(true);
+        }
       } else if (delta < -8) {
-        setHeadroomHidden(false);
+        if (headroomHiddenRef.current) {
+          headroomHiddenRef.current = false;
+          setHeadroomHidden(false);
+        }
       }
-    }, 60);
+    };
 
-    handleScroll();
-    window.addEventListener('scroll', handleScroll, { passive: true });
+    const onScroll = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(evaluateScroll);
+      }
+    };
+
+    evaluateScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
     return () => {
-      handleScroll.cancel();
-      window.removeEventListener('scroll', handleScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', onScroll);
     };
   }, [currentTab, isInteractiveOpen]);
+
+  // Fokus otomatis saat Inline Expanding Search dibuka
+  useEffect(() => {
+    if (!searchOpen) return undefined;
+    const focusTimer = window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 30);
+    return () => window.clearTimeout(focusTimer);
+  }, [searchOpen]);
 
   const goTab = useCallback(
     (tabId) => {
       setMobileOpen(false);
       setUserMenuOpen(false);
       setManageMenuOpen(false);
-      setSearchFocused(false);
+      setSearchOpen(false);
       setSearchQuery('');
       const safeRoute = resolvePortalRouteId(tabId);
       if (!safeRoute) return;
@@ -172,7 +269,7 @@ export default function Navbar({
   );
 
   const handleLogoClick = useCallback(() => {
-    if (typeof window !== 'undefined' && window.scrollY > 240) {
+    if (typeof window !== 'undefined' && window.scrollY > 180) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -226,7 +323,8 @@ export default function Navbar({
         setManageMenuOpen(false);
       }
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target)) {
-        setSearchFocused(false);
+        setSearchOpen(false);
+        setSearchQuery('');
       }
     };
 
@@ -235,7 +333,8 @@ export default function Navbar({
         setUserMenuOpen(false);
         setManageMenuOpen(false);
         setMobileOpen(false);
-        setSearchFocused(false);
+        setSearchOpen(false);
+        setSearchQuery('');
         searchInputRef.current?.blur();
       }
     };
@@ -253,7 +352,7 @@ export default function Navbar({
   // Hasil Instan Inline Expanding Search (Mode Tamu: 0 hasil forum & 0 kueri forum_threads)
   const instantSearchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!searchFocused || !q) return [];
+    if (!searchOpen || !q) return [];
 
     const results = [];
 
@@ -282,6 +381,25 @@ export default function Navbar({
         });
       }
     });
+
+    (Array.isArray(activeTugasList) ? activeTugasList : [])
+      .filter((t) => {
+        const judul = String(t?.judul || '').toLowerCase();
+        const matkul = String(t?.matkul || '').toLowerCase();
+        const kategori = String(t?.kategori || '').toLowerCase();
+        return judul.includes(q) || matkul.includes(q) || kategori.includes(q);
+      })
+      .slice(0, 3)
+      .forEach((t) => {
+        results.push({
+          key: `tgs-${t.id}`,
+          group: 'Tugas',
+          title: sanitizePlainText(t.judul || 'Tugas', { maxLen: 80 }),
+          sub: sanitizePlainText(t.matkul || t.kategori || 'Umum', { maxLen: 60 }),
+          icon: CheckSquare,
+          onSelect: () => handleOpenTaskDestination(t.rawId || t.id),
+        });
+      });
 
     (Array.isArray(matkulList) ? matkulList : [])
       .filter((m) => {
@@ -318,7 +436,7 @@ export default function Navbar({
             sub: t.matkul ? `${t.kategori} • ${t.matkul}` : t.kategori,
             icon: MessageSquare,
             onSelect: () => {
-              setSearchFocused(false);
+              setSearchOpen(false);
               setSearchQuery('');
               onOpenThread?.(t.id);
             },
@@ -326,17 +444,19 @@ export default function Navbar({
         });
     }
 
-    return results.slice(0, 7);
+    return results.slice(0, 8);
   }, [
-    searchFocused,
+    searchOpen,
     searchQuery,
     canAccessForum,
     hasAdminAccess,
     isGuest,
+    activeTugasList,
     matkulList,
     aktifSmt,
     isAdmin,
     goTab,
+    handleOpenTaskDestination,
     onOpenThread,
   ]);
 
@@ -371,9 +491,9 @@ export default function Navbar({
   const activeContextLabel = PORTAL_ROUTE_TITLES[currentTab] || PORTAL_IDENTITY.shortLabel;
 
   const desktopTabClass = (isActive) =>
-    `inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors duration-150 active:scale-95 cursor-pointer group/nav ${
+    `relative z-10 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors duration-150 active:scale-95 cursor-pointer group/nav ${
       isActive
-        ? 'bg-[var(--surface-1)] text-[var(--accent-royal)] shadow-sm'
+        ? 'text-[var(--accent-royal)]'
         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
     }`;
 
@@ -385,479 +505,112 @@ export default function Navbar({
     }`;
 
   return (
-    <header
-      className={`sticky top-0 z-30 pt-safe navbar-headroom ${
-        headroomHidden ? 'navbar-headroom-hidden' : ''
-      } ${isCapsule ? 'pt-2 px-2.5 sm:px-5 portal-navbar-capsule-mask' : ''}`}
-    >
-      <div
-        className={`relative text-[var(--text-primary)] transition-[border-radius,max-width,background-color,border-color] duration-200 ${
-          isCapsule
-            ? 'max-w-6xl mx-auto portal-navbar-capsule'
-            : 'w-full liquid-glass-nav border-b'
-        }`}
+    <>
+      {/* Top Safe-Mask Terpisah (z-[29], pointer-events-none) di belakang Floating Capsule Navbar */}
+      {isCapsule && !headroomHidden && (
+        <div
+          aria-hidden="true"
+          className="portal-navbar-capsule-mask h-16 sm:h-[4.5rem]"
+        />
+      )}
+
+      <header
+        className={`sticky top-0 z-30 pt-safe navbar-headroom ${
+          headroomHidden ? 'navbar-headroom-hidden' : ''
+        } ${isCapsule ? 'pt-2 px-2.5 sm:px-5' : ''}`}
       >
         <div
-          className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 px-safe flex items-center justify-between md:grid md:grid-cols-[1fr_auto_1fr] gap-3 transition-[height] duration-200 ${
-            isCapsule ? 'h-14' : 'h-16'
+          className={`relative text-[var(--text-primary)] navbar-morph-shell ${
+            isCapsule
+              ? 'max-w-6xl mx-auto portal-navbar-capsule'
+              : 'w-full liquid-glass-nav border-b'
           }`}
         >
-          {/* Kiri: Brand — Dynamic Context Swap + Smart Scroll-to-Top Logo SI */}
-          <div className="flex items-center justify-start min-w-0">
-            <button
-              type="button"
-              onClick={handleLogoClick}
-              title={isCapsule ? 'Ke atas' : 'Beranda'}
-              aria-label={isCapsule ? 'Kembali ke atas halaman' : 'Ke Beranda'}
-              className="flex items-center gap-2.5 min-h-[40px] group shrink-0 text-left cursor-pointer rounded-xl active:scale-95 transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
-            >
-              <div className="logo-si-sweep w-9 h-9 rounded-xl bg-gradient-to-br from-[#38BDF8] to-[#2563EB] p-[1px] shadow-sm">
-                <div className="w-full h-full rounded-[11px] bg-[#0F172A] flex items-center justify-center font-black text-xs tracking-tight text-[#38BDF8] group-hover:text-white transition-colors duration-150">
-                  {isCapsule ? (
-                    <ArrowUp className="w-4 h-4 text-[#38BDF8] group-hover:-translate-y-0.5 transition-transform" />
-                  ) : (
-                    'SI'
-                  )}
-                </div>
-              </div>
-              <div className="leading-tight overflow-hidden">
-                <span className="block text-sm font-extrabold tracking-wide text-[var(--text-primary)]">
-                  {kodeKelas}
-                </span>
-                <span
-                  key={isCapsule ? `ctx-${currentTab}` : 'ctx-default'}
-                  className="block text-[10px] font-semibold text-[var(--accent-cyan)] nav-context-swap truncate max-w-[116px]"
-                >
-                  {isCapsule ? activeContextLabel : PORTAL_IDENTITY.shortLabel}
-                </span>
-              </div>
-            </button>
-          </div>
-
-          {/* Tengah: Desktop Nav — Dead-Center dalam 1 Track Kapsul Netral */}
-          <nav
-            className="hidden md:inline-flex items-center justify-center gap-0.5 p-1 rounded-full bg-[var(--surface-sub)] border border-[var(--border-widget)]"
-            aria-label="Navigasi Utama"
+          <div
+            className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 px-safe flex items-center justify-between md:grid md:grid-cols-[1fr_auto_1fr] gap-3 ${
+              isCapsule ? 'h-14' : 'h-16'
+            }`}
           >
-            <button
-              type="button"
-              aria-current={currentTab === 'beranda' ? 'page' : undefined}
-              onClick={() => goTab('beranda')}
-              className={desktopTabClass(currentTab === 'beranda')}
-            >
-              <Home className="w-3.5 h-3.5 group-hover/nav:scale-110 transition-transform duration-150" />
-              <span>Beranda</span>
-            </button>
-
-            {canAccessForum && (
+            {/* Kiri: Brand — Dynamic Context Swap + Smart Scroll-to-Top Logo SI */}
+            <div className="flex items-center justify-start min-w-0">
               <button
                 type="button"
-                aria-current={currentTab === 'forum' ? 'page' : undefined}
-                onMouseEnter={() => handlePrefetch('forum')}
-                onClick={() => goTab('forum')}
-                className={desktopTabClass(currentTab === 'forum')}
+                onClick={handleLogoClick}
+                title={isCapsule ? 'Kembali ke atas' : 'Beranda'}
+                aria-label={isCapsule ? 'Kembali ke atas halaman' : 'Ke Beranda'}
+                className="flex items-center gap-2.5 min-h-[40px] group shrink-0 text-left cursor-pointer rounded-xl active:scale-95 transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
               >
-                <MessageSquare className="w-3.5 h-3.5 group-hover/nav:scale-110 transition-transform duration-150" />
-                <span>Forum</span>
-              </button>
-            )}
-
-            {isAdmin && (
-              <>
-                <button
-                  type="button"
-                  aria-current={currentTab === 'jadwal' ? 'page' : undefined}
-                  onMouseEnter={() => handlePrefetch('jadwal')}
-                  onClick={() => goTab('jadwal')}
-                  className={desktopTabClass(currentTab === 'jadwal')}
-                >
-                  <Calendar className="w-3.5 h-3.5 group-hover/nav:scale-110 transition-transform duration-150" />
-                  <span>Jadwal</span>
-                </button>
-
-                <button
-                  type="button"
-                  aria-current={currentTab === 'tugas' ? 'page' : undefined}
-                  onMouseEnter={() => handlePrefetch('tugas')}
-                  onClick={() => goTab('tugas')}
-                  className={desktopTabClass(currentTab === 'tugas')}
-                >
-                  <CheckSquare className="w-3.5 h-3.5 group-hover/nav:scale-110 transition-transform duration-150" />
-                  <span>Tugas</span>
-                </button>
-
-                <div className="relative" ref={manageMenuRef}>
-                  <button
-                    type="button"
-                    aria-expanded={manageMenuOpen}
-                    aria-haspopup="menu"
-                    onClick={() => {
-                      setManageMenuOpen((prev) => !prev);
-                      setUserMenuOpen(false);
-                    }}
-                    className={desktopTabClass(isManageActive)}
-                  >
-                    <span>Kelola</span>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-150 ${
-                        manageMenuOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {manageMenuOpen && (
-                    <div
-                      role="menu"
-                      className="surface-overlay absolute left-0 mt-2 w-48 rounded-2xl p-1.5 z-[40] animate-scale-fade"
-                    >
-                      {ADMIN_MANAGE_ITEMS.map((item) => {
-                        const IconComp = item.icon;
-                        const isItemActive = currentTab === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            role="menuitem"
-                            onMouseEnter={() => handlePrefetch(item.id)}
-                            onClick={() => goTab(item.id)}
-                            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-left transition-colors duration-150 cursor-pointer ${
-                              isItemActive
-                                ? 'bg-[var(--accent-royal-soft)] text-[var(--accent-royal)]'
-                                : 'text-[var(--text-primary)] hover:bg-[var(--surface-sub)]'
-                            }`}
-                          >
-                            <IconComp className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                            <span>{item.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                <div className="logo-si-sweep w-9 h-9 rounded-xl bg-gradient-to-br from-[#38BDF8] to-[#2563EB] p-[1px] shadow-sm">
+                  <div className="w-full h-full rounded-[11px] bg-[#0F172A] flex items-center justify-center font-black text-xs tracking-tight text-[#38BDF8] group-hover:text-white transition-colors duration-150">
+                    {isCapsule ? (
+                      <ArrowUp className="w-4 h-4 text-[#38BDF8] group-hover:-translate-y-0.5 transition-transform" />
+                    ) : (
+                      'SI'
+                    )}
+                  </div>
                 </div>
-              </>
-            )}
-
-            {hasAdminAccess && (
-              <button
-                type="button"
-                aria-current={currentTab === 'admin-panel' ? 'page' : undefined}
-                onMouseEnter={() => handlePrefetch('admin-panel')}
-                onClick={() => goTab('admin-panel')}
-                className={desktopTabClass(currentTab === 'admin-panel')}
-              >
-                <ShieldCheck className="w-3.5 h-3.5 group-hover/nav:scale-110 transition-transform duration-150" />
-                <span>Panel</span>
-              </button>
-            )}
-          </nav>
-
-          {/* Kanan: Kontrol Seragam h-10 + Ghost Buttons + Chip Profil rounded-full */}
-          <div className="flex items-center justify-end gap-1.5 sm:gap-2">
-            {/* Tombol Cari Mobile hanya untuk Admin/Pengurus */}
-            {onOpenCommandPalette && hasAdminAccess && (
-              <button
-                type="button"
-                onClick={onOpenCommandPalette}
-                aria-label="Cari di portal"
-                className="sm:hidden w-10 h-10 rounded-full hover:bg-[var(--surface-sub)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
-              >
-                <Search className="w-4 h-4" />
-              </button>
-            )}
-
-            {/* Desktop Inline Expanding Search Elastis (h-10) */}
-            <div ref={searchBoxRef} className="relative hidden sm:block">
-              <div
-                className={`h-10 flex items-center gap-2 px-3.5 rounded-full bg-[var(--surface-sub)] border transition-[width,border-color,background-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                  searchFocused
-                    ? 'w-56 lg:w-64 bg-[var(--surface-1)] border-[var(--accent-royal)] ring-2 ring-[var(--accent-cyan-border)]'
-                    : 'w-36 lg:w-44 border-[var(--border-widget)] hover:border-[var(--border-strong)]'
-                }`}
-              >
-                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  inputMode="search"
-                  enterKeyHint="search"
-                  maxLength={60}
-                  value={searchQuery}
-                  onFocus={() => setSearchFocused(true)}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari..."
-                  aria-label="Cari di portal"
-                  className="w-full bg-transparent text-xs font-medium text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label="Hapus kata kunci"
-                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {searchFocused && searchQuery.trim().length > 0 && (
-                <div
-                  role="listbox"
-                  aria-label="Hasil pencarian cepat"
-                  className="surface-overlay absolute right-0 mt-2 w-72 sm:w-80 rounded-2xl p-1.5 z-[40] animate-scale-fade"
-                >
-                  <span className="sr-only" aria-live="polite">
-                    {instantSearchResults.length} hasil pencarian cepat
+                <div className="leading-tight overflow-hidden">
+                  <span className="block text-sm font-extrabold tracking-wide text-[var(--text-primary)]">
+                    {kodeKelas}
                   </span>
-
-                  {instantSearchResults.length === 0 ? (
-                    <div className="px-3 py-4 text-center space-y-2">
-                      <p className="text-xs font-semibold text-[var(--text-muted)]">
-                        Hasil tidak ditemukan.
-                      </p>
-                      {onOpenCommandPalette && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSearchFocused(false);
-                            onOpenCommandPalette();
-                          }}
-                          className="text-[11px] font-extrabold text-[var(--accent-royal)] hover:underline cursor-pointer"
-                        >
-                          Cari semua
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="space-y-0.5 max-h-72 overflow-y-auto overscroll-contain">
-                      {instantSearchResults.map((res) => {
-                        const IconComp = res.icon;
-                        return (
-                          <button
-                            key={res.key}
-                            type="button"
-                            role="option"
-                            onClick={res.onSelect}
-                            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
-                          >
-                            <span className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
-                              <IconComp className="w-3.5 h-3.5" />
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-[var(--text-primary)] truncate">
-                                  {res.title}
-                                </span>
-                                <span className="badge-indigo text-[9.5px] font-bold px-1.5 py-0.2 rounded shrink-0">
-                                  {res.group}
-                                </span>
-                              </div>
-                              <p className="text-[10.5px] text-[var(--text-muted)] truncate">
-                                {res.sub}
-                              </p>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <span
+                    key={isCapsule ? `ctx-${currentTab}` : 'ctx-default'}
+                    className="block text-[10px] font-semibold text-[var(--accent-cyan)] nav-context-swap truncate max-w-[128px]"
+                  >
+                    {isCapsule ? `↑ ${activeContextLabel}` : PORTAL_IDENTITY.shortLabel}
+                  </span>
                 </div>
-              )}
+              </button>
             </div>
 
-            {/* Theme Switcher — Ghost Button h-10 tanpa border permanen */}
-            {onToggleTheme && (
-              <div className="nav-tooltip-host">
-                <button
-                  type="button"
-                  onClick={(e) => onToggleTheme(e)}
-                  aria-label={isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
-                  aria-pressed={isDark}
-                  className="w-10 h-10 rounded-full bg-transparent hover:bg-[var(--surface-sub)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
-                >
-                  {isDark ? (
-                    <Sun key="sun" className="w-4 h-4 text-[#FBBF24] theme-icon-morph" />
-                  ) : (
-                    <Moon key="moon" className="w-4 h-4 theme-icon-morph" />
-                  )}
-                </button>
-                <span role="tooltip" className="nav-tooltip-bubble">
-                  {isDark ? 'Mode Terang' : 'Mode Gelap'}
-                </span>
-              </div>
-            )}
+            {/* Tengah: Desktop Nav — Dead-Center Track + Tap Pill Glide + Hover Ghost Pill */}
+            <nav
+              ref={navTrackRef}
+              onMouseLeave={handleNavTrackLeave}
+              className="relative hidden md:inline-flex items-center justify-center gap-0.5 p-1 rounded-full bg-[var(--surface-sub)] border border-[var(--border-widget)]"
+              aria-label="Navigasi Utama"
+            >
+              {/* Active Tap Pill Glide */}
+              <span
+                ref={activePillRef}
+                aria-hidden="true"
+                style={{ top: '4px', bottom: '4px', opacity: 0 }}
+                className="pointer-events-none absolute left-0 rounded-full bg-[var(--surface-1)] shadow-sm transition-[transform,width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
+              />
 
-            {/* Pusat Notifikasi & Tugas Aktif Terpadu */}
-            <NotificationBell
-              key={userEmail || 'guest'}
-              userEmail={userEmail}
-              userId={validUserId}
-              isAdmin={isAdmin}
-              activeTasks={activeTugasList}
-              urgentTaskCount={urgentTugasCount}
-              onOpenThread={isGuest ? undefined : onOpenThread}
-              onNavigateTab={goTab}
-              onOpenTask={handleOpenTaskDestination}
-              onOpenLogin={() => (onOpenLogin ? onOpenLogin() : goTab('login'))}
-            />
+              {/* Hover Ghost Pill (Desktop Pointer Only) */}
+              <span
+                ref={ghostPillRef}
+                aria-hidden="true"
+                style={{ top: '4px', bottom: '4px', opacity: 0 }}
+                className="nav-ghost-pill rounded-full"
+              />
 
-            {/* Pemisah vertikal tipis 1px sebelum chip profil / tombol auth */}
-            <span
-              aria-hidden="true"
-              className="hidden md:block w-px h-5 bg-[var(--border-widget)] mx-0.5 shrink-0"
-            />
-
-            {/* Auth / Profile (Mobile Avatar untuk Mahasiswa + Desktop Chip Profil) */}
-            {!isGuest ? (
-              <div
-                className={`relative ${hasAdminAccess ? 'hidden md:block' : 'block'}`}
-                ref={userMenuRef}
-              >
-                <button
-                  type="button"
-                  aria-label="Menu akun"
-                  aria-expanded={userMenuOpen}
-                  aria-haspopup="menu"
-                  onClick={() => {
-                    setUserMenuOpen((prev) => !prev);
-                    setManageMenuOpen(false);
-                  }}
-                  className="h-10 w-10 md:w-auto flex items-center justify-center md:justify-start md:gap-2 p-1 md:pl-1 md:pr-3 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] transition-colors duration-150 active:scale-[0.98] cursor-pointer"
-                >
-                  <span className="relative shrink-0 inline-flex items-center justify-center">
-                    <span className="aspect-square h-8 w-8 shrink-0 overflow-hidden rounded-full block">
-                      <SafeAvatar
-                        src={avatarUrl}
-                        alt={displayName}
-                        className="h-full w-full rounded-full"
-                        fallback={
-                          <span className="w-full h-full bg-gradient-to-br from-[#38BDF8] to-[#2563EB] text-white font-extrabold text-xs flex items-center justify-center rounded-full">
-                            {initials}
-                          </span>
-                        }
-                      />
-                    </span>
-                    <span
-                      aria-hidden="true"
-                      className="w-2.5 h-2.5 rounded-full bg-[#10B981] ring-2 ring-[var(--surface-1)] absolute bottom-0 right-0"
-                    />
-                  </span>
-                  <span className="hidden md:inline text-xs font-bold text-[var(--text-primary)] max-w-[110px] truncate">
-                    {displayName}
-                  </span>
-                  <ChevronDown
-                    className={`hidden md:block w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-150 ${
-                      userMenuOpen ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-
-                {userMenuOpen && (
-                  <div
-                    role="menu"
-                    className="surface-overlay absolute right-0 mt-2 w-52 rounded-2xl p-1.5 z-[40] animate-scale-fade"
-                  >
-                    <div className="px-3 py-2 mb-1 border-b border-[var(--border-widget)]">
-                      <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
-                        {displayName}
-                      </p>
-                      <p className="text-[11px] font-semibold text-[var(--accent-indigo)] flex items-center gap-1 mt-0.5">
-                        <Shield className="w-3 h-3" />
-                        <span>
-                          {isAdmin
-                            ? 'Administrator'
-                            : hasAdminAccess
-                            ? 'Pengurus Kelas'
-                            : 'Mahasiswa'}
-                        </span>
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onMouseEnter={() => handlePrefetch('profil')}
-                      onClick={() => goTab('profil')}
-                      className="w-full min-h-[44px] md:min-h-0 flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
-                    >
-                      <UserCircle2 className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                      <span>Profil</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        onLogout?.();
-                      }}
-                      className="w-full min-h-[44px] md:min-h-0 flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>Keluar</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="hidden md:flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => (onOpenLogin ? onOpenLogin() : goTab('login'))}
-                  className="btn-outline h-10 px-4 text-xs rounded-full"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>Masuk</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => goTab('register')}
-                  className="btn-primary tactile-btn h-10 px-4 text-xs rounded-full"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Daftar</span>
-                </button>
-              </div>
-            )}
-
-            {/* Mobile Hamburger — Khusus Admin/Pengurus */}
-            {hasAdminAccess && (
               <button
                 type="button"
-                aria-expanded={mobileOpen}
-                onClick={() => setMobileOpen((prev) => !prev)}
-                aria-label="Menu Navigasi"
-                className="md:hidden w-10 h-10 rounded-full hover:bg-[var(--surface-sub)] text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
-              >
-                {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Specular Gradient Bottom Line 1px */}
-        <div aria-hidden="true" className="navbar-specular-line" />
-
-        {/* Mobile Drawer Legacy — Khusus Admin/Pengurus */}
-        {hasAdminAccess && mobileOpen && (
-          <div className="md:hidden surface-overlay border-x-0 border-b-0 rounded-b-2xl px-4 py-4 space-y-3 max-h-[75dvh] overflow-y-auto overscroll-contain animate-fade-in">
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
+                data-nav-active={currentTab === 'beranda' ? 'true' : undefined}
+                aria-current={currentTab === 'beranda' ? 'page' : undefined}
+                onMouseEnter={handleNavItemHover}
                 onClick={() => goTab('beranda')}
-                className={mobileTabClass(currentTab === 'beranda')}
+                className={desktopTabClass(currentTab === 'beranda')}
               >
-                <Home className="w-4 h-4" />
+                <Home className="w-3.5 h-3.5 group-hover/nav:scale-110 transition-transform duration-150" />
                 <span>Beranda</span>
               </button>
 
               {canAccessForum && (
                 <button
                   type="button"
+                  data-nav-active={currentTab === 'forum' ? 'true' : undefined}
+                  aria-current={currentTab === 'forum' ? 'page' : undefined}
+                  onMouseEnter={(e) => {
+                    handleNavItemHover(e);
+                    handlePrefetch('forum');
+                  }}
                   onClick={() => goTab('forum')}
-                  className={mobileTabClass(currentTab === 'forum')}
+                  className={desktopTabClass(currentTab === 'forum')}
                 >
-                  <MessageSquare className="w-4 h-4" />
+                  <MessageSquare className="w-3.5 h-3.5 group-hover/nav:scale-110 transition-transform duration-150" />
                   <span>Forum</span>
                 </button>
               )}
@@ -866,71 +619,516 @@ export default function Navbar({
                 <>
                   <button
                     type="button"
+                    data-nav-active={currentTab === 'jadwal' ? 'true' : undefined}
+                    aria-current={currentTab === 'jadwal' ? 'page' : undefined}
+                    onMouseEnter={(e) => {
+                      handleNavItemHover(e);
+                      handlePrefetch('jadwal');
+                    }}
                     onClick={() => goTab('jadwal')}
-                    className={mobileTabClass(currentTab === 'jadwal')}
+                    className={desktopTabClass(currentTab === 'jadwal')}
                   >
-                    <Calendar className="w-4 h-4" />
+                    <Calendar className="w-3.5 h-3.5 group-hover/nav:scale-110 transition-transform duration-150" />
                     <span>Jadwal</span>
                   </button>
+
                   <button
                     type="button"
+                    data-nav-active={currentTab === 'tugas' ? 'true' : undefined}
+                    aria-current={currentTab === 'tugas' ? 'page' : undefined}
+                    onMouseEnter={(e) => {
+                      handleNavItemHover(e);
+                      handlePrefetch('tugas');
+                    }}
                     onClick={() => goTab('tugas')}
-                    className={mobileTabClass(currentTab === 'tugas')}
+                    className={desktopTabClass(currentTab === 'tugas')}
                   >
-                    <CheckSquare className="w-4 h-4" />
+                    <CheckSquare className="w-3.5 h-3.5 group-hover/nav:scale-110 transition-transform duration-150" />
                     <span>Tugas</span>
                   </button>
-                  {ADMIN_MANAGE_ITEMS.map((item) => {
-                    const IconComp = item.icon;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => goTab(item.id)}
-                        className={mobileTabClass(currentTab === item.id)}
+
+                  <div className="relative" ref={manageMenuRef}>
+                    <button
+                      type="button"
+                      data-nav-active={isManageActive ? 'true' : undefined}
+                      aria-expanded={manageMenuOpen}
+                      aria-haspopup="menu"
+                      onMouseEnter={handleNavItemHover}
+                      onClick={() => {
+                        setManageMenuOpen((prev) => !prev);
+                        setUserMenuOpen(false);
+                      }}
+                      className={desktopTabClass(isManageActive)}
+                    >
+                      <span>Kelola</span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-150 ${
+                          manageMenuOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {manageMenuOpen && (
+                      <div
+                        role="menu"
+                        className="surface-overlay absolute left-0 mt-2 w-48 rounded-2xl p-1.5 z-[40] menu-origin-tl"
                       >
-                        <IconComp className="w-4 h-4" />
-                        <span>{item.label}</span>
-                      </button>
-                    );
-                  })}
+                        {ADMIN_MANAGE_ITEMS.map((item) => {
+                          const IconComp = item.icon;
+                          const isItemActive = currentTab === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              role="menuitem"
+                              onMouseEnter={() => handlePrefetch(item.id)}
+                              onClick={() => goTab(item.id)}
+                              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-left transition-colors duration-150 cursor-pointer ${
+                                isItemActive
+                                  ? 'bg-[var(--accent-royal-soft)] text-[var(--accent-royal)]'
+                                  : 'text-[var(--text-primary)] hover:bg-[var(--surface-sub)]'
+                              }`}
+                            >
+                              <IconComp className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                              <span>{item.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </>
               )}
 
-              <button
-                type="button"
-                onClick={() => goTab('admin-panel')}
-                className={mobileTabClass(currentTab === 'admin-panel')}
-              >
-                <ShieldCheck className="w-4 h-4" />
-                <span>Panel</span>
-              </button>
-            </div>
+              {hasAdminAccess && (
+                <button
+                  type="button"
+                  data-nav-active={currentTab === 'admin-panel' ? 'true' : undefined}
+                  aria-current={currentTab === 'admin-panel' ? 'page' : undefined}
+                  onMouseEnter={(e) => {
+                    handleNavItemHover(e);
+                    handlePrefetch('admin-panel');
+                  }}
+                  onClick={() => goTab('admin-panel')}
+                  className={desktopTabClass(currentTab === 'admin-panel')}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 group-hover/nav:scale-110 transition-transform duration-150" />
+                  <span>Panel</span>
+                </button>
+              )}
+            </nav>
 
-            <div className="pt-3 border-t border-[var(--border-widget)] grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => goTab('profil')}
-                className="btn-ghost min-h-[44px] py-2.5 text-xs"
-              >
-                <UserCircle2 className="w-4 h-4 text-[var(--accent-cyan)]" />
-                <span className="truncate">Profil</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileOpen(false);
-                  onLogout?.();
-                }}
-                className="btn-danger min-h-[44px] py-2.5 text-xs"
-              >
-                <LogOut className="w-4 h-4" />
-                <span>Keluar</span>
-              </button>
+            {/* Kanan: Kontrol Seragam h-10 + Ghost Buttons + Chip Profil rounded-full */}
+            <div className="flex items-center justify-end gap-1.5 sm:gap-2">
+              {/* Tombol Cari Mobile hanya untuk Admin/Pengurus (Non-Admin di Mobile Capsule Dock) */}
+              {onOpenCommandPalette && hasAdminAccess && (
+                <button
+                  type="button"
+                  onClick={onOpenCommandPalette}
+                  aria-label="Cari di portal"
+                  className="sm:hidden w-10 h-10 rounded-full hover:bg-[var(--surface-sub)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                >
+                  <Search className="w-4 h-4" />
+                </button>
+              )}
+
+              {/* Desktop Inline Expanding Search (Search Expand GPU — Ghost Trigger -> Expanded Pill) */}
+              <div ref={searchBoxRef} className="relative hidden sm:flex items-center">
+                {!searchOpen ? (
+                  <div className="nav-tooltip-host">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchOpen(true);
+                        setUserMenuOpen(false);
+                        setManageMenuOpen(false);
+                      }}
+                      aria-label="Cari di portal"
+                      aria-expanded={searchOpen}
+                      className="w-10 h-10 rounded-full bg-transparent hover:bg-[var(--surface-sub)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                    >
+                      <Search className="w-4 h-4" />
+                    </button>
+                    <span role="tooltip" className="nav-tooltip-bubble">
+                      Cari
+                    </span>
+                  </div>
+                ) : (
+                  <div className="search-expand-open h-10 w-52 lg:w-60 flex items-center gap-2 px-3.5 rounded-full bg-[var(--surface-1)] border border-[var(--accent-royal)] ring-2 ring-[var(--accent-cyan-border)]">
+                    <Search className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
+                    <input
+                      ref={searchInputRef}
+                      type="search"
+                      inputMode="search"
+                      enterKeyHint="search"
+                      maxLength={60}
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && searchQuery.trim().length > 0) {
+                          e.preventDefault();
+                          if (instantSearchResults.length > 0) {
+                            instantSearchResults[0].onSelect();
+                          } else if (onOpenCommandPalette) {
+                            setSearchOpen(false);
+                            setSearchQuery('');
+                            onOpenCommandPalette();
+                          }
+                        }
+                      }}
+                      placeholder="Cari..."
+                      aria-label="Cari di portal"
+                      className="w-full bg-transparent text-base md:text-xs font-medium text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (searchQuery) {
+                          setSearchQuery('');
+                          searchInputRef.current?.focus();
+                        } else {
+                          setSearchOpen(false);
+                        }
+                      }}
+                      aria-label={searchQuery ? 'Hapus kata kunci' : 'Tutup pencarian'}
+                      className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {searchOpen && searchQuery.trim().length > 0 && (
+                  <div
+                    role="listbox"
+                    aria-label="Hasil pencarian cepat"
+                    className="surface-overlay absolute right-0 top-full mt-2 w-72 sm:w-80 rounded-2xl p-1.5 z-[40] menu-origin-tr"
+                  >
+                    <span className="sr-only" aria-live="polite">
+                      {instantSearchResults.length} hasil pencarian cepat
+                    </span>
+
+                    {instantSearchResults.length === 0 ? (
+                      <div className="px-3 py-4 text-center space-y-2">
+                        <p className="text-xs font-semibold text-[var(--text-muted)]">
+                          Hasil tidak ditemukan.
+                        </p>
+                        {onOpenCommandPalette && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSearchOpen(false);
+                              setSearchQuery('');
+                              onOpenCommandPalette();
+                            }}
+                            className="text-[11px] font-extrabold text-[var(--accent-royal)] hover:underline cursor-pointer"
+                          >
+                            Cari semua
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-0.5 max-h-72 overflow-y-auto overscroll-contain">
+                        {instantSearchResults.map((res, idx) => {
+                          const IconComp = res.icon;
+                          return (
+                            <button
+                              key={res.key}
+                              type="button"
+                              role="option"
+                              aria-selected={idx === 0}
+                              onClick={res.onSelect}
+                              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                            >
+                              <span className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
+                                <IconComp className="w-3.5 h-3.5" />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-bold text-[var(--text-primary)] truncate">
+                                    {res.title}
+                                  </span>
+                                  <span className="badge-indigo text-[9.5px] font-bold px-1.5 py-0.2 rounded shrink-0">
+                                    {res.group}
+                                  </span>
+                                </div>
+                                <p className="text-[10.5px] text-[var(--text-muted)] truncate">
+                                  {res.sub}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Theme Switcher — Ghost Button h-10 tanpa border permanen */}
+              {onToggleTheme && (
+                <div className="nav-tooltip-host">
+                  <button
+                    type="button"
+                    onClick={(e) => onToggleTheme(e)}
+                    aria-label={isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+                    aria-pressed={isDark}
+                    className="w-10 h-10 rounded-full bg-transparent hover:bg-[var(--surface-sub)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                  >
+                    {isDark ? (
+                      <Sun key="sun" className="w-4 h-4 text-[#FBBF24] theme-icon-morph" />
+                    ) : (
+                      <Moon key="moon" className="w-4 h-4 theme-icon-morph" />
+                    )}
+                  </button>
+                  <span role="tooltip" className="nav-tooltip-bubble">
+                    {isDark ? 'Mode Terang' : 'Mode Gelap'}
+                  </span>
+                </div>
+              )}
+
+              {/* Pusat Notifikasi & Tugas Aktif Terpadu */}
+              <NotificationBell
+                key={userEmail || 'guest'}
+                userEmail={userEmail}
+                userId={validUserId}
+                isAdmin={isAdmin}
+                activeTasks={activeTugasList}
+                urgentTaskCount={urgentTugasCount}
+                onOpenThread={isGuest ? undefined : onOpenThread}
+                onNavigateTab={goTab}
+                onOpenTask={handleOpenTaskDestination}
+                onOpenLogin={() => (onOpenLogin ? onOpenLogin() : goTab('login'))}
+              />
+
+              {/* Pemisah vertikal tipis 1px sebelum chip profil / tombol auth (Desktop) */}
+              <span
+                aria-hidden="true"
+                className="hidden md:block w-px h-5 bg-[var(--border-widget)] mx-0.5 shrink-0"
+              />
+
+              {/* Auth / Profile (Desktop Chip Profil; di Mobile non-admin Profil/Masuk berada di Mobile Capsule Dock) */}
+              {!isGuest ? (
+                <div className="relative hidden md:block" ref={userMenuRef}>
+                  <button
+                    type="button"
+                    aria-label="Menu akun"
+                    aria-expanded={userMenuOpen}
+                    aria-haspopup="menu"
+                    onClick={() => {
+                      setUserMenuOpen((prev) => !prev);
+                      setManageMenuOpen(false);
+                    }}
+                    className="h-10 flex items-center gap-2 pl-1 pr-3 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] transition-colors duration-150 active:scale-[0.98] cursor-pointer"
+                  >
+                    <span className="relative shrink-0 inline-flex items-center justify-center">
+                      <span className="aspect-square h-8 w-8 shrink-0 overflow-hidden rounded-full block">
+                        <SafeAvatar
+                          src={avatarUrl}
+                          alt={displayName}
+                          className="block h-full w-full object-cover object-center rounded-full"
+                          fallback={
+                            <span className="w-full h-full bg-gradient-to-br from-[#38BDF8] to-[#2563EB] text-white font-extrabold text-xs flex items-center justify-center rounded-full">
+                              {initials}
+                            </span>
+                          }
+                        />
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="w-2 h-2 rounded-full bg-[#10B981] glow-dot-emerald absolute bottom-0 right-0"
+                      />
+                    </span>
+                    <span className="text-xs font-bold text-[var(--text-primary)] max-w-[110px] truncate">
+                      {displayName}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-150 ${
+                        userMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {userMenuOpen && (
+                    <div
+                      role="menu"
+                      className="surface-overlay absolute right-0 mt-2 w-52 rounded-2xl p-1.5 z-[40] menu-origin-tr"
+                    >
+                      <div className="px-3 py-2 mb-1 border-b border-[var(--border-widget)]">
+                        <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+                          {displayName}
+                        </p>
+                        <p className="text-[11px] font-semibold text-[var(--accent-indigo)] flex items-center gap-1 mt-0.5">
+                          <Shield className="w-3 h-3" />
+                          <span>
+                            {isAdmin
+                              ? 'Administrator'
+                              : hasAdminAccess
+                              ? 'Pengurus Kelas'
+                              : 'Mahasiswa'}
+                          </span>
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onMouseEnter={() => handlePrefetch('profil')}
+                        onClick={() => goTab('profil')}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                      >
+                        <UserCircle2 className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                        <span>Profil</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          onLogout?.();
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Keluar</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="hidden md:flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => (onOpenLogin ? onOpenLogin() : goTab('login'))}
+                    className="btn-outline h-10 px-4 text-xs rounded-full"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>Masuk</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => goTab('register')}
+                    className="btn-primary tactile-btn h-10 px-4 text-xs rounded-full"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Daftar</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Mobile Hamburger — Khusus Admin/Pengurus */}
+              {hasAdminAccess && (
+                <button
+                  type="button"
+                  aria-expanded={mobileOpen}
+                  onClick={() => setMobileOpen((prev) => !prev)}
+                  aria-label="Menu Navigasi"
+                  className="md:hidden w-10 h-10 rounded-full hover:bg-[var(--surface-sub)] text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                >
+                  {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+                </button>
+              )}
             </div>
           </div>
-        )}
-      </div>
-    </header>
+
+          {/* Specular Gradient Bottom Line 1px */}
+          <div aria-hidden="true" className="navbar-specular-line" />
+
+          {/* Mobile Drawer Legacy — Khusus Admin/Pengurus */}
+          {hasAdminAccess && mobileOpen && (
+            <div className="md:hidden surface-overlay border-x-0 border-b-0 rounded-b-2xl px-4 py-4 space-y-3 max-h-[75dvh] overflow-y-auto overscroll-contain animate-fade-in">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => goTab('beranda')}
+                  className={mobileTabClass(currentTab === 'beranda')}
+                >
+                  <Home className="w-4 h-4" />
+                  <span>Beranda</span>
+                </button>
+
+                {canAccessForum && (
+                  <button
+                    type="button"
+                    onClick={() => goTab('forum')}
+                    className={mobileTabClass(currentTab === 'forum')}
+                  >
+                    <MessageSquare className="w-4 h-4" />
+                    <span>Forum</span>
+                  </button>
+                )}
+
+                {isAdmin && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => goTab('jadwal')}
+                      className={mobileTabClass(currentTab === 'jadwal')}
+                    >
+                      <Calendar className="w-4 h-4" />
+                      <span>Jadwal</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => goTab('tugas')}
+                      className={mobileTabClass(currentTab === 'tugas')}
+                    >
+                      <CheckSquare className="w-4 h-4" />
+                      <span>Tugas</span>
+                    </button>
+                    {ADMIN_MANAGE_ITEMS.map((item) => {
+                      const IconComp = item.icon;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => goTab(item.id)}
+                          className={mobileTabClass(currentTab === item.id)}
+                        >
+                          <IconComp className="w-4 h-4" />
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => goTab('admin-panel')}
+                  className={mobileTabClass(currentTab === 'admin-panel')}
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Panel</span>
+                </button>
+              </div>
+
+              <div className="pt-3 border-t border-[var(--border-widget)] grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => goTab('profil')}
+                  className="btn-ghost min-h-[44px] py-2.5 text-xs"
+                >
+                  <UserCircle2 className="w-4 h-4 text-[var(--accent-cyan)]" />
+                  <span className="truncate">Profil</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onLogout?.();
+                  }}
+                  className="btn-danger min-h-[44px] py-2.5 text-xs"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Keluar</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </header>
+    </>
   );
 }

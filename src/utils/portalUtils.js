@@ -22,6 +22,16 @@ export const UPVOTE_BUTTON_CLASSES = Object.freeze({
     'bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] text-[var(--text-primary)] border-[var(--border-widget)]',
 });
 
+/**
+ * Pesan anti-enumeration terpusat agar tidak membocorkan struktur rute atau keberadaan thread privat.
+ */
+export const SAFE_ACCESS_DENIED_MESSAGES = Object.freeze({
+  ROUTE_UNAVAILABLE: 'Halaman tidak tersedia.',
+  THREAD_UNAVAILABLE: 'Diskusi tidak ditemukan atau tidak dapat diakses.',
+  AUTH_REQUIRED: 'Masuk akun untuk membuka halaman ini.',
+  FORBIDDEN: 'Anda tidak memiliki izin untuk membuka halaman ini.',
+});
+
 const WEAK_PASSWORDS = new Set([
   '12345678',
   '123456789',
@@ -41,6 +51,7 @@ export const HAPTIC_PREF_STORAGE_KEY = 'sifp013_haptic_enabled';
 export const PWA_DISMISS_AT_KEY = 'sifp013_pwa_dismissed_at';
 export const PWA_DISMISS_COUNT_KEY = 'sifp013_pwa_dismiss_count';
 export const FORUM_DENSITY_STORAGE_KEY = 'sifp013_forum_density';
+export const NOTICE_DISMISS_STORAGE_KEY = 'sifp013_notice_dismissed_v1';
 
 const LEGACY_PWA_DISMISS_AT_KEY = 'sifp013_pwa_install_dismissed_at';
 const PWA_COOLDOWN_FIRST_MS = 7 * 24 * 60 * 60 * 1000;
@@ -63,6 +74,7 @@ const PRESERVED_UI_PREF_KEYS = new Set([
   PWA_DISMISS_COUNT_KEY,
   LEGACY_PWA_DISMISS_AT_KEY,
   FORUM_DENSITY_STORAGE_KEY,
+  NOTICE_DISMISS_STORAGE_KEY,
 ]);
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -97,81 +109,109 @@ export const PORTAL_EVENTS = {
   POLLING_UPDATED: 'sifp013-polling-updated',
   RANDOMIZER_UPDATED: 'sifp013-randomizer-updated',
   FORUM_UPDATED: 'sifp013-forum-updated',
+  KALENDER_UPDATED: 'sifp013-kalender-updated',
 };
 
 /**
- * Sumber kebenaran tunggal (Single Source of Truth) untuk allowlist rute & aturan RBAC.
+ * Sumber kebenaran tunggal (Single Source of Truth) untuk allowlist rute, RBAC & kebijakan indeks SEO.
  */
 export const PORTAL_ROUTE_CONFIG = Object.freeze({
   beranda: Object.freeze({
     id: 'beranda',
     title: 'Beranda',
     access: 'public',
+    indexable: true,
+    description:
+      'Portal informasi kelas 04SIFP013 Sistem Informasi: jadwal kuliah, tugas, pengumuman kelas, dan agenda seminar.',
   }),
   forum: Object.freeze({
     id: 'forum',
     title: 'Forum Diskusi',
     access: 'public',
+    indexable: false,
     featureFlag: 'modul_forum',
     allowFeatureLockedPage: true,
+    description: 'Ruang diskusi internal anggota kelas SIFP013.',
   }),
   login: Object.freeze({
     id: 'login',
     title: 'Masuk',
     access: 'guest-only',
+    indexable: false,
+    description: 'Masuk ke akun anggota Portal SIFP013.',
   }),
   register: Object.freeze({
     id: 'register',
     title: 'Daftar',
     access: 'guest-only',
+    indexable: false,
+    description: 'Aktivasi akun anggota kelas Portal SIFP013.',
   }),
   'register-eksternal': Object.freeze({
     id: 'register-eksternal',
     title: 'Daftar Eksternal',
     access: 'guest-only',
+    indexable: false,
     featureFlag: 'verifikasi_nim_eksternal',
     featureFallbackRoute: 'login',
+    description: 'Pendaftaran tamu terverifikasi Portal SIFP013.',
   }),
   profil: Object.freeze({
     id: 'profil',
     title: 'Profil Saya',
     access: 'auth',
+    indexable: false,
+    description: 'Pengaturan profil dan keamanan akun anggota.',
   }),
   'admin-panel': Object.freeze({
     id: 'admin-panel',
     title: 'Panel Pengelola',
     access: 'admin-access',
+    indexable: false,
     requireServerVerify: true,
+    description: 'Panel pengelolaan internal kelas SIFP013.',
   }),
   jadwal: Object.freeze({
     id: 'jadwal',
     title: 'Jadwal Kuliah',
     access: 'super-admin',
+    indexable: false,
+    description: 'Pengelolaan jadwal kuliah kelas SIFP013.',
   }),
   tugas: Object.freeze({
     id: 'tugas',
     title: 'Daftar Tugas',
     access: 'super-admin',
+    indexable: false,
+    description: 'Pengelolaan tugas kuliah kelas SIFP013.',
   }),
   matkul: Object.freeze({
     id: 'matkul',
     title: 'Mata Kuliah',
     access: 'super-admin',
+    indexable: false,
+    description: 'Pengelolaan mata kuliah kelas SIFP013.',
   }),
   anggota: Object.freeze({
     id: 'anggota',
     title: 'Data Mahasiswa',
     access: 'super-admin',
+    indexable: false,
+    description: 'Direktori anggota kelas SIFP013.',
   }),
   randomizer: Object.freeze({
     id: 'randomizer',
     title: 'Acak Kelompok',
     access: 'super-admin',
+    indexable: false,
+    description: 'Pembagian kelompok acak kelas SIFP013.',
   }),
   kegiatan: Object.freeze({
     id: 'kegiatan',
     title: 'Kegiatan',
     access: 'super-admin',
+    indexable: false,
+    description: 'Agenda kegiatan dan makrab kelas SIFP013.',
   }),
 });
 
@@ -204,6 +244,76 @@ const DANGEROUS_HASH_RE =
   /(?:[<>"'`\\]|javascript:|vbscript:|data:|%3c|%3e|%22|%27|\.\.|on[a-z]+\s*=|eval\s*\(|alert\s*\()/i;
 
 const SAFE_THREAD_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Menghasilkan metadata SEO dinamis (title, description, robots, canonical) per rute.
+ */
+export function getRouteSeoMeta(rawRoute, aktifSmt = PORTAL_IDENTITY.activeSemester) {
+  const resolved = resolvePortalRouteId(rawRoute) || 'beranda';
+  const cfg = PORTAL_ROUTE_CONFIG[resolved] || PORTAL_ROUTE_CONFIG.beranda;
+  const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
+  const indexable = Boolean(cfg.indexable);
+
+  let canonicalUrl = 'https://sysverse.site/';
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    const trustedOrigin = normalizeTrustedOrigin(window.location.origin, {
+      allowLocalHttp: false,
+    });
+    if (trustedOrigin) {
+      canonicalUrl = `${trustedOrigin}/`;
+    }
+  }
+
+  return {
+    route: resolved,
+    title: `${cfg.title} • ${kodeKelas}`,
+    description: cfg.description || `Portal kelas ${kodeKelas} (${PORTAL_IDENTITY.shortLabel}).`,
+    robots: indexable ? 'index, follow' : 'noindex, nofollow',
+    indexable,
+    canonicalUrl,
+  };
+}
+
+/**
+ * Validator returnUrl ketat (same-origin allowlist route only, anti open-redirect).
+ */
+export function sanitizeReturnRoute(rawRoute) {
+  const resolved = resolvePortalRouteId(rawRoute);
+  if (!resolved) return null;
+  const cfg = PORTAL_ROUTE_CONFIG[resolved];
+  if (!cfg || cfg.access === 'guest-only' || resolved === 'beranda') return null;
+  return resolved;
+}
+
+/**
+ * Logger keamanan klien ringan dengan redaksi otomatis PII/token/password.
+ */
+export function logSafeSecurityEvent(eventType, detail = {}) {
+  if (typeof window === 'undefined') return;
+  try {
+    const safeType = sanitizePlainText(eventType || 'security_event', { maxLen: 48 });
+    const safeDetail = {};
+    if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+      Object.entries(detail).forEach(([k, v]) => {
+        const lowerKey = String(k || '').toLowerCase();
+        if (
+          FORBIDDEN_JSON_KEYS.has(lowerKey) ||
+          /(password|token|secret|email|nim|kode|auth|cookie)/.test(lowerKey)
+        ) {
+          return;
+        }
+        safeDetail[k] = sanitizePlainText(String(v ?? ''), { maxLen: 80 });
+      });
+    }
+    if (import.meta.env?.DEV) {
+      // eslint-disable-next-line no-console
+      console.info(`[PortalSecurity:${safeType}]`, safeDetail);
+    }
+  } catch {
+    // Jangan pernah melempar error dari logger
+  }
+}
 
 /**
  * Haptic feedback aman (hormati toggle sifp013_haptic_enabled & prefers-reduced-motion).
@@ -314,7 +424,7 @@ export async function shareContent({ title = '', text = '', url = '' } = {}) {
       if (isSameOrigin || isTrustedOrigin(parsed.origin)) {
         safeUrl = parsed.href;
       } else {
-        safeUrl = sanitizeHttpUrl(parsed.href) || '';
+        safeUrl = sanitizeHttpUrl(parsed.href, { httpsOnly: true }) || '';
       }
     } catch {
       safeUrl = '';
@@ -598,14 +708,42 @@ export function isDangerousHashPayload(rawHash = '') {
   return false;
 }
 
-export function buildSafeRouteHash(routeId) {
+export function buildSafeRouteHash(routeId, { threadId = null } = {}) {
   const resolved = resolvePortalRouteId(routeId) || 'beranda';
+  if (resolved === 'forum' && threadId) {
+    const safeThread = sanitizeThreadIdParam(String(threadId));
+    if (safeThread) return `#forum?thread=${encodeURIComponent(safeThread)}`;
+  }
   return `#${resolved}`;
 }
 
 /**
+ * Segera membersihkan token autentikasi Supabase (#access_token, #refresh_token, #type=recovery)
+ * dari URL & browser history setelah sesi selesai dibaca.
+ */
+export function scrubAuthCallbackHash(fallbackHash = '#beranda') {
+  if (typeof window === 'undefined') return false;
+  try {
+    const currentHash = window.location.hash || '';
+    if (!isSupabaseAuthCallbackHash(currentHash)) return false;
+    const safeTarget =
+      typeof fallbackHash === 'string' && fallbackHash.startsWith('#')
+        ? fallbackHash
+        : '#beranda';
+    window.history.replaceState(
+      { route: safeTarget.replace(/^#/, '').split('?')[0] || 'beranda' },
+      '',
+      `/${safeTarget}`
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Mem-parsing & mensanitasi window.location.hash terhadap strict route allowlist.
- * Mendukung deep-link forum tervalidasi (#forum?thread={id}) serta memisahkan callback auth Supabase.
+ * Mendukung deep-link forum tervalidasi (#forum?thread={id}) sambil membuang parameter query liar.
  */
 export function parseSafeRouteFromHash(rawHash = '') {
   const raw = String(rawHash || '').trim();
@@ -686,7 +824,11 @@ export function parseSafeRouteFromHash(rawHash = '') {
     }
   }
 
-  const canonicalHash = `#${resolved}`;
+  const canonicalHash =
+    resolved === 'forum' && threadId
+      ? `#forum?thread=${encodeURIComponent(threadId)}`
+      : `#${resolved}`;
+
   return {
     route: resolved,
     threadId,
@@ -699,7 +841,8 @@ export function parseSafeRouteFromHash(rawHash = '') {
 }
 
 /**
- * Mengevaluasi hak akses pengguna terhadap suatu rute berdasarkan matriks RBAC terpusat.
+ * Mengevaluasi hak akses pengguna terhadap suatu rute berdasarkan matriks RBAC terpusat
+ * dengan kode status HTTP semantik (200 / 401 / 403 / 404) & pesan anti-enumeration generik.
  */
 export function evaluateRouteAccess(
   rawRoute,
@@ -717,9 +860,10 @@ export function evaluateRouteAccess(
     return {
       allowed: false,
       status: 'denied',
+      httpStatus: 404,
       route: 'beranda',
       redirectTo: 'beranda',
-      reason: 'Halaman tidak ditemukan.',
+      reason: SAFE_ACCESS_DENIED_MESSAGES.ROUTE_UNAVAILABLE,
       shouldSavePending: false,
     };
   }
@@ -730,6 +874,7 @@ export function evaluateRouteAccess(
     return {
       allowed: true,
       status: 'allowed',
+      httpStatus: 200,
       route,
       redirectTo: null,
       reason: '',
@@ -741,6 +886,7 @@ export function evaluateRouteAccess(
     return {
       allowed: false,
       status: 'loading',
+      httpStatus: 200,
       route,
       redirectTo: null,
       reason: '',
@@ -753,6 +899,7 @@ export function evaluateRouteAccess(
       return {
         allowed: false,
         status: 'redirect',
+        httpStatus: 302,
         route,
         redirectTo: 'beranda',
         reason: '',
@@ -767,15 +914,17 @@ export function evaluateRouteAccess(
       return {
         allowed: false,
         status: 'denied',
+        httpStatus: 403,
         route,
         redirectTo: cfg.featureFallbackRoute || 'login',
-        reason: 'Pendaftaran eksternal nonaktif.',
+        reason: SAFE_ACCESS_DENIED_MESSAGES.ROUTE_UNAVAILABLE,
         shouldSavePending: false,
       };
     }
     return {
       allowed: true,
       status: 'allowed',
+      httpStatus: 200,
       route,
       redirectTo: null,
       reason: '',
@@ -788,15 +937,17 @@ export function evaluateRouteAccess(
       return {
         allowed: false,
         status: 'denied',
+        httpStatus: 401,
         route,
         redirectTo: 'login',
-        reason: 'Masuk akun untuk membuka halaman ini.',
+        reason: SAFE_ACCESS_DENIED_MESSAGES.AUTH_REQUIRED,
         shouldSavePending: true,
       };
     }
     return {
       allowed: true,
       status: 'allowed',
+      httpStatus: 200,
       route,
       redirectTo: null,
       reason: '',
@@ -809,9 +960,10 @@ export function evaluateRouteAccess(
       return {
         allowed: false,
         status: 'denied',
+        httpStatus: 401,
         route,
         redirectTo: 'beranda',
-        reason: 'Akses ditolak. Khusus Admin & Pengurus.',
+        reason: SAFE_ACCESS_DENIED_MESSAGES.ROUTE_UNAVAILABLE,
         shouldSavePending: false,
       };
     }
@@ -819,6 +971,7 @@ export function evaluateRouteAccess(
       return {
         allowed: false,
         status: 'loading',
+        httpStatus: 200,
         route,
         redirectTo: null,
         reason: '',
@@ -828,16 +981,18 @@ export function evaluateRouteAccess(
     if (!hasAdminAccess) {
       return {
         allowed: false,
-        status: 'denied',
+        status: 'forbidden',
+        httpStatus: 403,
         route,
-        redirectTo: 'beranda',
-        reason: 'Akses ditolak. Khusus Admin & Pengurus.',
+        redirectTo: null,
+        reason: SAFE_ACCESS_DENIED_MESSAGES.FORBIDDEN,
         shouldSavePending: false,
       };
     }
     return {
       allowed: true,
       status: 'allowed',
+      httpStatus: 200,
       route,
       redirectTo: null,
       reason: '',
@@ -846,10 +1001,22 @@ export function evaluateRouteAccess(
   }
 
   if (cfg.access === 'super-admin') {
-    if (!isGuest && adminAccessLoading) {
+    if (isGuest) {
+      return {
+        allowed: false,
+        status: 'denied',
+        httpStatus: 401,
+        route,
+        redirectTo: 'beranda',
+        reason: SAFE_ACCESS_DENIED_MESSAGES.ROUTE_UNAVAILABLE,
+        shouldSavePending: false,
+      };
+    }
+    if (adminAccessLoading) {
       return {
         allowed: false,
         status: 'loading',
+        httpStatus: 200,
         route,
         redirectTo: null,
         reason: '',
@@ -859,16 +1026,18 @@ export function evaluateRouteAccess(
     if (!isSuperAdmin) {
       return {
         allowed: false,
-        status: 'denied',
+        status: 'forbidden',
+        httpStatus: 403,
         route,
-        redirectTo: 'beranda',
-        reason: 'Akses ditolak. Khusus Administrator.',
+        redirectTo: null,
+        reason: SAFE_ACCESS_DENIED_MESSAGES.FORBIDDEN,
         shouldSavePending: false,
       };
     }
     return {
       allowed: true,
       status: 'allowed',
+      httpStatus: 200,
       route,
       redirectTo: null,
       reason: '',
@@ -879,9 +1048,10 @@ export function evaluateRouteAccess(
   return {
     allowed: false,
     status: 'denied',
+    httpStatus: 404,
     route: 'beranda',
     redirectTo: 'beranda',
-    reason: 'Akses ditolak.',
+    reason: SAFE_ACCESS_DENIED_MESSAGES.ROUTE_UNAVAILABLE,
     shouldSavePending: false,
   };
 }
@@ -891,10 +1061,8 @@ export function evaluateRouteAccess(
  */
 export function savePendingPostLoginRoute(rawRoute) {
   if (typeof window === 'undefined' || !window.sessionStorage) return;
-  const resolved = resolvePortalRouteId(rawRoute);
+  const resolved = sanitizeReturnRoute(rawRoute);
   if (!resolved) return;
-  const cfg = PORTAL_ROUTE_CONFIG[resolved];
-  if (!cfg || cfg.access === 'guest-only' || resolved === 'beranda') return;
 
   try {
     window.sessionStorage.setItem(
@@ -924,11 +1092,7 @@ export function consumePendingPostLoginRoute() {
     const parsed = safeJsonParse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     if (Date.now() - Number(parsed.ts || 0) > PENDING_ROUTE_TTL_MS) return null;
-    const resolved = resolvePortalRouteId(parsed.route);
-    if (!resolved) return null;
-    const cfg = PORTAL_ROUTE_CONFIG[resolved];
-    if (!cfg || cfg.access === 'guest-only') return null;
-    return resolved;
+    return sanitizeReturnRoute(parsed.route);
   } catch {
     return null;
   }
@@ -2025,4 +2189,346 @@ export function parsePembicaraList(raw) {
   }
 
   return [{ nama: str, peran: '' }];
+}
+
+/* ==================== ENGINE WIB, PENGUMUMAN, NOTICE, KALENDER & JADWAL AUTO-LIBUR ==================== */
+
+/**
+ * Mengambil informasi tanggal & jam WIB (Asia/Jakarta) secara deterministik lintas zona waktu perangkat.
+ */
+export function getWibDateInfo(nowMs = Date.now()) {
+  const safeMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const dateObj = new Date(safeMs);
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(dateObj);
+
+    const year = parts.find((p) => p.type === 'year')?.value || '1970';
+    const month = parts.find((p) => p.type === 'month')?.value || '01';
+    const day = parts.find((p) => p.type === 'day')?.value || '01';
+    const hour = Number(parts.find((p) => p.type === 'hour')?.value || 0);
+    const minute = Number(parts.find((p) => p.type === 'minute')?.value || 0);
+
+    return {
+      isoDate: `${year}-${month}-${day}`,
+      hour,
+      minute,
+      nowMinutes: hour * 60 + minute,
+      timestamp: safeMs,
+    };
+  } catch {
+    const isoDate = dateObj.toISOString().slice(0, 10);
+    const hour = dateObj.getHours();
+    const minute = dateObj.getMinutes();
+    return {
+      isoDate,
+      hour,
+      minute,
+      nowMinutes: hour * 60 + minute,
+      timestamp: safeMs,
+    };
+  }
+}
+
+function getAnnouncementReadKey(scope = 'guest') {
+  const cleanScope = normalizeEmail(scope) || sanitizePlainText(scope, { maxLen: 48 }) || 'guest';
+  return `sifp013_ann_read_${cleanScope}`;
+}
+
+export function readReadAnnouncementIds(scope = 'guest') {
+  const raw = readStorageJson(getAnnouncementReadKey(scope), []);
+  if (!Array.isArray(raw)) return [];
+  return raw.map((id) => String(id || '').trim()).filter(Boolean).slice(0, 100);
+}
+
+export function markAnnouncementRead(announcementId, scope = 'guest') {
+  const cleanId = String(announcementId || '').trim();
+  if (!cleanId) return [];
+  const prev = readReadAnnouncementIds(scope);
+  if (prev.includes(cleanId)) return prev;
+  const next = [cleanId, ...prev].slice(0, 100);
+  writeStorageJson(getAnnouncementReadKey(scope), next);
+  return next;
+}
+
+/**
+ * Normalisasi struktur JSONB public.pengaturan (id = 'kalender_akademik').
+ */
+export function normalizeKalenderAkademikConfig(rawData) {
+  const src =
+    rawData && typeof rawData === 'object' && !Array.isArray(rawData) ? rawData : {};
+
+  const popups = (Array.isArray(src.popups) ? src.popups : [])
+    .filter((p) => p && typeof p === 'object' && !Array.isArray(p))
+    .map((p, idx) => ({
+      id: sanitizePlainText(String(p.id || `notice-${idx + 1}`), { maxLen: 64 }),
+      tipe: p.tipe === 'modal' ? 'modal' : 'strip',
+      prioritas: ['Penting', 'Akademik', 'Info'].includes(p.prioritas) ? p.prioritas : 'Info',
+      judul: sanitizePlainText(p.judul || '', { maxLen: 140 }),
+      isi: sanitizePlainText(p.isi || '', { maxLen: 450, preserveNewlines: true }),
+      mulai: String(p.mulai || '').trim(),
+      selesai: String(p.selesai || '').trim(),
+      link: sanitizeHttpUrl(p.link || '', { httpsOnly: true }) || '',
+      linkLabel: sanitizePlainText(p.linkLabel || 'Buka Tautan', { maxLen: 40 }),
+    }))
+    .filter((p) => p.id && p.judul);
+
+  const agenda = (Array.isArray(src.agenda) ? src.agenda : [])
+    .filter((a) => a && typeof a === 'object' && !Array.isArray(a))
+    .map((a, idx) => ({
+      id: sanitizePlainText(String(a.id || `agenda-${idx + 1}`), { maxLen: 64 }),
+      semester: Number.isInteger(Number(a.semester)) ? Number(a.semester) : null,
+      judul: sanitizePlainText(a.judul || '', { maxLen: 120 }),
+      kategori: sanitizePlainText(a.kategori || 'Akademik', { maxLen: 32 }),
+      mulai: ISO_DATE_ONLY_RE.test(String(a.mulai || '').trim())
+        ? String(a.mulai).trim()
+        : '',
+      selesai: ISO_DATE_ONLY_RE.test(String(a.selesai || '').trim())
+        ? String(a.selesai).trim()
+        : '',
+    }))
+    .filter((a) => a.judul && a.mulai)
+    .sort((a, b) => a.mulai.localeCompare(b.mulai));
+
+  return {
+    tahun_ajaran: sanitizePlainText(src.tahun_ajaran || '', { maxLen: 24 }),
+    popups,
+    agenda,
+  };
+}
+
+/**
+ * Menyaring Time-Bounded Notice yang aktif pada timestamp WIB saat ini.
+ */
+export function getActiveTimeBoundedNotices(kalenderConfig, nowMs = Date.now()) {
+  const cfg = normalizeKalenderAkademikConfig(kalenderConfig);
+  return cfg.popups.filter((n) => {
+    const startTs = n.mulai ? new Date(n.mulai).getTime() : 0;
+    const endTs = n.selesai ? new Date(n.selesai).getTime() : Number.POSITIVE_INFINITY;
+    if (Number.isNaN(startTs) || Number.isNaN(endTs)) return false;
+    return nowMs >= startTs && nowMs <= endTs;
+  });
+}
+
+export function isNoticeDismissed(noticeId, nowMs = Date.now()) {
+  const id = String(noticeId || '').trim();
+  if (!id) return false;
+  const map = readStorageJson(NOTICE_DISMISS_STORAGE_KEY, {});
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return false;
+  const entry = map[id];
+  if (!entry) return false;
+  if (entry.mode === 'ack') return true;
+  if (entry.mode === 'tomorrow' && typeof entry.wibDate === 'string') {
+    const todayWib = getWibDateInfo(nowMs).isoDate;
+    return entry.wibDate === todayWib;
+  }
+  return false;
+}
+
+export function dismissNotice(noticeId, mode = 'ack', nowMs = Date.now()) {
+  const id = String(noticeId || '').trim();
+  if (!id) return;
+  const prev = readStorageJson(NOTICE_DISMISS_STORAGE_KEY, {});
+  const next = prev && typeof prev === 'object' && !Array.isArray(prev) ? { ...prev } : {};
+  next[id] = {
+    mode: mode === 'tomorrow' ? 'tomorrow' : 'ack',
+    wibDate: getWibDateInfo(nowMs).isoDate,
+    ts: nowMs,
+  };
+  writeStorageJson(NOTICE_DISMISS_STORAGE_KEY, next);
+}
+
+/**
+ * Menghitung status milestone Kalender Akademik (Berlangsung / H-X / Selesai) berbasis WIB.
+ */
+export function getUpcomingAcademicMilestones(
+  kalenderConfig,
+  semester = null,
+  nowMs = Date.now()
+) {
+  const cfg = normalizeKalenderAkademikConfig(kalenderConfig);
+  const todayWib = getWibDateInfo(nowMs).isoDate;
+  const todayMs = new Date(`${todayWib}T00:00:00+07:00`).getTime();
+
+  return cfg.agenda
+    .filter((a) => !semester || a.semester === null || Number(a.semester) === Number(semester))
+    .map((a) => {
+      const endDate = a.selesai || a.mulai;
+      const startMs = new Date(`${a.mulai}T00:00:00+07:00`).getTime();
+      const endMs = new Date(`${endDate}T23:59:59+07:00`).getTime();
+
+      let status = 'upcoming';
+      let statusLabel = '';
+      let daysLeft = Math.ceil((startMs - todayMs) / 86400000);
+
+      if (todayMs > endMs) {
+        status = 'ended';
+        statusLabel = 'Selesai';
+        daysLeft = -1;
+      } else if (todayMs >= startMs && todayMs <= endMs) {
+        status = 'live';
+        statusLabel = 'Berlangsung';
+        daysLeft = 0;
+      } else {
+        status = 'upcoming';
+        statusLabel = daysLeft === 1 ? 'Besok' : `H-${daysLeft}`;
+      }
+
+      return { ...a, endDate, status, statusLabel, daysLeft };
+    });
+}
+
+/**
+ * Normalisasi struktur lanjutan public.pengaturan (id = 'semester_jadwal')
+ * dengan dukungan penuh periode semester & kalender hari libur nasional/kampus.
+ */
+export function normalizeSemesterJadwalConfig(rawData) {
+  const src =
+    rawData && typeof rawData === 'object' && !Array.isArray(rawData) ? rawData : {};
+
+  const rawList = Array.isArray(src.list) ? src.list : [1, 2, 3, PORTAL_IDENTITY.activeSemester];
+  const list = Array.from(
+    new Set(
+      rawList
+        .map(Number)
+        .filter((n) => Number.isInteger(n) && n >= 1 && n <= 14)
+    )
+  ).sort((a, b) => a - b);
+  const safeList = list.length > 0 ? list : [1, 2, 3, PORTAL_IDENTITY.activeSemester];
+  const aktif =
+    Number(src.aktif) && safeList.includes(Number(src.aktif))
+      ? Number(src.aktif)
+      : safeList[safeList.length - 1] || PORTAL_IDENTITY.activeSemester;
+
+  const periode = {};
+  if (src.periode && typeof src.periode === 'object' && !Array.isArray(src.periode)) {
+    Object.entries(src.periode).forEach(([smtKey, val]) => {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) return;
+      const numKey = String(Number(smtKey));
+      if (!numKey || numKey === 'NaN') return;
+      periode[numKey] = {
+        mulai: ISO_DATE_ONLY_RE.test(String(val.mulai || '').trim())
+          ? String(val.mulai).trim()
+          : '',
+        selesai: ISO_DATE_ONLY_RE.test(String(val.selesai || '').trim())
+          ? String(val.selesai).trim()
+          : '',
+        mulai_berikutnya: ISO_DATE_ONLY_RE.test(String(val.mulai_berikutnya || '').trim())
+          ? String(val.mulai_berikutnya).trim()
+          : '',
+        mode_override: ['auto', 'active', 'holiday'].includes(val.mode_override)
+          ? val.mode_override
+          : 'auto',
+        pesan_libur: sanitizePlainText(val.pesan_libur || '', { maxLen: 140 }),
+      };
+    });
+  }
+
+  const hari_libur = (Array.isArray(src.hari_libur) ? src.hari_libur : [])
+    .filter((h) => h && typeof h === 'object' && !Array.isArray(h))
+    .map((h) => ({
+      tanggal: ISO_DATE_ONLY_RE.test(String(h.tanggal || '').trim())
+        ? String(h.tanggal).trim()
+        : '',
+      keterangan: sanitizePlainText(h.keterangan || 'Hari Libur', { maxLen: 100 }),
+    }))
+    .filter((h) => h.tanggal)
+    .sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+
+  return { list: safeList, aktif, periode, hari_libur };
+}
+
+/**
+ * Mengevaluasi apakah semester atau tanggal hari ini berada pada Mode Libur Otomatis
+ * (Holiday Override tanggal merah atau melewati tanggal selesai periode semester).
+ */
+export function evaluateSemesterLifecycle(semesterConfig, semester = null, nowMs = Date.now()) {
+  const cfg = normalizeSemesterJadwalConfig(semesterConfig);
+  const targetSmt = Number(semester) || cfg.aktif;
+  const todayWib = getWibDateInfo(nowMs).isoDate;
+
+  const holidayToday = cfg.hari_libur.find((h) => h.tanggal === todayWib) || null;
+  if (holidayToday) {
+    return {
+      isHolidayMode: true,
+      reason: 'holiday_override',
+      label: `Libur · ${holidayToday.keterangan}`,
+      detail: holidayToday.keterangan,
+      nextStartDate: '',
+    };
+  }
+
+  const p = cfg.periode[String(targetSmt)] || null;
+  if (!p) {
+    return {
+      isHolidayMode: false,
+      reason: 'active',
+      label: '',
+      detail: '',
+      nextStartDate: '',
+    };
+  }
+
+  if (p.mode_override === 'active') {
+    return {
+      isHolidayMode: false,
+      reason: 'active',
+      label: '',
+      detail: '',
+      nextStartDate: p.mulai_berikutnya || '',
+    };
+  }
+
+  const isForcedHoliday = p.mode_override === 'holiday';
+  const isBeforeStart = Boolean(p.mulai && todayWib < p.mulai);
+  const isAfterEnd = Boolean(p.selesai && todayWib > p.selesai);
+
+  if (isForcedHoliday || isBeforeStart || isAfterEnd) {
+    const defaultMsg = `Masa Libur Semester ${targetSmt}`;
+    return {
+      isHolidayMode: true,
+      reason: isForcedHoliday ? 'manual_holiday' : isAfterEnd ? 'semester_ended' : 'before_start',
+      label: p.pesan_libur || defaultMsg,
+      detail: p.mulai_berikutnya
+        ? `Perkuliahan dimulai kembali ${formatTanggalIndo(`${p.mulai_berikutnya}T00:00:00+07:00`)}`
+        : '',
+      nextStartDate: p.mulai_berikutnya || '',
+    };
+  }
+
+  return {
+    isHolidayMode: false,
+    reason: 'active',
+    label: '',
+    detail: '',
+    nextStartDate: p.mulai_berikutnya || '',
+  };
+}
+
+/**
+ * Resolusi status kelas efektif dengan dukungan Auto-Reset saat tanggal sementara berakhir.
+ */
+export function resolveEffectiveJadwalStatus(item, nowMs = Date.now()) {
+  const rawStatus = sanitizePlainText(item?.status_kelas || 'Offline', { maxLen: 24 }) || 'Offline';
+  if (rawStatus === 'Offline') return 'Offline';
+
+  const untilRaw = String(item?.status_berlaku_sampai || '').trim();
+  if (!untilRaw) return rawStatus;
+
+  const todayWib = getWibDateInfo(nowMs).isoDate;
+  if (ISO_DATE_ONLY_RE.test(untilRaw) && todayWib > untilRaw) {
+    return 'Offline';
+  }
+  const untilTs = new Date(untilRaw).getTime();
+  if (!Number.isNaN(untilTs) && nowMs > untilTs) {
+    return 'Offline';
+  }
+  return rawStatus;
 }

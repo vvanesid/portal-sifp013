@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -10,10 +10,12 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { sanitizePlainText } from '../utils/portalUtils';
+import { sanitizePlainText, triggerHaptic } from '../utils/portalUtils';
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
+const HOLD_CONFIRM_DURATION_MS = 800;
 
 const VALID_MANAGER_ROLES = new Set([
   'admin',
@@ -85,6 +87,7 @@ export default function ConfirmModal({
   const [acknowledged, setAcknowledged] = useState(false);
   const [keywordInput, setKeywordInput] = useState('');
   const [actionError, setActionError] = useState('');
+  const [isHolding, setIsHolding] = useState(false);
 
   const dialogRef = useRef(null);
   const confirmBtnRef = useRef(null);
@@ -93,14 +96,28 @@ export default function ConfirmModal({
   const previousFocusRef = useRef(null);
   const mouseDownOnBackdropRef = useRef(false);
   const submittingRef = useRef(false);
+  const holdTimerRef = useRef(null);
+  const holdCompletedRef = useRef(false);
   const isMountedRef = useRef(true);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  const cancelHoldTimer = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    setIsHolding(false);
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -135,6 +152,8 @@ export default function ConfirmModal({
     [safeMessage, options.variant, options.confirmText]
   );
 
+  const useHoldToConfirm = Boolean(options.holdToConfirm);
+
   const requireKeyword = useMemo(() => {
     if (!options.confirmKeyword) return '';
     return sanitizePlainText(options.confirmKeyword, { maxLen: 40 }).toUpperCase();
@@ -161,6 +180,8 @@ export default function ConfirmModal({
     if (!isOpen || typeof document === 'undefined') return undefined;
 
     submittingRef.current = false;
+    holdCompletedRef.current = false;
+    cancelHoldTimer();
     setSubmitting(false);
     setAcknowledged(false);
     setKeywordInput('');
@@ -181,6 +202,7 @@ export default function ConfirmModal({
 
     return () => {
       window.clearTimeout(timer);
+      cancelHoldTimer();
       if (
         previousFocusRef.current &&
         document.contains(previousFocusRef.current) &&
@@ -189,7 +211,7 @@ export default function ConfirmModal({
         previousFocusRef.current.focus();
       }
     };
-  }, [isOpen, safeMessage, requireKeyword, requireAck]);
+  }, [isOpen, safeMessage, requireKeyword, requireAck, cancelHoldTimer]);
 
   // Lock scroll & tangkap Escape di fase capture agar tidak bocor ke modal di bawahnya
   useEffect(() => {
@@ -203,6 +225,7 @@ export default function ConfirmModal({
         e.preventDefault();
         e.stopImmediatePropagation();
         if (!submittingRef.current) {
+          cancelHoldTimer();
           onCloseRef.current?.();
         }
         return;
@@ -234,7 +257,7 @@ export default function ConfirmModal({
         document.body.style.overflow = prevOverflow === 'hidden' ? '' : prevOverflow;
       }
     };
-  }, [isOpen]);
+  }, [isOpen, cancelHoldTimer]);
 
   const theme = useMemo(() => {
     const customTitle = options.title
@@ -284,10 +307,9 @@ export default function ConfirmModal({
     };
   }, [variant, options.title, hasManagerRole]);
 
-  if (!isOpen || typeof document === 'undefined') return null;
-
-  const handleConfirmClick = async () => {
+  const handleConfirmClick = useCallback(async () => {
     if (submittingRef.current || submitting || !isActionUnlocked) return;
+    cancelHoldTimer();
     submittingRef.current = true;
     setSubmitting(true);
     setActionError('');
@@ -307,7 +329,42 @@ export default function ConfirmModal({
         setSubmitting(false);
       }
     }
+  }, [submitting, isActionUnlocked, cancelHoldTimer, onConfirm]);
+
+  const handleConfirmPointerDown = (e) => {
+    if (!useHoldToConfirm || submitting || !isActionUnlocked) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    holdCompletedRef.current = false;
+    setIsHolding(true);
+    if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      holdCompletedRef.current = true;
+      setIsHolding(false);
+      triggerHaptic(10);
+      void handleConfirmClick();
+    }, HOLD_CONFIRM_DURATION_MS);
   };
+
+  const handleConfirmPointerRelease = () => {
+    if (!useHoldToConfirm) return;
+    cancelHoldTimer();
+  };
+
+  const handleConfirmButtonClick = (e) => {
+    if (useHoldToConfirm) {
+      // Fallback aksesibel untuk aktivasi keyboard (detail === 0) atau bila hold sudah selesai
+      if (e.detail === 0) {
+        void handleConfirmClick();
+      }
+      holdCompletedRef.current = false;
+      return;
+    }
+    void handleConfirmClick();
+  };
+
+  if (!isOpen || typeof document === 'undefined') return null;
 
   const handleBackdropMouseDown = (e) => {
     mouseDownOnBackdropRef.current = e.target === e.currentTarget;
@@ -317,6 +374,7 @@ export default function ConfirmModal({
     const startedOnBackdrop = mouseDownOnBackdropRef.current;
     mouseDownOnBackdropRef.current = false;
     if (!startedOnBackdrop || e.target !== e.currentTarget || submittingRef.current) return;
+    cancelHoldTimer();
     onCloseRef.current?.();
   };
 
@@ -334,7 +392,7 @@ export default function ConfirmModal({
       }
     : {
         label: 'Akun',
-        cls: 'bg-[var(--surface-2)] text-[var(--text-secondary)] border border-[var(--border-solid)]',
+        cls: 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border border-[var(--border-widget)]',
         icon: <UserCheck className="w-3 h-3" />,
       };
 
@@ -354,7 +412,7 @@ export default function ConfirmModal({
       aria-labelledby={titleId}
       aria-describedby={descId}
       data-confirm-modal="true"
-      className="fixed inset-0 z-[10050] flex items-center justify-center p-4 portal-modal-backdrop animate-fade-in"
+      className="fixed inset-0 z-[75] flex items-center justify-center p-4 portal-modal-backdrop animate-fade-in"
       onMouseDown={handleBackdropMouseDown}
       onClick={handleBackdropClick}
     >
@@ -362,7 +420,7 @@ export default function ConfirmModal({
         ref={dialogRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-md rounded-2xl bg-[var(--surface-1)] text-[var(--text-primary)] border border-[var(--border-strong)] shadow-[var(--floating-shadow)] overflow-hidden animate-card-enter focus:outline-none"
+        className="surface-overlay glow-rim-modal relative w-full max-w-md rounded-2xl overflow-hidden animate-card-enter focus:outline-none"
       >
         {/* Garis Aksen Semantik */}
         <div
@@ -405,10 +463,13 @@ export default function ConfirmModal({
           <button
             type="button"
             disabled={submitting}
-            onClick={() => onCloseRef.current?.()}
+            onClick={() => {
+              cancelHoldTimer();
+              onCloseRef.current?.();
+            }}
             title="Tutup"
             aria-label="Tutup dialog"
-            className="w-9 h-9 rounded-full bg-[var(--surface-2)] hover:bg-[var(--bg-muted)] border border-[var(--border-solid)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-200 active:scale-95 disabled:opacity-40 cursor-pointer shrink-0"
+            className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-40 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -418,7 +479,7 @@ export default function ConfirmModal({
         {(safeTargetLabel || resolvedImpactNote || actionError || requireKeyword || requireAck) && (
           <div className="px-5 py-4 space-y-3">
             {safeTargetLabel && (
-              <div className="px-3.5 py-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border-solid)] text-xs">
+              <div className="px-3.5 py-2.5 rounded-xl bg-[var(--surface-sub)] border border-[var(--border-widget)] text-xs">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] block">
                   Target
                 </span>
@@ -446,7 +507,7 @@ export default function ConfirmModal({
             )}
 
             {requireKeyword && (
-              <div className="p-3.5 rounded-xl bg-[var(--surface-2)] border border-[var(--status-danger-border)] space-y-2">
+              <div className="p-3.5 rounded-xl bg-[var(--surface-sub)] border border-[var(--status-danger-border)] space-y-2">
                 <label
                   htmlFor={keywordInputId}
                   className="block text-xs font-bold text-[var(--text-primary)]"
@@ -472,18 +533,18 @@ export default function ConfirmModal({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && isActionUnlocked && !submitting) {
                       e.preventDefault();
-                      handleConfirmClick();
+                      void handleConfirmClick();
                     }
                   }}
                   disabled={submitting}
                   placeholder={requireKeyword}
-                  className="w-full px-3 py-2 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-xs font-mono font-extrabold uppercase tracking-wider text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--status-danger-text)] focus:border-[var(--status-danger-text)] transition-colors duration-200"
+                  className="w-full min-h-[42px] px-3 py-2 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-xs font-mono font-extrabold uppercase tracking-wider text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--status-danger-text)] focus:border-[var(--status-danger-text)] transition-colors duration-150"
                 />
               </div>
             )}
 
             {requireAck && !requireKeyword && (
-              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border-solid)] hover:border-[var(--accent-royal-border)] transition-colors duration-200 cursor-pointer select-none">
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--surface-sub)] border border-[var(--border-widget)] hover:border-[var(--accent-royal-border)] transition-colors duration-150 cursor-pointer select-none">
                 <input
                   ref={ackCheckboxRef}
                   type="checkbox"
@@ -504,12 +565,15 @@ export default function ConfirmModal({
         )}
 
         {/* Footer Solid — Tanpa Label Pintasan Keyboard */}
-        <div className="px-5 py-3.5 border-t border-[var(--border-solid)] bg-[var(--surface-2)] flex items-center justify-end gap-2.5">
+        <div className="px-5 py-3.5 border-t border-[var(--border-solid)] bg-[var(--surface-sub)] flex items-center justify-end gap-2.5">
           <button
             type="button"
             disabled={submitting}
-            onClick={() => onCloseRef.current?.()}
-            className="btn-ghost px-4 py-2 text-xs"
+            onClick={() => {
+              cancelHoldTimer();
+              onCloseRef.current?.();
+            }}
+            className="btn-ghost min-h-[40px] px-4 py-2 text-xs"
           >
             {safeCancelText}
           </button>
@@ -518,11 +582,32 @@ export default function ConfirmModal({
             ref={confirmBtnRef}
             type="button"
             disabled={submitting || !isActionUnlocked}
-            onClick={handleConfirmClick}
-            className={`px-4 py-2 text-xs font-extrabold ${theme.confirmBtnCls}`}
+            data-holding={useHoldToConfirm && isHolding ? 'true' : 'false'}
+            onPointerDown={handleConfirmPointerDown}
+            onPointerUp={handleConfirmPointerRelease}
+            onPointerCancel={handleConfirmPointerRelease}
+            onPointerLeave={handleConfirmPointerRelease}
+            onBlur={handleConfirmPointerRelease}
+            onClick={handleConfirmButtonClick}
+            className={`min-h-[40px] px-4 py-2 text-xs font-extrabold ${
+              useHoldToConfirm ? 'hold-confirm-btn' : ''
+            } ${theme.confirmBtnCls}`}
           >
-            {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            <span>{submitting ? 'Memproses...' : confirmText}</span>
+            {useHoldToConfirm && (
+              <span aria-hidden="true" className="hold-confirm-fill" />
+            )}
+            <span className="relative z-10 inline-flex items-center gap-1.5">
+              {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>
+                {submitting
+                  ? 'Memproses...'
+                  : useHoldToConfirm
+                  ? isHolding
+                    ? 'Tahan...'
+                    : `Tahan: ${confirmText}`
+                  : confirmText}
+              </span>
+            </span>
           </button>
         </div>
       </div>

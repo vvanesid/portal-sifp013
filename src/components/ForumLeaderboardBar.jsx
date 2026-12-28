@@ -252,7 +252,7 @@ function ForumLeaderboardBar({
         </li>
       </ul>
       <p className="pt-1.5 border-t border-[var(--border-widget)] text-[10px] text-[var(--text-muted)]">
-        Kontribusi anonim tetap dihitung tanpa membuka identitas.
+        Kontribusi anonim tidak dihitung ke klasemen publik demi privasi.
       </p>
     </div>
   );
@@ -291,7 +291,9 @@ function ForumLeaderboardBar({
         className="w-full neu-track rounded-full h-2"
       >
         <div
-          className={`progress-shimmer bg-gradient-to-r ${myProgress.tier.barClass} h-2 rounded-full transition-[width] duration-300`}
+          className={`progress-shimmer bg-gradient-to-r ${myProgress.tier.barClass} h-2 rounded-full transition-[width] duration-300 ${
+            myProgress.progressPct > 0 ? 'glow-progress-tip' : ''
+          }`}
           style={{ width: `${myProgress.progressPct}%` }}
         />
       </div>

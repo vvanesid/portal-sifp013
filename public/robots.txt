@@ -1,0 +1,16 @@
+# Portal Kelas 04SIFP013 — Aturan Perayapan Crawler Publik
+# Catatan: robots.txt hanya mengatur efisiensi indeks, bukan proteksi keamanan.
+# Seluruh area privat tetap dilindungi autentikasi & Supabase RLS.
+
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /offline.html
+Disallow: /admin
+Disallow: /admin-panel
+Disallow: /profil
+Disallow: /login
+Disallow: /register
+Disallow: /register-eksternal
+
+Sitemap: https://sysverse.site/sitemap.xml

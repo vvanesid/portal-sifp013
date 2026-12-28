@@ -16,15 +16,21 @@ import {
   createActionRateLimiter,
   createDebouncedFn,
   createThrottledFn,
+  dismissNotice,
   emitPortalEvent,
+  formatTanggalIndo,
+  isNoticeDismissed,
   mapSupabaseError,
+  markAnnouncementRead,
   maskNim,
   normalizeEmail,
   onPortalEvent,
+  readReadAnnouncementIds,
   readSecureStorageJson,
   readStorageJson,
   removeStorageKey,
   resolveCanonicalDisplayName,
+  resolveEffectiveJadwalStatus,
   sanitizeHttpUrl,
   sanitizePlainText,
   savePendingPostLoginRoute,
@@ -43,6 +49,7 @@ import ForumHotWidget from '../components/ForumHotWidget';
 import { useLocalReminder } from '../hooks/useLocalReminder';
 import {
   Calendar,
+  CalendarDays,
   CalendarRange,
   Clock,
   MapPin,
@@ -82,6 +89,9 @@ import {
   Loader2,
   MessageSquare,
   HelpCircle,
+  MoreVertical,
+  Pin,
+  Sun,
 } from 'lucide-react';
 
 const NAMA_HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -97,6 +107,8 @@ const SWIPE_COMPLETE_THRESHOLD_PX = 82;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const MODAL_FOCUSABLE_SELECTOR =
+  'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
 const JADWAL_SELECT_COLUMNS =
   'id, semester, hari, jam, matkul, dosen, ruang, status_kelas, catatan_kelas';
@@ -279,6 +291,81 @@ function sanitizeAnnouncementText(val, maxLen = 400, multiline = false) {
   return sanitizePlainText(val, { maxLen, multiline });
 }
 
+function normalizePengumumanPayload(rawData) {
+  const defaultSingle = {
+    id: 'ann-primary',
+    judul: 'Pengumuman SIFP013',
+    isi: 'Belum ada pengumuman.',
+    prioritas: 'Info',
+    link_tautan: '',
+    aktif: true,
+    pinned: false,
+    created_at: null,
+    updatedAt: null,
+  };
+
+  if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
+    return { primary: defaultSingle, items: [] };
+  }
+
+  const rawItems = Array.isArray(rawData.items) ? rawData.items : [];
+  const parsedItems = rawItems
+    .filter((item) => item && typeof item === 'object' && !Array.isArray(item))
+    .map((item, idx) => ({
+      id: sanitizePlainText(String(item.id || `ann-${idx + 1}`), { maxLen: 64 }),
+      judul: sanitizeAnnouncementText(item.judul || 'Pengumuman SIFP013', 120),
+      isi: sanitizeAnnouncementText(item.isi || '', 500, true),
+      prioritas: ['Penting', 'Akademik', 'Info'].includes(item.prioritas)
+        ? item.prioritas
+        : 'Info',
+      link_tautan: sanitizeHttpUrl(item.link_tautan || '', { httpsOnly: true }) || '',
+      aktif: item.aktif !== false,
+      pinned: Boolean(item.pinned || item.prioritas === 'Penting'),
+      created_at: item.created_at || rawData.updatedAt || null,
+      updatedAt: item.updated_at || item.updatedAt || rawData.updatedAt || null,
+    }))
+    .filter((item) => item.aktif && (item.judul || item.isi))
+    .sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      const prioRank = { Penting: 0, Akademik: 1, Info: 2 };
+      const diffPrio = (prioRank[a.prioritas] ?? 2) - (prioRank[b.prioritas] ?? 2);
+      if (diffPrio !== 0) return diffPrio;
+      return (
+        (new Date(b.created_at || 0).getTime() || 0) -
+        (new Date(a.created_at || 0).getTime() || 0)
+      );
+    });
+
+  if (parsedItems.length > 0) {
+    return { primary: parsedItems[0], items: parsedItems };
+  }
+
+  const singleAktif = rawData.aktif !== false;
+  const single = {
+    id: 'ann-primary',
+    judul: sanitizeAnnouncementText(rawData.judul || 'Pengumuman SIFP013', 120),
+    isi: sanitizeAnnouncementText(rawData.isi || 'Belum ada pengumuman.', 500, true),
+    prioritas: ['Penting', 'Akademik', 'Info'].includes(rawData.prioritas)
+      ? rawData.prioritas
+      : 'Info',
+    link_tautan: sanitizeHttpUrl(rawData.link_tautan || '', { httpsOnly: true }) || '',
+    aktif: singleAktif,
+    pinned: rawData.prioritas === 'Penting',
+    created_at: rawData.created_at || rawData.updatedAt || null,
+    updatedAt: rawData.updatedAt || null,
+  };
+
+  const hasMeaningfulBody =
+    singleAktif &&
+    single.isi &&
+    single.isi.toLowerCase() !== 'belum ada pengumuman.';
+
+  return {
+    primary: single,
+    items: hasMeaningfulBody ? [single] : [],
+  };
+}
+
 function getScopedDoneStorageKeys(userEmail) {
   const cleanEmail = normalizeEmail(userEmail);
   const scope = cleanEmail || 'guest';
@@ -368,7 +455,7 @@ function resolveSubmissionButton(tugasItem) {
     tugasItem.url ||
     tugasItem.tautan ||
     '';
-  const cleanUrl = sanitizeHttpUrl(rawUrl);
+  const cleanUrl = sanitizeHttpUrl(rawUrl, { httpsOnly: true });
   const rawLabel = sanitizePlainText(tugasItem.label || '', { maxLen: 32 });
   const cleanLabel = rawLabel && rawLabel.toUpperCase() !== 'MENTARI' ? rawLabel : '';
   const kategoriUpper = String(tugasItem.kategori || 'MENTARI')
@@ -507,6 +594,13 @@ function normalizeBentukLabel(rawLabel) {
 }
 
 function getDeadlineBadge(deadlineStr) {
+  if (!deadlineStr) {
+    return {
+      text: 'Terjadwal',
+      tone: 'normal',
+      cls: 'bg-[var(--bg-muted)] text-[var(--text-primary)] border border-[var(--border-solid)]',
+    };
+  }
   const now = new Date();
   const target = new Date(deadlineStr);
   if (Number.isNaN(target.getTime())) {
@@ -558,6 +652,7 @@ function getTugasScheduleBadge(tugasItem) {
 }
 
 function formatCompactDeadline(deadlineStr) {
+  if (!deadlineStr) return '';
   const d = new Date(deadlineStr);
   if (Number.isNaN(d.getTime())) return '';
   const tanggal = d.toLocaleDateString('id-ID', {
@@ -586,7 +681,7 @@ function selectUpcomingTugasList(allTugas, targetSmt, doneIds) {
   const upcoming = [];
 
   for (const item of undoneSmt) {
-    const deadlineMs = new Date(item.deadline).getTime();
+    const deadlineMs = item.deadline ? new Date(item.deadline).getTime() : Number.NaN;
     if (!Number.isNaN(deadlineMs)) {
       if (deadlineMs < nowMs) {
         overdue.push(item);
@@ -625,18 +720,7 @@ function readBerandaCache() {
   const raw = readSecureStorageJson(BERANDA_CACHE_KEY, null);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
 
-  const safePengumuman =
-    raw.pengumuman && typeof raw.pengumuman === 'object'
-      ? {
-          judul: sanitizeAnnouncementText(raw.pengumuman.judul || 'Pengumuman SIFP013', 120),
-          isi: sanitizeAnnouncementText(
-            raw.pengumuman.isi || 'Belum ada pengumuman.',
-            500,
-            true
-          ),
-          updatedAt: raw.pengumuman.updatedAt || null,
-        }
-      : null;
+  const parsedAnn = normalizePengumumanPayload(raw.pengumumanRaw || raw.pengumuman);
 
   return {
     totalMahasiswa: typeof raw.totalMahasiswa === 'number' ? raw.totalMahasiswa : 0,
@@ -659,7 +743,8 @@ function readBerandaCache() {
       : [],
     allTugasList: Array.isArray(raw.allTugasList) ? raw.allTugasList : [],
     upcomingTugas: Array.isArray(raw.upcomingTugas) ? raw.upcomingTugas : [],
-    pengumuman: safePengumuman,
+    pengumuman: parsedAnn.primary,
+    pengumumanItems: parsedAnn.items,
   };
 }
 
@@ -829,22 +914,30 @@ export default function Beranda({
   const ctxRandomizerStatus = portalCtx?.randomizerRealtimeStatus;
   const ctxRefreshRandomizerData = portalCtx?.refreshRandomizerData;
   const ctxDoneTugasIds = portalCtx?.doneTugasIds;
+  const semesterLifecycle = portalCtx?.semesterLifecycle || { isHolidayMode: false };
+  const activeNotices = portalCtx?.activeNotices || [];
+  const academicMilestones = portalCtx?.academicMilestones || [];
   const hasPortalRandomizerSync = Array.isArray(ctxRandomizerHistory);
   const showAlertRef = useRef(showAlert);
   showAlertRef.current = showAlert;
   const isGuest = !userEmail;
   const validUserId =
     userId && UUID_PATTERN.test(String(userId).trim()) ? String(userId).trim() : null;
+  const annReadScope = validUserId || normalizeEmail(userEmail) || 'guest';
   const initialCache = useMemo(() => readBerandaCache(), []);
   const cacheMemoryRef = useRef(initialCache || {});
   const infoRateLimiterRef = useRef(createActionRateLimiter(1500));
   const isMountedRef = useRef(true);
+  const modalBackdropRef = useRef(null);
   const modalBackdropMouseDownRef = useRef(false);
   const prevModalFocusRef = useRef(null);
   const modalCardRef = useRef(null);
   const modalSwipeRef = useRef({ active: false, startY: 0, startX: 0, deltaY: 0 });
   const taskHorizontalSwipeRef = useRef(false);
   const overlayHistoryPushedRef = useRef(false);
+  const annMenuRef = useRef(null);
+  const annShareTimerRef = useRef(null);
+
   const [hasVisibleSeminar, setHasVisibleSeminar] = useState(true);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -896,6 +989,9 @@ export default function Beranda({
   const [allTugasList, setAllTugasList] = useState(initialCache?.allTugasList || []);
   const [upcomingTugas, setUpcomingTugas] = useState(initialCache?.upcomingTugas || []);
 
+  // State Time-Bounded Notice dismissal tick
+  const [noticeDismissTick, setNoticeDismissTick] = useState(0);
+
   const { doneStorageKey, doneMapKey } = useMemo(
     () => getScopedDoneStorageKeys(userEmail),
     [userEmail]
@@ -914,6 +1010,9 @@ export default function Beranda({
       isMountedRef.current = false;
       if (freshKelompokTimerRef.current) {
         window.clearTimeout(freshKelompokTimerRef.current);
+      }
+      if (annShareTimerRef.current) {
+        window.clearTimeout(annShareTimerRef.current);
       }
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('sifp013-fab-state', { detail: { open: false } }));
@@ -988,18 +1087,77 @@ export default function Beranda({
     setUpcomingTugas(selectUpcomingTugasList(allTugasList, aktifSmt, doneTugasIds));
   }, [allTugasList, aktifSmt, doneTugasIds]);
 
-  // State Papan Pengumuman (pertahankan judul default "Pengumuman SIFP013" tanpa prefiks 04)
+  // State Papan Pengumuman (judul default "Pengumuman SIFP013" utuh tanpa prefiks 04)
   const [pengumuman, setPengumuman] = useState(
     initialCache?.pengumuman || {
+      id: 'ann-primary',
       judul: 'Pengumuman SIFP013',
       isi: 'Belum ada pengumuman.',
+      prioritas: 'Info',
+      link_tautan: '',
       updatedAt: null,
     }
   );
+  const [pengumumanItems, setPengumumanItems] = useState(
+    () => initialCache?.pengumumanItems || []
+  );
+  const [activeAnnIndex, setActiveAnnIndex] = useState(0);
+  const [readAnnIds, setReadAnnIds] = useState(() => readReadAnnouncementIds(annReadScope));
+  const [annMenuOpen, setAnnMenuOpen] = useState(false);
+  const [annSharedDone, setAnnSharedDone] = useState(false);
   const [isEditingInfo, setIsEditingInfo] = useState(false);
   const [editJudul, setEditJudul] = useState('');
   const [editIsi, setEditIsi] = useState('');
   const [savingInfo, setSavingInfo] = useState(false);
+
+  useEffect(() => {
+    setReadAnnIds(readReadAnnouncementIds(annReadScope));
+  }, [annReadScope]);
+
+  useEffect(() => {
+    if (!annMenuOpen) return undefined;
+    const handleOutside = (e) => {
+      if (annMenuRef.current && !annMenuRef.current.contains(e.target)) {
+        setAnnMenuOpen(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setAnnMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside, { passive: true });
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [annMenuOpen]);
+
+  const safeAnnIndex =
+    pengumumanItems.length > 0 ? Math.min(activeAnnIndex, pengumumanItems.length - 1) : 0;
+  const activeAnn = pengumumanItems[safeAnnIndex] || pengumuman;
+  const isActiveAnnUnread = Boolean(
+    pengumumanItems.length > 0 && activeAnn?.id && !readAnnIds.includes(String(activeAnn.id))
+  );
+
+  // Time-Bounded Notice aktif (pisahkan modal 1x vs strip tipis)
+  const { visibleModalNotice, visibleStripNotice } = useMemo(() => {
+    void noticeDismissTick;
+    const unDismissed = (Array.isArray(activeNotices) ? activeNotices : []).filter(
+      (n) => !isNoticeDismissed(n.id, nowTimestamp)
+    );
+    const modal = unDismissed.find((n) => n.tipe === 'modal') || null;
+    const strip = unDismissed.find((n) => n.tipe !== 'modal') || null;
+    return { visibleModalNotice: modal, visibleStripNotice: strip };
+  }, [activeNotices, nowTimestamp, noticeDismissTick]);
+
+  // 1 Agenda Akademik terdekat untuk Open Canvas Beranda
+  const nearestMilestone = useMemo(() => {
+    const list = Array.isArray(academicMilestones) ? academicMilestones : [];
+    const liveOrUpcoming = list.filter((m) => m.status !== 'ended');
+    return liveOrUpcoming[0] || null;
+  }, [academicMilestones]);
 
   // State Draggable Floating Akses Cepat
   const [floatingOpen, setFloatingOpen] = useState(false);
@@ -1380,16 +1538,18 @@ export default function Beranda({
     };
   }, [consumePendingQuickModal]);
 
-  // Sinkronisasi 1 entri history ringan + Back Android handler untuk quickDetailModal
+  // Sinkronisasi 1 entri history ringan + Back Android handler untuk quickDetailModal (menjaga hash aktif)
   useEffect(() => {
     if (!quickDetailModal || typeof window === 'undefined') return undefined;
+
+    const currentHash = window.location.hash || '#beranda';
 
     if (!overlayHistoryPushedRef.current) {
       overlayHistoryPushedRef.current = true;
       window.history.pushState(
         { route: 'beranda', overlay: 'beranda-detail' },
         '',
-        '/'
+        `/${currentHash}`
       );
     }
 
@@ -1405,35 +1565,79 @@ export default function Beranda({
       if (overlayHistoryPushedRef.current) {
         overlayHistoryPushedRef.current = false;
         if (window.history.state?.overlay === 'beranda-detail') {
-          window.history.replaceState({ route: 'beranda' }, '', '/');
+          window.history.replaceState({ route: 'beranda' }, '', `/${currentHash}`);
         }
       }
     };
   }, [quickDetailModal]);
 
+  // Focus trap WCAG AA+, fokus awal, Escape, & cleanup scroll lock deterministik
   useEffect(() => {
-    if (!quickDetailModal) return undefined;
+    if (!quickDetailModal || typeof document === 'undefined') return undefined;
+
+    const currentBackdrop = modalBackdropRef.current;
     prevModalFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
+    const focusTimer = window.setTimeout(() => {
+      const card = modalCardRef.current;
+      if (!card) return;
+      const firstFocusable = card.querySelector(MODAL_FOCUSABLE_SELECTOR);
+      if (firstFocusable instanceof HTMLElement) {
+        firstFocusable.focus();
+      } else {
+        card.focus();
+      }
+    }, 30);
+
     const handleKeyDown = (e) => {
-      if (document.querySelector('[data-confirm-modal="true"]')) return;
+      if (
+        document.querySelector(
+          '[data-confirm-modal="true"], [data-avatar-lightbox="true"], [data-forum-lightbox="true"]'
+        )
+      ) {
+        return;
+      }
+
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         setQuickDetailModal(null);
+        return;
+      }
+
+      if (e.key === 'Tab' && modalCardRef.current) {
+        const focusables = modalCardRef.current.querySelectorAll(MODAL_FOCUSABLE_SELECTOR);
+        if (focusables.length === 0) return;
+
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
+
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      const otherModals = document.querySelectorAll(
-        '[data-portal-modal="true"], [data-confirm-modal="true"]'
-      );
-      if (otherModals.length === 0) {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', handleKeyDown);
+
+      const otherActiveModals = Array.from(
+        document.querySelectorAll('[data-portal-modal="true"], [data-confirm-modal="true"]')
+      ).filter((el) => el !== currentBackdrop);
+
+      if (otherActiveModals.length === 0) {
         document.body.style.overflow = prevOverflow === 'hidden' ? '' : prevOverflow;
       }
-      window.removeEventListener('keydown', handleKeyDown);
+
       if (
         prevModalFocusRef.current &&
         document.contains(prevModalFocusRef.current) &&
@@ -1591,17 +1795,11 @@ export default function Beranda({
       const patch = { aktifSmt: currentSmt };
 
       if (setInfoData) {
-        const normalizedInfo = {
-          judul: sanitizeAnnouncementText(setInfoData.judul || 'Pengumuman SIFP013', 120),
-          isi: sanitizeAnnouncementText(
-            setInfoData.isi || 'Belum ada pengumuman.',
-            500,
-            true
-          ),
-          updatedAt: setInfoData.updatedAt || null,
-        };
-        setPengumuman(normalizedInfo);
-        patch.pengumuman = normalizedInfo;
+        const parsedAnn = normalizePengumumanPayload(setInfoData);
+        setPengumuman(parsedAnn.primary);
+        setPengumumanItems(parsedAnn.items);
+        patch.pengumuman = parsedAnn.primary;
+        patch.pengumumanRaw = setInfoData;
       }
 
       if (setMakrabData) {
@@ -2001,6 +2199,7 @@ export default function Beranda({
         if (Array.isArray(synced.allTugasList)) setAllTugasList(synced.allTugasList);
         if (Array.isArray(synced.upcomingTugas)) setUpcomingTugas(synced.upcomingTugas);
         if (synced.pengumuman) setPengumuman(synced.pengumuman);
+        if (Array.isArray(synced.pengumumanItems)) setPengumumanItems(synced.pengumumanItems);
       } else if (e.key === MAKRAB_STATUS_CACHE_KEY && e.newValue) {
         setMakrabStatus(normalizeStatus(e.newValue));
       } else if (e.key === doneStorageKey || e.key === doneMapKey) {
@@ -2052,8 +2251,9 @@ export default function Beranda({
   ]);
 
   const handleStartEditInfo = () => {
-    setEditJudul(pengumuman.judul || '');
-    setEditIsi(pengumuman.isi || '');
+    setAnnMenuOpen(false);
+    setEditJudul(activeAnn.judul || 'Pengumuman SIFP013');
+    setEditIsi(activeAnn.isi || '');
     setIsEditingInfo(true);
   };
 
@@ -2073,10 +2273,38 @@ export default function Beranda({
         return;
       }
 
+      const nowIso = new Date().toISOString();
+      const cleanJudul = sanitizeAnnouncementText(editJudul, 120) || 'Pengumuman SIFP013';
+      const cleanIsi = sanitizeAnnouncementText(editIsi, 500, true) || 'Belum ada pengumuman.';
+
+      const existingItems =
+        pengumumanItems.length > 0
+          ? pengumumanItems.map((item, idx) =>
+              idx === safeAnnIndex
+                ? { ...item, judul: cleanJudul, isi: cleanIsi, updatedAt: nowIso }
+                : item
+            )
+          : [
+              {
+                id: 'ann-primary',
+                judul: cleanJudul,
+                isi: cleanIsi,
+                prioritas: 'Info',
+                link_tautan: '',
+                aktif: true,
+                created_at: nowIso,
+                updatedAt: nowIso,
+              },
+            ];
+
       const payload = {
-        judul: sanitizeAnnouncementText(editJudul, 120) || 'Pengumuman SIFP013',
-        isi: sanitizeAnnouncementText(editIsi, 500, true) || 'Belum ada pengumuman.',
-        updatedAt: new Date().toISOString(),
+        judul: existingItems[0].judul,
+        isi: existingItems[0].isi,
+        prioritas: existingItems[0].prioritas || 'Info',
+        link_tautan: existingItems[0].link_tautan || '',
+        aktif: true,
+        updatedAt: nowIso,
+        items: existingItems,
       };
 
       const { error } = await supabase
@@ -2086,8 +2314,10 @@ export default function Beranda({
       if (!isMountedRef.current) return;
 
       if (!error) {
-        setPengumuman(payload);
-        writeCachePatch({ pengumuman: payload });
+        const parsed = normalizePengumumanPayload(payload);
+        setPengumuman(parsed.primary);
+        setPengumumanItems(parsed.items);
+        writeCachePatch({ pengumuman: parsed.primary, pengumumanRaw: payload });
         setIsEditingInfo(false);
         emitPortalEvent(PORTAL_EVENTS.PENGUMUMAN_UPDATED, payload);
         showAlert?.('Pengumuman disimpan.', 'sukses');
@@ -2103,6 +2333,15 @@ export default function Beranda({
     }
   };
 
+  const handleMarkAnnRead = useCallback(
+    (annId) => {
+      if (!annId) return;
+      const next = markAnnouncementRead(annId, annReadScope);
+      setReadAnnIds(next);
+    },
+    [annReadScope]
+  );
+
   const handleOpenJadwalModal = useCallback((hari = 'Semua') => {
     setModalJadwalHari(hari || 'Semua');
     setQuickDetailModal({ type: 'jadwal' });
@@ -2114,7 +2353,14 @@ export default function Beranda({
   }, []);
 
   const handleOpenPengumumanModal = useCallback(() => {
+    if (activeAnn?.id) {
+      handleMarkAnnRead(activeAnn.id);
+    }
     setQuickDetailModal({ type: 'pengumuman' });
+  }, [activeAnn?.id, handleMarkAnnRead]);
+
+  const handleOpenKalenderModal = useCallback(() => {
+    setQuickDetailModal({ type: 'kalender' });
   }, []);
 
   const handleOpenPanduanModal = useCallback(() => {
@@ -2147,9 +2393,39 @@ export default function Beranda({
       } else if (res.method === 'failed') {
         showAlert?.('Gagal membagikan.', 'error');
       }
+      return res.ok;
     },
     [showAlert]
   );
+
+  const handleShareActiveAnn = useCallback(async () => {
+    const safeUrl = sanitizeHttpUrl(activeAnn?.link_tautan, { httpsOnly: true });
+    const text = [
+      `*${activeAnn?.judul || 'Pengumuman SIFP013'}*`,
+      activeAnn?.isi || '',
+      safeUrl ? `Tautan: ${safeUrl}` : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const ok = await handleShareNonPii({
+      title: activeAnn?.judul || 'Pengumuman SIFP013',
+      text,
+      toastMsg: 'Pengumuman tersalin.',
+    });
+    if (ok && isMountedRef.current) {
+      setAnnSharedDone(true);
+      if (annShareTimerRef.current) window.clearTimeout(annShareTimerRef.current);
+      annShareTimerRef.current = window.setTimeout(() => {
+        if (isMountedRef.current) setAnnSharedDone(false);
+      }, 1200);
+    }
+  }, [activeAnn, handleShareNonPii]);
+
+  const handleDismissTimeNotice = useCallback((noticeId, mode = 'ack') => {
+    triggerHaptic(8);
+    dismissNotice(noticeId, mode, Date.now());
+    setNoticeDismissTick((prev) => prev + 1);
+  }, []);
 
   const handleGoForumLogin = useCallback(() => {
     savePendingPostLoginRoute('forum');
@@ -2393,14 +2669,14 @@ export default function Beranda({
     if (effectiveMode !== 'today') return { id: null, startsInMins: 0 };
     for (let i = 0; i < displayedSchedule.length; i += 1) {
       const item = displayedSchedule[i];
-      if (item.status_kelas === 'Diliburkan') continue;
+      if (resolveEffectiveJadwalStatus(item, nowTimestamp) === 'Diliburkan') continue;
       const startMin = parseStartMinutes(item.jam);
       if (startMin !== null && startMin > currentMinutes) {
         return { id: item.id, startsInMins: startMin - currentMinutes };
       }
     }
     return { id: null, startsInMins: 0 };
-  }, [effectiveMode, displayedSchedule, currentMinutes]);
+  }, [effectiveMode, displayedSchedule, currentMinutes, nowTimestamp]);
 
   const makrabPersen =
     makrabStats.total > 0
@@ -2503,9 +2779,9 @@ export default function Beranda({
         };
       case 'pengumuman':
         return {
-          title: pengumuman.judul || 'Pengumuman SIFP013',
-          subtitle: pengumuman.updatedAt
-            ? new Date(pengumuman.updatedAt).toLocaleDateString('id-ID', {
+          title: activeAnn?.judul || 'Pengumuman SIFP013',
+          subtitle: activeAnn?.updatedAt
+            ? new Date(activeAnn.updatedAt).toLocaleDateString('id-ID', {
                 day: 'numeric',
                 month: 'short',
                 year: 'numeric',
@@ -2515,6 +2791,15 @@ export default function Beranda({
             : kodeKelasDinamis,
           icon: <Megaphone className="w-4 h-4" />,
           maxWidthClass: 'max-w-lg',
+        };
+      case 'kalender':
+        return {
+          title: `Kalender Akademik`,
+          subtitle: portalCtx?.kalenderAkademik?.tahun_ajaran
+            ? `TA ${portalCtx.kalenderAkademik.tahun_ajaran} · SMT ${aktifSmt}`
+            : `Semester ${aktifSmt}`,
+          icon: <CalendarDays className="w-4 h-4" />,
+          maxWidthClass: 'max-w-xl',
         };
       case 'panduan':
         return {
@@ -2539,20 +2824,22 @@ export default function Beranda({
     modalTugasDoneCount,
     modalTugasSemester.length,
     modalSelectedRandom,
-    pengumuman.judul,
-    pengumuman.updatedAt,
+    activeAnn?.judul,
+    activeAnn?.updatedAt,
+    portalCtx?.kalenderAkademik?.tahun_ajaran,
     kodeKelasDinamis,
   ]);
 
   const doneIdSet = useMemo(() => new Set(doneTugasIds.map(String)), [doneTugasIds]);
   const showSeminarColumn = showSeminarWidget && hasVisibleSeminar;
 
-  // Kondisi Split-View & Adaptive Collapse
-  const hasActiveJadwal = !loading && displayedSchedule.length > 0;
+  // Kondisi Split-View & Adaptive Collapse (sadar Mode Libur Otomatis)
+  const isHolidayCollapsed = Boolean(semesterLifecycle?.isHolidayMode && scheduleTab === 'auto');
+  const hasActiveJadwal = !loading && !isHolidayCollapsed && displayedSchedule.length > 0;
   const hasActiveTugas = !loading && upcomingTugas.length > 0;
   const useSplitViewDesktop = hasActiveJadwal && hasActiveTugas;
 
-  // Blok Jadwal Kuliah (Open Canvas / Adaptive Collapse)
+  // Blok Jadwal Kuliah (Open Canvas / Adaptive Collapse + Auto-Libur Semester)
   const renderJadwalSection = () => {
     if (loading) {
       return (
@@ -2567,9 +2854,37 @@ export default function Beranda({
       );
     }
 
+    // Mode Libur Otomatis (Masa Libur Semester / Tanggal Merah) -> Adaptive Collapse tenang 1 baris
+    if (isHolidayCollapsed) {
+      return (
+        <section className="open-canvas-collapse-row skeleton-handoff">
+          <div className="flex items-center gap-2 min-w-0">
+            <Sun className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
+            <span className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
+              {semesterLifecycle.label || `Masa Libur Semester ${aktifSmt}`}
+            </span>
+            {semesterLifecycle.detail && (
+              <span className="hidden sm:inline text-xs text-[var(--text-muted)] truncate">
+                · {semesterLifecycle.detail}
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => handleOpenJadwalModal('Semua')}
+            className="group inline-flex items-center gap-1 min-h-[36px] text-xs font-bold text-[var(--accent-royal)] hover:underline px-2 py-1 rounded-lg hover:bg-[var(--accent-royal-soft)] transition-colors duration-150 cursor-pointer shrink-0"
+          >
+            <span>Jadwal</span>
+            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+          </button>
+        </section>
+      );
+    }
+
     if (displayedSchedule.length === 0) {
       return (
-        <section className="space-y-2">
+        <section className="space-y-2 skeleton-handoff">
           <div className="open-canvas-collapse-row">
             <div className="flex items-center gap-2 min-w-0">
               <Calendar className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
@@ -2651,7 +2966,7 @@ export default function Beranda({
     }
 
     return (
-      <section className="open-canvas-section flex flex-col">
+      <section className="open-canvas-section flex flex-col skeleton-handoff">
         <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3">
           <div className="flex items-center gap-2 min-w-0">
             <Calendar className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
@@ -2717,8 +3032,9 @@ export default function Beranda({
           } ${useSplitViewDesktop && displayedSchedule.length > 3 ? 'split-scroll-fade' : ''}`}
         >
           {displayedSchedule.map((item) => {
-            const statusBadge = getKelasStatusBadge(item.status_kelas);
-            const cleanLinkCatatan = sanitizeHttpUrl(item.catatan_kelas);
+            const effectiveStatus = resolveEffectiveJadwalStatus(item, nowTimestamp);
+            const statusBadge = getKelasStatusBadge(effectiveStatus);
+            const cleanLinkCatatan = sanitizeHttpUrl(item.catatan_kelas, { httpsOnly: true });
             const safeTextCatatan = !cleanLinkCatatan
               ? sanitizePlainText(item.catatan_kelas, { maxLen: 250 })
               : '';
@@ -2727,7 +3043,7 @@ export default function Beranda({
             const endMin = parseEndMinutes(item.jam);
             const isOngoing =
               effectiveMode === 'today' &&
-              item.status_kelas !== 'Diliburkan' &&
+              effectiveStatus !== 'Diliburkan' &&
               startMin !== null &&
               endMin !== null &&
               currentMinutes >= startMin &&
@@ -2751,7 +3067,7 @@ export default function Beranda({
                   }
                 }}
                 className={`hover-dim-item open-canvas-item group py-3 px-2.5 -mx-1 rounded-xl cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${
-                  item.status_kelas === 'Diliburkan'
+                  effectiveStatus === 'Diliburkan'
                     ? 'opacity-70'
                     : isOngoing
                     ? 'glow-status-live bg-[var(--status-success-bg)]/60 pl-3'
@@ -2764,7 +3080,7 @@ export default function Beranda({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <h3
                       className={`font-extrabold text-sm transition-colors duration-150 ${
-                        item.status_kelas === 'Diliburkan'
+                        effectiveStatus === 'Diliburkan'
                           ? 'line-through text-[var(--text-muted)]'
                           : 'text-[var(--text-primary)] group-hover:text-[var(--accent-royal)]'
                       }`}
@@ -2853,7 +3169,7 @@ export default function Beranda({
 
     if (upcomingTugas.length === 0) {
       return (
-        <section className="open-canvas-collapse-row">
+        <section className="open-canvas-collapse-row skeleton-handoff">
           <div className="flex items-center gap-2 min-w-0">
             <CheckSquare className="w-4 h-4 text-[var(--status-success-text)] shrink-0" />
             <span className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
@@ -2880,7 +3196,7 @@ export default function Beranda({
     }
 
     return (
-      <section className="open-canvas-section flex flex-col">
+      <section className="open-canvas-section flex flex-col skeleton-handoff">
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2 min-w-0">
             <CheckSquare className="w-4 h-4 text-[var(--status-warning-text)] shrink-0" />
@@ -2910,7 +3226,9 @@ export default function Beranda({
           {upcomingTugas.map((t) => {
             const badge = getTugasScheduleBadge(t);
             const submitBtn = resolveSubmissionButton(t);
-            const safeSubmitHref = submitBtn ? sanitizeHttpUrl(submitBtn.href) : null;
+            const safeSubmitHref = submitBtn
+              ? sanitizeHttpUrl(submitBtn.href, { httpsOnly: true })
+              : null;
             const SubmitIcon = submitBtn?.icon || ExternalLink;
             const deadlineText = formatCompactDeadline(t.deadline);
 
@@ -2984,8 +3302,68 @@ export default function Beranda({
     );
   };
 
+  const activeAnnSafeLink = sanitizeHttpUrl(activeAnn?.link_tautan, { httpsOnly: true });
+  const activeAnnIsEdited = Boolean(
+    activeAnn?.updatedAt &&
+      activeAnn?.created_at &&
+      new Date(activeAnn.updatedAt).getTime() - new Date(activeAnn.created_at).getTime() > 60000
+  );
+
   return (
     <div className="space-y-4 sm:space-y-5">
+      {/* 0. TOP NOTICE STRIP TIPIS (Time-Bounded Notice Info Umum / Masa Libur, z-10 non-blocking) */}
+      {visibleStripNotice && (
+        <aside
+          aria-label="Informasi Sementara"
+          className="top-notice-strip px-3.5 py-2.5 flex items-center justify-between gap-2.5 animate-fade-in"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ${
+                visibleStripNotice.prioritas === 'Penting'
+                  ? 'badge-danger'
+                  : visibleStripNotice.prioritas === 'Akademik'
+                  ? 'badge-indigo'
+                  : 'badge-info'
+              }`}
+            >
+              {visibleStripNotice.prioritas}
+            </span>
+            <p className="text-xs font-bold text-[var(--text-primary)] truncate">
+              {visibleStripNotice.judul}
+              {visibleStripNotice.isi && (
+                <span className="font-normal text-[var(--text-secondary)]">
+                  {' '}
+                  · {visibleStripNotice.isi}
+                </span>
+              )}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {visibleStripNotice.link && (
+              <a
+                href={visibleStripNotice.link}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] font-extrabold text-[var(--accent-royal)] hover:underline inline-flex items-center gap-1 px-2 py-1"
+              >
+                <span>{visibleStripNotice.linkLabel || 'Buka'}</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => handleDismissTimeNotice(visibleStripNotice.id, 'ack')}
+              aria-label="Tutup pemberitahuan"
+              className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center transition-colors duration-150 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </aside>
+      )}
+
       {/* 1. HERO HEADER — PADAT 2 BARIS DI MOBILE (< sm), LEGA DI DESKTOP (>= sm) */}
       <div
         className={`hero-pattern ${heroTimeTheme.cls} hero-glow-border rounded-2xl p-4 sm:p-6 text-white relative overflow-hidden`}
@@ -3110,21 +3488,25 @@ export default function Beranda({
                   <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] glow-dot-emerald" />
                   <span>{onlineCount} Online</span>
                 </span>
-                <span className="text-[#475569]">·</span>
-                {isAdmin ? (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('anggota')}
-                    className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline font-semibold cursor-pointer tabular-nums"
-                  >
-                    <Users className="w-3.5 h-3.5" />
-                    <span>{totalMahasiswa} Mahasiswa</span>
-                  </button>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-[#CBD5E1] font-medium tabular-nums">
-                    <Users className="w-3.5 h-3.5 text-[#38BDF8]" />
-                    <span>{totalMahasiswa} Mahasiswa</span>
-                  </span>
+                {totalMahasiswa > 0 && (
+                  <>
+                    <span className="text-[#475569]">·</span>
+                    {isAdmin ? (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('anggota')}
+                        className="inline-flex items-center gap-1 text-[#38BDF8] hover:underline font-semibold cursor-pointer tabular-nums"
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        <span>{totalMahasiswa} Mahasiswa</span>
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[#CBD5E1] font-medium tabular-nums">
+                        <Users className="w-3.5 h-3.5 text-[#38BDF8]" />
+                        <span>{totalMahasiswa} Mahasiswa</span>
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -3206,11 +3588,19 @@ export default function Beranda({
         </div>
       </div>
 
-      {/* 2. PENGUMUMAN SIFP013 — OPEN CANVAS HAIRLINE (TANPA KOTAK BERAT, JUDUL TETAP UTUH) */}
+      {/* 2. PENGUMUMAN SIFP013 — OPEN CANVAS HAIRLINE (TEKS JUDUL UTUH, FITUR & INTERAKSI DIKEMBANGKAN) */}
       <section className="py-2.5 border-y open-canvas-divider">
-        <div className="flex items-start sm:items-center justify-between gap-3">
+        <div className="flex items-start sm:items-center justify-between gap-2.5">
           <div className="flex items-start gap-2.5 flex-1 min-w-0">
-            <Megaphone className="w-4 h-4 text-[var(--accent-indigo)] shrink-0 mt-0.5" />
+            <div className="relative shrink-0 mt-0.5">
+              <Megaphone className="w-4 h-4 text-[var(--accent-indigo)]" />
+              {isActiveAnnUnread && (
+                <span
+                  title="Belum dibaca"
+                  className="w-2 h-2 rounded-full bg-[var(--accent-royal)] absolute -top-0.5 -right-0.5"
+                />
+              )}
+            </div>
 
             {!isEditingInfo ? (
               <div
@@ -3226,24 +3616,39 @@ export default function Beranda({
                 className="group flex-1 min-w-0 cursor-pointer rounded-lg flex items-center justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                     <h2 className="font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-150 text-xs sm:text-sm">
-                      {pengumuman.judul || 'Pengumuman SIFP013'}
+                      {activeAnn?.judul || 'Pengumuman SIFP013'}
                     </h2>
-                    {pengumuman.updatedAt && (
+
+                    {activeAnn?.pinned && (
+                      <span className="badge-danger inline-flex items-center gap-0.5 text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full">
+                        <Pin className="w-2.5 h-2.5" />
+                        <span>Prioritas</span>
+                      </span>
+                    )}
+
+                    {pengumumanItems.length > 1 && (
+                      <span className="text-[10.5px] font-bold text-[var(--text-muted)] tabular-nums">
+                        · {safeAnnIndex + 1}/{pengumumanItems.length}
+                      </span>
+                    )}
+
+                    {activeAnn?.updatedAt && (
                       <span className="text-[11px] text-[var(--text-muted)] font-medium tabular-nums">
                         ·{' '}
-                        {new Date(pengumuman.updatedAt).toLocaleDateString('id-ID', {
+                        {new Date(activeAnn.updatedAt).toLocaleDateString('id-ID', {
                           day: 'numeric',
                           month: 'short',
                           hour: '2-digit',
                           minute: '2-digit',
                         })}
+                        {activeAnnIsEdited ? ' · diedit' : ''}
                       </span>
                     )}
                   </div>
                   <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] mt-0.5 line-clamp-1 sm:line-clamp-2 whitespace-pre-line leading-relaxed">
-                    {pengumuman.isi}
+                    {activeAnn?.isi || 'Belum ada pengumuman.'}
                   </p>
                 </div>
 
@@ -3308,20 +3713,154 @@ export default function Beranda({
             )}
           </div>
 
-          {!isEditingInfo && isAdmin && (
-            <button
-              type="button"
-              onClick={handleStartEditInfo}
-              title="Edit pengumuman"
-              aria-label="Edit pengumuman"
-              className="btn-warning min-h-[38px] text-xs px-3 py-1.5 shrink-0"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-              <span>Edit</span>
-            </button>
+          {!isEditingInfo && (
+            <div className="flex items-center gap-1 shrink-0">
+              {pengumumanItems.length > 1 && (
+                <div className="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveAnnIndex(
+                        (safeAnnIndex - 1 + pengumumanItems.length) % pengumumanItems.length
+                      )
+                    }
+                    aria-label="Pengumuman sebelumnya"
+                    className="w-8 h-8 rounded-full hover:bg-[var(--surface-sub)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveAnnIndex((safeAnnIndex + 1) % pengumumanItems.length)
+                    }
+                    aria-label="Pengumuman berikutnya"
+                    className="w-8 h-8 rounded-full hover:bg-[var(--surface-sub)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {/* Menu Aksi Cepat ⋮ (Origin Aware Menu) */}
+              <div ref={annMenuRef} className="relative">
+                <button
+                  type="button"
+                  aria-expanded={annMenuOpen}
+                  aria-haspopup="menu"
+                  aria-label="Opsi pengumuman"
+                  onClick={() => setAnnMenuOpen((prev) => !prev)}
+                  className="w-9 h-9 rounded-full hover:bg-[var(--surface-sub)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                >
+                  <MoreVertical className="w-4 h-4" />
+                </button>
+
+                {annMenuOpen && (
+                  <div
+                    role="menu"
+                    className="surface-overlay absolute right-0 mt-1.5 w-44 rounded-2xl p-1.5 z-[40] menu-origin-tr"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAnnMenuOpen(false);
+                        void handleShareActiveAnn();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                    >
+                      {annSharedDone ? (
+                        <Check className="w-3.5 h-3.5 text-[var(--status-success-text)] btn-morph-check" />
+                      ) : (
+                        <Share2 className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
+                      )}
+                      <span>{annSharedDone ? 'Tersalin' : 'Bagikan / Salin'}</span>
+                    </button>
+
+                    {isActiveAnnUnread && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAnnMenuOpen(false);
+                          handleMarkAnnRead(activeAnn.id);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5 text-[var(--status-success-text)]" />
+                        <span>Tandai Dibaca</span>
+                      </button>
+                    )}
+
+                    {activeAnnSafeLink && (
+                      <a
+                        href={activeAnnSafeLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        role="menuitem"
+                        onClick={() => setAnnMenuOpen(false)}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--accent-royal)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Buka Lampiran</span>
+                      </a>
+                    )}
+
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleStartEditInfo}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-warning-text)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
           )}
         </div>
       </section>
+
+      {/* 2B. KALENDER AKADEMIK — 1 BARIS OPEN CANVAS TERDEKAT (KLIK -> TIMELINE LENGKAP) */}
+      {nearestMilestone && (
+        <section
+          role="button"
+          tabIndex={0}
+          onClick={handleOpenKalenderModal}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              handleOpenKalenderModal();
+            }
+          }}
+          className="open-canvas-collapse-row group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] rounded-lg"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <CalendarDays className="w-4 h-4 text-[var(--accent-indigo)] shrink-0" />
+            <span className="text-xs sm:text-sm font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors truncate">
+              {nearestMilestone.judul}
+            </span>
+            <span className="hidden sm:inline text-xs text-[var(--text-muted)] tabular-nums truncate">
+              · {formatTanggalIndo(`${nearestMilestone.mulai}T00:00:00+07:00`)}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums ${
+                nearestMilestone.status === 'live' ? 'badge-success' : 'badge-indigo'
+              }`}
+            >
+              {nearestMilestone.statusLabel}
+            </span>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] group-hover:translate-x-0.5 transition-transform" />
+          </div>
+        </section>
+      )}
 
       {/* 3. TATA LETAK ADAPTIF: MODE TAMU (FRONT PAGE) VS MAHASISWA/ADMIN (WORKSPACE) */}
       {isGuest ? (
@@ -3364,13 +3903,13 @@ export default function Beranda({
             </div>
           )}
 
-          {/* Baris Sekunder: Forum Terhangat (Open Canvas) + Seminar (Kartu Sorotan Frosted Elevated) */}
+          {/* Baris Sekunder: Forum Terhangat (Open Canvas) + Seminar (Kartu Sorotan Frosted Elevated, Proporsi 7:5 Seimbang) */}
           {(showForumWidget || showSeminarColumn) && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               {showForumWidget && (
                 <div
                   className={`order-2 lg:order-1 min-w-0 ${
-                    showSeminarColumn ? 'lg:col-span-8' : 'lg:col-span-12'
+                    showSeminarColumn ? 'lg:col-span-7' : 'lg:col-span-12'
                   }`}
                 >
                   <ForumHotWidget
@@ -3385,7 +3924,7 @@ export default function Beranda({
               {showSeminarWidget && (
                 <div
                   className={`order-1 lg:order-2 min-w-0 ${
-                    showForumWidget ? 'lg:col-span-4' : 'lg:col-span-12'
+                    showForumWidget ? 'lg:col-span-5' : 'lg:col-span-12'
                   }`}
                 >
                   <SeminarBerandaWidget
@@ -3398,6 +3937,92 @@ export default function Beranda({
           )}
         </div>
       )}
+
+      {/* 3B. MODAL TIME-BOUNDED NOTICE 1X (z-50 Portal, menunda Install PWA via data-portal-modal) */}
+      {visibleModalNotice &&
+        !quickDetailModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={visibleModalNotice.judul}
+            data-portal-modal="true"
+            className="fixed inset-0 z-50 portal-modal-backdrop flex items-end md:items-center justify-center p-0 md:p-6 animate-fade-in"
+          >
+            <div className="mobile-bottom-sheet md:surface-overlay md:rounded-2xl md:border md:border-[var(--border-strong)] md:shadow-[var(--floating-shadow)] w-full max-w-md overflow-hidden animate-sheet-up md:animate-card-enter">
+              <div
+                aria-hidden="true"
+                className="h-[3px] w-full bg-gradient-to-r from-[#E11D48] via-[#F59E0B] to-[#2563EB]"
+              />
+              <div className="p-5 space-y-3.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <span
+                      className={`text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full inline-block ${
+                        visibleModalNotice.prioritas === 'Penting'
+                          ? 'badge-danger'
+                          : visibleModalNotice.prioritas === 'Akademik'
+                          ? 'badge-indigo'
+                          : 'badge-royal'
+                      }`}
+                    >
+                      {visibleModalNotice.prioritas}
+                    </span>
+                    <h3 className="text-base font-extrabold text-[var(--text-primary)] leading-snug">
+                      {visibleModalNotice.judul}
+                    </h3>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleDismissTimeNotice(visibleModalNotice.id, 'tomorrow')}
+                    aria-label="Tutup pemberitahuan"
+                    className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {visibleModalNotice.isi && (
+                  <p className="text-xs sm:text-sm text-[var(--text-secondary)] whitespace-pre-line leading-relaxed">
+                    {visibleModalNotice.isi}
+                  </p>
+                )}
+
+                {visibleModalNotice.link && (
+                  <a
+                    href={visibleModalNotice.link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-outline w-full min-h-[40px] py-2 px-3.5 text-xs"
+                  >
+                    <span>{visibleModalNotice.linkLabel || 'Buka Tautan'}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-widget)]">
+                  <button
+                    type="button"
+                    onClick={() => handleDismissTimeNotice(visibleModalNotice.id, 'tomorrow')}
+                    className="btn-ghost min-h-[40px] px-3.5 py-2 text-xs"
+                  >
+                    Ingatkan Besok
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDismissTimeNotice(visibleModalNotice.id, 'ack')}
+                    className="btn-primary tactile-btn min-h-[40px] px-4 py-2 text-xs"
+                  >
+                    Saya Mengerti
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* 4. DRAGGABLE FLOATING AKSES CEPAT (z-[36], auto-hide saat keyboard aktif) */}
       {typeof document !== 'undefined' &&
@@ -3868,12 +4493,13 @@ export default function Beranda({
           document.body
         )}
 
-      {/* 5. POP-UP MODAL DETAIL (z-50 — Bottom Sheet di Mobile < md + Swipe-Down + Back Android) */}
+      {/* 5. POP-UP MODAL DETAIL (z-50 — Bottom Sheet di Mobile < md + Swipe-Down + Focus Trap + Back Android) */}
       {quickDetailModal &&
         modalMeta &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
+            ref={modalBackdropRef}
             role="dialog"
             aria-modal="true"
             aria-label={modalMeta.title}
@@ -3892,8 +4518,9 @@ export default function Beranda({
           >
             <div
               ref={modalCardRef}
+              tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
-              className={`mobile-bottom-sheet md:surface-overlay md:rounded-2xl md:border md:border-[var(--border-strong)] md:shadow-[var(--floating-shadow)] glow-rim-modal w-full ${modalMeta.maxWidthClass} max-h-[88dvh] md:max-h-[88vh] flex flex-col overflow-hidden my-auto animate-sheet-up md:animate-card-enter`}
+              className={`mobile-bottom-sheet md:surface-overlay md:rounded-2xl md:border md:border-[var(--border-strong)] md:shadow-[var(--floating-shadow)] glow-rim-modal w-full ${modalMeta.maxWidthClass} max-h-[88dvh] md:max-h-[88vh] flex flex-col overflow-hidden my-auto animate-sheet-up md:animate-card-enter focus:outline-none`}
             >
               <div
                 aria-hidden="true"
@@ -3928,17 +4555,15 @@ export default function Beranda({
                     {quickDetailModal.type === 'pengumuman' && (
                       <button
                         type="button"
-                        onClick={() =>
-                          void handleShareNonPii({
-                            title: pengumuman.judul || 'Pengumuman SIFP013',
-                            text: `${pengumuman.judul}\n${pengumuman.isi}`,
-                            toastMsg: 'Pengumuman tersalin.',
-                          })
-                        }
+                        onClick={() => void handleShareActiveAnn()}
                         aria-label="Bagikan pengumuman"
                         className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
                       >
-                        <Share2 className="w-4 h-4" />
+                        {annSharedDone ? (
+                          <Check className="w-4 h-4 text-[var(--status-success-text)] btn-morph-check" />
+                        ) : (
+                          <Share2 className="w-4 h-4" />
+                        )}
                       </button>
                     )}
 
@@ -4011,19 +4636,126 @@ export default function Beranda({
               <div className="p-4 sm:p-5 overflow-y-auto overscroll-contain flex-1 space-y-4">
                 {quickDetailModal.type === 'pengumuman' && (
                   <div className="space-y-3">
-                    <div className="flex items-center gap-2">
-                      <span className="badge-indigo text-[10.5px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full">
-                        Pengumuman
-                      </span>
-                      <span className="text-xs font-bold text-[var(--text-muted)]">
-                        · {kodeKelasDinamis}
-                      </span>
-                    </div>
-                    <div className="surface-sub rounded-xl p-4">
-                      <p className="text-xs sm:text-sm text-[var(--text-secondary)] whitespace-pre-line leading-relaxed">
-                        {pengumuman.isi}
-                      </p>
-                    </div>
+                    {pengumumanItems.length > 1 ? (
+                      <div className="space-y-2.5">
+                        {pengumumanItems.map((ann) => {
+                          const linkSafe = sanitizeHttpUrl(ann.link_tautan, { httpsOnly: true });
+                          return (
+                            <div key={ann.id} className="surface-sub rounded-xl p-4 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                                    ann.prioritas === 'Penting'
+                                      ? 'badge-danger'
+                                      : ann.prioritas === 'Akademik'
+                                      ? 'badge-indigo'
+                                      : 'badge-royal'
+                                  }`}
+                                >
+                                  {ann.prioritas || 'Info'}
+                                </span>
+                                {ann.updatedAt && (
+                                  <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                                    {formatTanggalIndo(ann.updatedAt, { withTime: true })}
+                                  </span>
+                                )}
+                              </div>
+                              <h4 className="text-sm font-extrabold text-[var(--text-primary)]">
+                                {ann.judul}
+                              </h4>
+                              <p className="text-xs sm:text-sm text-[var(--text-secondary)] whitespace-pre-line leading-relaxed">
+                                {ann.isi}
+                              </p>
+                              {linkSafe && (
+                                <a
+                                  href={linkSafe}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-xs font-bold text-[var(--accent-royal)] hover:underline pt-1"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                  <span>Buka Lampiran</span>
+                                </a>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-2">
+                          <span className="badge-indigo text-[10.5px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full">
+                            {activeAnn?.prioritas || 'Pengumuman'}
+                          </span>
+                          <span className="text-xs font-bold text-[var(--text-muted)]">
+                            · {kodeKelasDinamis}
+                          </span>
+                        </div>
+                        <div className="surface-sub rounded-xl p-4 space-y-2.5">
+                          <p className="text-xs sm:text-sm text-[var(--text-secondary)] whitespace-pre-line leading-relaxed">
+                            {activeAnn?.isi || 'Belum ada pengumuman.'}
+                          </p>
+                          {activeAnnSafeLink && (
+                            <a
+                              href={activeAnnSafeLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn-outline min-h-[38px] px-3 py-1.5 text-xs"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>Buka Lampiran</span>
+                            </a>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {quickDetailModal.type === 'kalender' && (
+                  <div className="space-y-2.5">
+                    {academicMilestones.length === 0 ? (
+                      <div className="empty-line-compact px-2">
+                        <span>Belum ada agenda kalender akademik.</span>
+                      </div>
+                    ) : (
+                      academicMilestones.map((m) => (
+                        <div
+                          key={m.id}
+                          className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
+                            m.status === 'live'
+                              ? 'glow-status-live bg-[var(--status-success-bg)]/60 border-[var(--status-success-border)]'
+                              : m.status === 'ended'
+                              ? 'bg-[var(--bg-muted)] border-[var(--border-widget)] opacity-75'
+                              : 'surface-sub'
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
+                              {m.judul}
+                            </p>
+                            <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                              {formatTanggalIndo(`${m.mulai}T00:00:00+07:00`)}
+                              {m.endDate && m.endDate !== m.mulai
+                                ? ` – ${formatTanggalIndo(`${m.endDate}T00:00:00+07:00`)}`
+                                : ''}
+                              {m.kategori ? ` · ${m.kategori}` : ''}
+                            </p>
+                          </div>
+                          <span
+                            className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full shrink-0 tabular-nums ${
+                              m.status === 'live'
+                                ? 'badge-success'
+                                : m.status === 'ended'
+                                ? 'bg-[var(--surface-1)] text-[var(--text-muted)] border border-[var(--border-widget)]'
+                                : 'badge-indigo'
+                            }`}
+                          >
+                            {m.statusLabel}
+                          </span>
+                        </div>
+                      ))
+                    )}
                   </div>
                 )}
 
@@ -4089,8 +4821,11 @@ export default function Beranda({
                     ) : (
                       <div className="space-y-2.5">
                         {modalJadwalFiltered.map((item) => {
-                          const statusBadge = getKelasStatusBadge(item.status_kelas);
-                          const cleanLinkCatatan = sanitizeHttpUrl(item.catatan_kelas);
+                          const effectiveStatus = resolveEffectiveJadwalStatus(item, nowTimestamp);
+                          const statusBadge = getKelasStatusBadge(effectiveStatus);
+                          const cleanLinkCatatan = sanitizeHttpUrl(item.catatan_kelas, {
+                            httpsOnly: true,
+                          });
                           const safeTextCatatan = !cleanLinkCatatan
                             ? sanitizePlainText(item.catatan_kelas, { maxLen: 250 })
                             : '';
@@ -4099,7 +4834,7 @@ export default function Beranda({
                             <div
                               key={item.id}
                               className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-colors duration-150 ${
-                                item.status_kelas === 'Diliburkan'
+                                effectiveStatus === 'Diliburkan'
                                   ? 'badge-danger'
                                   : 'surface-sub hover:border-[var(--accent-royal-border)]'
                               }`}
@@ -4121,7 +4856,7 @@ export default function Beranda({
 
                                 <h4
                                   className={`font-extrabold text-sm ${
-                                    item.status_kelas === 'Diliburkan'
+                                    effectiveStatus === 'Diliburkan'
                                       ? 'line-through opacity-75'
                                       : 'text-[var(--text-primary)]'
                                   }`}
@@ -4218,7 +4953,9 @@ export default function Beranda({
                           const isDone = doneIdSet.has(String(t.id));
                           const badge = getTugasScheduleBadge(t);
                           const submitBtn = resolveSubmissionButton(t);
-                          const safeSubmitHref = submitBtn ? sanitizeHttpUrl(submitBtn.href) : null;
+                          const safeSubmitHref = submitBtn
+                            ? sanitizeHttpUrl(submitBtn.href, { httpsOnly: true })
+                            : null;
                           const SubmitIcon = submitBtn?.icon || ExternalLink;
                           const startDateObj = t.tanggal_mulai ? new Date(t.tanggal_mulai) : null;
                           const hasValidStart =
@@ -4228,16 +4965,8 @@ export default function Beranda({
                           const showBentukMeta =
                             kategoriUpper !== 'MENTARI' || bentukText !== 'Digital/Online';
 
-                          const deadlineFormatted = new Date(t.deadline).toLocaleDateString(
-                            'id-ID',
-                            {
-                              weekday: 'short',
-                              day: 'numeric',
-                              month: 'short',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            }
-                          );
+                          const deadlineFormatted =
+                            formatCompactDeadline(t.deadline) || 'Tanpa tenggat';
 
                           return (
                             <SwipeableTugasRow

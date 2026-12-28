@@ -11,12 +11,14 @@ import { usePortalData } from '../../context/PortalContext';
 import {
   MAX_RANDOMIZER_HISTORY,
   PORTAL_EVENTS,
+  PORTAL_IDENTITY,
   copyToClipboard,
   createActionRateLimiter,
   createDebouncedFn,
   emitPortalEvent,
   mapSupabaseError,
   mergeRandomizerHistoryList,
+  normalizeKalenderAkademikConfig,
   normalizeRandomizerRecord,
   readStorageJson,
   removeRandomizerHistoryItem,
@@ -28,13 +30,16 @@ import {
   writeStorageJson,
 } from '../../utils/portalUtils';
 import {
+  AlertCircle,
   ArrowLeft,
   Award,
   Bell,
+  CalendarDays,
   Check,
   Copy,
   Edit3,
   ExternalLink,
+  Eye,
   History,
   Layers,
   Loader2,
@@ -59,6 +64,7 @@ const RANDOMIZER_EVENT_NAME =
 const STRICT_MODE_JOIN_DELAY_MS = 60;
 
 const RANDOMIZER_COLUMNS = 'id, judul, groups, created_at';
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const PRIORITAS_OPTIONS = [
   { id: 'Penting', badgeCls: 'badge-danger' },
@@ -134,6 +140,13 @@ function formatWibShort(isoString) {
   );
 }
 
+function fromWibInputToIso(inputVal) {
+  const clean = String(inputVal || '').trim();
+  if (!clean) return '';
+  const parsed = new Date(`${clean}:00+07:00`);
+  return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString();
+}
+
 function normalizePengumumanItems(rawData) {
   if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return [];
 
@@ -147,9 +160,10 @@ function normalizePengumumanItems(rawData) {
           ? item.prioritas
           : 'Info',
         isi: sanitizeMulti(item.isi || '', MAX_ISI_LEN),
-        link_tautan: sanitizeHttpUrl(item.link_tautan || '') || '',
+        link_tautan: sanitizeHttpUrl(item.link_tautan || '', { httpsOnly: true }) || '',
         aktif: item.aktif !== false,
         created_at: item.created_at || rawData.updatedAt || new Date().toISOString(),
+        ...(item.updated_at ? { updated_at: item.updated_at } : {}),
       }))
       .filter((item) => item.judul || item.isi);
   }
@@ -163,7 +177,7 @@ function normalizePengumumanItems(rawData) {
           ? rawData.prioritas
           : 'Info',
         isi: sanitizeMulti(rawData.isi || '', MAX_ISI_LEN),
-        link_tautan: sanitizeHttpUrl(rawData.link_tautan || '') || '',
+        link_tautan: sanitizeHttpUrl(rawData.link_tautan || '', { httpsOnly: true }) || '',
         aktif: rawData.aktif !== false,
         created_at: rawData.updatedAt || new Date().toISOString(),
       },
@@ -226,6 +240,7 @@ function readFiturCache() {
       fiturMap: normalizeFiturFlags(parsed.fiturMap),
       pengurusList: Array.isArray(parsed.pengurusList) ? parsed.pengurusList : [],
       mahasiswaList: Array.isArray(parsed.mahasiswaList) ? parsed.mahasiswaList : [],
+      kalenderConfig: normalizeKalenderAkademikConfig(parsed.kalenderConfig),
     };
   }
   return null;
@@ -250,8 +265,8 @@ export default function AdminFiturKelas({
   const ctxSetActiveTab = portalCtx?.setActiveTab;
   const hasPortalRandomizerSync = Array.isArray(ctxRandomizerHistory);
 
-  const aktifSmt = Number(portalCtx?.aktifSmt) || 3;
-  const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
+  const aktifSmt = Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
+  const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
 
   const [initialCache] = useState(() => readFiturCache());
   const [activeTab, setActiveTab] = useState(() =>
@@ -269,15 +284,38 @@ export default function AdminFiturKelas({
   const [pengurusList, setPengurusList] = useState(() => initialCache?.pengurusList || []);
   const [mahasiswaList, setMahasiswaList] = useState(() => initialCache?.mahasiswaList || []);
   const [standaloneRandomizerList, setStandaloneRandomizerList] = useState([]);
+  const [kalenderConfig, setKalenderConfig] = useState(() =>
+    normalizeKalenderAkademikConfig(
+      portalCtx?.kalenderAkademik || initialCache?.kalenderConfig
+    )
+  );
 
-  // Form Pengumuman & Menu Konteks ⋮
+  // Form Pengumuman, Filter & Menu Konteks ⋮
   const [judul, setJudul] = useState('');
   const [prioritas, setPrioritas] = useState('Penting');
   const [isi, setIsi] = useState('');
   const [linkTautan, setLinkTautan] = useState('');
+  const [annStatusFilter, setAnnStatusFilter] = useState('all');
   const [editingAnnId, setEditingAnnId] = useState(null);
   const [editAnnDraft, setEditAnnDraft] = useState(null);
   const [openAnnMenuId, setOpenAnnMenuId] = useState(null);
+
+  // Form Time-Bounded Notice
+  const [noticeJudul, setNoticeJudul] = useState('');
+  const [noticeTipe, setNoticeTipe] = useState('modal');
+  const [noticePrioritas, setNoticePrioritas] = useState('Penting');
+  const [noticeIsi, setNoticeIsi] = useState('');
+  const [noticeMulai, setNoticeMulai] = useState('');
+  const [noticeSelesai, setNoticeSelesai] = useState('');
+  const [noticeLink, setNoticeLink] = useState('');
+  const [savingNotice, setSavingNotice] = useState(false);
+
+  // Form Kalender Akademik
+  const [agendaJudul, setAgendaJudul] = useState('');
+  const [agendaKategori, setAgendaKategori] = useState('Akademik');
+  const [agendaMulai, setAgendaMulai] = useState('');
+  const [agendaSelesai, setAgendaSelesai] = useState('');
+  const [savingAgenda, setSavingAgenda] = useState(false);
 
   // Manajemen Arsip Acak Kelompok (Real-Time)
   const [randomizerSearch, setRandomizerSearch] = useState('');
@@ -312,11 +350,35 @@ export default function AdminFiturKelas({
     judul.trim() ||
       isi.trim() ||
       linkTautan.trim() ||
+      noticeJudul.trim() ||
+      noticeIsi.trim() ||
+      noticeLink.trim() ||
+      agendaJudul.trim() ||
       pgNama.trim() ||
       editingAnnId ||
       editingRandId ||
       editingPgId
   );
+
+  const annLinkValidation = useMemo(() => {
+    const raw = linkTautan.trim();
+    if (!raw) return { error: '', safeUrl: '' };
+    const safeUrl = sanitizeHttpUrl(raw, { httpsOnly: true }) || '';
+    return {
+      error: safeUrl ? '' : 'Tautan lampiran wajib diawali https://.',
+      safeUrl,
+    };
+  }, [linkTautan]);
+
+  const noticeLinkValidation = useMemo(() => {
+    const raw = noticeLink.trim();
+    if (!raw) return { error: '', safeUrl: '' };
+    const safeUrl = sanitizeHttpUrl(raw, { httpsOnly: true }) || '';
+    return {
+      error: safeUrl ? '' : 'Tautan notice wajib diawali https://.',
+      safeUrl,
+    };
+  }, [noticeLink]);
 
   const handleSafeBack = useCallback(() => {
     if (hasUnsavedChanges && typeof showConfirm === 'function') {
@@ -334,6 +396,31 @@ export default function AdminFiturKelas({
     }
     onBack?.();
   }, [hasUnsavedChanges, showConfirm, onBack]);
+
+  const handleSwitchTab = useCallback(
+    (nextTabId) => {
+      if (nextTabId === activeTab) return;
+      const applySwitch = () => {
+        setActiveTab(nextTabId);
+        setOpenAnnMenuId(null);
+      };
+      if (hasUnsavedChanges && typeof showConfirm === 'function') {
+        showConfirm(
+          'Ada perubahan yang belum disimpan pada tab ini. Tetap pindah tab?',
+          applySwitch,
+          {
+            title: 'Perubahan Belum Disimpan',
+            variant: 'warning',
+            confirmText: 'Pindah Tab',
+            requireAck: false,
+          }
+        );
+        return;
+      }
+      applySwitch();
+    },
+    [activeTab, hasUnsavedChanges, showConfirm]
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -374,7 +461,7 @@ export default function AdminFiturKelas({
           supabase
             .from('pengaturan')
             .select('id, data')
-            .in('id', ['fitur_kelas', 'pengumuman_kelas', 'pengurus_kelas'])
+            .in('id', ['fitur_kelas', 'pengumuman_kelas', 'pengurus_kelas', 'kalender_akademik'])
         ),
         withTransientRetry(() =>
           supabase.from('mahasiswa').select('id, nim, nama').order('nama', { ascending: true })
@@ -397,16 +484,19 @@ export default function AdminFiturKelas({
       const fiturRow = pengaturanRows.find((r) => r?.id === 'fitur_kelas')?.data;
       const annRow = pengaturanRows.find((r) => r?.id === 'pengumuman_kelas')?.data;
       const pengurusRow = pengaturanRows.find((r) => r?.id === 'pengurus_kelas')?.data;
+      const kalenderRow = pengaturanRows.find((r) => r?.id === 'kalender_akademik')?.data;
 
       const nextFiturMap = normalizeFiturFlags(fiturRow);
       const nextPengumuman = normalizePengumumanItems(annRow);
       const nextPengurus = normalizePengurusItems(pengurusRow);
+      const nextKalender = normalizeKalenderAkademikConfig(kalenderRow);
       const nextMhs = !mhsRes.error && Array.isArray(mhsRes.data) ? mhsRes.data : null;
 
       if (!pengaturanRes.error) {
         setFiturMap(nextFiturMap);
         setPengumumanList(nextPengumuman);
         setPengurusList(nextPengurus);
+        setKalenderConfig(nextKalender);
       }
       if (nextMhs) setMahasiswaList(nextMhs);
       if (!hasPortalRandomizerSync && !randRes.error && Array.isArray(randRes.data)) {
@@ -421,6 +511,7 @@ export default function AdminFiturKelas({
           pengumumanList: nextPengumuman,
           pengurusList: nextPengurus,
           mahasiswaList: nextMhs || [],
+          kalenderConfig: nextKalender,
         });
       }
     } catch {
@@ -472,6 +563,7 @@ export default function AdminFiturKelas({
           setPengumumanList(synced.pengumumanList);
           setPengurusList(synced.pengurusList);
           setMahasiswaList(synced.mahasiswaList);
+          setKalenderConfig(synced.kalenderConfig);
         }
       }
     };
@@ -516,6 +608,168 @@ export default function AdminFiturKelas({
     } finally {
       if (isMountedRef.current) setBusyModuleKey(null);
     }
+  };
+
+  // ==================== TIME-BOUNDED NOTICE & KALENDER AKADEMIK ====================
+  const saveKalenderPayload = async (nextConfig, successMsg) => {
+    const authCheck = await verifyAuthorizedAdmin(supabase);
+    if (!authCheck.authorized || !authCheck.isSuperAdmin) {
+      showAlert?.('Akses admin tidak terverifikasi.', 'error');
+      return false;
+    }
+
+    const cleanPayload = normalizeKalenderAkademikConfig(nextConfig);
+    const { error } = await supabase
+      .from('pengaturan')
+      .upsert({ id: 'kalender_akademik', data: cleanPayload }, { onConflict: 'id' });
+
+    if (error) {
+      showAlert?.(mapSupabaseError(error, 'Gagal menyimpan kalender akademik.'), 'error');
+      return false;
+    }
+
+    if (isMountedRef.current) setKalenderConfig(cleanPayload);
+    await fetchAll();
+    emitPortalEvent(PORTAL_EVENTS.KALENDER_UPDATED, cleanPayload);
+    showAlert?.(successMsg, 'sukses');
+    return true;
+  };
+
+  const handleTambahNotice = async (e) => {
+    e.preventDefault();
+    if (!isAdmin || savingNotice || !isSupabaseConfigured) return;
+
+    const cleanJudul = sanitizeSingle(noticeJudul, MAX_JUDUL_LEN);
+    if (!cleanJudul) {
+      showAlert?.('Judul notice wajib diisi.', 'error');
+      return;
+    }
+
+    const rawLink = noticeLink.trim();
+    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink, { httpsOnly: true }) : '';
+    if (rawLink && !safeUrl) {
+      showAlert?.('Tautan notice harus diawali https://.', 'error');
+      return;
+    }
+
+    const newNotice = {
+      id: `notice-${Date.now()}`,
+      tipe: noticeTipe === 'modal' ? 'modal' : 'strip',
+      prioritas: PRIORITAS_OPTIONS.some((p) => p.id === noticePrioritas)
+        ? noticePrioritas
+        : 'Info',
+      judul: cleanJudul,
+      isi: sanitizeMulti(noticeIsi, MAX_ISI_LEN),
+      mulai: fromWibInputToIso(noticeMulai),
+      selesai: fromWibInputToIso(noticeSelesai),
+      link: safeUrl,
+      linkLabel: 'Buka Tautan',
+    };
+
+    setSavingNotice(true);
+    try {
+      const ok = await saveKalenderPayload(
+        {
+          ...kalenderConfig,
+          popups: [newNotice, ...(kalenderConfig.popups || [])],
+        },
+        'Notice berjadwal disimpan.'
+      );
+      if (ok && isMountedRef.current) {
+        setNoticeJudul('');
+        setNoticeIsi('');
+        setNoticeMulai('');
+        setNoticeSelesai('');
+        setNoticeLink('');
+      }
+    } finally {
+      if (isMountedRef.current) setSavingNotice(false);
+    }
+  };
+
+  const handleHapusNotice = (noticeId) => {
+    if (!isAdmin) return;
+    showConfirm?.(
+      'Hapus notice berjadwal ini?',
+      async () => {
+        await saveKalenderPayload(
+          {
+            ...kalenderConfig,
+            popups: (kalenderConfig.popups || []).filter((p) => p.id !== noticeId),
+          },
+          'Notice dihapus.'
+        );
+      },
+      {
+        title: 'Hapus Notice?',
+        variant: 'danger',
+        confirmText: 'Hapus',
+        requireAck: false,
+      }
+    );
+  };
+
+  const handleTambahAgenda = async (e) => {
+    e.preventDefault();
+    if (!isAdmin || savingAgenda || !isSupabaseConfigured) return;
+
+    const cleanJudul = sanitizeSingle(agendaJudul, 120);
+    const cleanMulai = agendaMulai.trim();
+    const cleanSelesai = agendaSelesai.trim();
+
+    if (!cleanJudul || !ISO_DATE_ONLY_RE.test(cleanMulai)) {
+      showAlert?.('Judul dan tanggal mulai (YYYY-MM-DD) wajib diisi.', 'error');
+      return;
+    }
+
+    const newAgenda = {
+      id: `agenda-${Date.now()}`,
+      semester: aktifSmt,
+      judul: cleanJudul,
+      kategori: sanitizeSingle(agendaKategori, 32) || 'Akademik',
+      mulai: cleanMulai,
+      selesai: ISO_DATE_ONLY_RE.test(cleanSelesai) ? cleanSelesai : cleanMulai,
+    };
+
+    setSavingAgenda(true);
+    try {
+      const ok = await saveKalenderPayload(
+        {
+          ...kalenderConfig,
+          agenda: [...(kalenderConfig.agenda || []), newAgenda],
+        },
+        'Agenda kalender ditambahkan.'
+      );
+      if (ok && isMountedRef.current) {
+        setAgendaJudul('');
+        setAgendaMulai('');
+        setAgendaSelesai('');
+      }
+    } finally {
+      if (isMountedRef.current) setSavingAgenda(false);
+    }
+  };
+
+  const handleHapusAgenda = (agendaId) => {
+    if (!isAdmin) return;
+    showConfirm?.(
+      'Hapus agenda ini dari kalender akademik?',
+      async () => {
+        await saveKalenderPayload(
+          {
+            ...kalenderConfig,
+            agenda: (kalenderConfig.agenda || []).filter((a) => a.id !== agendaId),
+          },
+          'Agenda dihapus.'
+        );
+      },
+      {
+        title: 'Hapus Agenda?',
+        variant: 'danger',
+        confirmText: 'Hapus',
+        requireAck: false,
+      }
+    );
   };
 
   // ==================== ARSIP ACAK KELOMPOK (public.riwayat_randomizer) ====================
@@ -721,9 +975,9 @@ export default function AdminFiturKelas({
     }
 
     const rawLink = linkTautan.trim();
-    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink) : '';
+    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink, { httpsOnly: true }) : '';
     if (rawLink && !safeUrl) {
-      showAlert?.('Link harus diawali http:// atau https://.', 'error');
+      showAlert?.('Link harus diawali https://.', 'error');
       return;
     }
 
@@ -780,15 +1034,16 @@ export default function AdminFiturKelas({
     }
 
     const rawLink = String(editAnnDraft.link_tautan || '').trim();
-    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink) : '';
+    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink, { httpsOnly: true }) : '';
     if (rawLink && !safeUrl) {
-      showAlert?.('Link harus diawali http:// atau https://.', 'error');
+      showAlert?.('Link harus diawali https://.', 'error');
       return;
     }
 
     savingEditRef.current = true;
     setSavingEdit(true);
     try {
+      const nowIso = new Date().toISOString();
       const nextItems = pengumumanList.map((entry) =>
         entry.id === id
           ? {
@@ -799,6 +1054,7 @@ export default function AdminFiturKelas({
                 : 'Info',
               isi: cleanIsi,
               link_tautan: safeUrl,
+              updated_at: nowIso,
             }
           : entry
       );
@@ -830,6 +1086,24 @@ export default function AdminFiturKelas({
       }
     );
   };
+
+  const { annCounts, filteredPengumumanList } = useMemo(() => {
+    let active = 0;
+    let hidden = 0;
+    for (let i = 0; i < pengumumanList.length; i += 1) {
+      if (pengumumanList[i].aktif) active += 1;
+      else hidden += 1;
+    }
+    const list = pengumumanList.filter((item) => {
+      if (annStatusFilter === 'active') return Boolean(item.aktif);
+      if (annStatusFilter === 'hidden') return !item.aktif;
+      return true;
+    });
+    return {
+      annCounts: { all: pengumumanList.length, active, hidden },
+      filteredPengumumanList: list,
+    };
+  }, [pengumumanList, annStatusFilter]);
 
   const handleCopyText = useCallback(
     async (key, text, msg) => {
@@ -953,6 +1227,11 @@ export default function AdminFiturKelas({
     );
   };
 
+  const previewPrioMeta =
+    PRIORITAS_OPTIONS.find((p) => p.id === prioritas) || PRIORITAS_OPTIONS[0];
+  const previewNoticePrioMeta =
+    PRIORITAS_OPTIONS.find((p) => p.id === noticePrioritas) || PRIORITAS_OPTIONS[0];
+
   const inputCls =
     'w-full px-3.5 py-2 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150';
   const editInputCls =
@@ -986,10 +1265,7 @@ export default function AdminFiturKelas({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  setOpenAnnMenuId(null);
-                }}
+                onClick={() => handleSwitchTab(tab.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                   active
                     ? 'bg-[var(--accent-royal)] text-white'
@@ -1004,7 +1280,7 @@ export default function AdminFiturKelas({
         </div>
       </div>
 
-      {/* ==================== TAB 1: FITUR, PENGUMUMAN & ARSIP RANDOMIZER ==================== */}
+      {/* ==================== TAB 1: FITUR, NOTICE, KALENDER, PENGUMUMAN & ARSIP ==================== */}
       {activeTab === 'fitur' && (
         <div className="space-y-6">
           {/* Sakelar Modul Portal */}
@@ -1065,6 +1341,307 @@ export default function AdminFiturKelas({
                 );
               })}
             </div>
+          </section>
+
+          {/* Time-Bounded Notice (Pop-Up 1x / Top Strip Berjadwal) */}
+          <section className="surface-sub p-5 rounded-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl badge-warning flex items-center justify-center shrink-0">
+                <Bell className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-[var(--text-primary)] tabular-nums">
+                  Notice Berjadwal ({(kalenderConfig.popups || []).length})
+                </h3>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Pop-up 1x atau strip info sementara berbasis waktu WIB.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleTambahNotice} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                    Judul Notice *
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={MAX_JUDUL_LEN}
+                    value={noticeJudul}
+                    onChange={(e) => setNoticeJudul(e.target.value)}
+                    placeholder="Batas Pembayaran / Info Libur"
+                    className={inputCls}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                      Tipe
+                    </label>
+                    <select
+                      value={noticeTipe}
+                      onChange={(e) => setNoticeTipe(e.target.value)}
+                      className={`${inputCls} font-bold`}
+                    >
+                      <option value="modal">Modal 1x</option>
+                      <option value="strip">Strip</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                      Prioritas
+                    </label>
+                    <select
+                      value={noticePrioritas}
+                      onChange={(e) => setNoticePrioritas(e.target.value)}
+                      className={`${inputCls} font-bold`}
+                    >
+                      {PRIORITAS_OPTIONS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.id}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                    Mulai Tayang (WIB)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={noticeMulai}
+                    onChange={(e) => setNoticeMulai(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                    Selesai Tayang (WIB)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={noticeSelesai}
+                    onChange={(e) => setNoticeSelesai(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                    Tautan (HTTPS)
+                  </label>
+                  <input
+                    type="url"
+                    value={noticeLink}
+                    onChange={(e) => setNoticeLink(e.target.value)}
+                    placeholder="https://my.unpam.ac.id"
+                    className={inputCls}
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                    Isi Pesan
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={MAX_ISI_LEN}
+                    value={noticeIsi}
+                    onChange={(e) => setNoticeIsi(e.target.value)}
+                    placeholder="Ringkasan pemberitahuan..."
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+
+              {noticeLinkValidation.error && (
+                <p className="text-[11px] font-semibold text-[var(--status-danger-text)] inline-flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3 shrink-0" />
+                  <span>{noticeLinkValidation.error}</span>
+                </p>
+              )}
+
+              {/* Live Preview Notice Berjadwal */}
+              {(noticeJudul.trim() || noticeIsi.trim()) && (
+                <div className="surface-widget p-3.5 rounded-xl space-y-2 animate-fade-in">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] inline-flex items-center gap-1">
+                      <Eye className="w-3 h-3 text-[var(--accent-cyan)]" />
+                      <span>Pratinjau ({noticeTipe === 'modal' ? 'Modal 1x' : 'Top Strip'})</span>
+                    </span>
+                    <span
+                      className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${previewNoticePrioMeta.badgeCls}`}
+                    >
+                      {noticePrioritas}
+                    </span>
+                  </div>
+                  <p className="text-sm font-extrabold text-[var(--text-primary)]">
+                    {sanitizeSingle(noticeJudul, MAX_JUDUL_LEN) || 'Judul Notice'}
+                  </p>
+                  {noticeIsi.trim() && (
+                    <p className="text-xs text-[var(--text-secondary)] whitespace-pre-line line-clamp-2">
+                      {sanitizeMulti(noticeIsi, MAX_ISI_LEN)}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[var(--text-muted)] tabular-nums">
+                    <span>
+                      {noticeMulai ? formatWibShort(fromWibInputToIso(noticeMulai)) : 'Segera'} –{' '}
+                      {noticeSelesai
+                        ? formatWibShort(fromWibInputToIso(noticeSelesai))
+                        : 'Tanpa batas'}
+                    </span>
+                    {noticeLinkValidation.safeUrl && (
+                      <span className="font-bold text-[var(--accent-royal)] inline-flex items-center gap-1">
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Tautan CTA</span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={savingNotice || Boolean(noticeLinkValidation.error)}
+                className="btn-primary tactile-btn px-4 py-2 text-xs font-extrabold"
+              >
+                {savingNotice ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5" />
+                )}
+                <span>Simpan Notice</span>
+              </button>
+            </form>
+
+            {(kalenderConfig.popups || []).length > 0 && (
+              <div className="surface-widget divide-y divide-[var(--border-widget)] rounded-xl overflow-hidden">
+                {kalenderConfig.popups.map((n) => (
+                  <div
+                    key={n.id}
+                    className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-extrabold text-[var(--text-primary)] truncate">
+                        {n.judul}{' '}
+                        <span className="badge-indigo text-[10px] px-1.5 py-0.2 rounded-full ml-1">
+                          {n.tipe === 'modal' ? 'Modal 1x' : 'Strip'}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                        {n.mulai ? formatWibShort(n.mulai) : 'Segera'} –{' '}
+                        {n.selesai ? formatWibShort(n.selesai) : 'Tanpa batas'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleHapusNotice(n.id)}
+                      aria-label={`Hapus notice ${n.judul}`}
+                      className="badge-danger w-8 h-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Kalender Akademik (Milestone Semester / Tahunan) */}
+          <section className="surface-sub p-5 rounded-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl badge-indigo flex items-center justify-center shrink-0">
+                <CalendarDays className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-[var(--text-primary)] tabular-nums">
+                  Kalender Akademik ({(kalenderConfig.agenda || []).length})
+                </h3>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Milestone UKT, KRS, UTS, UAS &amp; libur per semester.
+                </p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={handleTambahAgenda}
+              className="grid grid-cols-1 sm:grid-cols-4 gap-2.5"
+            >
+              <input
+                type="text"
+                maxLength={120}
+                value={agendaJudul}
+                onChange={(e) => setAgendaJudul(e.target.value)}
+                placeholder="Nama agenda (mis: UAS SMT 4) *"
+                className={`${inputCls} sm:col-span-2`}
+              />
+              <input
+                type="date"
+                value={agendaMulai}
+                onChange={(e) => setAgendaMulai(e.target.value)}
+                aria-label="Tanggal mulai agenda"
+                className={inputCls}
+              />
+              <input
+                type="date"
+                value={agendaSelesai}
+                onChange={(e) => setAgendaSelesai(e.target.value)}
+                aria-label="Tanggal selesai agenda"
+                className={inputCls}
+              />
+              <select
+                value={agendaKategori}
+                onChange={(e) => setAgendaKategori(e.target.value)}
+                className={`${inputCls} font-bold`}
+              >
+                <option value="Akademik">Akademik</option>
+                <option value="Pembayaran">Pembayaran</option>
+                <option value="Ujian">Ujian</option>
+                <option value="Libur">Libur</option>
+              </select>
+              <button
+                type="submit"
+                disabled={savingAgenda}
+                className="btn-success tactile-btn px-4 py-2 text-xs font-extrabold sm:col-span-3 w-fit"
+              >
+                {savingAgenda ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5" />
+                )}
+                <span>Tambah Agenda</span>
+              </button>
+            </form>
+
+            {(kalenderConfig.agenda || []).length > 0 && (
+              <div className="surface-widget divide-y divide-[var(--border-widget)] rounded-xl overflow-hidden">
+                {kalenderConfig.agenda.map((a) => (
+                  <div
+                    key={a.id}
+                    className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-extrabold text-[var(--text-primary)] truncate">
+                        {a.judul}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                        {a.mulai}
+                        {a.selesai && a.selesai !== a.mulai ? ` – ${a.selesai}` : ''} ·{' '}
+                        {a.kategori}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleHapusAgenda(a.id)}
+                      aria-label={`Hapus agenda ${a.judul}`}
+                      className="badge-danger w-8 h-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
 
           {/* Arsip Acak Kelompok (Real-Time Sync) */}
@@ -1317,21 +1894,60 @@ export default function AdminFiturKelas({
 
               <div className="sm:col-span-3">
                 <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Tautan Lampiran
+                  Tautan Lampiran (HTTPS)
                 </label>
                 <input
                   type="url"
                   value={linkTautan}
                   onChange={(e) => setLinkTautan(e.target.value)}
                   placeholder="https://drive.google.com/..."
-                  className={inputCls}
+                  className={`${inputCls} ${
+                    annLinkValidation.error ? 'border-[var(--status-danger-text)]' : ''
+                  }`}
                 />
+                {annLinkValidation.error && (
+                  <p className="mt-1 text-[11px] font-semibold text-[var(--status-danger-text)] inline-flex items-center gap-1">
+                    <AlertCircle className="w-3 h-3 shrink-0" />
+                    <span>{annLinkValidation.error}</span>
+                  </p>
+                )}
               </div>
             </div>
 
+            {/* Pratinjau Pengumuman Sebelum Terbit */}
+            {(judul.trim() || isi.trim()) && (
+              <div className="surface-widget p-3.5 rounded-xl space-y-1.5 animate-fade-in">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] inline-flex items-center gap-1">
+                    <Eye className="w-3 h-3 text-[var(--accent-cyan)]" />
+                    <span>Pratinjau</span>
+                  </span>
+                  <span
+                    className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${previewPrioMeta.badgeCls}`}
+                  >
+                    {prioritas}
+                  </span>
+                </div>
+                <p className="text-sm font-extrabold text-[var(--text-primary)]">
+                  {sanitizeSingle(judul, MAX_JUDUL_LEN) || 'Judul Pengumuman'}
+                </p>
+                {isi.trim() && (
+                  <p className="text-xs text-[var(--text-secondary)] whitespace-pre-line line-clamp-3">
+                    {sanitizeMulti(isi, MAX_ISI_LEN)}
+                  </p>
+                )}
+                {annLinkValidation.safeUrl && (
+                  <span className="text-[11px] font-bold text-[var(--accent-royal)] inline-flex items-center gap-1">
+                    <ExternalLink className="w-3 h-3" />
+                    <span>Lampiran aktif</span>
+                  </span>
+                )}
+              </div>
+            )}
+
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || Boolean(annLinkValidation.error)}
               className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
@@ -1343,15 +1959,42 @@ export default function AdminFiturKelas({
             </button>
           </form>
 
-          {/* Arsip Pengumuman — Menu Overlay ⋮ */}
+          {/* Arsip Pengumuman — Filter Status & Menu Overlay ⋮ */}
           <section>
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
-                <Megaphone className="w-5 h-5" />
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
+                  <Megaphone className="w-5 h-5" />
+                </div>
+                <h3 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tabular-nums">
+                  Arsip Pengumuman ({filteredPengumumanList.length})
+                </h3>
               </div>
-              <h3 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] tabular-nums">
-                Arsip Pengumuman ({pengumumanList.length})
-              </h3>
+
+              {pengumumanList.length > 0 && (
+                <div className="segmented-control" role="group" aria-label="Filter status pengumuman">
+                  {[
+                    { id: 'all', label: 'Semua', count: annCounts.all },
+                    { id: 'active', label: 'Tayang', count: annCounts.active },
+                    { id: 'hidden', label: 'Arsip', count: annCounts.hidden },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      aria-pressed={annStatusFilter === tab.id}
+                      onClick={() => setAnnStatusFilter(tab.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer tabular-nums ${
+                        annStatusFilter === tab.id
+                          ? 'bg-[var(--accent-royal)] text-white'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      {tab.count > 0 && <span className="text-[10px]">({tab.count})</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {loading ? (
@@ -1360,19 +2003,27 @@ export default function AdminFiturKelas({
                   <div key={n} className="h-24 rounded-2xl skeleton-shimmer" />
                 ))}
               </div>
-            ) : pengumumanList.length === 0 ? (
+            ) : filteredPengumumanList.length === 0 ? (
               <div className="surface-sub p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center text-xs text-[var(--text-muted)]">
-                Belum ada pengumuman.
+                {pengumumanList.length === 0
+                  ? 'Belum ada pengumuman.'
+                  : 'Tidak ada pengumuman pada filter ini.'}
               </div>
             ) : (
               <div className="space-y-3">
-                {pengumumanList.map((item) => {
+                {filteredPengumumanList.map((item) => {
                   const isEditing = editingAnnId === item.id && editAnnDraft;
                   const prioMeta =
                     PRIORITAS_OPTIONS.find((p) => p.id === (item.prioritas || 'Info')) ||
                     PRIORITAS_OPTIONS[2];
-                  const safeUrl = sanitizeHttpUrl(item.link_tautan);
+                  const safeUrl = sanitizeHttpUrl(item.link_tautan, { httpsOnly: true });
                   const isMenuOpen = openAnnMenuId === item.id;
+                  const isEdited = Boolean(
+                    item.created_at &&
+                      item.updated_at &&
+                      new Date(item.updated_at).getTime() - new Date(item.created_at).getTime() >
+                        60000
+                  );
 
                   return (
                     <div
@@ -1409,6 +2060,7 @@ export default function AdminFiturKelas({
                                     month: 'short',
                                     year: 'numeric',
                                   })}
+                                  {isEdited && <span className="ml-1 italic">(diedit)</span>}
                                 </span>
                               )}
                             </div>
@@ -1457,7 +2109,7 @@ export default function AdminFiturKelas({
                             {isMenuOpen && (
                               <div
                                 role="menu"
-                                className="surface-overlay absolute right-0 mt-1.5 w-44 rounded-2xl p-1.5 z-30 animate-scale-fade"
+                                className="surface-overlay absolute right-0 mt-1.5 w-44 rounded-2xl p-1.5 z-[40] menu-origin-tr"
                               >
                                 <button
                                   type="button"
@@ -1589,7 +2241,7 @@ export default function AdminFiturKelas({
                             </div>
                             <div className="sm:col-span-3">
                               <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
-                                Link Lampiran
+                                Link Lampiran (HTTPS)
                               </label>
                               <input
                                 type="url"

@@ -3,6 +3,9 @@ import { createPortal } from 'react-dom';
 import { Circle, Square, X } from 'lucide-react';
 import { sanitizeAvatarUrl, sanitizePlainText } from '../utils/portalUtils';
 
+const LIGHTBOX_FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 function extractInitials(label) {
   const clean = sanitizePlainText(label || '', {
     maxLen: 48,
@@ -50,6 +53,7 @@ const SafeAvatar = memo(function SafeAvatar({
   const triggerRef = useRef(null);
   const imgRef = useRef(null);
   const backdropRef = useRef(null);
+  const dialogRef = useRef(null);
   const closeBtnRef = useRef(null);
   const pointerDownOnBackdropRef = useRef(false);
 
@@ -86,7 +90,7 @@ const SafeAvatar = memo(function SafeAvatar({
     }
   }, []);
 
-  // Kunci scroll & tangani tombol Escape pada fase capture agar tidak ikut menutup modal di bawahnya
+  // Kunci scroll, focus trap Tab/Shift+Tab, & tangani Escape pada fase capture
   useEffect(() => {
     if (!previewOpen || typeof document === 'undefined') return undefined;
 
@@ -103,6 +107,25 @@ const SafeAvatar = memo(function SafeAvatar({
         e.preventDefault();
         e.stopPropagation();
         closePreview({ returnFocus: true });
+        return;
+      }
+
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll(LIGHTBOX_FOCUSABLE_SELECTOR);
+        if (focusables.length === 0) return;
+
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          e.stopPropagation();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          e.stopPropagation();
+          first.focus();
+        }
       }
     };
 
@@ -182,8 +205,10 @@ const SafeAvatar = memo(function SafeAvatar({
         className="fixed inset-0 z-[70] portal-modal-backdrop flex items-center justify-center p-4 animate-fade-in"
       >
         <div
+          ref={dialogRef}
+          tabIndex={-1}
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-md rounded-2xl bg-[var(--surface-1)] text-[var(--text-primary)] border border-[var(--border-strong)] shadow-[var(--floating-shadow)] overflow-hidden animate-card-enter"
+          className="surface-overlay glow-rim-modal w-full max-w-md rounded-2xl overflow-hidden animate-card-enter focus:outline-none"
         >
           {/* Garis Aksen Atas */}
           <div
@@ -237,15 +262,15 @@ const SafeAvatar = memo(function SafeAvatar({
                 onClick={() => closePreview({ returnFocus: true })}
                 aria-label="Tutup pratinjau foto"
                 title="Tutup"
-                className="w-9 h-9 rounded-full bg-[var(--surface-2)] hover:bg-[var(--bg-muted)] border border-[var(--border-solid)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer shrink-0"
+                className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Kontainer Gambar Resolusi Penuh 100% Solid */}
-          <div className="p-5 bg-[var(--surface-2)] flex items-center justify-center">
+          {/* Kontainer Gambar Resolusi Penuh */}
+          <div className="p-5 bg-[var(--surface-sub)] flex items-center justify-center">
             <div
               className={`w-full max-w-[340px] aspect-square overflow-hidden bg-[#0F172A] border border-[var(--border-strong)] transition-[border-radius] duration-150 ${
                 previewShape === 'circle' ? 'rounded-full' : 'rounded-2xl'

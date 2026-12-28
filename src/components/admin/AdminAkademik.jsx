@@ -10,9 +10,11 @@ import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { usePortalData } from '../../context/PortalContext';
 import {
   PORTAL_EVENTS,
+  PORTAL_IDENTITY,
   copyToClipboard,
   createDebouncedFn,
   emitPortalEvent,
+  getWibDateInfo,
   mapSupabaseError,
   normalizeEmail,
   onPortalEvent,
@@ -20,12 +22,14 @@ import {
   removeStorageKey,
   sanitizeHttpUrl,
   sanitizePlainText,
+  triggerHaptic,
   verifyAuthorizedAdmin,
   withTransientRetry,
   writeStorageJson,
 } from '../../utils/portalUtils';
 import {
   ArrowLeft,
+  Ban,
   BookOpen,
   CalendarClock,
   CalendarRange,
@@ -50,6 +54,11 @@ const AKADEMIK_CACHE_KEY = 'sifp013_admin_akademik_cache_v3';
 const LEGACY_AKADEMIK_CACHE_KEY = 'sifp013_admin_akademik_cache_v2';
 const AKADEMIK_EVENT_NAME = PORTAL_EVENTS.AKADEMIK_UPDATED || 'sifp013-akademik-updated';
 const STRICT_MODE_JOIN_DELAY_MS = 60;
+const HOLD_CONFIRM_MS = 800;
+const DEFAULT_SEMESTER_LIST = Array.from(
+  { length: PORTAL_IDENTITY.activeSemester },
+  (_, idx) => idx + 1
+);
 
 const MATKUL_COLUMNS = 'id, nama, dosen, semester, modul';
 const JADWAL_COLUMNS =
@@ -58,6 +67,7 @@ const TUGAS_COLUMNS =
   'id, semester, matkul, judul, deskripsi, deadline, link_kumpul, created_at, kategori, label, tanggal_mulai, jenis_kumpul';
 
 const HARI_OPTIONS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const HARI_JS_MAP = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 const STATUS_KELAS_OPTIONS = ['Offline', 'Online', 'Diliburkan'];
 const KATEGORI_TUGAS_OPTIONS = [
   'Mentari',
@@ -131,11 +141,12 @@ function normalizeModulArray(rawModul) {
   for (let i = 0; i < rawModul.length; i += 1) {
     const entry = rawModul[i];
     if (typeof entry === 'string') {
-      const safeUrl = sanitizeHttpUrl(entry);
+      const safeUrl = sanitizeHttpUrl(entry, { httpsOnly: true });
       if (safeUrl) items.push({ judul: `Modul ${i + 1}`, link: safeUrl });
     } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
       const judul = sanitizeSingle(entry.judul || entry.nama || entry.title || '', 80);
-      const link = sanitizeHttpUrl(entry.link || entry.url || entry.href || '') || '';
+      const link =
+        sanitizeHttpUrl(entry.link || entry.url || entry.href || '', { httpsOnly: true }) || '';
       if (judul || link) {
         items.push({ judul: judul || `Modul ${i + 1}`, link });
       }
@@ -235,11 +246,14 @@ export default function AdminAkademik({
       ? rawDaftarSemester
           .map(Number)
           .filter((n) => Number.isInteger(n) && n >= 1 && n <= 14)
-      : [1, 2, 3];
-    return list.length > 0 ? list : [1, 2, 3];
+      : DEFAULT_SEMESTER_LIST;
+    return list.length > 0 ? list : DEFAULT_SEMESTER_LIST;
   }, [rawDaftarSemester]);
-  const aktifSmt = Number(portalCtx?.aktifSmt) || daftarSemester[daftarSemester.length - 1] || 3;
-  const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
+  const aktifSmt =
+    Number(portalCtx?.aktifSmt) ||
+    daftarSemester[daftarSemester.length - 1] ||
+    PORTAL_IDENTITY.activeSemester;
+  const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
 
   const resolvedInitialTab = ['matkul', 'jadwal', 'tugas'].includes(initialView)
     ? initialView
@@ -281,6 +295,11 @@ export default function AdminAkademik({
   const [editingJdId, setEditingJdId] = useState(null);
   const [editJdDraft, setEditJdDraft] = useState(null);
 
+  // State Hold-to-Confirm Bulk Liburkan Hari Ini & Salin Semester Sebelumnya
+  const [holdingHolidayBulk, setHoldingHolidayBulk] = useState(false);
+  const [bulkHolidaySaving, setBulkHolidaySaving] = useState(false);
+  const [copyingPrevSchedules, setCopyingPrevSchedules] = useState(false);
+
   // State Form Tugas
   const [tgMatkul, setTgMatkul] = useState('');
   const [tgJudul, setTgJudul] = useState('');
@@ -306,6 +325,7 @@ export default function AdminAkademik({
   const savingRef = useRef(false);
   const savingEditRef = useRef(false);
   const copyTimerRef = useRef(null);
+  const holdTimerRef = useRef(null);
 
   const hasUnsavedChanges = Boolean(
     mkNama.trim() ||
@@ -342,13 +362,47 @@ export default function AdminAkademik({
     onBack?.();
   }, [hasUnsavedChanges, showConfirm, onBack]);
 
+  const handleSwitchTab = useCallback(
+    (nextTabId) => {
+      if (nextTabId === activeTab) return;
+      const applySwitch = () => {
+        setActiveTab(nextTabId);
+        setSearchQuery('');
+        setOpenTugasMenuId(null);
+      };
+      if (hasUnsavedChanges && typeof showConfirm === 'function') {
+        showConfirm(
+          'Ada perubahan yang belum disimpan pada tab ini. Tetap pindah tab?',
+          applySwitch,
+          {
+            title: 'Perubahan Belum Disimpan',
+            variant: 'warning',
+            confirmText: 'Pindah Tab',
+            requireAck: false,
+          }
+        );
+        return;
+      }
+      applySwitch();
+    },
+    [activeTab, hasUnsavedChanges, showConfirm]
+  );
+
+  const clearHoldTimer = useCallback(() => {
+    if (holdTimerRef.current) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      clearHoldTimer();
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
     };
-  }, []);
+  }, [clearHoldTimer]);
 
   useEffect(() => {
     if (!openTugasMenuId) return undefined;
@@ -513,9 +567,9 @@ export default function AdminAkademik({
     }
 
     const rawModulUrl = mkModulLink.trim();
-    const safeModulUrl = rawModulUrl ? sanitizeHttpUrl(rawModulUrl) : '';
+    const safeModulUrl = rawModulUrl ? sanitizeHttpUrl(rawModulUrl, { httpsOnly: true }) : '';
     if (rawModulUrl && !safeModulUrl) {
-      showAlert?.('Link modul harus diawali http:// atau https://.', 'error');
+      showAlert?.('Link modul harus diawali https://.', 'error');
       return;
     }
 
@@ -576,9 +630,9 @@ export default function AdminAkademik({
     }
 
     const rawModulUrl = String(editMkDraft.modulLink || '').trim();
-    const safeModulUrl = rawModulUrl ? sanitizeHttpUrl(rawModulUrl) : '';
+    const safeModulUrl = rawModulUrl ? sanitizeHttpUrl(rawModulUrl, { httpsOnly: true }) : '';
     if (rawModulUrl && !safeModulUrl) {
-      showAlert?.('Link modul harus diawali http:// atau https://.', 'error');
+      showAlert?.('Link modul harus diawali https://.', 'error');
       return;
     }
 
@@ -764,6 +818,165 @@ export default function AdminAkademik({
     }
   };
 
+  const todayWibName = useMemo(() => {
+    const idx = new Date(getWibDateInfo(nowMs).timestamp).getDay();
+    return HARI_JS_MAP[idx] || 'Senin';
+  }, [nowMs]);
+
+  const todaySchedules = useMemo(
+    () =>
+      jadwalList.filter(
+        (j) => Number(j.semester || aktifSmt) === Number(selectedSmt) && j.hari === todayWibName
+      ),
+    [jadwalList, aktifSmt, selectedSmt, todayWibName]
+  );
+
+  // Salin struktur jadwal dari semester sebelumnya (dengan deteksi duplikat)
+  const prevSemesterNum = selectedSmt > 1 ? selectedSmt - 1 : null;
+  const copyablePrevSchedules = useMemo(() => {
+    if (!prevSemesterNum) return [];
+    const currentSigs = new Set(
+      jadwalList
+        .filter((j) => Number(j.semester || aktifSmt) === Number(selectedSmt))
+        .map(
+          (j) =>
+            `${String(j.hari || '').toLowerCase()}|${String(j.jam || '').toLowerCase()}|${String(
+              j.matkul || ''
+            ).toLowerCase()}`
+        )
+    );
+    return jadwalList.filter((j) => {
+      if (Number(j.semester) !== Number(prevSemesterNum)) return false;
+      const sig = `${String(j.hari || '').toLowerCase()}|${String(
+        j.jam || ''
+      ).toLowerCase()}|${String(j.matkul || '').toLowerCase()}`;
+      return !currentSigs.has(sig);
+    });
+  }, [jadwalList, aktifSmt, selectedSmt, prevSemesterNum]);
+
+  const handleCopyPrevSemesterSchedules = useCallback(() => {
+    if (!prevSemesterNum || copyablePrevSchedules.length === 0 || copyingPrevSchedules) return;
+    showConfirm?.(
+      `Salin ${copyablePrevSchedules.length} jadwal dari Semester ${prevSemesterNum} ke Semester ${selectedSmt}? Status kelas akan direset ke Offline.`,
+      async () => {
+        setCopyingPrevSchedules(true);
+        try {
+          const allowed = await verifyAkademikAccess(isAdmin, userRoles);
+          if (!allowed) {
+            showAlert?.('Akses ditolak.', 'error');
+            return;
+          }
+
+          const payload = copyablePrevSchedules.map((j) => ({
+            semester: Number(selectedSmt),
+            hari: HARI_OPTIONS.includes(j.hari) ? j.hari : 'Senin',
+            jam: sanitizeSingle(j.jam, MAX_JAM_LEN) || '07:40 - 09:20',
+            matkul: sanitizeSingle(j.matkul, MAX_MATKUL_LEN) || 'Mata Kuliah',
+            dosen: sanitizeSingle(j.dosen, MAX_DOSEN_LEN) || 'Belum ditentukan',
+            ruang: sanitizeSingle(j.ruang, MAX_RUANG_LEN) || '-',
+            status_kelas: 'Offline',
+            catatan_kelas: '',
+          }));
+
+          const { error } = await supabase.from('jadwal_kuliah').insert(payload);
+          if (error) throw error;
+
+          await fetchAllAkademik();
+          broadcastSync('jadwal');
+          showAlert?.(`${payload.length} jadwal disalin ke SMT ${selectedSmt}.`, 'sukses');
+        } catch (err) {
+          showAlert?.(mapSupabaseError(err, 'Gagal menyalin jadwal.'), 'error');
+        } finally {
+          if (isMountedRef.current) setCopyingPrevSchedules(false);
+        }
+      },
+      {
+        title: `Salin Jadwal SMT ${prevSemesterNum}?`,
+        variant: 'default',
+        targetLabel: `${copyablePrevSchedules.length} kelas baru ke SMT ${selectedSmt}`,
+        confirmText: 'Salin Jadwal',
+        requireAck: false,
+      }
+    );
+  }, [
+    prevSemesterNum,
+    copyablePrevSchedules,
+    copyingPrevSchedules,
+    selectedSmt,
+    isAdmin,
+    userRoles,
+    showConfirm,
+    fetchAllAkademik,
+    broadcastSync,
+    showAlert,
+  ]);
+
+  const confirmBulkHolidayToday = useCallback(() => {
+    if (todaySchedules.length === 0 || bulkHolidaySaving) return;
+    const ids = todaySchedules.map((j) => j.id);
+    showConfirm?.(
+      `Liburkan seluruh ${todaySchedules.length} jadwal hari ${todayWibName} (SMT ${selectedSmt})?`,
+      async () => {
+        setBulkHolidaySaving(true);
+        try {
+          const allowed = await verifyAkademikAccess(isAdmin, userRoles);
+          if (!allowed) {
+            showAlert?.('Akses ditolak.', 'error');
+            return;
+          }
+          const { error } = await supabase
+            .from('jadwal_kuliah')
+            .update({ status_kelas: 'Diliburkan' })
+            .in('id', ids);
+          if (error) throw error;
+          await fetchAllAkademik();
+          broadcastSync('jadwal');
+          showAlert?.(`Jadwal ${todayWibName} diliburkan.`, 'sukses');
+        } catch (err) {
+          showAlert?.(mapSupabaseError(err, 'Gagal meliburkan jadwal.'), 'error');
+        } finally {
+          if (isMountedRef.current) setBulkHolidaySaving(false);
+        }
+      },
+      {
+        title: 'Liburkan Semua Hari Ini?',
+        variant: 'danger',
+        targetLabel: `${todayWibName} · ${todaySchedules.length} kelas`,
+        confirmText: 'Liburkan Semua',
+        requireAck: false,
+      }
+    );
+  }, [
+    todaySchedules,
+    bulkHolidaySaving,
+    todayWibName,
+    selectedSmt,
+    isAdmin,
+    userRoles,
+    showConfirm,
+    fetchAllAkademik,
+    broadcastSync,
+    showAlert,
+  ]);
+
+  const handleHoldPointerDown = () => {
+    if (todaySchedules.length === 0 || bulkHolidaySaving) return;
+    clearHoldTimer();
+    setHoldingHolidayBulk(true);
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      if (!isMountedRef.current) return;
+      setHoldingHolidayBulk(false);
+      triggerHaptic(10);
+      confirmBulkHolidayToday();
+    }, HOLD_CONFIRM_MS);
+  };
+
+  const handleHoldCancel = () => {
+    clearHoldTimer();
+    setHoldingHolidayBulk(false);
+  };
+
   const handleSimpanEditJadwal = async (id) => {
     if (savingEditRef.current || !editJdDraft || !isSupabaseConfigured) return;
 
@@ -883,9 +1096,9 @@ export default function AdminAkademik({
     }
 
     const rawLink = tgLink.trim();
-    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink) : null;
+    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink, { httpsOnly: true }) : null;
     if (rawLink && !safeUrl) {
-      showAlert?.('Link harus diawali http:// atau https://.', 'error');
+      showAlert?.('Link harus diawali https://.', 'error');
       return;
     }
 
@@ -960,9 +1173,9 @@ export default function AdminAkademik({
     }
 
     const rawLink = String(editTgDraft.link_kumpul || '').trim();
-    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink) : null;
+    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink, { httpsOnly: true }) : null;
     if (rawLink && !safeUrl) {
-      showAlert?.('Link harus diawali http:// atau https://.', 'error');
+      showAlert?.('Link harus diawali https://.', 'error');
       return;
     }
 
@@ -1144,7 +1357,7 @@ export default function AdminAkademik({
 
   const handleCopySingleTugas = (item) => {
     const dObj = new Date(item.deadline);
-    const safeUrl = sanitizeHttpUrl(item.link_kumpul);
+    const safeUrl = sanitizeHttpUrl(item.link_kumpul, { httpsOnly: true });
     const deadlineText = !Number.isNaN(dObj.getTime())
       ? `${dObj.toLocaleDateString('id-ID', {
           weekday: 'long',
@@ -1236,11 +1449,7 @@ export default function AdminAkademik({
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => {
-                    setActiveTab(tab.id);
-                    setSearchQuery('');
-                    setOpenTugasMenuId(null);
-                  }}
+                  onClick={() => handleSwitchTab(tab.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                     active
                       ? 'bg-[var(--accent-royal)] text-white'
@@ -1355,7 +1564,7 @@ export default function AdminAkademik({
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Link Modul / Drive
+                  Link Modul / Drive (HTTPS)
                 </label>
                 <input
                   type="url"
@@ -1517,7 +1726,7 @@ export default function AdminAkademik({
                           </div>
                           <div>
                             <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
-                              Link Modul
+                              Link Modul (HTTPS)
                             </label>
                             <input
                               type="url"
@@ -1573,9 +1782,57 @@ export default function AdminAkademik({
             onSubmit={handleTambahJadwal}
             className="surface-sub p-5 rounded-2xl space-y-3.5"
           >
-            <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
-              Tambah Jadwal (SMT {selectedSmt})
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
+                Tambah Jadwal (SMT {selectedSmt})
+              </h3>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {copyablePrevSchedules.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={copyingPrevSchedules}
+                    onClick={handleCopyPrevSemesterSchedules}
+                    className="btn-ghost px-3 py-1.5 text-[11px]"
+                  >
+                    {copyingPrevSchedules ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-royal)]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
+                    )}
+                    <span>Salin SMT {prevSemesterNum}</span>
+                  </button>
+                )}
+
+                {todaySchedules.length > 0 && (
+                  <button
+                    type="button"
+                    data-holding={holdingHolidayBulk ? 'true' : 'false'}
+                    disabled={bulkHolidaySaving}
+                    onPointerDown={handleHoldPointerDown}
+                    onPointerUp={handleHoldCancel}
+                    onPointerCancel={handleHoldCancel}
+                    onPointerLeave={handleHoldCancel}
+                    onBlur={handleHoldCancel}
+                    onClick={() => {
+                      if (!holdingHolidayBulk) confirmBulkHolidayToday();
+                    }}
+                    className="hold-confirm-btn btn-danger px-3 py-1.5 text-[11px]"
+                  >
+                    <span aria-hidden="true" className="hold-confirm-fill" />
+                    {bulkHolidaySaving ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin relative z-10" />
+                    ) : (
+                      <Ban className="w-3.5 h-3.5 relative z-10" />
+                    )}
+                    <span className="relative z-10">
+                      {holdingHolidayBulk ? 'Tahan...' : `Liburkan ${todayWibName}`}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
                 <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
@@ -1720,7 +1977,7 @@ export default function AdminAkademik({
             <div className="space-y-2.5">
               {filteredJadwal.map((item) => {
                 const isEditing = editingJdId === item.id && editJdDraft;
-                const safeLink = sanitizeHttpUrl(item.catatan_kelas);
+                const safeLink = sanitizeHttpUrl(item.catatan_kelas, { httpsOnly: true });
 
                 return (
                   <div
@@ -2116,7 +2373,7 @@ export default function AdminAkademik({
 
               <div className="sm:col-span-3">
                 <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Link Kumpul
+                  Link Kumpul (HTTPS)
                 </label>
                 <input
                   type="url"
@@ -2215,7 +2472,7 @@ export default function AdminAkademik({
                 const isEditing = editingTgId === item.id && editTgDraft;
                 const meta = getDeadlineMeta(item, nowMs);
                 const dObj = new Date(item.deadline);
-                const safeUrl = sanitizeHttpUrl(item.link_kumpul);
+                const safeUrl = sanitizeHttpUrl(item.link_kumpul, { httpsOnly: true });
                 const isMenuOpen = openTugasMenuId === item.id;
 
                 return (
@@ -2312,7 +2569,7 @@ export default function AdminAkademik({
                           {isMenuOpen && (
                             <div
                               role="menu"
-                              className="surface-overlay absolute right-0 mt-1.5 w-40 rounded-2xl p-1.5 z-30 animate-scale-fade"
+                              className="surface-overlay absolute right-0 mt-1.5 w-40 rounded-2xl p-1.5 z-[40] menu-origin-tr"
                             >
                               <button
                                 type="button"
@@ -2456,7 +2713,7 @@ export default function AdminAkademik({
                           </div>
                           <div>
                             <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
-                              Link Kumpul
+                              Link Kumpul (HTTPS)
                             </label>
                             <input
                               type="url"

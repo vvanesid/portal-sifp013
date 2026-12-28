@@ -131,8 +131,8 @@ function buildCacheableThread(thread) {
     is_pinned: thread.is_pinned,
     is_locked: thread.is_locked,
     is_anonymous: isAnonymous,
-    is_mention_only: Boolean(thread.is_mention_only),
-    mentioned_emails: thread.mentioned_emails || [],
+    is_mention_only: false,
+    mentioned_emails: [],
     solution_comment_id: thread.solution_comment_id,
     link_lampiran: thread.link_lampiran,
     created_at: thread.created_at,
@@ -404,7 +404,7 @@ function ForumHotWidget({
 
       setThreads(nextThreads);
 
-      // Minimalisasi data UU PDP: hanya cache thread publik non-mention-only tanpa author_email
+      // Minimalisasi data UU PDP: hanya cache thread publik non-mention-only tanpa author_email maupun mentioned_emails
       const cacheableThreads = nextThreads
         .filter((t) => !t.is_mention_only)
         .map(buildCacheableThread);

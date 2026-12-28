@@ -5,6 +5,7 @@ import {
   PORTAL_EVENTS,
   createActionRateLimiter,
   createDebouncedFn,
+  getWibDateInfo,
   onPortalEvent,
   parsePembicaraList,
   readStorageJson,
@@ -36,11 +37,16 @@ import {
 const SEMINAR_CACHE_KEY = 'sifp013_seminar_beranda_v3';
 const LEGACY_SEMINAR_CACHE_KEY = 'sifp013_seminar_beranda_v2';
 const SEMINAR_EVENT_NAME = PORTAL_EVENTS.SEMINAR_UPDATED || 'sifp013-seminar-updated';
+const SEMINAR_JSONLD_ID = 'portal-jsonld-seminar-events';
 const SEMINAR_SELECT_COLUMNS =
   'id, judul, kategori, pembicara, lokasi, waktu_mulai, waktu_selesai, deskripsi, link_daftar, created_at';
 const STRICT_MODE_JOIN_DELAY_MS = 60;
 const BENEFIT_KEYWORD_RE =
   /(sertifikat|e-sertifikat|kak|poin|skpi|doorprize|gratis|free|snack|konsumsi|modul|materi|networking|relasi|merchandise|hadiah)/i;
+const VIRTUAL_LOCATION_RE =
+  /\b(online|zoom|gmeet|google meet|meet|webinar|youtube|discord|teams|streaming|daring)\b/i;
+const PHYSICAL_LOCATION_RE =
+  /\b(aula|auditorium|gedung|kampus|ruang|lab|viktor|pusat|balai|hotel|hall)\b/i;
 
 function parseValidDate(raw) {
   if (!raw) return null;
@@ -134,7 +140,7 @@ function normalizeSeminarRow(row) {
     waktu_mulai: startDate ? startDate.toISOString() : '',
     waktu_selesai: endDate ? endDate.toISOString() : '',
     deskripsi: sanitizePlainText(row.deskripsi || '', { maxLen: 260 }),
-    link_daftar: sanitizeHttpUrl(row.link_daftar || '') || '',
+    link_daftar: sanitizeHttpUrl(row.link_daftar || '', { httpsOnly: true }) || '',
     created_at: createdDate ? createdDate.toISOString() : '',
   };
 }
@@ -153,30 +159,26 @@ function writeSeminarCache(items) {
   writeStorageJson(SEMINAR_CACHE_KEY, clean);
 }
 
-function getJakartaDateKey(dateObj) {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      timeZone: 'Asia/Jakarta',
-    }).format(dateObj);
-  } catch {
-    return '';
-  }
-}
-
 function getSeminarBadge(mulaiIso, selesaiIso, nowTs) {
   const start = parseValidDate(mulaiIso);
   if (!start) return { label: 'Terjadwal', tone: 'far', formatted: '-' };
 
   const end = parseValidDate(selesaiIso);
-  const formatted = new Intl.DateTimeFormat('id-ID', {
-    weekday: 'short',
-    day: '2-digit',
-    month: 'short',
-    timeZone: 'Asia/Jakarta',
-  }).format(start);
+  let formatted = '-';
+  try {
+    formatted = new Intl.DateTimeFormat('id-ID', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      timeZone: 'Asia/Jakarta',
+    }).format(start);
+  } catch {
+    formatted = start.toLocaleDateString('id-ID', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+    });
+  }
 
   const startMs = start.getTime();
   const endMs = end && end.getTime() > startMs ? end.getTime() : startMs + 2 * 3600000;
@@ -189,22 +191,124 @@ function getSeminarBadge(mulaiIso, selesaiIso, nowTs) {
     return { label: 'Selesai', tone: 'past', formatted };
   }
 
-  const nowDate = new Date(nowTs);
-  const todayKey = getJakartaDateKey(nowDate);
-  const targetKey = getJakartaDateKey(start);
+  const todayKey = getWibDateInfo(nowTs).isoDate;
+  const targetKey = getWibDateInfo(startMs).isoDate;
 
-  if (todayKey && targetKey && todayKey === targetKey) {
-    return { label: 'Hari Ini', tone: 'urgent', formatted };
+  if (todayKey && targetKey) {
+    if (todayKey === targetKey) {
+      return { label: 'Hari Ini', tone: 'urgent', formatted };
+    }
+    const todayMidnight = new Date(`${todayKey}T00:00:00+07:00`).getTime();
+    const targetMidnight = new Date(`${targetKey}T00:00:00+07:00`).getTime();
+    if (!Number.isNaN(todayMidnight) && !Number.isNaN(targetMidnight)) {
+      const diffDays = Math.round((targetMidnight - todayMidnight) / 86400000);
+      if (diffDays <= 0) {
+        return { label: 'Hari Ini', tone: 'urgent', formatted };
+      }
+      if (diffDays === 1) {
+        return { label: 'Besok', tone: 'urgent', formatted };
+      }
+      if (diffDays <= 7) {
+        return { label: `H-${diffDays}`, tone: 'soon', formatted };
+      }
+      return { label: `H-${diffDays}`, tone: 'far', formatted };
+    }
   }
 
-  const diffDays = Math.ceil((startMs - nowTs) / 86400000);
-  if (diffDays <= 1) {
-    return { label: 'H-1', tone: 'urgent', formatted };
+  const fallbackDiffDays = Math.max(1, Math.ceil((startMs - nowTs) / 86400000));
+  if (fallbackDiffDays === 1) {
+    return { label: 'Besok', tone: 'urgent', formatted };
   }
-  if (diffDays <= 7) {
-    return { label: `H-${diffDays}`, tone: 'soon', formatted };
+  if (fallbackDiffDays <= 7) {
+    return { label: `H-${fallbackDiffDays}`, tone: 'soon', formatted };
   }
-  return { label: `H-${diffDays}`, tone: 'far', formatted };
+  return { label: `H-${fallbackDiffDays}`, tone: 'far', formatted };
+}
+
+function syncSeminarEventsJsonLd(items) {
+  if (typeof document === 'undefined') return;
+  const existing = document.getElementById(SEMINAR_JSONLD_ID);
+
+  const validItems = (Array.isArray(items) ? items : []).filter((item) =>
+    Boolean(item?.judul && parseValidDate(item?.waktu_mulai))
+  );
+
+  if (validItems.length === 0) {
+    if (existing) existing.remove();
+    return;
+  }
+
+  const eventNodes = validItems.map((item) => {
+    const startDate = parseValidDate(item.waktu_mulai);
+    const endDate = parseValidDate(item.waktu_selesai);
+    const lokasiText = sanitizePlainText(item.lokasi || 'Online / Aula', { maxLen: 120 });
+    const hasVirtual = VIRTUAL_LOCATION_RE.test(lokasiText);
+    const hasPhysical = PHYSICAL_LOCATION_RE.test(lokasiText);
+    const isPureVirtual = hasVirtual && !hasPhysical;
+    const isMixed = hasVirtual && hasPhysical;
+    const safeUrl = sanitizeHttpUrl(item.link_daftar || '', { httpsOnly: true });
+
+    const locationSchema = isMixed
+      ? [
+          { '@type': 'Place', name: lokasiText },
+          {
+            '@type': 'VirtualLocation',
+            name: lokasiText,
+            ...(safeUrl ? { url: safeUrl } : {}),
+          },
+        ]
+      : isPureVirtual
+      ? {
+          '@type': 'VirtualLocation',
+          name: lokasiText || 'Online',
+          ...(safeUrl ? { url: safeUrl } : {}),
+        }
+      : {
+          '@type': 'Place',
+          name: lokasiText || 'Lokasi diumumkan',
+        };
+
+    const node = {
+      '@type': 'Event',
+      name: sanitizePlainText(item.judul, { maxLen: 180 }),
+      startDate: startDate.toISOString(),
+      endDate:
+        endDate && endDate.getTime() > startDate.getTime()
+          ? endDate.toISOString()
+          : new Date(startDate.getTime() + 2 * 3600000).toISOString(),
+      eventStatus: 'https://schema.org/EventScheduled',
+      eventAttendanceMode: isMixed
+        ? 'https://schema.org/MixedEventAttendanceMode'
+        : isPureVirtual
+        ? 'https://schema.org/OnlineEventAttendanceMode'
+        : 'https://schema.org/OfflineEventAttendanceMode',
+      location: locationSchema,
+      inLanguage: 'id-ID',
+    };
+
+    if (item.deskripsi) {
+      node.description = sanitizePlainText(item.deskripsi, { maxLen: 260 });
+    }
+    if (safeUrl) {
+      node.url = safeUrl;
+    }
+
+    return node;
+  });
+
+  const payload = {
+    '@context': 'https://schema.org',
+    '@graph': eventNodes,
+  };
+
+  let scriptEl = existing;
+  if (!scriptEl) {
+    scriptEl = document.createElement('script');
+    scriptEl.id = SEMINAR_JSONLD_ID;
+    scriptEl.type = 'application/ld+json';
+    document.head.appendChild(scriptEl);
+  }
+  scriptEl.textContent = JSON.stringify(payload);
 }
 
 export default function SeminarBerandaWidget({
@@ -215,9 +319,10 @@ export default function SeminarBerandaWidget({
   const portalCtx = usePortalData();
   const showAlert = propShowAlert || portalCtx?.showAlert || null;
 
-  const [seminars, setSeminars] = useState(() => readSeminarCache());
+  const [initialCache] = useState(() => readSeminarCache());
+  const [seminars, setSeminars] = useState(() => initialCache);
   const [loading, setLoading] = useState(
-    () => readSeminarCache().length === 0 && isSupabaseConfigured
+    () => initialCache.length === 0 && isSupabaseConfigured
   );
   const [refreshing, setRefreshing] = useState(false);
   const [copiedId, setCopiedId] = useState('');
@@ -233,12 +338,64 @@ export default function SeminarBerandaWidget({
   const swipeStartRef = useRef({ x: null, y: null, dragging: false });
   const refreshRateLimiterRef = useRef(createActionRateLimiter(1200));
 
+  // Velocity Tilt refs (Desktop Pointer-Only, 0 useState di pointermove)
+  const tiltCardRef = useRef(null);
+  const tiltRafRef = useRef(null);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (tiltRafRef.current !== null) window.cancelAnimationFrame(tiltRafRef.current);
     };
+  }, []);
+
+  const handleCardPointerMove = useCallback((e) => {
+    if (e.pointerType && e.pointerType !== 'mouse') return;
+    if (
+      typeof window === 'undefined' ||
+      !window.matchMedia?.('(hover: hover) and (pointer: fine)').matches ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+
+    const el = tiltCardRef.current;
+    if (!el) return;
+
+    const clientX = e.clientX;
+    const clientY = e.clientY;
+
+    if (tiltRafRef.current !== null) return;
+    tiltRafRef.current = window.requestAnimationFrame(() => {
+      tiltRafRef.current = null;
+      const target = tiltCardRef.current;
+      if (!target) return;
+      const rect = target.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const nx = ((clientX - rect.left) / rect.width - 0.5) * 2;
+      const ny = ((clientY - rect.top) / rect.height - 0.5) * 2;
+      const rotY = Math.max(-4, Math.min(4, nx * 4));
+      const rotX = Math.max(-4, Math.min(4, -ny * 4));
+
+      target.setAttribute('data-tilting', 'true');
+      target.style.setProperty('--vtilt-x', `${rotX.toFixed(2)}deg`);
+      target.style.setProperty('--vtilt-y', `${rotY.toFixed(2)}deg`);
+    });
+  }, []);
+
+  const handleCardPointerLeave = useCallback(() => {
+    if (tiltRafRef.current !== null) {
+      window.cancelAnimationFrame(tiltRafRef.current);
+      tiltRafRef.current = null;
+    }
+    const el = tiltCardRef.current;
+    if (!el) return;
+    el.removeAttribute('data-tilting');
+    el.style.setProperty('--vtilt-x', '0deg');
+    el.style.setProperty('--vtilt-y', '0deg');
   }, []);
 
   useEffect(() => {
@@ -386,6 +543,17 @@ export default function SeminarBerandaWidget({
       .slice(0, 5);
   }, [seminars, nowTimestamp]);
 
+  // Sinkronisasi JSON-LD Event publik (bersih tanpa PII & otomatis terhapus saat unmount)
+  useEffect(() => {
+    syncSeminarEventsJsonLd(upcomingSeminars);
+    return () => {
+      if (typeof document !== 'undefined') {
+        const el = document.getElementById(SEMINAR_JSONLD_ID);
+        if (el) el.remove();
+      }
+    };
+  }, [upcomingSeminars]);
+
   const hasVisibleSeminarItems = loading || upcomingSeminars.length > 0;
   const safeSlideIndex =
     upcomingSeminars.length > 0 ? Math.min(activeSlide, upcomingSeminars.length - 1) : 0;
@@ -491,11 +659,11 @@ export default function SeminarBerandaWidget({
 
   return (
     <section
-      className={`surface-widget rounded-2xl p-4 sm:p-5 space-y-3.5 animate-fade-in ${
+      className={`surface-widget rounded-2xl p-4 sm:p-5 space-y-3.5 animate-fade-in min-w-0 ${
         activeItem ? 'border-beam-card' : ''
       }`}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-9 h-9 rounded-xl badge-info flex items-center justify-center shrink-0">
             <Presentation className="w-4 h-4" />
@@ -579,7 +747,7 @@ export default function SeminarBerandaWidget({
         </div>
       ) : activeItem ? (
         <div
-          className="relative"
+          className="relative skeleton-handoff min-w-0"
           style={{ touchAction: 'pan-y' }}
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
@@ -619,8 +787,11 @@ export default function SeminarBerandaWidget({
 
             return (
               <article
+                ref={tiltCardRef}
                 key={activeItem.id}
-                className={`relative z-10 surface-sub p-3.5 sm:p-4 rounded-xl overflow-hidden flex flex-col gap-2.5 transition-colors duration-150 ${
+                onPointerMove={handleCardPointerMove}
+                onPointerLeave={handleCardPointerLeave}
+                className={`velocity-tilt-card relative z-10 surface-sub p-3.5 sm:p-4 rounded-xl overflow-hidden flex flex-col gap-2.5 min-w-0 transition-colors duration-150 ${
                   slideDir === 'right' ? 'animate-slide-in-right' : 'animate-slide-in-left'
                 } ${
                   isLive
@@ -632,13 +803,13 @@ export default function SeminarBerandaWidget({
               >
                 <div className="space-y-1.5 min-w-0">
                   {/* Maks. 2 pill utama: Kategori + Status Waktu */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="badge-indigo text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <span className="badge-indigo text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full truncate max-w-[60%]">
                       {activeItem.kategori}
                     </span>
 
                     <span
-                      className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 tabular-nums ${badgeCls}`}
+                      className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 tabular-nums shrink-0 ${badgeCls}`}
                     >
                       {isLive && (
                         <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-success-text)] glow-dot-emerald" />
@@ -647,25 +818,25 @@ export default function SeminarBerandaWidget({
                     </span>
                   </div>
 
-                  <h4 className="font-extrabold text-sm text-[var(--text-primary)] leading-snug">
+                  <h4 className="font-extrabold text-sm text-[var(--text-primary)] leading-snug break-words">
                     {activeItem.judul}
                   </h4>
 
                   {benefits.length > 0 && (
-                    <p className="text-[11px] font-semibold text-[var(--accent-cyan)] inline-flex items-center gap-1 flex-wrap">
-                      <Sparkles className="w-3 h-3 shrink-0" />
-                      <span>{benefits.join(' · ')}</span>
+                    <p className="text-[11px] font-semibold text-[var(--accent-cyan)] inline-flex items-start gap-1 flex-wrap min-w-0 break-words">
+                      <Sparkles className="w-3 h-3 shrink-0 mt-0.5" />
+                      <span className="min-w-0 break-words">{benefits.join(' · ')}</span>
                     </p>
                   )}
 
                   {remainingText && (
-                    <p className="text-[11.5px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
+                    <p className="text-[11.5px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed break-words">
                       {remainingText}
                     </p>
                   )}
 
-                  {/* Metadata sekunder polos bertitik (·) + tabular-nums */}
-                  <div className="space-y-1 text-xs text-[var(--text-secondary)] pt-0.5">
+                  {/* Metadata sekunder polos bertitik (·) + tabular-nums + aman di 360px */}
+                  <div className="space-y-1 text-xs text-[var(--text-secondary)] pt-0.5 min-w-0">
                     {activeItem.pembicara_text && (
                       <div className="w-full flex items-start justify-between gap-1.5 min-w-0">
                         <span
@@ -675,7 +846,9 @@ export default function SeminarBerandaWidget({
                           <User className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 mt-0.5" />
                           <span
                             className={
-                              isSpeakerExpanded ? 'leading-snug break-words' : 'truncate'
+                              isSpeakerExpanded
+                                ? 'leading-snug break-words min-w-0'
+                                : 'truncate min-w-0'
                             }
                           >
                             {activeItem.pembicara_text}
@@ -700,27 +873,30 @@ export default function SeminarBerandaWidget({
                       </div>
                     )}
 
-                    <p className="text-[11.5px] text-[var(--text-muted)] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
-                      <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
+                    <div className="text-[11.5px] text-[var(--text-muted)] flex flex-wrap items-center gap-x-1.5 gap-y-1 tabular-nums min-w-0">
+                      <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)] shrink-0">
                         <Calendar className="w-3 h-3 text-[var(--accent-cyan)] shrink-0" />
                         <span>{badge.formatted}</span>
                       </span>
                       {jamRange && (
                         <>
-                          <span>·</span>
-                          <span>{jamRange}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="shrink-0">{jamRange}</span>
                         </>
                       )}
-                      <span>·</span>
-                      <span className="inline-flex items-center gap-1 truncate">
+                      <span aria-hidden="true">·</span>
+                      <span
+                        title={activeItem.lokasi}
+                        className="inline-flex items-center gap-1 min-w-0 max-w-full"
+                      >
                         <MapPin className="w-3 h-3 shrink-0" />
-                        <span>{activeItem.lokasi}</span>
+                        <span className="truncate min-w-0">{activeItem.lokasi}</span>
                       </span>
-                    </p>
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-widget)]">
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[var(--border-widget)]">
                   <button
                     type="button"
                     onClick={() => handleShareOrCopyInfo(activeItem)}
@@ -731,7 +907,7 @@ export default function SeminarBerandaWidget({
                   >
                     {copiedId === activeItem.id ? (
                       <>
-                        <Check className="w-3.5 h-3.5" />
+                        <Check className="w-3.5 h-3.5 btn-morph-check" />
                         <span>Tersalin</span>
                       </>
                     ) : (

@@ -61,7 +61,6 @@ const BASE_LOCK_SECONDS = 30;
 const RESET_COOLDOWN_SECONDS = 60;
 const RESEND_OTP_COOLDOWN_SECONDS = 60;
 const SUCCESS_MORPH_DELAY_MS = 480;
-const DEFAULT_CLASS_CAPACITY = 30;
 
 // Tanpa karakter '%' untuk mencegah wildcard pada filter ilike PostgREST
 const SAFE_EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
@@ -338,6 +337,8 @@ export default function Login({
   const isMountedRef = useRef(true);
   const successTimerRef = useRef(null);
   const shakeTimerRef = useRef(null);
+  const brandPreviewRef = useRef(null);
+  const brandTiltRafRef = useRef(null);
 
   const loginIdInputRef = useRef(null);
   const loginPwdInputRef = useRef(null);
@@ -356,6 +357,7 @@ export default function Login({
       isMountedRef.current = false;
       if (successTimerRef.current) window.clearTimeout(successTimerRef.current);
       if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
+      if (brandTiltRafRef.current !== null) window.cancelAnimationFrame(brandTiltRafRef.current);
     };
   }, []);
 
@@ -402,6 +404,49 @@ export default function Login({
     }
     return undefined;
   }, [mode, claimStep]);
+
+  // Velocity Tilt 60fps via RAF khusus desktop pointer presisi (0 useState di pointermove)
+  const handleBrandCardPointerMove = useCallback((e) => {
+    if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+    if (
+      typeof window === 'undefined' ||
+      !window.matchMedia?.('(hover: hover) and (pointer: fine)').matches ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+
+    const clientX = e.clientX;
+    const clientY = e.clientY;
+
+    if (brandTiltRafRef.current !== null) return;
+    brandTiltRafRef.current = window.requestAnimationFrame(() => {
+      brandTiltRafRef.current = null;
+      const el = brandPreviewRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const px = (clientX - rect.left) / rect.width;
+      const py = (clientY - rect.top) / rect.height;
+      const rotY = Math.max(-4, Math.min(4, (px - 0.5) * 8));
+      const rotX = Math.max(-4, Math.min(4, (0.5 - py) * 7));
+      el.setAttribute('data-tilting', 'true');
+      el.style.setProperty('--vtilt-x', `${rotX.toFixed(2)}deg`);
+      el.style.setProperty('--vtilt-y', `${rotY.toFixed(2)}deg`);
+    });
+  }, []);
+
+  const handleBrandCardPointerLeave = useCallback(() => {
+    if (brandTiltRafRef.current !== null) {
+      window.cancelAnimationFrame(brandTiltRafRef.current);
+      brandTiltRafRef.current = null;
+    }
+    const el = brandPreviewRef.current;
+    if (!el) return;
+    el.removeAttribute('data-tilting');
+    el.style.setProperty('--vtilt-x', '0deg');
+    el.style.setProperty('--vtilt-y', '0deg');
+  }, []);
 
   const triggerFailureFeedback = useCallback((msg, focusRef = null) => {
     setErrorMsg(msg);
@@ -1273,12 +1318,17 @@ export default function Login({
 
             <span className="lg:hidden inline-flex items-center gap-1.5 text-[10.5px] font-bold bg-[#0C2538]/90 text-[#34D399] border border-[#145343] px-2.5 py-1 rounded-full tabular-nums">
               <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
-              <span>{DEFAULT_CLASS_CAPACITY} Mahasiswa</span>
+              <span>Semester {aktifSmt}</span>
             </span>
           </div>
 
           <div className="relative z-10 hidden lg:block">
-            <div className="auth-preview-glass rounded-2xl p-5 space-y-4">
+            <div
+              ref={brandPreviewRef}
+              onPointerMove={handleBrandCardPointerMove}
+              onPointerLeave={handleBrandCardPointerLeave}
+              className="auth-preview-glass velocity-tilt-card rounded-2xl p-5 space-y-4"
+            >
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-wider text-[#38BDF8] bg-[#0C2538] border border-[#154C73] px-2.5 py-0.5 rounded-full">
                   <ShieldCheck className="w-3 h-3" />
@@ -1286,7 +1336,7 @@ export default function Login({
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#34D399] tabular-nums">
                   <span className="w-2 h-2 rounded-full bg-[#34D399]" />
-                  <span>{DEFAULT_CLASS_CAPACITY} Mahasiswa</span>
+                  <span>Semester {aktifSmt}</span>
                 </span>
               </div>
 
@@ -1359,17 +1409,29 @@ export default function Login({
               )}
             </div>
 
-            {/* Segmented Control Masuk | Daftar */}
+            {/* Segmented Control Masuk | Daftar dengan Sliding Pill Thumb GPU */}
             {inlineView === 'form' && (
               <div className="segmented-control grid grid-cols-2 w-full" role="tablist">
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 'calc(50% - 4px)',
+                    transform:
+                      mode === 'register'
+                        ? 'translate3d(calc(100% + 4px), 0, 0)'
+                        : 'translate3d(3px, 0, 0)',
+                  }}
+                  className="sliding-pill-thumb"
+                />
+
                 <button
                   type="button"
                   role="tab"
                   aria-selected={mode === 'login'}
                   onClick={() => switchMode('login')}
-                  className={`min-h-[40px] py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                  className={`relative z-10 min-h-[40px] py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                     mode === 'login'
-                      ? 'bg-[var(--accent-royal)] text-white'
+                      ? 'text-white'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -1382,9 +1444,9 @@ export default function Login({
                   role="tab"
                   aria-selected={mode === 'register'}
                   onClick={() => switchMode('register')}
-                  className={`min-h-[40px] py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                  className={`relative z-10 min-h-[40px] py-2 px-3 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                     mode === 'register'
-                      ? 'bg-[var(--accent-royal)] text-white'
+                      ? 'text-white'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -1666,7 +1728,7 @@ export default function Login({
                     } tactile-btn min-h-[44px] w-full py-2.5 px-4 text-xs font-extrabold tabular-nums`}
                   >
                     {submitMorphState === 'success' ? (
-                      <CheckCircle2 className="w-4 h-4 animate-scale-fade" />
+                      <CheckCircle2 className="w-4 h-4 btn-morph-check" />
                     ) : loading ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
@@ -2104,7 +2166,7 @@ export default function Login({
                         className="btn-primary tactile-btn min-h-[44px] w-full py-2.5 px-4 text-xs font-extrabold mt-1"
                       >
                         {submitMorphState === 'success' ? (
-                          <CheckCircle2 className="w-4 h-4 animate-scale-fade" />
+                          <CheckCircle2 className="w-4 h-4 btn-morph-check" />
                         ) : loading ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
                         ) : (
@@ -2184,7 +2246,7 @@ export default function Login({
                         className="btn-success tactile-btn min-h-[44px] w-full py-2.5 px-4 text-xs font-extrabold"
                       >
                         {submitMorphState === 'success' ? (
-                          <CheckCircle2 className="w-4 h-4 animate-scale-fade" />
+                          <CheckCircle2 className="w-4 h-4 btn-morph-check" />
                         ) : loading ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
                         ) : (

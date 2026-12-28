@@ -17,7 +17,8 @@ import {
   PORTAL_EVENTS,
   PORTAL_IDENTITY,
   PORTAL_ROUTE_CONFIG,
-  PORTAL_ROUTE_TITLES,
+  SAFE_ACCESS_DENIED_MESSAGES,
+  buildSafeRouteHash,
   clearActiveSessionRoute,
   clearPendingForumThreadId,
   clearPendingPostLoginRoute,
@@ -28,8 +29,10 @@ import {
   createThrottledFn,
   emitPortalEvent,
   evaluateRouteAccess,
+  getRouteSeoMeta,
   isPwaInstallInCooldown,
   isSupabaseAuthCallbackHash,
+  logSafeSecurityEvent,
   normalizeEmail,
   onPortalEvent,
   parseSafeRouteFromHash,
@@ -44,6 +47,7 @@ import {
   saveActiveSessionRoute,
   savePendingForumThreadId,
   savePendingPostLoginRoute,
+  scrubAuthCallbackHash,
   verifyAuthorizedAdmin,
   writeSecureStorageJson,
 } from './utils/portalUtils';
@@ -100,7 +104,7 @@ const Profil = lazy(() => import('./pages/Profil'));
 const AdminPanel = lazy(() => import('./pages/AdminPanel'));
 
 const ADMIN_EMAIL = normalizeEmail(
-  import.meta.env.VITE_ADMIN_EMAIL || 'admin@sifp013.com'
+  import.meta.env?.VITE_ADMIN_EMAIL || 'admin@sifp013.com'
 );
 const AUTH_STORAGE_KEY = 'sifp013-supabase-auth';
 const THEME_STORAGE_KEY = 'portal_theme_v1';
@@ -215,6 +219,57 @@ function applyThemeToDocument(theme) {
       meta.setAttribute('content', metaColor);
     }
   });
+}
+
+function upsertHeadMeta(name, content) {
+  if (typeof document === 'undefined' || !name) return;
+  let el = document.head.querySelector(`meta[name="${name}"]`);
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute('name', name);
+    document.head.appendChild(el);
+  }
+  el.setAttribute('content', content);
+}
+
+function upsertCanonicalLink(href) {
+  if (typeof document === 'undefined' || !href) return;
+  let el = document.head.querySelector('link[rel="canonical"]');
+  if (!el) {
+    el = document.createElement('link');
+    el.setAttribute('rel', 'canonical');
+    document.head.appendChild(el);
+  }
+  el.setAttribute('href', href);
+}
+
+function syncPublicWebsiteJsonLd({ enabled, kodeKelas, description, canonicalUrl }) {
+  if (typeof document === 'undefined') return;
+  const scriptId = 'portal-jsonld-website';
+  let el = document.getElementById(scriptId);
+
+  if (!enabled) {
+    if (el) el.remove();
+    return;
+  }
+
+  const payload = {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: `Portal Kelas ${kodeKelas}`,
+    alternateName: `Portal ${PORTAL_IDENTITY.classSuffix}`,
+    description,
+    url: canonicalUrl,
+    inLanguage: 'id-ID',
+  };
+
+  if (!el) {
+    el = document.createElement('script');
+    el.id = scriptId;
+    el.type = 'application/ld+json';
+    document.head.appendChild(el);
+  }
+  el.textContent = JSON.stringify(payload);
 }
 
 function readCachedFiturFlags() {
@@ -349,6 +404,38 @@ function RouteVerifyingFallback({ label = 'Memverifikasi...' }) {
   );
 }
 
+function HttpStatusView({ code = '403', title, message, onGoHome }) {
+  return (
+    <div
+      role="alert"
+      className="surface-widget rounded-2xl p-6 sm:p-8 text-center max-w-md mx-auto my-10 space-y-4 animate-fade-in"
+    >
+      <div className="w-12 h-12 rounded-2xl badge-danger flex items-center justify-center mx-auto">
+        <Lock className="w-6 h-6" />
+      </div>
+      <div className="space-y-1.5">
+        <span className="badge-danger text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full tabular-nums">
+          {code}
+        </span>
+        <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
+          {title}
+        </h2>
+        <p className="text-xs sm:text-sm text-[var(--text-secondary)]">{message}</p>
+      </div>
+      <div className="pt-1">
+        <button
+          type="button"
+          onClick={onGoHome}
+          className="btn-primary tactile-btn min-h-[42px] px-4 py-2 text-xs rounded-full"
+        >
+          <Home className="w-3.5 h-3.5" />
+          <span>Kembali ke Beranda</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function TabFallback() {
   return (
     <div className="min-h-[calc(100dvh-140px)] space-y-4 animate-fade-in" aria-hidden="true">
@@ -443,6 +530,7 @@ function CommandPalette({
   forumEnabled = true,
   theme = 'light',
   matkulList = [],
+  activeTugasList = [],
   onToggleTheme,
   onSelectTab,
   onOpenJadwalQuick,
@@ -686,6 +774,23 @@ function CommandPalette({
         item.keywords.toLowerCase().includes(q)
     );
 
+    const matchedTugas = (Array.isArray(activeTugasList) ? activeTugasList : [])
+      .filter((t) => {
+        const judul = String(t?.judul || '').toLowerCase();
+        const matkul = String(t?.matkul || '').toLowerCase();
+        return judul.includes(q) || matkul.includes(q);
+      })
+      .slice(0, 4)
+      .map((t) => ({
+        id: `tgs-${t.id}`,
+        group: 'Tugas',
+        title: sanitizePlainText(t.judul || 'Tugas', { maxLen: 100 }),
+        subtitle: sanitizePlainText(t.matkul || 'Umum', { maxLen: 80 }),
+        icon: CheckSquare,
+        tabId: isSuperAdmin ? 'tugas' : 'beranda',
+        action: () => onSelectTab(isSuperAdmin ? 'tugas' : 'beranda'),
+      }));
+
     const matchedMatkul = (Array.isArray(matkulList) ? matkulList : [])
       .filter((m) => {
         const nama = String(m?.nama || '').toLowerCase();
@@ -721,9 +826,10 @@ function CommandPalette({
         action: () => onOpenThread?.(t.id),
       }));
 
-    return [...matchedBase, ...matchedMatkul, ...matchedThreads];
+    return [...matchedBase, ...matchedTugas, ...matchedMatkul, ...matchedThreads];
   }, [
     baseItems,
+    activeTugasList,
     matkulList,
     cachedThreads,
     query,
@@ -852,7 +958,7 @@ function CommandPalette({
             maxLength={80}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari halaman, matkul, atau diskusi..."
+            placeholder="Cari halaman, tugas, matkul, atau diskusi..."
             aria-label="Cari di portal"
             className="w-full bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-base sm:text-sm font-medium focus:outline-none"
           />
@@ -1012,6 +1118,7 @@ function AppShell({
   const {
     aktifSmt = PORTAL_IDENTITY.activeSemester,
     matkulList = [],
+    activeTugasList = [],
     prefetchTab,
     isFiturAktif,
   } = usePortalData() || {};
@@ -1076,11 +1183,19 @@ function AppShell({
   const externalRegEnabled =
     typeof isFiturAktif === 'function' ? isFiturAktif('verifikasi_nim_eksternal') : true;
 
+  // Deteksi tampilan 403 Forbidden (user login tanpa izin mengakses rute pengelola)
+  const isForbiddenView =
+    authReady &&
+    !isGuest &&
+    !adminAccess.loading &&
+    ((activeTab === 'admin-panel' && !hasAdminAccess) ||
+      (ADMIN_ONLY_ROUTES.includes(activeTab) && !isSuperAdmin));
+
   // Penegakan sakelar fitur pendaftaran eksternal
   useEffect(() => {
     if (!authReady) return;
     if (activeTab === 'register-eksternal' && !externalRegEnabled) {
-      showAlert('Pendaftaran eksternal nonaktif.', 'warning');
+      showAlert(SAFE_ACCESS_DENIED_MESSAGES.ROUTE_UNAVAILABLE, 'warning');
       goRoute('login', { replace: true, silent: true });
     }
   }, [authReady, activeTab, externalRegEnabled, goRoute, showAlert]);
@@ -1128,13 +1243,24 @@ function AppShell({
     };
   }, [authReady, isGuest, handleLogout, showAlert]);
 
-  // Judul tab browser dinamis
+  // Sinkronisasi SEO dinamis (<title>, description, robots index/noindex, canonical, JSON-LD WebSite)
   const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
 
   useEffect(() => {
-    const pageLabel = PORTAL_ROUTE_TITLES[activeTab] || 'Portal';
-    document.title = `${pageLabel} • ${kodeKelas}`;
-  }, [activeTab, kodeKelas]);
+    const seo = getRouteSeoMeta(activeTab, aktifSmt);
+    const allowIndex = seo.indexable && !isForbiddenView;
+
+    document.title = isForbiddenView ? `403 Akses Ditolak • ${kodeKelas}` : seo.title;
+    upsertHeadMeta('description', seo.description);
+    upsertHeadMeta('robots', allowIndex ? 'index, follow' : 'noindex, nofollow');
+    upsertCanonicalLink(seo.canonicalUrl);
+    syncPublicWebsiteJsonLd({
+      enabled: allowIndex,
+      kodeKelas,
+      description: seo.description,
+      canonicalUrl: seo.canonicalUrl,
+    });
+  }, [activeTab, aktifSmt, kodeKelas, isForbiddenView]);
 
   // Pintasan keyboard global Ctrl+K / Cmd+K (diam-diam aktif di background)
   useEffect(() => {
@@ -1276,6 +1402,7 @@ function AppShell({
         emitPortalEvent(PORTAL_EVENTS.JADWAL_UPDATED);
         emitPortalEvent(PORTAL_EVENTS.TUGAS_UPDATED);
         emitPortalEvent(PORTAL_EVENTS.FORUM_UPDATED);
+        emitPortalEvent(PORTAL_EVENTS.KALENDER_UPDATED);
         window.dispatchEvent(new CustomEvent('sifp013-pull-refresh', { detail: { activeTab } }));
 
         if (resetTimer) window.clearTimeout(resetTimer);
@@ -1335,7 +1462,7 @@ function AppShell({
         return;
       }
       if (safeId) setSelectedForumThreadId(safeId);
-      goRoute('forum');
+      goRoute('forum', { threadId: safeId });
     },
     [
       isGuest,
@@ -1395,6 +1522,15 @@ function AppShell({
     />
   );
 
+  const renderForbidden = () => (
+    <HttpStatusView
+      code="403"
+      title="Akses Ditolak"
+      message={SAFE_ACCESS_DENIED_MESSAGES.FORBIDDEN}
+      onGoHome={() => goRoute('beranda', { replace: true })}
+    />
+  );
+
   const renderContent = () => {
     const routeCfg = PORTAL_ROUTE_CONFIG[activeTab] || PORTAL_ROUTE_CONFIG.beranda;
 
@@ -1409,6 +1545,10 @@ function AppShell({
       (routeCfg.access === 'admin-access' || routeCfg.access === 'super-admin')
     ) {
       return <RouteVerifyingFallback label="Memverifikasi akses..." />;
+    }
+
+    if (isForbiddenView) {
+      return renderForbidden();
     }
 
     switch (activeTab) {
@@ -1438,6 +1578,7 @@ function AppShell({
               goRoute(pendingTarget || (pendingThread ? 'forum' : 'beranda'), {
                 replace: true,
                 silent: true,
+                threadId: pendingThread,
               });
               showAlert('Berhasil masuk.', 'sukses');
             }}
@@ -1449,7 +1590,7 @@ function AppShell({
             <Jadwal isAdmin={isSuperAdmin} showConfirm={showConfirm} showAlert={showAlert} />
           </Suspense>
         ) : (
-          renderBeranda()
+          renderForbidden()
         );
       case 'tugas':
         return isSuperAdmin ? (
@@ -1463,7 +1604,7 @@ function AppShell({
             />
           </Suspense>
         ) : (
-          renderBeranda()
+          renderForbidden()
         );
       case 'matkul':
         return isSuperAdmin ? (
@@ -1471,7 +1612,7 @@ function AppShell({
             <Matkul isAdmin={isSuperAdmin} showConfirm={showConfirm} showAlert={showAlert} />
           </Suspense>
         ) : (
-          renderBeranda()
+          renderForbidden()
         );
       case 'anggota':
         return isSuperAdmin ? (
@@ -1479,7 +1620,7 @@ function AppShell({
             <Anggota isAdmin={isSuperAdmin} showConfirm={showConfirm} showAlert={showAlert} />
           </Suspense>
         ) : (
-          renderBeranda()
+          renderForbidden()
         );
       case 'randomizer':
         return isSuperAdmin ? (
@@ -1487,7 +1628,7 @@ function AppShell({
             <Randomizer isAdmin={isSuperAdmin} showConfirm={showConfirm} showAlert={showAlert} />
           </Suspense>
         ) : (
-          renderBeranda()
+          renderForbidden()
         );
       case 'kegiatan':
         return isSuperAdmin ? (
@@ -1495,7 +1636,7 @@ function AppShell({
             <Kegiatan showConfirm={showConfirm} showAlert={showAlert} />
           </Suspense>
         ) : (
-          renderBeranda()
+          renderForbidden()
         );
       case 'forum':
         if (isGuest) {
@@ -1564,7 +1705,12 @@ function AppShell({
               userEmail={userEmail}
               isAdmin={isSuperAdmin}
               focusedThreadId={selectedForumThreadId}
-              onClearFocusedThread={() => setSelectedForumThreadId(null)}
+              onClearFocusedThread={() => {
+                setSelectedForumThreadId(null);
+                if (typeof window !== 'undefined' && window.location.hash.includes('thread=')) {
+                  window.history.replaceState({ route: 'forum' }, '', '/#forum');
+                }
+              }}
               requireLogin={handleRequireLogin}
               showConfirm={showConfirm}
               showAlert={showAlert}
@@ -1591,7 +1737,7 @@ function AppShell({
         );
       case 'admin-panel':
         if (!hasAdminAccess) {
-          return renderBeranda();
+          return renderForbidden();
         }
         if (!serverAdminVerified) {
           return <RouteVerifyingFallback label="Memverifikasi izin..." />;
@@ -1617,7 +1763,7 @@ function AppShell({
   const canAccessForum = !isGuest && (forumEnabled || isSuperAdmin);
   const isAuthPage = ['login', 'register', 'register-eksternal'].includes(activeTab);
   const isAdminPanelPage = activeTab === 'admin-panel';
-  const showReadingBar = READING_BAR_ROUTES.has(activeTab);
+  const showReadingBar = READING_BAR_ROUTES.has(activeTab) && !isForbiddenView;
 
   // Morphing Mobile Dock (Non-Admin) vs Legacy Docked Bottom Nav (Admin / Pengurus)
   const useFloatingMobileDock = !hasAdminAccess;
@@ -1651,6 +1797,14 @@ function AppShell({
         { id: 'profil', label: 'Profil', icon: UserCircle2 },
       ];
 
+  const activeDockIndex = bottomNavItems.findIndex((item) =>
+    item.isSearch
+      ? commandOpen
+      : item.id === 'login'
+      ? ['login', 'register', 'register-eksternal'].includes(activeTab)
+      : activeTab === item.id
+  );
+
   const bottomGridClass =
     bottomNavItems.length === 5
       ? 'grid-cols-5'
@@ -1660,7 +1814,7 @@ function AppShell({
       ? 'grid-cols-3'
       : 'grid-cols-2';
 
-  const pageTransitionKey = isAuthPage ? 'auth' : activeTab;
+  const pageTransitionKey = isAuthPage ? 'auth' : isForbiddenView ? 'forbidden' : activeTab;
 
   const footerRoleLabel = isSuperAdmin
     ? 'Peran: Administrator'
@@ -1681,6 +1835,7 @@ function AppShell({
     pwaBannerReady &&
     !isAuthPage &&
     !isAdminPanelPage &&
+    !isForbiddenView &&
     !keyboardOpen &&
     !fabMenuOpen &&
     !hasAnyModalOpen &&
@@ -1893,7 +2048,7 @@ function AppShell({
           </footer>
         )}
 
-        {/* Bottom Nav Mobile Adaptif (z-30): Morphing Capsule Dock non-admin vs Legacy Docked Nav admin */}
+        {/* Bottom Nav Mobile Adaptif (z-30): Morphing Capsule Dock + Tap Pill Glide non-admin vs Legacy Docked Nav admin */}
         {!isAuthPage && (
           <nav
             aria-label="Navigasi Mobile"
@@ -1907,7 +2062,25 @@ function AppShell({
                   }`
             }
           >
-            <div className={`grid ${bottomGridClass} h-[60px] px-1.5`}>
+            <div className={`relative grid ${bottomGridClass} h-[60px] px-1.5`}>
+              {/* Tap Pill Glide untuk Floating Mobile Capsule Dock (GPU translate3d) */}
+              {useFloatingMobileDock && activeDockIndex >= 0 && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-1.5 left-1.5 right-1.5"
+                >
+                  <div
+                    style={{
+                      width: `${100 / bottomNavItems.length}%`,
+                      transform: `translate3d(${activeDockIndex * 100}%, 0, 0)`,
+                    }}
+                    className="h-full px-1 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
+                  >
+                    <div className="w-full h-full rounded-xl bg-[var(--accent-royal-soft)] border border-[var(--accent-royal-border)]" />
+                  </div>
+                </div>
+              )}
+
               {bottomNavItems.map((item) => {
                 const IconComp = item.icon;
                 const active = item.isSearch
@@ -1931,17 +2104,19 @@ function AppShell({
                         goRoute(item.id);
                       }
                     }}
-                    className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors duration-150 active:scale-95 cursor-pointer ${
+                    className={`relative z-10 min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors duration-150 active:scale-95 cursor-pointer ${
                       active
                         ? 'text-[var(--accent-royal)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     <span
-                      className={`p-1.5 rounded-xl border transition-transform duration-150 ${
-                        active
-                          ? 'bg-[var(--accent-royal-soft)] border-[var(--accent-royal-border)] -translate-y-0.5'
-                          : 'border-transparent'
+                      className={`p-1 rounded-xl transition-transform duration-150 ${
+                        !useFloatingMobileDock && active
+                          ? 'bg-[var(--accent-royal-soft)] border border-[var(--accent-royal-border)] -translate-y-0.5'
+                          : active
+                          ? '-translate-y-0.5'
+                          : ''
                       }`}
                     >
                       <IconComp className="w-4 h-4" />
@@ -2007,6 +2182,7 @@ function AppShell({
         forumEnabled={forumEnabled}
         theme={theme}
         matkulList={matkulList}
+        activeTugasList={activeTugasList}
         onToggleTheme={onToggleTheme}
         onSelectTab={goRoute}
         onOpenJadwalQuick={handleOpenJadwalQuick}
@@ -2146,7 +2322,6 @@ export default function App() {
   const initialInvalidHandledRef = useRef(false);
   const deferredInstallPromptRef = useRef(null);
   const pwaExitTimerRef = useRef(null);
-  const swReloadingRef = useRef(false);
   const overlayPushedRef = useRef(false);
   const overlayStateRef = useRef({
     commandOpen: false,
@@ -2453,28 +2628,21 @@ export default function App() {
     setConfirmModal((prev) => ({ ...prev, isOpen: false }));
   }, []);
 
-  // Registrasi Service Worker PWA + Update Toast (Anti Force-Reload Kasar)
+  // Update PWA Toast terpusat (mendengarkan bridge main.jsx — tanpa registrasi SW ganda)
   useEffect(() => {
-    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return undefined;
-    const isSecure =
-      window.location.protocol === 'https:' ||
-      window.location.hostname === 'localhost' ||
-      window.location.hostname === '127.0.0.1';
-    if (!isSecure) return undefined;
+    if (typeof window === 'undefined') return undefined;
 
-    let cancelled = false;
-    let updateIntervalId = null;
-
-    const notifyUpdateReady = (waitingWorker) => {
-      if (cancelled || !waitingWorker) return;
+    const notifySwUpdate = (applyFn) => {
       showAlert('Versi baru tersedia.', 'info', {
         duration: 60000,
         action: {
           label: 'Muat Ulang',
           onClick: () => {
-            try {
-              waitingWorker.postMessage({ type: 'SKIP_WAITING' });
-            } catch {
+            const handled =
+              typeof applyFn === 'function'
+                ? applyFn()
+                : window.__SIFP013_SW__?.applyUpdate?.();
+            if (!handled) {
               window.location.reload();
             }
           },
@@ -2482,54 +2650,17 @@ export default function App() {
       });
     };
 
-    const handleControllerChange = () => {
-      if (swReloadingRef.current) return;
-      swReloadingRef.current = true;
-      window.location.reload();
+    const handleSwUpdateEvent = (e) => {
+      notifySwUpdate(e?.detail?.applyUpdate);
     };
 
-    navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
-
-    const registerSw = async () => {
-      try {
-        const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-        if (cancelled) return;
-
-        if (reg.waiting && navigator.serviceWorker.controller) {
-          notifyUpdateReady(reg.waiting);
-        }
-
-        reg.addEventListener('updatefound', () => {
-          const installing = reg.installing;
-          if (!installing) return;
-          installing.addEventListener('statechange', () => {
-            if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-              notifyUpdateReady(reg.waiting || installing);
-            }
-          });
-        });
-
-        updateIntervalId = window.setInterval(() => {
-          if (!document.hidden && navigator.onLine) {
-            reg.update().catch(() => {});
-          }
-        }, 30 * 60 * 1000);
-      } catch {
-        // Abaikan bila browser/WebView membatasi Service Worker
-      }
-    };
-
-    if (document.readyState === 'complete') {
-      registerSw();
-    } else {
-      window.addEventListener('load', registerSw, { once: true });
+    if (window.__SIFP013_SW__?.hasUpdate?.()) {
+      notifySwUpdate(window.__SIFP013_SW__.applyUpdate);
     }
 
+    window.addEventListener('sifp013-sw-update', handleSwUpdateEvent);
     return () => {
-      cancelled = true;
-      if (updateIntervalId) window.clearInterval(updateIntervalId);
-      window.removeEventListener('load', registerSw);
-      navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+      window.removeEventListener('sifp013-sw-update', handleSwUpdateEvent);
     };
   }, [showAlert]);
 
@@ -2636,23 +2767,25 @@ export default function App() {
     window.dispatchEvent(new CustomEvent('sifp013-pwa-state', { detail: bridge }));
   }, [pwaInstallState, triggerPwaInstall]);
 
-  // Sinkronisasi 1 entri history ringan saat overlay App terbuka agar tombol Back Android menutup overlay
+  // Sinkronisasi 1 entri history ringan saat overlay App terbuka agar tombol Back Android menutup overlay tanpa merusak hash
   const hasAppOverlayOpen =
     commandOpen || Boolean(infoModal) || confirmModal.isOpen || iosGuideOpen;
   useEffect(() => {
     if (typeof window === 'undefined') return;
+
+    const currentHash = window.location.hash || buildSafeRouteHash(activeTabRef.current);
 
     if (hasAppOverlayOpen && !overlayPushedRef.current) {
       overlayPushedRef.current = true;
       window.history.pushState(
         { route: activeTabRef.current, overlay: 'app-overlay' },
         '',
-        '/'
+        `/${currentHash}`
       );
     } else if (!hasAppOverlayOpen && overlayPushedRef.current) {
       overlayPushedRef.current = false;
       if (window.history.state?.overlay === 'app-overlay') {
-        window.history.replaceState({ route: activeTabRef.current }, '', '/');
+        window.history.replaceState({ route: activeTabRef.current }, '', `/${currentHash}`);
       }
     }
   }, [hasAppOverlayOpen]);
@@ -2676,8 +2809,8 @@ export default function App() {
     adminAccess.label,
   ]);
 
-  // Jaga URL tetap bersih di '/' untuk semua halaman; rute aktif disimpan di sessionStorage & history.state
-  const commitTabToHistory = useCallback((routeId, replace = false) => {
+  // Sinkronisasi Hash Instan kanonis (#beranda, #forum, #forum?thread=..., #profil, #login, #admin-panel)
+  const commitTabToHistory = useCallback((routeId, replace = false, { threadId = null } = {}) => {
     const safeRoute = resolvePortalRouteId(routeId) || 'beranda';
     setActiveTabState(safeRoute);
     saveActiveSessionRoute(safeRoute);
@@ -2686,23 +2819,27 @@ export default function App() {
       const currentHash = String(window.location.hash || '').trim();
       if (isSupabaseAuthCallbackHash(currentHash)) return;
 
+      const nextHash = buildSafeRouteHash(safeRoute, {
+        threadId: safeRoute === 'forum' ? threadId : null,
+      });
       const currentStateRoute = resolvePortalRouteId(window.history.state?.route);
-      const needsCleanUrl = window.location.pathname !== '/' || Boolean(currentHash);
+      const isSameTarget = window.location.pathname === '/' && currentHash === nextHash;
 
-      if (replace || needsCleanUrl || currentStateRoute === safeRoute) {
-        window.history.replaceState({ route: safeRoute }, '', '/');
+      if (replace || isSameTarget || currentStateRoute === safeRoute) {
+        window.history.replaceState({ route: safeRoute }, '', `/${nextHash}`);
       } else {
-        window.history.pushState({ route: safeRoute }, '', '/');
+        window.history.pushState({ route: safeRoute }, '', `/${nextHash}`);
       }
     }
   }, []);
 
   const navigateToRoute = useCallback(
-    (nextTab, { replace = false, silent = false } = {}) => {
+    (nextTab, { replace = false, silent = false, threadId = null } = {}) => {
       const resolved = resolvePortalRouteId(nextTab);
       if (!resolved) {
+        logSafeSecurityEvent('route_not_found', { attempted: String(nextTab || '').slice(0, 32) });
         if (!silent) {
-          showAlert('Halaman tidak ditemukan.', 'warning');
+          showAlert(SAFE_ACCESS_DENIED_MESSAGES.ROUTE_UNAVAILABLE, 'warning');
         }
         commitTabToHistory('beranda', true);
         return false;
@@ -2718,8 +2855,14 @@ export default function App() {
       });
 
       if (access.status === 'loading') {
-        commitTabToHistory(resolved, replace);
+        commitTabToHistory(resolved, replace, { threadId });
         return true;
+      }
+
+      if (access.status === 'forbidden') {
+        logSafeSecurityEvent('route_forbidden', { route: resolved, httpStatus: 403 });
+        commitTabToHistory(resolved, replace);
+        return false;
       }
 
       if (!access.allowed) {
@@ -2734,7 +2877,7 @@ export default function App() {
         return false;
       }
 
-      commitTabToHistory(resolved, replace);
+      commitTabToHistory(resolved, replace, { threadId });
       return true;
     },
     [
@@ -2749,51 +2892,51 @@ export default function App() {
     ]
   );
 
-  // Bersihkan URL awal ke '/' agar hash halaman tidak terekspos di address bar
+  // Kanonisasi URL awal ke hash yang sah (#beranda / #forum?thread=...) tanpa mencemari history
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (initialHashInfo.isAuthCallback) return;
 
-    window.history.replaceState({ route: initialHashInfo.route }, '', '/');
+    const canonicalHash = buildSafeRouteHash(initialHashInfo.route, {
+      threadId: initialHashInfo.threadId,
+    });
+    window.history.replaceState({ route: initialHashInfo.route }, '', `/${canonicalHash}`);
     saveActiveSessionRoute(initialHashInfo.route);
 
     if (initialHashInfo.isInvalid && !initialInvalidHandledRef.current) {
       initialInvalidHandledRef.current = true;
-      showAlert(
-        initialHashInfo.isDangerous
-          ? 'Parameter URL tidak valid. Dialihkan ke Beranda.'
-          : 'Halaman tidak ditemukan.',
-        'warning'
-      );
+      logSafeSecurityEvent('invalid_initial_hash', {
+        dangerous: Boolean(initialHashInfo.isDangerous),
+      });
+      showAlert(SAFE_ACCESS_DENIED_MESSAGES.ROUTE_UNAVAILABLE, 'warning');
     }
   }, [initialHashInfo, showAlert]);
 
+  // Bersihkan token callback Auth Supabase (#access_token, #type=recovery) seketika setelah sesi terbaca
   useEffect(() => {
     if (!authReady || typeof window === 'undefined') return;
     if (isSupabaseAuthCallbackHash(window.location.hash)) {
-      window.history.replaceState({ route: activeTabRef.current }, '', '/');
+      scrubAuthCallbackHash(buildSafeRouteHash(activeTabRef.current));
     }
   }, [authReady]);
 
-  // Tangkap Back/Forward (popstate) — tutup overlay teratas dahulu sebelum ubah rute
+  // Tangkap Back/Forward (popstate) & perubahan hash manual — tutup overlay teratas dahulu
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
 
     const applyHashRoute = (rawHash) => {
       const parsed = parseSafeRouteFromHash(rawHash);
-      window.history.replaceState({ route: parsed.route }, '', '/');
+      window.history.replaceState({ route: parsed.route }, '', `/${parsed.canonicalHash}`);
       setActiveTabState(parsed.route);
       saveActiveSessionRoute(parsed.route);
       if (parsed.route === 'forum' && parsed.threadId) {
         setSelectedForumThreadId(parsed.threadId);
       }
       if (parsed.isInvalid) {
-        showAlert(
-          parsed.isDangerous
-            ? 'Parameter URL tidak valid. Dialihkan ke Beranda.'
-            : 'Halaman tidak ditemukan.',
-          'warning'
-        );
+        logSafeSecurityEvent('invalid_hash_change', {
+          dangerous: Boolean(parsed.isDangerous),
+        });
+        showAlert(SAFE_ACCESS_DENIED_MESSAGES.ROUTE_UNAVAILABLE, 'warning');
       }
     };
 
@@ -2816,26 +2959,23 @@ export default function App() {
       const rawHash = String(window.location.hash || '').trim();
       if (rawHash && isSupabaseAuthCallbackHash(rawHash)) return;
 
-      const stateRoute = resolvePortalRouteId(e.state?.route);
-      if (stateRoute) {
-        setActiveTabState(stateRoute);
-        saveActiveSessionRoute(stateRoute);
-        if (rawHash || window.location.pathname !== '/') {
-          window.history.replaceState({ route: stateRoute }, '', '/');
-        }
-        return;
-      }
-
       if (rawHash && rawHash !== '#' && rawHash !== '#/') {
         applyHashRoute(rawHash);
         return;
       }
 
+      const stateRoute = resolvePortalRouteId(e.state?.route);
+      if (stateRoute) {
+        setActiveTabState(stateRoute);
+        saveActiveSessionRoute(stateRoute);
+        const canonical = buildSafeRouteHash(stateRoute);
+        window.history.replaceState({ route: stateRoute }, '', `/${canonical}`);
+        return;
+      }
+
       setActiveTabState('beranda');
       saveActiveSessionRoute('beranda');
-      if (rawHash || window.location.pathname !== '/') {
-        window.history.replaceState({ route: 'beranda' }, '', '/');
-      }
+      window.history.replaceState({ route: 'beranda' }, '', '/#beranda');
     };
 
     const handleHashChange = () => {
@@ -3240,6 +3380,10 @@ export default function App() {
     });
 
     if (access.status === 'loading') return;
+    if (access.status === 'forbidden') {
+      logSafeSecurityEvent('route_forbidden_reactive', { route: activeTab, httpStatus: 403 });
+      return;
+    }
 
     if (!access.allowed) {
       if (access.shouldSavePending) {
@@ -3297,10 +3441,9 @@ export default function App() {
         if (isAllowed) {
           setServerVerifyState({ key: requiredVerifyKey, verified: true });
         } else {
+          logSafeSecurityEvent('server_admin_verify_denied', { route: activeTab });
           setServerVerifyState({ key: '', verified: false });
           setAdminAccess({ ...EMPTY_ADMIN_ACCESS });
-          showAlert('Akses ditolak.', 'warning');
-          commitTabToHistory('beranda', true);
         }
       })
       .catch(() => {

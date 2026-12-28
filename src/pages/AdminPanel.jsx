@@ -1,4 +1,5 @@
 import {
+  Component,
   lazy,
   Suspense,
   useCallback,
@@ -9,6 +10,7 @@ import {
   useState,
 } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Award,
   Bell,
@@ -23,6 +25,7 @@ import {
   KeyRound,
   Loader2,
   Megaphone,
+  Plus,
   Presentation,
   RefreshCw,
   Search,
@@ -34,16 +37,17 @@ import {
   Trash2,
   Users,
   X,
-  Plus,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { usePortalData } from '../context/PortalContext';
 import { sendPortalNotification } from '../utils/notificationHelper';
 import {
   PORTAL_EVENTS,
+  SAFE_ACCESS_DENIED_MESSAGES,
   createActionRateLimiter,
   createDebouncedFn,
   emitPortalEvent,
+  logSafeSecurityEvent,
   mapSupabaseError,
   normalizeEmail,
   onPortalEvent,
@@ -204,6 +208,70 @@ function AdminSubViewSkeleton() {
       </div>
     </div>
   );
+}
+
+class AdminSubViewErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+    this.handleRetry = this.handleRetry.bind(this);
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  handleRetry() {
+    this.setState({ hasError: false });
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="surface-sub rounded-2xl p-6 text-center space-y-3 animate-fade-in">
+          <div className="w-11 h-11 rounded-2xl badge-warning flex items-center justify-center mx-auto">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+              Gagal Memuat Modul
+            </h3>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Terjadi kendala saat menampilkan bagian ini.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={this.handleRetry}
+              className="btn-primary tactile-btn px-4 py-2 text-xs"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Muat Ulang Bagian Ini</span>
+            </button>
+            {typeof this.props.onBack === 'function' && (
+              <button
+                type="button"
+                onClick={this.props.onBack}
+                className="btn-ghost px-4 py-2 text-xs"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Kembali ke Menu</span>
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
 }
 
 function BroadcastNotificationManager({
@@ -1047,6 +1115,11 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
         return;
       }
 
+      logSafeSecurityEvent('role_assigned', {
+        role: selectedRole,
+        scoped: Boolean(targetKegiatanId),
+      });
+
       if (isMountedRef.current) {
         setSelectedNim('');
         setMhsPickerQuery('');
@@ -1097,6 +1170,9 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
             showAlert?.(mapSupabaseError(error, 'Gagal mencabut peran.'), 'error');
             return;
           }
+
+          logSafeSecurityEvent('role_revoked', { role: item.role || 'unknown' });
+
           await fetchData();
           emitPortalEvent(PORTAL_EVENTS.ROLES_UPDATED || 'sifp013-roles-updated', {
             action: 'revoke',
@@ -1116,6 +1192,7 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
         targetLabel: `${item.nama || item.user_email} — ${item.role}${scopeLabel}`,
         confirmText: 'Cabut Akses',
         requireAck: false,
+        holdToConfirm: true,
       }
     );
   };
@@ -1348,7 +1425,13 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
   );
 }
 
-function AdminPanelContent({ isAdmin = false, userRoles = [], showAlert, showConfirm }) {
+function AdminPanelContent({
+  isAdmin = false,
+  userRoles = [],
+  showAlert,
+  showConfirm,
+  onNavigateHome,
+}) {
   const [activeView, setActiveView] = useState('menu');
   const [menuSearch, setMenuSearch] = useState('');
 
@@ -1501,7 +1584,31 @@ function AdminPanelContent({ isAdmin = false, userRoles = [], showAlert, showCon
   );
 
   if (!isAdmin && allowedCards.length === 0) {
-    return null;
+    return (
+      <div className="surface-widget rounded-2xl p-6 mb-6 text-center space-y-3 animate-fade-in">
+        <div className="w-11 h-11 rounded-2xl badge-info flex items-center justify-center mx-auto">
+          <Shield className="w-5 h-5" />
+        </div>
+        <div className="space-y-1">
+          <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+            Belum Ada Modul Pengelola
+          </h3>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Peran Anda saat ini belum memiliki modul manajemen pada panel ini.
+          </p>
+        </div>
+        {typeof onNavigateHome === 'function' && (
+          <button
+            type="button"
+            onClick={onNavigateHome}
+            className="btn-ghost px-4 py-2 text-xs"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Kembali ke Beranda</span>
+          </button>
+        )}
+      </div>
+    );
   }
 
   return (
@@ -1595,85 +1702,90 @@ function AdminPanelContent({ isAdmin = false, userRoles = [], showAlert, showCon
         )}
 
         {safeActiveView !== 'menu' && (
-          <Suspense fallback={<AdminSubViewSkeleton />}>
-            {safeActiveView === 'notifikasi' && (
-              <BroadcastNotificationManager
-                isAdmin={isAdmin}
-                canBroadcast={canBroadcast}
-                onBack={() => handleSelectView('menu')}
-                showAlert={showAlert}
-                showConfirm={showConfirm}
-              />
-            )}
+          <AdminSubViewErrorBoundary
+            resetKey={safeActiveView}
+            onBack={() => handleSelectView('menu')}
+          >
+            <Suspense fallback={<AdminSubViewSkeleton />}>
+              {safeActiveView === 'notifikasi' && (
+                <BroadcastNotificationManager
+                  isAdmin={isAdmin}
+                  canBroadcast={canBroadcast}
+                  onBack={() => handleSelectView('menu')}
+                  showAlert={showAlert}
+                  showConfirm={showConfirm}
+                />
+              )}
 
-            {safeActiveView === 'kegiatan' && (
-              <AdminMakrab
-                isAdmin={isAdmin}
-                userRoles={userRoles}
-                onBack={() => handleSelectView('menu')}
-                showAlert={showAlert}
-                showConfirm={showConfirm}
-              />
-            )}
+              {safeActiveView === 'kegiatan' && (
+                <AdminMakrab
+                  isAdmin={isAdmin}
+                  userRoles={userRoles}
+                  onBack={() => handleSelectView('menu')}
+                  showAlert={showAlert}
+                  showConfirm={showConfirm}
+                />
+              )}
 
-            {safeActiveView === 'seminar' && (
-              <AdminSeminar
-                isAdmin={isAdmin}
-                userRoles={userRoles}
-                onBack={() => handleSelectView('menu')}
-                showAlert={showAlert}
-                showConfirm={showConfirm}
-              />
-            )}
+              {safeActiveView === 'seminar' && (
+                <AdminSeminar
+                  isAdmin={isAdmin}
+                  userRoles={userRoles}
+                  onBack={() => handleSelectView('menu')}
+                  showAlert={showAlert}
+                  showConfirm={showConfirm}
+                />
+              )}
 
-            {(safeActiveView === 'pengurus' || safeActiveView === 'fitur') && (
-              <AdminFiturKelas
-                key={safeActiveView}
-                initialView={safeActiveView}
-                isAdmin={isAdmin}
-                onBack={() => handleSelectView('menu')}
-                showAlert={showAlert}
-                showConfirm={showConfirm}
-              />
-            )}
+              {(safeActiveView === 'pengurus' || safeActiveView === 'fitur') && (
+                <AdminFiturKelas
+                  key={safeActiveView}
+                  initialView={safeActiveView}
+                  isAdmin={isAdmin}
+                  onBack={() => handleSelectView('menu')}
+                  showAlert={showAlert}
+                  showConfirm={showConfirm}
+                />
+              )}
 
-            {(safeActiveView === 'matkul' ||
-              safeActiveView === 'jadwal' ||
-              safeActiveView === 'tugas') && (
-              <AdminAkademik
-                key={safeActiveView}
-                initialView={safeActiveView}
-                isAdmin={isAdmin}
-                userRoles={userRoles}
-                onBack={() => handleSelectView('menu')}
-                showAlert={showAlert}
-                showConfirm={showConfirm}
-              />
-            )}
+              {(safeActiveView === 'matkul' ||
+                safeActiveView === 'jadwal' ||
+                safeActiveView === 'tugas') && (
+                <AdminAkademik
+                  key={safeActiveView}
+                  initialView={safeActiveView}
+                  isAdmin={isAdmin}
+                  userRoles={userRoles}
+                  onBack={() => handleSelectView('menu')}
+                  showAlert={showAlert}
+                  showConfirm={showConfirm}
+                />
+              )}
 
-            {(safeActiveView === 'mhs' ||
-              safeActiveView === 'akun' ||
-              safeActiveView === 'settings') && (
-              <AdminMahasiswa
-                key={safeActiveView}
-                initialView={safeActiveView}
-                isAdmin={isAdmin}
-                userRoles={userRoles}
-                onBack={() => handleSelectView('menu')}
-                showAlert={showAlert}
-                showConfirm={showConfirm}
-              />
-            )}
+              {(safeActiveView === 'mhs' ||
+                safeActiveView === 'akun' ||
+                safeActiveView === 'settings') && (
+                <AdminMahasiswa
+                  key={safeActiveView}
+                  initialView={safeActiveView}
+                  isAdmin={isAdmin}
+                  userRoles={userRoles}
+                  onBack={() => handleSelectView('menu')}
+                  showAlert={showAlert}
+                  showConfirm={showConfirm}
+                />
+              )}
 
-            {safeActiveView === 'roles' && isAdmin && (
-              <RoleDelegationManager
-                isAdmin={isAdmin}
-                onBack={() => handleSelectView('menu')}
-                showAlert={showAlert}
-                showConfirm={showConfirm}
-              />
-            )}
-          </Suspense>
+              {safeActiveView === 'roles' && isAdmin && (
+                <RoleDelegationManager
+                  isAdmin={isAdmin}
+                  onBack={() => handleSelectView('menu')}
+                  showAlert={showAlert}
+                  showConfirm={showConfirm}
+                />
+              )}
+            </Suspense>
+          </AdminSubViewErrorBoundary>
         )}
       </div>
     </div>
@@ -1733,12 +1845,13 @@ export default function AdminPanel({
             isSuperAdmin: Boolean(res.isSuperAdmin),
           });
         } else {
+          logSafeSecurityEvent('admin_panel_guard_denied', { httpStatus: 403 });
           setGuardState({
             key: verifyIdentityKey,
             status: 'denied',
             isSuperAdmin: false,
           });
-          showAlert?.('Akses ditolak. Khusus Admin & Pengurus.', 'warning');
+          showAlert?.(SAFE_ACCESS_DENIED_MESSAGES.FORBIDDEN, 'warning');
           navigateToRoute?.('beranda', { replace: true, silent: true });
         }
       })
@@ -1795,6 +1908,7 @@ export default function AdminPanel({
       userRoles={userRoles}
       showAlert={showAlert}
       showConfirm={showConfirm}
+      onNavigateHome={() => navigateToRoute?.('beranda', { replace: true })}
     />
   );
 }

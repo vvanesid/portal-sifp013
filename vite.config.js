@@ -18,6 +18,7 @@ function applyPwaHeaders(req, res, next) {
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
     res.setHeader('Cache-Control', NO_CACHE_HEADER);
   } else if (pathname === '/sw.js') {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
     res.setHeader('Service-Worker-Allowed', '/');
     res.setHeader('Cache-Control', NO_CACHE_HEADER);
   } else if (pathname === '/offline.html' || pathname === '/theme-init.js') {
@@ -99,6 +100,8 @@ export default defineConfig(({ mode }) => {
     'SUPABASE_ANON_KEY',
     'VITE_SUPABASE_URL',
     'VITE_SUPABASE_ANON_KEY',
+    'ALLOWED_ORIGINS',
+    'VITE_ALLOWED_ORIGINS',
   ];
 
   for (const key of serverEnvKeys) {
@@ -139,6 +142,14 @@ export default defineConfig(({ mode }) => {
 
             if (normalizedId.includes('/node_modules/lucide-react/')) {
               return 'vendor-icons';
+            }
+
+            if (
+              normalizedId.includes('/node_modules/html2pdf.js/') ||
+              normalizedId.includes('/node_modules/jspdf/') ||
+              normalizedId.includes('/node_modules/html2canvas/')
+            ) {
+              return 'vendor-pdf';
             }
 
             return undefined;

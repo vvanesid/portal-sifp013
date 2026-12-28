@@ -10,6 +10,7 @@ import { isSupabaseConfigured, supabase } from '../../lib/supabase';
 import { usePortalData } from '../../context/PortalContext';
 import {
   PORTAL_EVENTS,
+  PORTAL_IDENTITY,
   copyToClipboard,
   createDebouncedFn,
   emitPortalEvent,
@@ -257,8 +258,8 @@ export default function AdminMakrab({
   showConfirm,
 }) {
   const portalCtx = usePortalData();
-  const aktifSmt = Number(portalCtx?.aktifSmt) || 3;
-  const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
+  const aktifSmt = Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
+  const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
 
   const [initialCache] = useState(() => readAdminKegiatanCache());
 
@@ -392,6 +393,27 @@ export default function AdminMakrab({
     }
     onBack?.();
   }, [hasUnsavedChanges, showConfirm, onBack]);
+
+  const handleSwitchTab = useCallback(
+    (nextTabId) => {
+      if (nextTabId === activeTab) return;
+      if (hasUnsavedChanges && typeof showConfirm === 'function') {
+        showConfirm(
+          'Ada perubahan yang belum disimpan pada tab ini. Tetap pindah tab?',
+          () => setActiveTab(nextTabId),
+          {
+            title: 'Perubahan Belum Disimpan',
+            variant: 'warning',
+            confirmText: 'Pindah Tab',
+            requireAck: false,
+          }
+        );
+        return;
+      }
+      setActiveTab(nextTabId);
+    },
+    [activeTab, hasUnsavedChanges, showConfirm]
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -1176,7 +1198,7 @@ export default function AdminMakrab({
     }, 2200);
   }, [filteredMakrabList, kodeKelas, makrabStats, showAlert]);
 
-  const safeInfoLokasiUrl = sanitizeHttpUrl(infoLokasi);
+  const safeInfoLokasiUrl = sanitizeHttpUrl(infoLokasi, { httpsOnly: true });
 
   const inputCls =
     'w-full px-3.5 py-2 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150';
@@ -1205,7 +1227,7 @@ export default function AdminMakrab({
               type="button"
               role="tab"
               aria-selected={activeTab === 'kegiatan'}
-              onClick={() => setActiveTab('kegiatan')}
+              onClick={() => handleSwitchTab('kegiatan')}
               className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                 activeTab === 'kegiatan'
                   ? 'bg-[var(--accent-royal)] text-white'
@@ -1221,7 +1243,7 @@ export default function AdminMakrab({
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'makrab'}
-                onClick={() => setActiveTab('makrab')}
+                onClick={() => handleSwitchTab('makrab')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                   activeTab === 'makrab'
                     ? 'bg-[var(--accent-royal)] text-white'
@@ -2023,7 +2045,7 @@ export default function AdminMakrab({
 
                 <div className="sm:col-span-3">
                   <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                    Lokasi / Link Google Maps
+                    Lokasi / Link Google Maps (HTTPS)
                   </label>
                   <div className="flex items-center gap-2">
                     <input

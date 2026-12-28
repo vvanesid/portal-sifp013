@@ -139,93 +139,99 @@ const HoverMiniProfile = memo(function HoverMiniProfile({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            role="tooltip"
             style={{
               left: `${coords.left}px`,
               top: `${coords.top}px`,
               width: `${CARD_WIDTH}px`,
               transform: coords.placeAbove ? 'translate3d(0, -100%, 0)' : 'translate3d(0, 0, 0)',
             }}
-            className="surface-overlay pointer-events-none fixed z-[60] rounded-2xl p-3 animate-scale-fade"
+            className="pointer-events-none fixed z-[60]"
           >
-            {isMaskedAnon ? (
-              <div className="flex items-center gap-2.5">
-                <span className="w-9 h-9 rounded-full bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)] inline-flex items-center justify-center shrink-0">
-                  <EyeOff className="w-4 h-4" />
-                </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
-                    Mahasiswa Anonim
-                  </p>
-                  <p className="text-[10.5px] text-[var(--text-muted)]">
-                    Identitas dilindungi privasi
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center gap-2.5 pb-2.5 border-b border-[var(--border-widget)]">
-                  <div className="relative shrink-0">
-                    <SafeAvatar
-                      src={safeAvatar}
-                      alt={safeName}
-                      className="w-9 h-9 rounded-full object-cover border border-[var(--accent-cyan-border)] bg-[var(--surface-sub)]"
-                      fallback={
-                        <span className="w-9 h-9 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] text-xs font-extrabold inline-flex items-center justify-center">
-                          {getInitials(safeName)}
-                        </span>
-                      }
-                    />
-                    {isActiveMember && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#10B981] ring-2 ring-[var(--surface-1)]"
-                      />
-                    )}
+            <div
+              role="tooltip"
+              className={`surface-overlay rounded-2xl p-3 menu-origin-tc ${
+                coords.placeAbove ? 'origin-bottom' : 'origin-top'
+              }`}
+            >
+              {isMaskedAnon ? (
+                <div className="flex items-center gap-2.5">
+                  <span className="w-9 h-9 rounded-full bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)] inline-flex items-center justify-center shrink-0">
+                    <EyeOff className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+                      Mahasiswa Anonim
+                    </p>
+                    <p className="text-[10.5px] text-[var(--text-muted)]">
+                      Identitas dilindungi privasi
+                    </p>
                   </div>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1 min-w-0">
-                      <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
-                        {safeName}
-                      </p>
-                      {isMod && (
-                        <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-danger-text)] shrink-0" />
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2.5 pb-2.5 border-b border-[var(--border-widget)]">
+                    <div className="relative shrink-0">
+                      <SafeAvatar
+                        src={safeAvatar}
+                        alt={safeName}
+                        className="w-9 h-9 rounded-full object-cover border border-[var(--accent-cyan-border)] bg-[var(--surface-sub)]"
+                        fallback={
+                          <span className="w-9 h-9 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] text-xs font-extrabold inline-flex items-center justify-center">
+                            {getInitials(safeName)}
+                          </span>
+                        }
+                      />
+                      {isActiveMember && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#10B981] ring-2 ring-[var(--surface-1)]"
+                        />
                       )}
                     </div>
-                    <p className="text-[10.5px] font-bold text-[var(--accent-royal)] tabular-nums truncate">
-                      {rank ? `#${rank} · ` : ''}
-                      {isMod ? 'Mod Kelas' : `Lv.${progress.tier.level} ${progress.tier.label}`} ·{' '}
-                      {safePoints}p
-                    </p>
-                  </div>
-                </div>
 
-                <div className="pt-2.5 grid grid-cols-3 gap-1.5 text-center">
-                  <div className="rounded-lg bg-[var(--surface-sub)] border border-[var(--border-widget)] py-1.5 px-1">
-                    <MessagesSquare className="w-3 h-3 mx-auto text-[var(--accent-cyan)] mb-0.5" />
-                    <p className="text-xs font-black text-[var(--text-primary)] tabular-nums leading-none">
-                      {Math.max(0, Number(threadsCount) || 0)}
-                    </p>
-                    <p className="text-[9px] text-[var(--text-muted)] mt-0.5">Diskusi</p>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1 min-w-0">
+                        <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+                          {safeName}
+                        </p>
+                        {isMod && (
+                          <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-danger-text)] shrink-0" />
+                        )}
+                      </div>
+                      <p className="text-[10.5px] font-bold text-[var(--accent-royal)] tabular-nums truncate">
+                        {rank ? `#${rank} · ` : ''}
+                        {isMod ? 'Mod Kelas' : `Lv.${progress.tier.level} ${progress.tier.label}`} ·{' '}
+                        {safePoints}p
+                      </p>
+                    </div>
                   </div>
-                  <div className="rounded-lg bg-[var(--surface-sub)] border border-[var(--border-widget)] py-1.5 px-1">
-                    <MessageSquare className="w-3 h-3 mx-auto text-[var(--accent-indigo)] mb-0.5" />
-                    <p className="text-xs font-black text-[var(--text-primary)] tabular-nums leading-none">
-                      {Math.max(0, Number(repliesCount) || 0)}
-                    </p>
-                    <p className="text-[9px] text-[var(--text-muted)] mt-0.5">Balasan</p>
+
+                  <div className="pt-2.5 grid grid-cols-3 gap-1.5 text-center">
+                    <div className="rounded-lg bg-[var(--surface-sub)] border border-[var(--border-widget)] py-1.5 px-1">
+                      <MessagesSquare className="w-3 h-3 mx-auto text-[var(--accent-cyan)] mb-0.5" />
+                      <p className="text-xs font-black text-[var(--text-primary)] tabular-nums leading-none">
+                        {Math.max(0, Number(threadsCount) || 0)}
+                      </p>
+                      <p className="text-[9px] text-[var(--text-muted)] mt-0.5">Diskusi</p>
+                    </div>
+                    <div className="rounded-lg bg-[var(--surface-sub)] border border-[var(--border-widget)] py-1.5 px-1">
+                      <MessageSquare className="w-3 h-3 mx-auto text-[var(--accent-indigo)] mb-0.5" />
+                      <p className="text-xs font-black text-[var(--text-primary)] tabular-nums leading-none">
+                        {Math.max(0, Number(repliesCount) || 0)}
+                      </p>
+                      <p className="text-[9px] text-[var(--text-muted)] mt-0.5">Balasan</p>
+                    </div>
+                    <div className="rounded-lg bg-[var(--surface-sub)] border border-[var(--border-widget)] py-1.5 px-1">
+                      <CheckCircle2 className="w-3 h-3 mx-auto text-[var(--status-success-text)] mb-0.5" />
+                      <p className="text-xs font-black text-[var(--text-primary)] tabular-nums leading-none">
+                        {Math.max(0, Number(solvedCount) || 0)}
+                      </p>
+                      <p className="text-[9px] text-[var(--text-muted)] mt-0.5">Solusi</p>
+                    </div>
                   </div>
-                  <div className="rounded-lg bg-[var(--surface-sub)] border border-[var(--border-widget)] py-1.5 px-1">
-                    <CheckCircle2 className="w-3 h-3 mx-auto text-[var(--status-success-text)] mb-0.5" />
-                    <p className="text-xs font-black text-[var(--text-primary)] tabular-nums leading-none">
-                      {Math.max(0, Number(solvedCount) || 0)}
-                    </p>
-                    <p className="text-[9px] text-[var(--text-muted)] mt-0.5">Solusi</p>
-                  </div>
-                </div>
-              </>
-            )}
+                </>
+              )}
+            </div>
           </div>,
           document.body
         )}

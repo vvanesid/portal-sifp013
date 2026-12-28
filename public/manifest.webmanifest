@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Portal SIFP013 — SI UNPAM",
-  "short_name": "SIFP013",
-  "description": "Jadwal, tugas, forum, dan info resmi kelas SIFP013 SI UNPAM.",
+  "name": "Portal 04SIFP013 — SI UNPAM",
+  "short_name": "04SIFP013",
+  "description": "Portal informasi kelas 04SIFP013 Sistem Informasi: jadwal kuliah, daftar tugas, pengumuman kelas, dan agenda seminar.",
   "lang": "id-ID",
   "dir": "ltr",
   "start_url": "/#beranda",
@@ -63,7 +63,7 @@
     {
       "name": "Forum Diskusi",
       "short_name": "Forum",
-      "description": "Buka ruang diskusi anggota kelas SIFP013.",
+      "description": "Buka ruang diskusi anggota kelas 04SIFP013.",
       "url": "/#forum",
       "icons": [
         {

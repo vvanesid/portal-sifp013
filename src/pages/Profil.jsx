@@ -29,6 +29,7 @@ import {
   sanitizePlainText,
   savePendingPostLoginRoute,
   triggerHaptic,
+  validateStrongPassword,
   writeSecureStorageJson,
 } from '../utils/portalUtils';
 import {
@@ -98,20 +99,35 @@ const PROFIL_SELECT_COLUMNS =
 const SAFE_EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-const WEAK_PASSWORDS = new Set([
-  '12345678',
-  '123456789',
-  '1234567890',
-  'password',
-  'password1',
-  'password123',
-  'qwerty123',
-  'admin123',
-  'unpam123',
-  'sifp013',
-  '03sifp013',
-  '04sifp013',
-]);
+const STRENGTH_SEGMENT_COLORS = [
+  'bg-[#F43F5E]',
+  'bg-[#F59E0B]',
+  'bg-[#06B6D4]',
+  'bg-[#10B981]',
+];
+
+function clearSwAndBadgeSafe() {
+  if (typeof window !== 'undefined') {
+    try {
+      if (typeof window.__SIFP013_SW__?.clearUserCaches === 'function') {
+        void window.__SIFP013_SW__.clearUserCaches();
+      } else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.controller?.postMessage({ type: 'CLEAR_USER_CACHES' });
+      }
+    } catch {
+      // Abaikan jika SW tidak aktif
+    }
+  }
+  if (typeof navigator !== 'undefined') {
+    try {
+      if (typeof navigator.clearAppBadge === 'function') {
+        navigator.clearAppBadge().catch(() => {});
+      }
+    } catch {
+      // Abaikan jika App Badging API tidak didukung
+    }
+  }
+}
 
 function readHapticPreference() {
   if (typeof window === 'undefined') return true;
@@ -194,66 +210,6 @@ function normalizeProfilRecord(row) {
       typeof row.userId === 'string'
         ? sanitizePlainText(row.userId, { maxLen: 64, preserveNewlines: false })
         : null,
-  };
-}
-
-function evaluatePasswordStrength(pass) {
-  const checks = {
-    minLen: pass.length >= 8,
-    mixedCase: /[A-Z]/.test(pass) && /[a-z]/.test(pass),
-    number: /\d/.test(pass),
-    symbol: /[^A-Za-z0-9]/.test(pass),
-  };
-
-  if (!pass) {
-    return {
-      score: 0,
-      label: '',
-      color: 'bg-[var(--bg-muted)]',
-      textColor: 'text-[var(--text-muted)]',
-      checks,
-    };
-  }
-
-  let score = 0;
-  if (checks.minLen) score += 1;
-  if (checks.mixedCase) score += 1;
-  if (checks.number) score += 1;
-  if (checks.symbol) score += 1;
-
-  if (pass.length < 8) {
-    return {
-      score: 1,
-      label: 'Min. 8 Karakter',
-      color: 'bg-[#E11D48] dark:bg-[#FB7185]',
-      textColor: 'text-[var(--status-danger-text)]',
-      checks,
-    };
-  }
-  if (score <= 2) {
-    return {
-      score: 1,
-      label: 'Lemah',
-      color: 'bg-[#E11D48] dark:bg-[#FB7185]',
-      textColor: 'text-[var(--status-danger-text)]',
-      checks,
-    };
-  }
-  if (score === 3) {
-    return {
-      score: 2,
-      label: 'Sedang',
-      color: 'bg-[#D97706] dark:bg-[#FBBF24]',
-      textColor: 'text-[var(--status-warning-text)]',
-      checks,
-    };
-  }
-  return {
-    score: 3,
-    label: 'Kuat',
-    color: 'bg-[#059669] dark:bg-[#34D399]',
-    textColor: 'text-[var(--status-success-text)]',
-    checks,
   };
 }
 
@@ -616,30 +572,58 @@ const StudentIdCard = memo(function StudentIdCard({
   hasProfileChanges,
   uploadingAvatar,
   exportingCard,
+  exportSuccess,
   copiedField,
   onPickAvatar,
   onExportPng,
   onCopyText,
 }) {
   const cardRef = useRef(null);
+  const tiltRafRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (tiltRafRef.current !== null) {
+        window.cancelAnimationFrame(tiltRafRef.current);
+      }
+    };
+  }, []);
 
   const handleCardPointerMove = useCallback((e) => {
     if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    const el = cardRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const px = (e.clientX - rect.left) / rect.width;
-    const py = (e.clientY - rect.top) / rect.height;
-    const rotY = (px - 0.5) * 6;
-    const rotX = (0.5 - py) * 5;
-    el.style.transform = `rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`;
-    el.style.setProperty('--holo-x', `${Math.round(px * 100)}%`);
-    el.style.setProperty('--holo-y', `${Math.round(py * 100)}%`);
+    if (
+      typeof window === 'undefined' ||
+      !window.matchMedia?.('(hover: hover) and (pointer: fine)').matches ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+
+    const clientX = e.clientX;
+    const clientY = e.clientY;
+
+    if (tiltRafRef.current !== null) return;
+    tiltRafRef.current = window.requestAnimationFrame(() => {
+      tiltRafRef.current = null;
+      const el = cardRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const px = (clientX - rect.left) / rect.width;
+      const py = (clientY - rect.top) / rect.height;
+      const rotY = Math.max(-6, Math.min(6, (px - 0.5) * 10));
+      const rotX = Math.max(-5, Math.min(5, (0.5 - py) * 9));
+      el.style.transform = `rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`;
+      el.style.setProperty('--holo-x', `${Math.round(px * 100)}%`);
+      el.style.setProperty('--holo-y', `${Math.round(py * 100)}%`);
+    });
   }, []);
 
   const handleCardPointerLeave = useCallback(() => {
+    if (tiltRafRef.current !== null) {
+      window.cancelAnimationFrame(tiltRafRef.current);
+      tiltRafRef.current = null;
+    }
     const el = cardRef.current;
     if (!el) return;
     el.style.transform = 'rotateX(0deg) rotateY(0deg)';
@@ -688,6 +672,8 @@ const StudentIdCard = memo(function StudentIdCard({
               >
                 {exportingCard ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : exportSuccess ? (
+                  <Check className="w-3.5 h-3.5 text-[#34D399] btn-morph-check" />
                 ) : (
                   <Download className="w-3.5 h-3.5" />
                 )}
@@ -1355,6 +1341,7 @@ function ProfilContent({
     likesCount: 0,
   });
   const [exportingCard, setExportingCard] = useState(false);
+  const [exportSuccess, setExportSuccess] = useState(false);
 
   // Preferensi Haptic Micro-Feedback (localStorage)
   const [hapticEnabled, setHapticEnabled] = useState(() => readHapticPreference());
@@ -1394,6 +1381,7 @@ function ProfilContent({
   const isMountedRef = useRef(true);
   const fetchSeqRef = useRef(0);
   const copyTimerRef = useRef(null);
+  const exportTimerRef = useRef(null);
   const savingProfilRef = useRef(false);
   const uploadingAvatarRef = useRef(false);
   const otpActionRef = useRef(false);
@@ -1404,6 +1392,7 @@ function ProfilContent({
     return () => {
       isMountedRef.current = false;
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (exportTimerRef.current) window.clearTimeout(exportTimerRef.current);
       if (cropSourceUrlRef.current) {
         URL.revokeObjectURL(cropSourceUrlRef.current);
         cropSourceUrlRef.current = '';
@@ -1965,6 +1954,15 @@ function ProfilContent({
     }
   };
 
+  const passwordPolicy = useMemo(
+    () =>
+      validateStrongPassword(passwordBaru, {
+        nim: profil?.nim || '',
+        username: profil?.username || normalizedEmail.split('@')[0] || '',
+      }),
+    [passwordBaru, profil?.nim, profil?.username, normalizedEmail]
+  );
+
   const triggerSendOtp = async () => {
     if (otpActionRef.current) return;
     if (!isOnline) {
@@ -2004,26 +2002,19 @@ function ProfilContent({
     }
 
     if (isPassChanged) {
-      if (cleanPass.length < 8) {
-        notify('Sandi minimal 8 karakter.', 'error');
-        return;
-      }
-      if (!/[A-Za-z]/.test(cleanPass) || !/\d/.test(cleanPass)) {
-        notify('Sandi wajib kombinasi huruf & angka.', 'error');
-        return;
-      }
-      const lowerPass = cleanPass.toLowerCase();
-      if (WEAK_PASSWORDS.has(lowerPass)) {
-        notify('Sandi terlalu umum.', 'error');
-        return;
-      }
-      const emailPrefix = normalizedEmail.split('@')[0] || '';
-      const nimStr = String(profil?.nim || '').toLowerCase();
-      if (
-        (emailPrefix.length >= 4 && lowerPass.includes(emailPrefix)) ||
-        (nimStr.length >= 4 && lowerPass.includes(nimStr))
-      ) {
-        notify('Sandi dilarang memuat NIM/username.', 'error');
+      const checkPolicy = validateStrongPassword(cleanPass, {
+        nim: profil?.nim || '',
+        username: profil?.username || normalizedEmail.split('@')[0] || '',
+      });
+      if (!checkPolicy?.valid) {
+        notify(
+          checkPolicy?.label === 'Terlalu umum'
+            ? 'Sandi terlalu umum.'
+            : checkPolicy?.label === 'Hindari NIM/username'
+            ? 'Sandi dilarang memuat NIM/username.'
+            : 'Sandi min. 8 karakter kombinasi huruf & angka.',
+          'error'
+        );
         return;
       }
       if (cleanPass !== konfirmasiPassword.trim()) {
@@ -2148,6 +2139,7 @@ function ProfilContent({
 
       if (isPassChanged) {
         clearPortalSensitiveStorage();
+        clearSwAndBadgeSafe();
 
         const logoutMsg = `Sandi diperbarui. Masuk ulang.${emailNotice}`;
         if (onPasswordChanged) {
@@ -2205,7 +2197,6 @@ function ProfilContent({
     (resolvedIsAdmin ? `Administrator ${PORTAL_IDENTITY.classSuffix}` : emailFallbackName);
   const previewName = nickname.trim() || namaAsli;
   const isVerifiedIdentity = Boolean(resolvedIsAdmin || profil?.userId);
-  const passStrength = evaluatePasswordStrength(passwordBaru);
   const isPasswordMismatch =
     Boolean(passwordBaru) &&
     Boolean(konfirmasiPassword) &&
@@ -2247,7 +2238,14 @@ function ProfilContent({
         tierLabel: resolvedIsAdmin ? 'Moderator' : progress.tier.label,
         points: contribStats.points,
       });
-      if (ok) notify('Kartu ID PNG diunduh.', 'sukses');
+      if (ok && isMountedRef.current) {
+        setExportSuccess(true);
+        if (exportTimerRef.current) window.clearTimeout(exportTimerRef.current);
+        exportTimerRef.current = window.setTimeout(() => {
+          if (isMountedRef.current) setExportSuccess(false);
+        }, 1200);
+        notify('Kartu ID PNG diunduh.', 'sukses');
+      }
     } catch {
       notify('Gagal mengekspor Kartu ID.', 'error');
     } finally {
@@ -2256,7 +2254,7 @@ function ProfilContent({
   };
 
   return (
-    <div className="max-w-2xl mx-auto space-y-5 animate-fade-in">
+    <div className="max-w-2xl mx-auto space-y-5 skeleton-handoff">
       <div className="surface-widget rounded-2xl overflow-hidden">
         <div
           aria-hidden="true"
@@ -2361,6 +2359,7 @@ function ProfilContent({
                 hasProfileChanges={hasProfileChanges}
                 uploadingAvatar={uploadingAvatar}
                 exportingCard={exportingCard}
+                exportSuccess={exportSuccess}
                 copiedField={copiedField}
                 onPickAvatar={handleTriggerPickAvatar}
                 onExportPng={handleExportCardPng}
@@ -2682,10 +2681,10 @@ function ProfilContent({
                   }`}
                 >
                   <span
+                    key={hapticEnabled ? 'haptic-on' : 'haptic-off'}
                     aria-hidden="true"
-                    className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform duration-150 ${
-                      hapticEnabled ? 'translate-x-6' : 'translate-x-1'
-                    }`}
+                    style={{ '--toggle-x': hapticEnabled ? '1.5rem' : '0.25rem' }}
+                    className="toggle-squash-thumb toggle-squash-active inline-block h-5 w-5 rounded-full bg-white shadow"
                   />
                 </button>
               </div>
@@ -2730,13 +2729,20 @@ function ProfilContent({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label
-                      htmlFor={newPassFieldId}
-                      className="text-xs font-extrabold text-[var(--text-secondary)] mb-1 flex items-center gap-1.5"
-                    >
-                      <Lock className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                      <span>Sandi Baru</span>
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label
+                        htmlFor={newPassFieldId}
+                        className="text-xs font-extrabold text-[var(--text-secondary)] flex items-center gap-1.5"
+                      >
+                        <Lock className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                        <span>Sandi Baru</span>
+                      </label>
+                      {passwordPolicy && (
+                        <span className={`text-[10px] font-extrabold ${passwordPolicy.textCls}`}>
+                          {passwordPolicy.label}
+                        </span>
+                      )}
+                    </div>
                     <div className="relative">
                       <input
                         id={newPassFieldId}
@@ -2759,29 +2765,29 @@ function ProfilContent({
                       </button>
                     </div>
 
-                    {passwordBaru && (
+                    {passwordPolicy && (
                       <div className="mt-2 space-y-1.5">
-                        <div className="grid grid-cols-3 gap-1">
-                          {[1, 2, 3].map((step) => (
-                            <div
-                              key={step}
-                              className={`h-1 rounded-full transition-colors duration-150 ${
-                                passStrength.score >= step
-                                  ? passStrength.color
-                                  : 'bg-[var(--bg-muted)]'
+                        <div
+                          className="grid grid-cols-4 gap-1"
+                          role="progressbar"
+                          aria-valuenow={passwordPolicy.level}
+                          aria-valuemin={0}
+                          aria-valuemax={4}
+                          aria-label="Kekuatan sandi baru"
+                        >
+                          {STRENGTH_SEGMENT_COLORS.map((colorCls, idx) => (
+                            <span
+                              key={colorCls}
+                              className={`h-1.5 rounded-full transition-colors duration-150 ${
+                                idx < passwordPolicy.level ? colorCls : 'bg-[var(--bg-muted)]'
                               }`}
                             />
                           ))}
                         </div>
-                        <span
-                          className={`text-[10.5px] font-extrabold block ${passStrength.textColor}`}
-                        >
-                          {passStrength.label}
-                        </span>
                         <div className="flex flex-wrap gap-1 text-[10px]">
                           <span
                             className={`px-2 py-0.5 rounded-full font-bold ${
-                              passStrength.checks.minLen
+                              passwordPolicy.checks.minLen
                                 ? 'badge-success'
                                 : 'bg-[var(--surface-sub)] border border-[var(--border-widget)] text-[var(--text-muted)]'
                             }`}
@@ -2790,21 +2796,30 @@ function ProfilContent({
                           </span>
                           <span
                             className={`px-2 py-0.5 rounded-full font-bold ${
-                              passStrength.checks.mixedCase
+                              passwordPolicy.checks.hasLetter
                                 ? 'badge-success'
                                 : 'bg-[var(--surface-sub)] border border-[var(--border-widget)] text-[var(--text-muted)]'
                             }`}
                           >
-                            Huruf Besar/Kecil
+                            Huruf
                           </span>
                           <span
                             className={`px-2 py-0.5 rounded-full font-bold ${
-                              passStrength.checks.number
+                              passwordPolicy.checks.hasNumber
                                 ? 'badge-success'
                                 : 'bg-[var(--surface-sub)] border border-[var(--border-widget)] text-[var(--text-muted)]'
                             }`}
                           >
                             Angka
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-bold ${
+                              passwordPolicy.checks.hasUpperOrSymbol
+                                ? 'badge-success'
+                                : 'bg-[var(--surface-sub)] border border-[var(--border-widget)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            Kapital / Simbol
                           </span>
                         </div>
                       </div>

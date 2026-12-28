@@ -50,9 +50,10 @@
         --shadow-widget: 0 12px 28px -8px rgba(15, 23, 42, 0.12);
         --text-primary: #0F172A;
         --text-secondary: #475569;
-        --text-muted: #64748B;
+        --text-muted: #52627A;
         --accent-royal: #2563EB;
         --accent-cyan: #0284C7;
+        --glow-focus: 0 0 0 3px rgba(37, 99, 235, 0.20);
         --btn-primary-bg: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
         --btn-primary-hover: linear-gradient(135deg, #3B82F6 0%, #2563EB 100%);
         --btn-primary-border: #1D4ED8;
@@ -80,9 +81,10 @@
           --shadow-widget: 0 20px 44px -12px rgba(2, 6, 23, 0.76);
           --text-primary: #F8FAFC;
           --text-secondary: #CBD5E1;
-          --text-muted: #94A3B8;
+          --text-muted: #9FB0C7;
           --accent-royal: #3B82F6;
           --accent-cyan: #38BDF8;
+          --glow-focus: 0 0 0 3px rgba(56, 189, 248, 0.30);
           --btn-primary-bg: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
           --btn-primary-hover: linear-gradient(135deg, #3B82F6 0%, #2563EB 100%);
           --btn-primary-border: #60A5FA;
@@ -111,9 +113,10 @@
         --shadow-widget: 0 20px 44px -12px rgba(2, 6, 23, 0.76);
         --text-primary: #F8FAFC;
         --text-secondary: #CBD5E1;
-        --text-muted: #94A3B8;
+        --text-muted: #9FB0C7;
         --accent-royal: #3B82F6;
         --accent-cyan: #38BDF8;
+        --glow-focus: 0 0 0 3px rgba(56, 189, 248, 0.30);
         --btn-primary-bg: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
         --btn-primary-hover: linear-gradient(135deg, #3B82F6 0%, #2563EB 100%);
         --btn-primary-border: #60A5FA;
@@ -389,6 +392,7 @@
       .btn-primary:focus-visible {
         outline: 2px solid var(--accent-royal);
         outline-offset: 2px;
+        box-shadow: var(--glow-focus);
       }
 
       .footer-meta {

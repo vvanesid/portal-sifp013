@@ -7,9 +7,14 @@ import {
   createDebouncedFn,
   emitPortalEvent,
   evaluateRouteAccess,
+  evaluateSemesterLifecycle,
+  getActiveTimeBoundedNotices,
+  getUpcomingAcademicMilestones,
   mergeRandomizerHistoryList,
   normalizeEmail,
+  normalizeKalenderAkademikConfig,
   normalizeRandomizerRecord,
+  normalizeSemesterJadwalConfig,
   onPortalEvent,
   readSecureStorageJson,
   readStorageJson,
@@ -46,6 +51,11 @@ const DEFAULT_SEMESTER_LIST = Array.from(
   { length: DEFAULT_ACTIVE_SEMESTER },
   (_, idx) => idx + 1
 );
+const DEFAULT_SEMESTER_CONFIG = normalizeSemesterJadwalConfig({
+  list: DEFAULT_SEMESTER_LIST,
+  aktif: DEFAULT_ACTIVE_SEMESTER,
+});
+const DEFAULT_KALENDER_CONFIG = normalizeKalenderAkademikConfig(null);
 
 const ADMIN_EMAIL = normalizeEmail(
   import.meta.env?.VITE_ADMIN_EMAIL || 'admin@sifp013.com'
@@ -56,7 +66,7 @@ const UUID_PATTERN =
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const MAHASISWA_SELECT_COLUMNS =
-  'id, no, nim, nama, userId, username, email, nickname, avatar_url, verified_at';
+  'id, no, nim, nama, userId, username, email, nickname, avatar_url';
 const TUGAS_SELECT_COLUMNS =
   'id, semester, matkul, judul, deskripsi, deadline, link_kumpul, created_at, kategori, label, tanggal_mulai, jenis_kumpul';
 const RANDOMIZER_SELECT_COLUMNS = 'id, judul, groups, created_at';
@@ -71,18 +81,6 @@ const DEFAULT_FITUR_FLAGS = {
 };
 
 const PortalContext = createContext(null);
-
-function sanitizeSemesterList(rawList) {
-  if (!Array.isArray(rawList)) return [...DEFAULT_SEMESTER_LIST];
-  const valid = Array.from(
-    new Set(
-      rawList
-        .map((n) => Number(n))
-        .filter((n) => Number.isInteger(n) && n >= 1 && n <= 14)
-    )
-  ).sort((a, b) => a - b);
-  return valid.length > 0 ? valid : [...DEFAULT_SEMESTER_LIST];
-}
 
 function sanitizeMahasiswaRecord(row) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
@@ -100,7 +98,9 @@ function sanitizeMahasiswaRecord(row) {
     nickname: sanitizePlainText(row.nickname, { maxLen: 60, preserveNewlines: false }),
     email,
     avatar_url: row.avatar_url ? sanitizeAvatarUrl(row.avatar_url) || null : null,
-    verified_at: typeof row.verified_at === 'string' ? row.verified_at : null,
+    ...(row.verified_at !== undefined
+      ? { verified_at: typeof row.verified_at === 'string' ? row.verified_at : null }
+      : {}),
     ...(row.jabatan !== undefined
       ? { jabatan: sanitizePlainText(row.jabatan, { maxLen: 80, preserveNewlines: false }) }
       : {}),
@@ -358,12 +358,10 @@ function readGlobalCache(allowMahasiswa = false) {
   const raw = currentRaw || legacyRaw;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
 
-  const daftarSemester = sanitizeSemesterList(raw.daftarSemester);
-  const parsedAktif = Number(raw.aktifSmt);
-  const aktifSmt =
-    Number.isInteger(parsedAktif) && parsedAktif >= 1 && parsedAktif <= 14
-      ? parsedAktif
-      : daftarSemester[daftarSemester.length - 1] || DEFAULT_ACTIVE_SEMESTER;
+  const semesterConfig = normalizeSemesterJadwalConfig(
+    raw.semesterConfig || { list: raw.daftarSemester, aktif: raw.aktifSmt }
+  );
+  const kalenderAkademik = normalizeKalenderAkademikConfig(raw.kalenderAkademik);
 
   const safeMhsList =
     allowMahasiswa && Array.isArray(raw.mahasiswaList)
@@ -386,8 +384,10 @@ function readGlobalCache(allowMahasiswa = false) {
   }
 
   return {
-    daftarSemester,
-    aktifSmt,
+    daftarSemester: semesterConfig.list,
+    aktifSmt: semesterConfig.aktif,
+    semesterConfig,
+    kalenderAkademik,
     matkulList: Array.isArray(raw.matkulList) ? raw.matkulList : [],
     mahasiswaList: safeMhsList,
     tugasList: cachedTugasList,
@@ -474,10 +474,18 @@ export function PortalProvider({
 
   const [initial] = useState(() => readGlobalCache(isLoggedIn));
 
-  const [daftarSemester, setDaftarSemester] = useState(
-    initial?.daftarSemester || [...DEFAULT_SEMESTER_LIST]
+  const [semesterConfig, setSemesterConfig] = useState(
+    () => initial?.semesterConfig || DEFAULT_SEMESTER_CONFIG
   );
-  const [aktifSmt, setAktifSmt] = useState(initial?.aktifSmt || DEFAULT_ACTIVE_SEMESTER);
+  const [kalenderAkademik, setKalenderAkademik] = useState(
+    () => initial?.kalenderAkademik || DEFAULT_KALENDER_CONFIG
+  );
+  const [daftarSemester, setDaftarSemester] = useState(
+    () => initial?.daftarSemester || [...DEFAULT_SEMESTER_LIST]
+  );
+  const [aktifSmt, setAktifSmt] = useState(
+    () => initial?.aktifSmt || DEFAULT_ACTIVE_SEMESTER
+  );
   const [matkulList, setMatkulList] = useState(initial?.matkulList || []);
   const [mahasiswaList, setMahasiswaList] = useState(initial?.mahasiswaList || []);
   const [mahasiswaMap, setMahasiswaMap] = useState(() =>
@@ -520,6 +528,8 @@ export function PortalProvider({
   const latestSnapshotRef = useRef({
     daftarSemester: initial?.daftarSemester || [...DEFAULT_SEMESTER_LIST],
     aktifSmt: initial?.aktifSmt || DEFAULT_ACTIVE_SEMESTER,
+    semesterConfig: initial?.semesterConfig || DEFAULT_SEMESTER_CONFIG,
+    kalenderAkademik: initial?.kalenderAkademik || DEFAULT_KALENDER_CONFIG,
     matkulList: initial?.matkulList || [],
     mahasiswaList: initial?.mahasiswaList || [],
     mahasiswaMap: buildMahasiswaMap(initial?.mahasiswaList || []),
@@ -545,7 +555,7 @@ export function PortalProvider({
     uiHandlersRef.current = uiHandlers;
   }, [uiHandlers]);
 
-  // Ticker ringan 60 detik untuk memutakhirkan hitung mundur & status mendesak tugas aktif
+  // Ticker ringan 60 detik untuk memutakhirkan hitung mundur tugas, notice, kalender & mode libur
   useEffect(() => {
     const tick = () => {
       if (!document.hidden) setNowMs(Date.now());
@@ -568,6 +578,8 @@ export function PortalProvider({
     writeSecureStorageJson(GLOBAL_CACHE_KEY, {
       daftarSemester: snap.daftarSemester,
       aktifSmt: snap.aktifSmt,
+      semesterConfig: snap.semesterConfig,
+      kalenderAkademik: snap.kalenderAkademik,
       matkulList: snap.matkulList,
       mahasiswaList: safeList,
       tugasList: snap.tugasList,
@@ -897,7 +909,7 @@ export function PortalProvider({
             supabase
               .from('pengaturan')
               .select('id, data')
-              .in('id', ['semester_jadwal', 'fitur_kelas'])
+              .in('id', ['semester_jadwal', 'fitur_kelas', 'kalender_akademik'])
           ),
           withTransientRetry(() =>
             supabase
@@ -947,15 +959,16 @@ export function PortalProvider({
             : null;
         const setRes = pengaturanRows?.find((r) => r?.id === 'semester_jadwal');
         const fiturRes = pengaturanRows?.find((r) => r?.id === 'fitur_kelas');
+        const kalenderRes = pengaturanRows?.find((r) => r?.id === 'kalender_akademik');
 
-        const nextSmtList = pengaturanRows
-          ? sanitizeSemesterList(setRes?.data?.list)
-          : prevSnap.daftarSemester;
-        const nextAktifSmt = pengaturanRows
-          ? Number(setRes?.data?.aktif) ||
-            nextSmtList[nextSmtList.length - 1] ||
-            DEFAULT_ACTIVE_SEMESTER
-          : prevSnap.aktifSmt;
+        const nextSemesterConfig = pengaturanRows
+          ? normalizeSemesterJadwalConfig(setRes?.data)
+          : prevSnap.semesterConfig;
+        const nextKalenderAkademik = pengaturanRows
+          ? normalizeKalenderAkademikConfig(kalenderRes?.data)
+          : prevSnap.kalenderAkademik;
+        const nextSmtList = nextSemesterConfig.list;
+        const nextAktifSmt = nextSemesterConfig.aktif;
 
         const nextMatkul =
           !matkulOutcome?.error && Array.isArray(matkulOutcome?.data)
@@ -1009,6 +1022,8 @@ export function PortalProvider({
         const nextSnap = {
           daftarSemester: nextSmtList,
           aktifSmt: nextAktifSmt,
+          semesterConfig: nextSemesterConfig,
+          kalenderAkademik: nextKalenderAkademik,
           matkulList: nextMatkul,
           mahasiswaList: nextMhsList,
           mahasiswaMap: nextMhsMap,
@@ -1019,6 +1034,8 @@ export function PortalProvider({
         latestSnapshotRef.current = nextSnap;
         if (hasFreshRandomizer) hasLoadedRandomizerRef.current = true;
 
+        setSemesterConfig(nextSemesterConfig);
+        setKalenderAkademik(nextKalenderAkademik);
         setDaftarSemester(nextSmtList);
         setAktifSmt(nextAktifSmt);
         setMatkulList(nextMatkul);
@@ -1420,6 +1437,7 @@ export function PortalProvider({
     const unsubAnggota = onPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED, debouncedRefresh);
     const unsubFitur = onPortalEvent(PORTAL_EVENTS.FITUR_UPDATED, debouncedRefresh);
     const unsubPengumuman = onPortalEvent(PORTAL_EVENTS.PENGUMUMAN_UPDATED, debouncedRefresh);
+    const unsubKalender = onPortalEvent(PORTAL_EVENTS.KALENDER_UPDATED, debouncedRefresh);
     const unsubTugas = onPortalEvent(PORTAL_EVENTS.TUGAS_UPDATED, handleTaskStatusChanged);
     const unsubAkademik = onPortalEvent(
       PORTAL_EVENTS.AKADEMIK_UPDATED || 'sifp013-akademik-updated',
@@ -1438,6 +1456,8 @@ export function PortalProvider({
           latestSnapshotRef.current = {
             daftarSemester: synced.daftarSemester,
             aktifSmt: synced.aktifSmt,
+            semesterConfig: synced.semesterConfig,
+            kalenderAkademik: synced.kalenderAkademik,
             matkulList: synced.matkulList,
             mahasiswaList: synced.mahasiswaList,
             mahasiswaMap: syncedMap,
@@ -1445,6 +1465,8 @@ export function PortalProvider({
             randomizerHistory: syncedRandomizer,
             fiturKelas: synced.fiturKelas,
           };
+          setSemesterConfig(synced.semesterConfig);
+          setKalenderAkademik(synced.kalenderAkademik);
           setDaftarSemester(synced.daftarSemester);
           setAktifSmt(synced.aktifSmt);
           setMatkulList(synced.matkulList);
@@ -1511,6 +1533,7 @@ export function PortalProvider({
       unsubAnggota();
       unsubFitur();
       unsubPengumuman();
+      unsubKalender();
       unsubTugas();
       unsubAkademik();
       window.removeEventListener('storage', handleStorageSync);
@@ -1584,6 +1607,22 @@ export function PortalProvider({
       urgentTugasCount: urgent,
     };
   }, [tugasList, aktifSmt, doneTugasIds, nowMs]);
+
+  // Evaluasi real-time Mode Libur Semester, Time-Bounded Notice & Kalender Akademik (WIB)
+  const semesterLifecycle = useMemo(
+    () => evaluateSemesterLifecycle(semesterConfig, aktifSmt, nowMs),
+    [semesterConfig, aktifSmt, nowMs]
+  );
+
+  const activeNotices = useMemo(
+    () => getActiveTimeBoundedNotices(kalenderAkademik, nowMs),
+    [kalenderAkademik, nowMs]
+  );
+
+  const academicMilestones = useMemo(
+    () => getUpcomingAcademicMilestones(kalenderAkademik, aktifSmt, nowMs),
+    [kalenderAkademik, aktifSmt, nowMs]
+  );
 
   const isFiturAktif = useCallback(
     (kode) => {
@@ -1739,6 +1778,11 @@ export function PortalProvider({
       userId: effectiveUserId,
       daftarSemester,
       aktifSmt,
+      semesterConfig,
+      semesterLifecycle,
+      kalenderAkademik,
+      activeNotices,
+      academicMilestones,
       matkulList,
       mahasiswaList: visibleMahasiswaList,
       mahasiswaMap: visibleMahasiswaMap,
@@ -1772,6 +1816,11 @@ export function PortalProvider({
       effectiveUserId,
       daftarSemester,
       aktifSmt,
+      semesterConfig,
+      semesterLifecycle,
+      kalenderAkademik,
+      activeNotices,
+      academicMilestones,
       matkulList,
       visibleMahasiswaList,
       visibleMahasiswaMap,

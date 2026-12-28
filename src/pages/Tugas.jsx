@@ -20,6 +20,7 @@ import {
 } from '../utils/portalUtils';
 import {
   AlertTriangle,
+  BookOpen,
   CalendarPlus,
   Check,
   CheckCircle2,
@@ -28,6 +29,9 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  Layers,
+  List,
+  PlayCircle,
   RefreshCw,
   Search,
   User,
@@ -64,8 +68,33 @@ function getScopedStorageKeys(userEmail) {
   return {
     cacheKey: `sifp013_tugas_cache_v3_${scope}`,
     doneMapKey: `sifp013_tugas_done_v3_${scope}`,
+    inProgressKey: `sifp013_tugas_inprogress_v1_${scope}`,
     legacyDoneIdsKey: cleanEmail ? `tugas_done_${cleanEmail}` : 'tugas_done_guest',
   };
+}
+
+function readInProgressIds(storageKey) {
+  const raw = readStorageJson(storageKey, []);
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(
+      raw
+        .map((id) => String(id ?? '').trim())
+        .filter((id) => id && !FORBIDDEN_KEYS.has(id))
+    )
+  );
+}
+
+function writeInProgressIds(storageKey, ids) {
+  const clean = Array.from(
+    new Set(
+      (Array.isArray(ids) ? ids : [])
+        .map((id) => String(id ?? '').trim())
+        .filter((id) => id && !FORBIDDEN_KEYS.has(id))
+    )
+  );
+  writeStorageJson(storageKey, clean);
+  return clean;
 }
 
 function parseValidDate(rawDate) {
@@ -496,7 +525,7 @@ export default function Tugas({
   const aktifSmt = Number(portalCtx?.aktifSmt) || null;
   const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt || PORTAL_IDENTITY.activeSemester);
 
-  const { cacheKey, doneMapKey, legacyDoneIdsKey } = useMemo(
+  const { cacheKey, doneMapKey, inProgressKey, legacyDoneIdsKey } = useMemo(
     () => getScopedStorageKeys(activeUserEmail),
     [activeUserEmail]
   );
@@ -508,6 +537,7 @@ export default function Tugas({
   const [doneMap, setDoneMap] = useState(() =>
     readScopedDoneMap(doneMapKey, legacyDoneIdsKey)
   );
+  const [inProgressIds, setInProgressIds] = useState(() => readInProgressIds(inProgressKey));
   const [loading, setLoading] = useState(
     () => readTugasCache(cacheKey).length === 0 && isSupabaseConfigured
   );
@@ -515,6 +545,7 @@ export default function Tugas({
 
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [matkulFilter, setMatkulFilter] = useState('ALL');
+  const [viewMode, setViewMode] = useState('list');
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [copied, setCopied] = useState(false);
@@ -553,11 +584,13 @@ export default function Tugas({
   useEffect(() => {
     const cachedList = readTugasCache(cacheKey);
     const scopedDone = readScopedDoneMap(doneMapKey, legacyDoneIdsKey);
+    const scopedInProgress = readInProgressIds(inProgressKey);
     setTugasList(cachedList);
     setDoneMap(scopedDone);
+    setInProgressIds(scopedInProgress);
     latestDoneMapRef.current = scopedDone;
     setLoading(cachedList.length === 0 && isSupabaseConfigured);
-  }, [cacheKey, doneMapKey, legacyDoneIdsKey]);
+  }, [cacheKey, doneMapKey, inProgressKey, legacyDoneIdsKey]);
 
   // Pembaruan timer hitung mundur setiap 1 menit saat tab aktif
   useEffect(() => {
@@ -792,6 +825,8 @@ export default function Tugas({
         setTugasList(readTugasCache(cacheKey));
       } else if (e.key === doneMapKey || e.key === legacyDoneIdsKey) {
         debouncedLocalSync();
+      } else if (e.key === inProgressKey) {
+        setInProgressIds(readInProgressIds(inProgressKey));
       }
     };
 
@@ -816,7 +851,35 @@ export default function Tugas({
       if (publicChannel) supabase.removeChannel(publicChannel);
       if (personalChannel) supabase.removeChannel(personalChannel);
     };
-  }, [fetchTugas, activeUserId, syncDoneWithCloud, cacheKey, doneMapKey, legacyDoneIdsKey]);
+  }, [
+    fetchTugas,
+    activeUserId,
+    syncDoneWithCloud,
+    cacheKey,
+    doneMapKey,
+    inProgressKey,
+    legacyDoneIdsKey,
+  ]);
+
+  const handleToggleInProgress = useCallback(
+    (tugasId) => {
+      if (isGuest) {
+        showAlert?.('Masuk untuk memperbarui status tugas.', 'info');
+        return;
+      }
+      if (!tugasId || FORBIDDEN_KEYS.has(tugasId)) return;
+      if (latestDoneMapRef.current[tugasId]?.done) return;
+
+      triggerHaptic(8);
+      setInProgressIds((prev) => {
+        const exists = prev.includes(tugasId);
+        const next = exists ? prev.filter((id) => id !== tugasId) : [...prev, tugasId];
+        writeInProgressIds(inProgressKey, next);
+        return next;
+      });
+    },
+    [isGuest, inProgressKey, showAlert]
+  );
 
   const commitDoneState = useCallback(
     async (tugasId, targetDone) => {
@@ -830,6 +893,16 @@ export default function Tugas({
       setDoneMap(nextMap);
       latestDoneMapRef.current = nextMap;
       const doneIdsList = writeScopedDoneMap(doneMapKey, legacyDoneIdsKey, nextMap);
+
+      // Lepas status Proses otomatis saat tugas selesai
+      if (targetDone) {
+        setInProgressIds((prev) => {
+          if (!prev.includes(tugasId)) return prev;
+          const next = prev.filter((id) => id !== tugasId);
+          writeInProgressIds(inProgressKey, next);
+          return next;
+        });
+      }
 
       window.dispatchEvent(new Event('tugas-status-changed'));
       emitPortalEvent(TUGAS_EVENT_NAME, { tugasId, done: targetDone });
@@ -857,7 +930,7 @@ export default function Tugas({
         pendingSyncIdsRef.current.delete(tugasId);
       }
     },
-    [isGuest, activeUserId, activeUserEmail, doneMapKey, legacyDoneIdsKey]
+    [isGuest, activeUserId, activeUserEmail, doneMapKey, inProgressKey, legacyDoneIdsKey]
   );
 
   const handleToggleDone = useCallback(
@@ -888,6 +961,8 @@ export default function Tugas({
     [isGuest, commitDoneState, showAlert]
   );
 
+  const inProgressSet = useMemo(() => new Set(inProgressIds), [inProgressIds]);
+
   const activeSemesterTasks = useMemo(() => {
     if (!aktifSmt) return tugasList;
     const hasSemester = tugasList.some((t) => t.semester !== null);
@@ -908,6 +983,7 @@ export default function Tugas({
 
   const stats = useMemo(() => {
     let doneCount = 0;
+    let inProgressCount = 0;
     let urgentCount = 0;
 
     activeSemesterTasks.forEach((t) => {
@@ -915,6 +991,9 @@ export default function Tugas({
       if (isDone) {
         doneCount += 1;
         return;
+      }
+      if (inProgressSet.has(t.id)) {
+        inProgressCount += 1;
       }
       const info = getDeadlineInfo(t.deadline, nowTimestamp, false);
       if (info.urgency === 'overdue' || info.urgency === 'urgent' || info.urgency === 'soon') {
@@ -927,11 +1006,12 @@ export default function Tugas({
     return {
       total,
       pending: Math.max(0, total - doneCount),
+      inProgress: inProgressCount,
       urgent: urgentCount,
       done: doneCount,
       pct,
     };
-  }, [activeSemesterTasks, doneMap, nowTimestamp]);
+  }, [activeSemesterTasks, doneMap, inProgressSet, nowTimestamp]);
 
   const filteredTasks = useMemo(() => {
     const q = deferredSearchQuery.trim().toLowerCase();
@@ -939,9 +1019,11 @@ export default function Tugas({
     return activeSemesterTasks
       .filter((t) => {
         const isDone = Boolean(doneMap[t.id]?.done);
+        const isInProgress = !isDone && inProgressSet.has(t.id);
         const info = getDeadlineInfo(t.deadline, nowTimestamp, isDone);
 
         if (statusFilter === 'PENDING' && isDone) return false;
+        if (statusFilter === 'IN_PROGRESS' && !isInProgress) return false;
         if (statusFilter === 'DONE' && !isDone) return false;
         if (
           statusFilter === 'URGENT' &&
@@ -972,7 +1054,30 @@ export default function Tugas({
 
         return a.judul.localeCompare(b.judul, 'id');
       });
-  }, [activeSemesterTasks, doneMap, statusFilter, matkulFilter, deferredSearchQuery, nowTimestamp]);
+  }, [
+    activeSemesterTasks,
+    doneMap,
+    inProgressSet,
+    statusFilter,
+    matkulFilter,
+    deferredSearchQuery,
+    nowTimestamp,
+  ]);
+
+  const groupedByMatkul = useMemo(() => {
+    const map = new Map();
+    for (let i = 0; i < filteredTasks.length; i += 1) {
+      const item = filteredTasks[i];
+      const key = item.matkul || 'Mata Kuliah';
+      if (!map.has(key)) {
+        map.set(key, { matkul: key, items: [], doneCount: 0 });
+      }
+      const group = map.get(key);
+      group.items.push(item);
+      if (doneMap[item.id]?.done) group.doneCount += 1;
+    }
+    return Array.from(map.values()).sort((a, b) => a.matkul.localeCompare(b.matkul, 'id'));
+  }, [filteredTasks, doneMap]);
 
   const handleCopyWhatsApp = useCallback(async () => {
     const pendingItems = filteredTasks.filter((t) => !doneMap[t.id]?.done);
@@ -1072,6 +1177,155 @@ export default function Tugas({
   const hasActiveFilter = Boolean(searchQuery) || statusFilter !== 'ALL' || matkulFilter !== 'ALL';
   const allCompletedEmpty = !hasActiveFilter && stats.total > 0 && stats.pending === 0;
 
+  const renderTaskCard = (item) => {
+    const isDone = Boolean(doneMap[item.id]?.done);
+    const isInProgress = !isDone && inProgressSet.has(item.id);
+    const deadlineInfo = getDeadlineInfo(item.deadline, nowTimestamp, isDone);
+
+    const badgeStyle =
+      deadlineInfo.urgency === 'done'
+        ? 'badge-success'
+        : deadlineInfo.urgency === 'overdue'
+        ? 'badge-danger glow-badge-urgent-rose'
+        : deadlineInfo.urgency === 'urgent'
+        ? 'badge-warning glow-badge-urgent-amber'
+        : deadlineInfo.urgency === 'soon'
+        ? 'badge-warning'
+        : 'badge-royal';
+
+    const showLabelMeta =
+      item.label && item.label.toLowerCase() !== item.kategori.toLowerCase();
+
+    return (
+      <SwipeableTugasCard
+        key={item.id}
+        disabled={isGuest}
+        isDone={isDone}
+        onSwipeComplete={() => handleToggleDone(item.id)}
+      >
+        <article
+          className={`p-4 rounded-2xl border transition-colors duration-150 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 ${
+            isDone
+              ? 'bg-[var(--bg-muted)] border-[var(--border-widget)]'
+              : deadlineInfo.urgency === 'overdue'
+              ? 'bg-[var(--status-danger-bg)] border-[var(--status-danger-border)] glow-accent-left glow-stripe-rose pl-4'
+              : isInProgress
+              ? 'surface-sub border-[var(--accent-royal-border)] glow-accent-left glow-stripe-cyan pl-4'
+              : 'surface-sub hover:border-[var(--accent-royal-border)]'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => handleToggleDone(item.id)}
+              aria-pressed={isDone}
+              aria-label={isDone ? 'Tandai belum selesai' : 'Tandai selesai'}
+              className="w-10 h-10 -ml-2 -mt-1.5 rounded-full flex items-center justify-center hover:bg-[var(--bg-muted)] active:scale-95 transition-transform shrink-0 cursor-pointer"
+            >
+              {isDone ? (
+                <CheckCircle2 className="w-5 h-5 text-[var(--status-success-text)]" />
+              ) : (
+                <Circle className="w-5 h-5 text-[var(--text-muted)] hover:text-[var(--accent-royal)] transition-colors duration-150" />
+              )}
+            </button>
+
+            <div className="space-y-1 min-w-0 flex-1">
+              {/* Maks. 2-3 pill dengan teks + ikon; metadata sekunder bertitik (·) */}
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                <span className="badge-indigo inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-full shrink-0">
+                  {item.kategori === 'Kelompok' ? (
+                    <Users className="w-3 h-3" />
+                  ) : (
+                    <User className="w-3 h-3" />
+                  )}
+                  <span>{item.kategori}</span>
+                </span>
+
+                {isInProgress && (
+                  <span className="badge-info inline-flex items-center gap-1 text-[10.5px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
+                    <PlayCircle className="w-3 h-3" />
+                    <span>Proses</span>
+                  </span>
+                )}
+
+                <span className="text-[11.5px] font-semibold text-[var(--text-muted)] truncate tabular-nums">
+                  · {item.matkul}
+                  {item.pertemuan ? ` · P${item.pertemuan}` : ''}
+                  {showLabelMeta ? ` · ${item.label}` : ''}
+                </span>
+              </div>
+
+              <h3
+                className={`font-extrabold text-sm sm:text-base leading-snug ${
+                  isDone ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'
+                }`}
+              >
+                {item.judul}
+              </h3>
+
+              {item.deskripsi && (
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  {item.deskripsi}
+                </p>
+              )}
+
+              {item.deadline && (
+                <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] tabular-nums">
+                  <Clock className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
+                  <span>Tenggat {deadlineInfo.formatted} WIB</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 pl-8 sm:pl-0">
+            {!isGuest && !isDone && (
+              <button
+                type="button"
+                aria-pressed={isInProgress}
+                onClick={() => handleToggleInProgress(item.id)}
+                title={isInProgress ? 'Kembalikan ke Belum' : 'Tandai sedang dikerjakan'}
+                className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors duration-150 active:scale-95 cursor-pointer ${
+                  isInProgress
+                    ? 'badge-info'
+                    : 'btn-ghost text-[var(--text-secondary)]'
+                }`}
+              >
+                <PlayCircle className="w-3.5 h-3.5" />
+                <span>{isInProgress ? 'Proses' : 'Kerjakan'}</span>
+              </button>
+            )}
+
+            <span
+              className={`text-xs font-extrabold px-2.5 py-1.5 rounded-xl inline-flex items-center gap-1 whitespace-nowrap tabular-nums ${badgeStyle}`}
+            >
+              {isDone ? (
+                <CheckCircle2 className="w-3 h-3" />
+              ) : deadlineInfo.urgency === 'overdue' || deadlineInfo.urgency === 'urgent' ? (
+                <AlertTriangle className="w-3 h-3" />
+              ) : (
+                <Clock className="w-3 h-3" />
+              )}
+              <span>{deadlineInfo.label}</span>
+            </span>
+
+            {item.link_pengumpulan && (
+              <a
+                href={item.link_pengumpulan}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="btn-primary tactile-btn min-h-[40px] px-3.5 py-1.5 text-xs whitespace-nowrap"
+              >
+                <span>Kumpul</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </div>
+        </article>
+      </SwipeableTugasCard>
+    );
+  };
+
   return (
     <div className="surface-widget rounded-2xl overflow-hidden animate-fade-in">
       {/* Garis Aksen Atas Semantik */}
@@ -1135,13 +1389,13 @@ export default function Tugas({
           </div>
         </div>
 
-        {/* Ringkasan Statistik Semantik 4-Kolom */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        {/* Ringkasan Statistik Semantik 5-Status (Total, Belum, Proses, Mendesak, Selesai) */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
           <button
             type="button"
             aria-pressed={statusFilter === 'ALL'}
             onClick={() => setStatusFilter('ALL')}
-            className={`min-h-[60px] p-3.5 rounded-xl text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
+            className={`min-h-[60px] p-3 rounded-xl text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
               statusFilter === 'ALL'
                 ? 'btn-primary tactile-btn justify-between flex-col items-start'
                 : 'surface-sub hover:border-[var(--accent-royal-border)] text-[var(--text-primary)]'
@@ -1155,7 +1409,7 @@ export default function Tugas({
             type="button"
             aria-pressed={statusFilter === 'PENDING'}
             onClick={() => setStatusFilter('PENDING')}
-            className={`min-h-[60px] p-3.5 rounded-xl text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
+            className={`min-h-[60px] p-3 rounded-xl text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
               statusFilter === 'PENDING'
                 ? 'btn-warning justify-between flex-col items-start'
                 : 'badge-warning'
@@ -1167,9 +1421,23 @@ export default function Tugas({
 
           <button
             type="button"
+            aria-pressed={statusFilter === 'IN_PROGRESS'}
+            onClick={() => setStatusFilter('IN_PROGRESS')}
+            className={`min-h-[60px] p-3 rounded-xl text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
+              statusFilter === 'IN_PROGRESS'
+                ? 'btn-primary tactile-btn justify-between flex-col items-start'
+                : 'badge-info'
+            }`}
+          >
+            <span className="text-[11px] font-bold block">Proses</span>
+            <span className="text-lg font-extrabold tabular-nums">{stats.inProgress}</span>
+          </button>
+
+          <button
+            type="button"
             aria-pressed={statusFilter === 'URGENT'}
             onClick={() => setStatusFilter('URGENT')}
-            className={`min-h-[60px] p-3.5 rounded-xl text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
+            className={`min-h-[60px] p-3 rounded-xl text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
               statusFilter === 'URGENT'
                 ? 'btn-danger justify-between flex-col items-start'
                 : 'badge-danger'
@@ -1183,7 +1451,7 @@ export default function Tugas({
             type="button"
             aria-pressed={statusFilter === 'DONE'}
             onClick={() => setStatusFilter('DONE')}
-            className={`min-h-[60px] p-3.5 rounded-xl text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
+            className={`col-span-2 sm:col-span-1 min-h-[60px] p-3 rounded-xl text-left transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
               statusFilter === 'DONE'
                 ? 'btn-success justify-between flex-col items-start'
                 : 'badge-success'
@@ -1221,7 +1489,7 @@ export default function Tugas({
           </div>
         )}
 
-        {/* Pencarian & Filter Mata Kuliah */}
+        {/* Pencarian, Filter Mata Kuliah & Toggle Daftar vs Per Matkul */}
         <div className="flex flex-col sm:flex-row gap-2.5">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1247,28 +1515,59 @@ export default function Tugas({
             )}
           </div>
 
-          {matkulOptions.length > 0 && (
-            <select
-              aria-label="Filter mata kuliah"
-              value={matkulFilter}
-              onChange={(e) => setMatkulFilter(e.target.value)}
-              className="min-h-[42px] px-3.5 py-2.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-base sm:text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] sm:max-w-[230px] cursor-pointer transition-colors duration-150"
-            >
-              <option value="ALL">Semua Matkul</option>
-              {matkulOptions.map((mk) => (
-                <option key={mk} value={mk}>
-                  {mk}
-                </option>
-              ))}
-            </select>
-          )}
+          <div className="flex items-center gap-2">
+            {matkulOptions.length > 0 && (
+              <select
+                aria-label="Filter mata kuliah"
+                value={matkulFilter}
+                onChange={(e) => setMatkulFilter(e.target.value)}
+                className="flex-1 sm:flex-initial min-h-[42px] px-3.5 py-2.5 bg-[var(--surface-sub)] border border-[var(--border-strong)] rounded-xl text-base sm:text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] sm:max-w-[210px] cursor-pointer transition-colors duration-150"
+              >
+                <option value="ALL">Semua Matkul</option>
+                {matkulOptions.map((mk) => (
+                  <option key={mk} value={mk}>
+                    {mk}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <div className="segmented-control shrink-0" role="group" aria-label="Mode tampilan tugas">
+              <button
+                type="button"
+                aria-pressed={viewMode === 'list'}
+                onClick={() => setViewMode('list')}
+                className={`min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer ${
+                  viewMode === 'list'
+                    ? 'bg-[var(--accent-royal)] text-white'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Daftar</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'grouped'}
+                onClick={() => setViewMode('grouped')}
+                className={`min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer ${
+                  viewMode === 'grouped'
+                    ? 'bg-[var(--accent-royal)] text-white'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Per Matkul</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <span className="sr-only" aria-live="polite">
           {filteredTasks.length} tugas ditampilkan
         </span>
 
-        {/* Daftar Kartu Tugas (mendukung Swipe-to-Complete di layar sentuh + tombol checkbox) */}
+        {/* Daftar Kartu Tugas (Daftar Tunggal atau Kelompok Per Matkul) */}
         {loading ? (
           <div className="space-y-3" aria-hidden="true">
             {[1, 2, 3].map((n) => (
@@ -1315,127 +1614,29 @@ export default function Tugas({
               </button>
             )}
           </div>
-        ) : (
-          <div className="space-y-3">
-            {filteredTasks.map((item) => {
-              const isDone = Boolean(doneMap[item.id]?.done);
-              const deadlineInfo = getDeadlineInfo(item.deadline, nowTimestamp, isDone);
-
-              const badgeStyle =
-                deadlineInfo.urgency === 'done'
-                  ? 'badge-success'
-                  : deadlineInfo.urgency === 'overdue'
-                  ? 'badge-danger glow-badge-urgent-rose'
-                  : deadlineInfo.urgency === 'urgent'
-                  ? 'badge-warning glow-badge-urgent-amber'
-                  : deadlineInfo.urgency === 'soon'
-                  ? 'badge-warning'
-                  : 'badge-royal';
-
-              const showLabelMeta =
-                item.label && item.label.toLowerCase() !== item.kategori.toLowerCase();
-
-              return (
-                <SwipeableTugasCard
-                  key={item.id}
-                  disabled={isGuest}
-                  isDone={isDone}
-                  onSwipeComplete={() => handleToggleDone(item.id)}
-                >
-                  <article
-                    className={`p-4 rounded-2xl border transition-colors duration-150 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 ${
-                      isDone
-                        ? 'bg-[var(--bg-muted)] border-[var(--border-widget)]'
-                        : deadlineInfo.urgency === 'overdue'
-                        ? 'bg-[var(--status-danger-bg)] border-[var(--status-danger-border)] glow-accent-left glow-stripe-rose pl-4'
-                        : 'surface-sub hover:border-[var(--accent-royal-border)]'
-                    }`}
-                  >
-                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleDone(item.id)}
-                        aria-pressed={isDone}
-                        aria-label={isDone ? 'Tandai belum selesai' : 'Tandai selesai'}
-                        className="w-10 h-10 -ml-2 -mt-1.5 rounded-full flex items-center justify-center hover:bg-[var(--bg-muted)] active:scale-95 transition-transform shrink-0 cursor-pointer"
-                      >
-                        {isDone ? (
-                          <CheckCircle2 className="w-5 h-5 text-[var(--status-success-text)]" />
-                        ) : (
-                          <Circle className="w-5 h-5 text-[var(--text-muted)] hover:text-[var(--accent-royal)] transition-colors duration-150" />
-                        )}
-                      </button>
-
-                      <div className="space-y-1 min-w-0 flex-1">
-                        {/* Maks. 2 pill per kartu (Kategori + Status Tenggat di kanan); metadata sekunder bertitik (·) */}
-                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                          <span className="badge-indigo inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-full shrink-0">
-                            {item.kategori === 'Kelompok' ? (
-                              <Users className="w-3 h-3" />
-                            ) : (
-                              <User className="w-3 h-3" />
-                            )}
-                            <span>{item.kategori}</span>
-                          </span>
-
-                          <span className="text-[11.5px] font-semibold text-[var(--text-muted)] truncate tabular-nums">
-                            · {item.matkul}
-                            {item.pertemuan ? ` · P${item.pertemuan}` : ''}
-                            {showLabelMeta ? ` · ${item.label}` : ''}
-                          </span>
-                        </div>
-
-                        <h3
-                          className={`font-extrabold text-sm sm:text-base leading-snug ${
-                            isDone
-                              ? 'line-through text-[var(--text-muted)]'
-                              : 'text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {item.judul}
-                        </h3>
-
-                        {item.deskripsi && (
-                          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                            {item.deskripsi}
-                          </p>
-                        )}
-
-                        {item.deadline && (
-                          <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] tabular-nums">
-                            <Clock className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-                            <span>Tenggat {deadlineInfo.formatted} WIB</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-end gap-2 shrink-0 pl-8 sm:pl-0">
-                      <span
-                        className={`text-xs font-extrabold px-2.5 py-1.5 rounded-xl inline-flex items-center gap-1 whitespace-nowrap tabular-nums ${badgeStyle}`}
-                      >
-                        {(deadlineInfo.urgency === 'overdue' || deadlineInfo.urgency === 'urgent') &&
-                          !isDone && <AlertTriangle className="w-3 h-3" />}
-                        <span>{deadlineInfo.label}</span>
-                      </span>
-
-                      {item.link_pengumpulan && (
-                        <a
-                          href={item.link_pengumpulan}
-                          target="_blank"
-                          rel="noopener noreferrer nofollow"
-                          className="btn-primary tactile-btn min-h-[40px] px-3.5 py-1.5 text-xs whitespace-nowrap"
-                        >
-                          <span>Kumpul</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      )}
-                    </div>
-                  </article>
-                </SwipeableTugasCard>
-              );
-            })}
+        ) : viewMode === 'grouped' ? (
+          <div className="space-y-5">
+            {groupedByMatkul.map((group) => (
+              <section key={group.matkul} className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[var(--border-widget)]">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <BookOpen className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
+                    <h3 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
+                      {group.matkul}
+                    </h3>
+                  </div>
+                  <span className="text-[11px] font-bold text-[var(--text-muted)] tabular-nums shrink-0">
+                    {group.doneCount}/{group.items.length} selesai
+                  </span>
+                </div>
+                <div className="space-y-2.5">
+                  {group.items.map((item) => renderTaskCard(item))}
+                </div>
+              </section>
+            ))}
           </div>
+        ) : (
+          <div className="space-y-3">{filteredTasks.map((item) => renderTaskCard(item))}</div>
         )}
       </div>
     </div>

@@ -2,9 +2,10 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App.jsx';
+import { PORTAL_IDENTITY } from './utils/portalUtils';
 
-const SW_CLEANUP_FLAG = 'sifp013_sw_cleaned_v1';
 const CSS_RELOAD_FLAG = 'sifp013_css_reload_v2';
+const SW_RELOAD_FLAG = 'sifp013_sw_reload_v1';
 const STYLESHEET_WAIT_TIMEOUT_MS = 1200;
 
 function stripRecoveryQueryParam() {
@@ -39,23 +40,125 @@ function triggerSingleCacheBustedReload(flagKey) {
   }
 }
 
-async function cleanupLegacyServiceWorkers() {
+function isPortalServiceWorker(registration) {
+  const scriptUrl =
+    registration?.active?.scriptURL ||
+    registration?.waiting?.scriptURL ||
+    registration?.installing?.scriptURL ||
+    '';
+  if (!scriptUrl) return false;
+  try {
+    const parsed = new URL(scriptUrl);
+    return parsed.origin === window.location.origin && parsed.pathname === '/sw.js';
+  } catch {
+    return false;
+  }
+}
+
+function emitSwUpdateAvailable(registration) {
+  if (typeof window === 'undefined' || !registration?.waiting) return;
+  window.dispatchEvent(
+    new CustomEvent('sifp013-sw-update', {
+      detail: {
+        hasUpdate: true,
+        applyUpdate: () => window.__SIFP013_SW__?.applyUpdate?.(),
+      },
+    })
+  );
+}
+
+async function registerPortalServiceWorker() {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
 
+  let activeRegistration = null;
+  let userRequestedUpdate = false;
+  let reloadingForSw = false;
+
+  const clearUserCaches = async () => {
+    try {
+      const controller = navigator.serviceWorker.controller || activeRegistration?.active;
+      if (controller && typeof controller.postMessage === 'function') {
+        await new Promise((resolve) => {
+          const channel = new MessageChannel();
+          const timer = window.setTimeout(resolve, 800);
+          channel.port1.onmessage = () => {
+            window.clearTimeout(timer);
+            resolve();
+          };
+          controller.postMessage({ type: 'CLEAR_USER_CACHES' }, [channel.port2]);
+        });
+      }
+    } catch {
+      // Abaikan jika kanal pesan SW tidak tersedia
+    }
+  };
+
+  const applyUpdate = () => {
+    const waiting = activeRegistration?.waiting;
+    if (!waiting) return false;
+    userRequestedUpdate = true;
+    try {
+      waiting.postMessage({ type: 'SKIP_WAITING' });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  window.__SIFP013_SW__ = {
+    applyUpdate,
+    clearUserCaches,
+    hasUpdate: () => Boolean(activeRegistration?.waiting),
+  };
+
+  // Di mode development, bersihkan SW lama agar HMR Vite tetap mulus
+  if (!import.meta.env.PROD) {
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((reg) => reg.unregister().catch(() => false)));
+    } catch {
+      // Abaikan
+    }
+    return;
+  }
+
   try {
-    const registrations = await navigator.serviceWorker.getRegistrations();
-    if (!Array.isArray(registrations) || registrations.length === 0) return;
+    // Hapus hanya SW asing/legacy yang bukan /sw.js
+    const existingRegs = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(
+      existingRegs
+        .filter((reg) => !isPortalServiceWorker(reg))
+        .map((reg) => reg.unregister().catch(() => false))
+    );
 
-    await Promise.all(registrations.map((reg) => reg.unregister().catch(() => false)));
+    const registration = await navigator.serviceWorker.register('/sw.js', {
+      scope: '/',
+      updateViaCache: 'none',
+    });
+    activeRegistration = registration;
 
-    if ('caches' in window) {
-      const cacheNames = await window.caches.keys();
-      await Promise.all(cacheNames.map((name) => window.caches.delete(name).catch(() => false)));
+    if (registration.waiting && navigator.serviceWorker.controller) {
+      emitSwUpdateAvailable(registration);
     }
 
-    triggerSingleCacheBustedReload(SW_CLEANUP_FLAG);
+    registration.addEventListener('updatefound', () => {
+      const nextWorker = registration.installing;
+      if (!nextWorker) return;
+      nextWorker.addEventListener('statechange', () => {
+        if (nextWorker.state === 'installed' && navigator.serviceWorker.controller) {
+          emitSwUpdateAvailable(registration);
+        }
+      });
+    });
+
+    // Cegah infinite reload loop: reload sekali saja saat user menyetujui "Muat Ulang"
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!userRequestedUpdate || reloadingForSw) return;
+      reloadingForSw = true;
+      triggerSingleCacheBustedReload(SW_RELOAD_FLAG);
+    });
   } catch {
-    // Abaikan jika browser membatasi akses Service Worker / Cache API
+    // Abaikan jika browser/WebView membatasi registrasi Service Worker
   }
 }
 
@@ -214,26 +317,25 @@ function isEmbeddedInCrossOriginFrame() {
 function renderFrameBlockedNotice(container) {
   const wrapper = document.createElement('div');
   wrapper.className =
-    'min-h-screen flex items-center justify-center bg-[#F3F7FC] text-[#0B1324] p-4';
+    'min-h-[100dvh] flex items-center justify-center bg-[var(--canvas-bg)] text-[var(--canvas-text)] p-4';
 
   const card = document.createElement('div');
   card.className =
-    'w-full max-w-sm rounded-2xl bg-[#0A1326] text-white border border-[#38BDF8]/40 p-6 text-center space-y-3 shadow-xl';
+    'surface-overlay w-full max-w-sm rounded-2xl p-6 text-center space-y-3';
 
   const title = document.createElement('h1');
-  title.className = 'text-base font-extrabold text-[#7DD3FC]';
+  title.className = 'text-base font-extrabold text-[var(--text-primary)]';
   title.textContent = 'Akses Frame Diblokir';
 
   const desc = document.createElement('p');
-  desc.className = 'text-xs text-[#B8CCE0] leading-relaxed';
-  desc.textContent = 'Demi keamanan sesi, buka Portal SIFP013 langsung di tab baru.';
+  desc.className = 'text-xs text-[var(--text-secondary)] leading-relaxed';
+  desc.textContent = `Demi keamanan sesi, buka Portal ${PORTAL_IDENTITY.classCode} langsung di tab baru.`;
 
   const link = document.createElement('a');
   link.href = window.location.href;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
-  link.className =
-    'inline-flex items-center justify-center px-4 py-2 rounded-xl bg-[#38BDF8] text-[#060A14] text-xs font-extrabold hover:bg-[#7DD3FC] transition';
+  link.className = 'btn-primary tactile-btn min-h-[42px] px-4 py-2 text-xs';
   link.textContent = 'Buka di Tab Baru';
 
   card.append(title, desc, link);
@@ -243,7 +345,7 @@ function renderFrameBlockedNotice(container) {
 
 stripRecoveryQueryParam();
 installStylesheetRecoveryGuard();
-void cleanupLegacyServiceWorkers();
+void registerPortalServiceWorker();
 
 const rootElement = document.getElementById('root');
 

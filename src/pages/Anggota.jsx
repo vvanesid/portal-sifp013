@@ -12,6 +12,7 @@ import UserProfileCardModal from '../components/UserProfileCardModal';
 import { usePortalData } from '../context/PortalContext';
 import {
   PORTAL_EVENTS,
+  PORTAL_IDENTITY,
   copyToClipboard,
   createDebouncedFn,
   onPortalEvent,
@@ -19,6 +20,7 @@ import {
   removeStorageKey,
   sanitizeAvatarUrl,
   sanitizePlainText,
+  triggerHaptic,
   withTransientRetry,
   writeSecureStorageJson,
 } from '../utils/portalUtils';
@@ -128,8 +130,8 @@ function getInitials(name) {
 
 export default function Anggota({ showAlert }) {
   const portalCtx = usePortalData();
-  const aktifSmt = Number(portalCtx?.aktifSmt) || 3;
-  const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
+  const aktifSmt = Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
+  const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
 
   const initialCache = useMemo(() => readAnggotaCache(), []);
   const [mahasiswaList, setMahasiswaList] = useState(() => initialCache?.mahasiswaList || []);
@@ -269,6 +271,10 @@ export default function Anggota({ showAlert }) {
       }
     };
 
+    const handlePullRefresh = () => {
+      void fetchAnggota();
+    };
+
     const handleStorageSync = (e) => {
       if (e.key === ANGGOTA_CACHE_KEY) {
         const synced = readAnggotaCache();
@@ -281,6 +287,7 @@ export default function Anggota({ showAlert }) {
 
     document.addEventListener('visibilitychange', handleResume, { passive: true });
     window.addEventListener('pageshow', handleResume, { passive: true });
+    window.addEventListener('sifp013-pull-refresh', handlePullRefresh);
     window.addEventListener('storage', handleStorageSync);
 
     return () => {
@@ -291,6 +298,7 @@ export default function Anggota({ showAlert }) {
       unsubProfil();
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('pageshow', handleResume);
+      window.removeEventListener('sifp013-pull-refresh', handlePullRefresh);
       window.removeEventListener('storage', handleStorageSync);
       if (channel) {
         supabase.removeChannel(channel);
@@ -301,6 +309,7 @@ export default function Anggota({ showAlert }) {
   const triggerCopyFeedback = useCallback(
     async (key, text) => {
       if (!text) return;
+      triggerHaptic(10);
       const ok = await copyToClipboard(text);
       if (!ok) {
         showAlert?.('Gagal menyalin.', 'error');
@@ -461,9 +470,9 @@ export default function Anggota({ showAlert }) {
                       alt={p.nama}
                       previewName={p.nama}
                       enablePreview
-                      className="w-10 h-10 rounded-xl object-cover border border-[var(--accent-cyan-border)] shrink-0 bg-[var(--surface-1)]"
+                      className="w-10 h-10 rounded-full object-cover border border-[var(--accent-cyan-border)] shrink-0 bg-[var(--surface-1)]"
                       fallback={
-                        <div className="w-10 h-10 rounded-xl bg-[#0F172A] text-[#38BDF8] border border-[#25468A] font-extrabold text-xs flex items-center justify-center shrink-0">
+                        <div className="w-10 h-10 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] font-extrabold text-xs flex items-center justify-center shrink-0">
                           {getInitials(p.nama)}
                         </div>
                       }
@@ -526,9 +535,9 @@ export default function Anggota({ showAlert }) {
                       type="button"
                       aria-pressed={active}
                       onClick={() => setStatusFilter(tab.id)}
-                      className={`px-3 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
+                      className={`min-h-[38px] px-3 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
                         active
-                          ? 'bg-[var(--accent-royal)] text-white'
+                          ? 'bg-[var(--accent-royal)] text-white glow-density-active'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
@@ -541,19 +550,21 @@ export default function Anggota({ showAlert }) {
               <div className="relative w-full sm:w-56">
                 <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
-                  type="text"
+                  type="search"
+                  inputMode="search"
+                  enterKeyHint="search"
                   maxLength={80}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Cari nama, @handle, NIM..."
                   aria-label="Cari anggota berdasarkan nama, username, atau NIM"
-                  className="w-full pl-9 pr-9 py-2 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+                  className="w-full min-h-[42px] pl-9 pr-10 py-2 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                 />
                 {search && (
                   <button
                     type="button"
                     onClick={() => setSearch('')}
-                    className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 transition-colors duration-150 cursor-pointer"
+                    className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 transition-colors duration-150 cursor-pointer"
                     aria-label="Hapus pencarian"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -567,7 +578,7 @@ export default function Anggota({ showAlert }) {
                   onClick={handleCopyDirectory}
                   className={`${
                     copiedKey === 'directory' ? 'btn-success' : 'btn-primary tactile-btn'
-                  } px-3.5 py-2 text-xs shrink-0`}
+                  } min-h-[42px] px-3.5 py-2 text-xs shrink-0`}
                 >
                   {copiedKey === 'directory' ? (
                     <>
@@ -601,7 +612,7 @@ export default function Anggota({ showAlert }) {
                   setSearch('');
                   setStatusFilter('all');
                 }}
-                className="btn-ghost px-2.5 py-1 text-[11px]"
+                className="btn-ghost min-h-[36px] px-2.5 py-1 text-[11px]"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Reset</span>
@@ -624,11 +635,11 @@ export default function Anggota({ showAlert }) {
               ))}
             </div>
           ) : filteredMhs.length === 0 ? (
-            <div className="surface-sub p-8 border-dashed border-[var(--border-strong)] rounded-2xl text-center space-y-3">
-              <div className="w-12 h-12 clay-icon badge-info flex items-center justify-center mx-auto">
-                <Users className="w-6 h-6" />
-              </div>
-              <p className="text-xs font-bold text-[var(--text-muted)]">Tidak ada anggota.</p>
+            <div className="empty-line-compact px-1">
+              <span className="inline-flex items-center gap-1.5">
+                <Users className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                <span>Tidak ada anggota.</span>
+              </span>
               {hasActiveFilter && (
                 <button
                   type="button"
@@ -636,7 +647,7 @@ export default function Anggota({ showAlert }) {
                     setSearch('');
                     setStatusFilter('all');
                   }}
-                  className="btn-primary tactile-btn px-3.5 py-1.5 text-xs"
+                  className="btn-ghost min-h-[36px] px-3 py-1 text-xs"
                 >
                   Reset
                 </button>
@@ -700,7 +711,7 @@ export default function Anggota({ showAlert }) {
                             }}
                             title="Salin NIM"
                             aria-label={`Salin NIM ${m.nama}`}
-                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--accent-royal-soft)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] transition-colors duration-150 cursor-pointer"
+                            className="min-h-[36px] inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--accent-royal-soft)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] transition-colors duration-150 cursor-pointer"
                           >
                             <span>{m.nim || '-'}</span>
                             {copiedKey === nimCopyId ? (
@@ -744,7 +755,7 @@ export default function Anggota({ showAlert }) {
                                   <span
                                     title="Akun aktif"
                                     aria-label="Akun aktif"
-                                    className="w-2 h-2 rounded-full bg-[var(--status-success-text)] inline-block"
+                                    className="w-2 h-2 rounded-full bg-[var(--status-success-text)] glow-dot-emerald inline-block"
                                   />
                                 )}
                               </div>

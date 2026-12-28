@@ -7,9 +7,8 @@ import {
   Info,
   X,
 } from 'lucide-react';
-import { sanitizePlainText } from '../utils/portalUtils';
+import { sanitizePlainText, triggerHaptic } from '../utils/portalUtils';
 
-const HAPTIC_PREF_KEY = 'sifp013_haptic_enabled';
 const SWIPE_DISMISS_THRESHOLD_PX = 84;
 
 const SIZE_CLASSES = {
@@ -23,18 +22,8 @@ const SIZE_CLASSES = {
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
-function triggerSafeHaptic(duration = 10) {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
-  if (typeof navigator.vibrate !== 'function') return;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-  try {
-    const saved = window.localStorage.getItem(HAPTIC_PREF_KEY);
-    if (saved === 'false') return;
-    navigator.vibrate(duration);
-  } catch {
-    // Abaikan jika browser membatasi akses vibrate/storage
-  }
-}
+const TOP_OVERLAY_GUARD_SELECTOR =
+  '[data-confirm-modal="true"], [data-avatar-lightbox="true"], [data-forum-lightbox="true"]';
 
 function getPayloadTheme(type) {
   const normalized = String(type || 'info').toLowerCase();
@@ -240,7 +229,7 @@ export default function Modal({
     }
 
     if (finalDy >= SWIPE_DISMISS_THRESHOLD_PX) {
-      triggerSafeHaptic(10);
+      triggerHaptic(10);
       onCloseRef.current?.();
     }
   }, []);
@@ -271,10 +260,8 @@ export default function Modal({
     }, 30);
 
     const handleKeyDown = (e) => {
-      // Abaikan jika ada ConfirmModal atau Avatar Lightbox aktif di atas modal ini
-      if (
-        document.querySelector('[data-confirm-modal="true"], [data-avatar-lightbox="true"]')
-      ) {
+      // Abaikan jika ada ConfirmModal, Avatar Lightbox, atau Forum Lightbox aktif di atas modal ini
+      if (document.querySelector(TOP_OVERLAY_GUARD_SELECTOR)) {
         return;
       }
 
@@ -369,7 +356,7 @@ export default function Modal({
     const startedOnBackdrop = pointerDownOnBackdropRef.current;
     pointerDownOnBackdropRef.current = false;
     if (!resolvedCloseOnBackdrop || !startedOnBackdrop || e.target !== e.currentTarget) return;
-    if (document.querySelector('[data-confirm-modal="true"], [data-avatar-lightbox="true"]')) {
+    if (document.querySelector(TOP_OVERLAY_GUARD_SELECTOR)) {
       return;
     }
     onCloseRef.current?.();
@@ -399,7 +386,7 @@ export default function Modal({
         ref={dialogRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className={`surface-overlay relative w-full ${maxWidthClass} flex flex-col overflow-hidden overscroll-contain focus:outline-none ${dialogShapeClass}`}
+        className={`surface-overlay glow-rim-modal relative w-full ${maxWidthClass} flex flex-col overflow-hidden overscroll-contain focus:outline-none ${dialogShapeClass}`}
       >
         {/* Garis Aksen Semantik */}
         <div

@@ -22,6 +22,7 @@ import {
   FORUM_DENSITY_STORAGE_KEY,
   PORTAL_EVENTS,
   PORTAL_IDENTITY,
+  SAFE_ACCESS_DENIED_MESSAGES,
   UPVOTE_BUTTON_CLASSES,
   createActionRateLimiter,
   createDebouncedFn,
@@ -89,6 +90,7 @@ import {
 import {
   AlertCircle,
   ArrowBigUp,
+  ArrowDownUp,
   ArrowRight,
   AtSign,
   Bold,
@@ -140,6 +142,7 @@ const LOCAL_AGREES_KEY = 'sifp013_forum_agrees_v2';
 const FORUM_CACHE_KEY = 'sifp013_forum_cache_v3';
 const FORUM_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const BOOKMARKS_STORAGE_KEY = 'sifp013_forum_bookmarks_v1';
+const EDITED_THREADS_STORAGE_KEY = 'sifp013_forum_edited_v1';
 const SOLUTIONS_STORAGE_KEY = 'sifp013_forum_solutions_v1';
 const REACTIONS_STORAGE_KEY = 'sifp013_forum_reactions_v1';
 const LAST_VISIT_STORAGE_KEY = 'sifp013_forum_last_visit_v1';
@@ -213,9 +216,38 @@ function isEditableTarget(el) {
   return false;
 }
 
+function isRecordEdited(createdAt, updatedAt) {
+  if (!createdAt || !updatedAt) return false;
+  const cTs = new Date(createdAt).getTime();
+  const uTs = new Date(updatedAt).getTime();
+  return Number.isFinite(cTs) && Number.isFinite(uTs) && uTs - cTs > 60000;
+}
+
 function getThreadDraftKey(userEmail) {
   const scope = normalizeEmail(userEmail) || 'guest';
   return `sifp013_forum_draft_thread_${scope}`;
+}
+
+function getHiddenThreadsKey(userEmail) {
+  const scope = normalizeEmail(userEmail) || 'guest';
+  return `sifp013_forum_hidden_v1_${scope}`;
+}
+
+function readHiddenThreadIds(userEmail) {
+  if (!userEmail) return [];
+  const raw = readStorageJson(getHiddenThreadsKey(userEmail), []);
+  return Array.isArray(raw) ? Array.from(new Set(raw.map(String))).slice(0, 200) : [];
+}
+
+function writeHiddenThreadIds(userEmail, ids) {
+  if (!userEmail) return;
+  const clean = Array.from(new Set((Array.isArray(ids) ? ids : []).map(String))).slice(0, 200);
+  writeStorageJson(getHiddenThreadsKey(userEmail), clean);
+}
+
+function readEditedThreadIds() {
+  const raw = readStorageJson(EDITED_THREADS_STORAGE_KEY, []);
+  return Array.isArray(raw) ? Array.from(new Set(raw.map(String))).slice(0, 200) : [];
 }
 
 function readScopedThreadDraft(userEmail) {
@@ -311,8 +343,8 @@ function buildCacheableThreadRow(row) {
     author_name: isAnonymous ? 'Mahasiswa Anonim' : row.author_name,
     kategori: normalizeForumCategory(row.kategori),
     is_anonymous: isAnonymous,
-    is_mention_only: Boolean(row.is_mention_only),
-    mentioned_emails: normalizeEmailArray(row.mentioned_emails),
+    is_mention_only: false,
+    mentioned_emails: [],
   };
 }
 
@@ -571,6 +603,7 @@ const ThreadActionMenuPortal = memo(function ThreadActionMenuPortal({
   onToggleBookmark,
   onShare,
   onOpenInNewTab,
+  onHide,
   onReport,
   onOpenEdit,
   onDelete,
@@ -596,9 +629,14 @@ const ThreadActionMenuPortal = memo(function ThreadActionMenuPortal({
       const prevOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
 
+      const currentHash = window.location.hash || '#forum';
       if (!menuHistoryPushedRef.current) {
         menuHistoryPushedRef.current = true;
-        window.history.pushState({ route: 'forum', overlay: 'forum-card-menu' }, '', '/');
+        window.history.pushState(
+          { route: 'forum', overlay: 'forum-card-menu' },
+          '',
+          currentHash
+        );
       }
 
       const handlePopState = () => {
@@ -620,7 +658,11 @@ const ThreadActionMenuPortal = memo(function ThreadActionMenuPortal({
         if (menuHistoryPushedRef.current) {
           menuHistoryPushedRef.current = false;
           if (window.history.state?.overlay === 'forum-card-menu') {
-            window.history.replaceState({ route: 'forum' }, '', '/');
+            window.history.replaceState(
+              { route: 'forum' },
+              '',
+              window.location.hash || '#forum'
+            );
           }
         }
       };
@@ -683,6 +725,20 @@ const ThreadActionMenuPortal = memo(function ThreadActionMenuPortal({
       >
         <ExternalLink className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
         <span>Buka di Tab Baru</span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose();
+          onHide(thread);
+        }}
+        className="w-full min-h-[42px] md:min-h-[38px] flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-secondary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+      >
+        <EyeOff className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+        <span>Sembunyikan</span>
       </button>
 
       {!isOwner && (
@@ -778,7 +834,7 @@ const ThreadActionMenuPortal = memo(function ThreadActionMenuPortal({
   }
 
   const menuWidth = 196;
-  const estHeight = canManage ? 248 : 196;
+  const estHeight = canManage ? 286 : 234;
   const viewportW = window.innerWidth;
   const viewportH = window.innerHeight;
   const openUpward =
@@ -811,7 +867,7 @@ const ThreadActionMenuPortal = memo(function ThreadActionMenuPortal({
           width: `${menuWidth}px`,
         }}
         onClick={(e) => e.stopPropagation()}
-        className="surface-overlay fixed rounded-2xl p-1.5 z-[40] animate-scale-fade"
+        className="surface-overlay fixed rounded-2xl p-1.5 z-[40] menu-origin-tr"
       >
         {menuItemsContent}
       </div>
@@ -831,6 +887,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
   recentResponders,
   latestReplyAt,
   isBookmarked,
+  isEdited,
   hasSolution,
   isNewSinceVisit,
   isAdmin,
@@ -841,6 +898,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
   onToggleBookmark,
   onShare,
   onOpenInNewTab,
+  onHide,
   onReport,
   onDelete,
   onOpenProfile,
@@ -919,6 +977,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
       onToggleBookmark={onToggleBookmark}
       onShare={onShare}
       onOpenInNewTab={onOpenInNewTab}
+      onHide={onHide}
       onReport={onReport}
       onOpenEdit={onOpen}
       onDelete={onDelete}
@@ -973,6 +1032,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
               <span>{badgeSpec.shortLabel}</span>
               <span> · {badgeSpec.semesterLabel}</span>
               <span> · {formatTimeShort(thread.created_at)}</span>
+              {isEdited && <span className="italic"> · diedit</span>}
               {!isAnonymous && (
                 <span className="hidden xl:inline"> · {authorInfo.displayName}</span>
               )}
@@ -1007,7 +1067,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
               aria-label={supportAriaLabel}
               className={`min-h-[32px] inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer tabular-nums disabled:opacity-50 ${
                 isUpvoted
-                  ? UPVOTE_BUTTON_CLASSES.active
+                  ? `${UPVOTE_BUTTON_CLASSES.active} liquid-pop-active`
                   : UPVOTE_BUTTON_CLASSES.inactive
               }`}
             >
@@ -1041,7 +1101,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
               aria-label={isBookmarked ? 'Hapus dari koleksi tersimpan' : 'Simpan ke koleksi'}
               className={`hidden sm:flex w-8 h-8 rounded-full items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer ${
                 isBookmarked
-                  ? 'text-[var(--accent-royal)] bg-[var(--accent-royal-soft)]'
+                  ? 'text-[var(--status-warning-text)] bg-[var(--status-warning-bg)] liquid-pop-active liquid-pop-amber'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]'
               }`}
             >
@@ -1140,7 +1200,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
                 aria-label={isBookmarked ? 'Hapus dari koleksi tersimpan' : 'Simpan ke koleksi'}
                 className={`w-10 h-10 sm:w-8 sm:h-8 rounded-full flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer ${
                   isBookmarked
-                    ? 'text-[var(--accent-royal)] bg-[var(--accent-royal-soft)]'
+                    ? 'text-[var(--status-warning-text)] bg-[var(--status-warning-bg)] liquid-pop-active liquid-pop-amber'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]'
                 }`}
               >
@@ -1283,6 +1343,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
                 className="text-[11px] text-[var(--text-muted)] shrink-0 tabular-nums"
               >
                 · {formatTimeAgo(thread.created_at)}
+                {isEdited && <span className="ml-1 italic">(diedit)</span>}
               </span>
             </div>
 
@@ -1338,7 +1399,7 @@ const ThreadHorizontalCard = memo(function ThreadHorizontalCard({
                 aria-label={supportAriaLabel}
                 className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition-colors duration-150 active:scale-95 cursor-pointer tabular-nums disabled:opacity-50 ${
                   isUpvoted
-                    ? UPVOTE_BUTTON_CLASSES.active
+                    ? `${UPVOTE_BUTTON_CLASSES.active} liquid-pop-active`
                     : UPVOTE_BUTTON_CLASSES.inactive
                 }`}
               >
@@ -1418,6 +1479,10 @@ export default function Forum({
   const [votingThreadId, setVotingThreadId] = useState(null);
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_THREAD_LIMIT);
   const [bookmarkedIds, setBookmarkedIds] = useState(() => readBookmarks());
+  const [hiddenThreadIds, setHiddenThreadIds] = useState(() =>
+    isGuest ? [] : readHiddenThreadIds(normalizedUserEmail)
+  );
+  const [editedThreadIds, setEditedThreadIds] = useState(() => readEditedThreadIds());
   const [solutionsMap, setSolutionsMap] = useState(() => readJsonMap(SOLUTIONS_STORAGE_KEY, {}));
   const [reactionsMap, setReactionsMap] = useState(() => readJsonMap(REACTIONS_STORAGE_KEY, {}));
   const [lightboxMedia, setLightboxMedia] = useState(null);
@@ -1502,6 +1567,7 @@ export default function Forum({
   const newKontenRef = useRef(null);
   const linkInputRef = useRef(null);
   const searchInputRef = useRef(null);
+  const filterBackdropRef = useRef(null);
   const filterSheetRef = useRef(null);
   const filterSheetSwipeRef = useRef({ active: false, startY: 0, startX: 0, deltaY: 0 });
   const filterHistoryPushedRef = useRef(false);
@@ -1679,12 +1745,18 @@ export default function Forum({
   useEffect(() => {
     if (!mobileFilterOpen || typeof window === 'undefined') return undefined;
 
+    const currentBackdrop = filterBackdropRef.current;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
+    const currentHash = window.location.hash || '#forum';
     if (!filterHistoryPushedRef.current) {
       filterHistoryPushedRef.current = true;
-      window.history.pushState({ route: 'forum', overlay: 'forum-filter' }, '', '/');
+      window.history.pushState(
+        { route: 'forum', overlay: 'forum-filter' },
+        '',
+        currentHash
+      );
     }
 
     const onEsc = (e) => {
@@ -1700,16 +1772,20 @@ export default function Forum({
     return () => {
       window.removeEventListener('keydown', onEsc);
       window.removeEventListener('popstate', onPopState);
-      const otherModals = document.querySelectorAll(
-        '[data-portal-modal="true"], [data-confirm-modal="true"]'
-      );
+      const otherModals = Array.from(
+        document.querySelectorAll('[data-portal-modal="true"], [data-confirm-modal="true"]')
+      ).filter((el) => el !== currentBackdrop);
       if (otherModals.length === 0) {
         document.body.style.overflow = prevOverflow === 'hidden' ? '' : prevOverflow;
       }
       if (filterHistoryPushedRef.current) {
         filterHistoryPushedRef.current = false;
         if (window.history.state?.overlay === 'forum-filter') {
-          window.history.replaceState({ route: 'forum' }, '', '/');
+          window.history.replaceState(
+            { route: 'forum' },
+            '',
+            window.location.hash || '#forum'
+          );
         }
       }
     };
@@ -1769,6 +1845,7 @@ export default function Forum({
       setThreads([]);
       setComments([]);
       setMahasiswaMap({});
+      setHiddenThreadIds([]);
       setOnlyMyThreads(false);
       setOnlyMentionedMe(false);
       setComposerExpanded(false);
@@ -1778,8 +1855,10 @@ export default function Forum({
       setActiveThreadId(null);
       setLoading(false);
       removeStorageKey(FORUM_CACHE_KEY);
+    } else {
+      setHiddenThreadIds(readHiddenThreadIds(normalizedUserEmail));
     }
-  }, [isGuest]);
+  }, [isGuest, normalizedUserEmail]);
 
   // Dengarkan perintah "Buat Diskusi Baru" dari CommandPalette (App.jsx)
   useEffect(() => {
@@ -1915,13 +1994,14 @@ export default function Forum({
     setProfileModalTarget(null);
   }, []);
 
-  // Jaga address bar tetap bersih di '/' tanpa mengekspos hash #forum / #forum?thread=...
-  const syncThreadUrlParam = useCallback(() => {
+  // Sinkronisasi hash URL kanonik (#forum atau deep-link #forum?thread={id})
+  const syncThreadUrlParam = useCallback((threadId = null) => {
     try {
-      if (typeof window !== 'undefined') {
-        if (window.location.pathname !== '/' || window.location.hash || window.location.search) {
-          window.history.replaceState({ route: 'forum' }, '', '/');
-        }
+      if (typeof window === 'undefined') return;
+      const safeId = threadId ? sanitizeThreadParam(String(threadId)) : null;
+      const targetHash = safeId ? `#forum?thread=${encodeURIComponent(safeId)}` : '#forum';
+      if (window.location.hash !== targetHash) {
+        window.history.replaceState({ route: 'forum', threadId: safeId }, '', targetHash);
       }
     } catch {
       // Abaikan jika history API dibatasi
@@ -1972,6 +2052,7 @@ export default function Forum({
 
   useEffect(() => {
     if (isGuest) return undefined;
+    const hiddenKey = getHiddenThreadsKey(normalizedUserEmail);
     const handleStorageSync = (e) => {
       if (e.key === FORUM_CACHE_KEY && e.newValue) {
         const synced = readForumCache();
@@ -1985,6 +2066,10 @@ export default function Forum({
         }
       } else if (e.key === FORUM_DENSITY_STORAGE_KEY) {
         setDensity(readForumDensity());
+      } else if (e.key === hiddenKey) {
+        setHiddenThreadIds(readHiddenThreadIds(normalizedUserEmail));
+      } else if (e.key === EDITED_THREADS_STORAGE_KEY) {
+        setEditedThreadIds(readEditedThreadIds());
       } else if (e.key === LOCAL_AGREES_KEY) {
         setLocalAgrees(readJsonMap(LOCAL_AGREES_KEY, {}));
       } else if (e.key === BOOKMARKS_STORAGE_KEY) {
@@ -1998,7 +2083,7 @@ export default function Forum({
 
     window.addEventListener('storage', handleStorageSync);
     return () => window.removeEventListener('storage', handleStorageSync);
-  }, [isGuest]);
+  }, [isGuest, normalizedUserEmail]);
 
   const openExpandableSearch = useCallback(() => {
     setSearchExpanded(true);
@@ -2086,13 +2171,27 @@ export default function Forum({
     [visibleThreads, comments, mahasiswaMap]
   );
 
+  const hiddenThreadIdSet = useMemo(() => new Set(hiddenThreadIds), [hiddenThreadIds]);
+  const editedThreadIdSet = useMemo(() => new Set(editedThreadIds), [editedThreadIds]);
+
+  const activeHiddenCount = useMemo(() => {
+    if (hiddenThreadIds.length === 0) return 0;
+    let count = 0;
+    for (let i = 0; i < visibleThreads.length; i += 1) {
+      if (hiddenThreadIdSet.has(String(visibleThreads[i].id))) count += 1;
+    }
+    return count;
+  }, [visibleThreads, hiddenThreadIds.length, hiddenThreadIdSet]);
+
   const categoryCounts = useMemo(() => {
     const counts = {};
     KATEGORI_FORUM.forEach((k) => {
       if (k !== 'Semua') counts[k] = 0;
     });
     for (let i = 0; i < visibleThreads.length; i += 1) {
-      const kat = normalizeForumCategory(visibleThreads[i]?.kategori);
+      const th = visibleThreads[i];
+      if (hiddenThreadIdSet.has(String(th?.id))) continue;
+      const kat = normalizeForumCategory(th?.kategori);
       if (Object.prototype.hasOwnProperty.call(counts, kat)) {
         counts[kat] += 1;
       } else {
@@ -2100,7 +2199,7 @@ export default function Forum({
       }
     }
     return counts;
-  }, [visibleThreads]);
+  }, [visibleThreads, hiddenThreadIdSet]);
 
   const filteredMentions = useMemo(() => {
     if (!mentionState) return [];
@@ -2276,6 +2375,44 @@ export default function Forum({
     },
     [persistBookmarksList, notifyAlert]
   );
+
+  const handleHideThread = useCallback(
+    (thread) => {
+      if (!thread?.id || isGuest || !normalizedUserEmail) return;
+      triggerHaptic(8);
+      const targetStr = String(thread.id);
+
+      setHiddenThreadIds((prev) => {
+        if (prev.includes(targetStr)) return prev;
+        const next = [targetStr, ...prev];
+        writeHiddenThreadIds(normalizedUserEmail, next);
+        return next;
+      });
+
+      notifyAlert('Diskusi disembunyikan.', 'info', {
+        duration: 4000,
+        action: {
+          label: 'Urungkan',
+          onClick: () => {
+            setHiddenThreadIds((curr) => {
+              const restored = curr.filter((id) => id !== targetStr);
+              writeHiddenThreadIds(normalizedUserEmail, restored);
+              return restored;
+            });
+          },
+        },
+      });
+    },
+    [isGuest, normalizedUserEmail, notifyAlert]
+  );
+
+  const handleRestoreHiddenThreads = useCallback(() => {
+    if (isGuest || !normalizedUserEmail) return;
+    triggerHaptic(8);
+    setHiddenThreadIds([]);
+    writeHiddenThreadIds(normalizedUserEmail, []);
+    notifyAlert('Diskusi tersembunyi dipulihkan.', 'sukses', { duration: 2400 });
+  }, [isGuest, normalizedUserEmail, notifyAlert]);
 
   const handleToggleReaction = useCallback(
     async (threadId, reactionKey) => {
@@ -2762,7 +2899,7 @@ export default function Forum({
 
   const closeThreadModal = useCallback(() => {
     setActiveThreadId(null);
-    syncThreadUrlParam();
+    syncThreadUrlParam(null);
     if (savedScrollYRef.current !== null && typeof window !== 'undefined') {
       const targetY = savedScrollYRef.current;
       savedScrollYRef.current = null;
@@ -3073,7 +3210,7 @@ export default function Forum({
         savedScrollYRef.current = window.scrollY;
       }
       setActiveThreadId(safeFocusedId);
-      syncThreadUrlParam();
+      syncThreadUrlParam(safeFocusedId);
     }
     if (onClearFocusedThread) onClearFocusedThread();
   }, [isGuest, focusedThreadId, loading, onClearFocusedThread, syncThreadUrlParam]);
@@ -3082,9 +3219,14 @@ export default function Forum({
   useEffect(() => {
     if (!lightboxMedia || typeof window === 'undefined') return undefined;
 
+    const currentHash = window.location.hash || '#forum';
     if (!lightboxHistoryPushedRef.current) {
       lightboxHistoryPushedRef.current = true;
-      window.history.pushState({ route: 'forum', overlay: 'forum-lightbox' }, '', '/');
+      window.history.pushState(
+        { route: 'forum', overlay: 'forum-lightbox' },
+        '',
+        currentHash
+      );
     }
 
     const handleKeyDown = (e) => {
@@ -3106,7 +3248,11 @@ export default function Forum({
       if (lightboxHistoryPushedRef.current) {
         lightboxHistoryPushedRef.current = false;
         if (window.history.state?.overlay === 'forum-lightbox') {
-          window.history.replaceState({ route: 'forum' }, '', '/');
+          window.history.replaceState(
+            { route: 'forum' },
+            '',
+            window.location.hash || '#forum'
+          );
         }
       }
     };
@@ -3126,13 +3272,17 @@ export default function Forum({
 
   const myThreadsCount = useMemo(() => {
     if (isGuest) return 0;
-    return visibleThreads.filter((t) => normalizeEmail(t.author_email) === normalizedUserEmail)
-      .length;
-  }, [visibleThreads, normalizedUserEmail, isGuest]);
+    return visibleThreads.filter(
+      (t) =>
+        !hiddenThreadIdSet.has(String(t.id)) &&
+        normalizeEmail(t.author_email) === normalizedUserEmail
+    ).length;
+  }, [visibleThreads, hiddenThreadIdSet, normalizedUserEmail, isGuest]);
 
   const mentionedMeCount = useMemo(() => {
     if (isGuest || !normalizedUserEmail) return 0;
     return visibleThreads.filter((t) => {
+      if (hiddenThreadIdSet.has(String(t.id))) return false;
       const mentioned = normalizeEmailArray(t.mentioned_emails);
       if (mentioned.includes(normalizedUserEmail)) return true;
       const tagged = resolveMentionedEmails(`${t.judul || ''}\n${t.konten || ''}`, mahasiswaMap, {
@@ -3141,18 +3291,25 @@ export default function Forum({
       });
       return tagged.includes(normalizedUserEmail);
     }).length;
-  }, [isGuest, normalizedUserEmail, visibleThreads, mahasiswaMap, mentionDirectory]);
+  }, [isGuest, normalizedUserEmail, visibleThreads, hiddenThreadIdSet, mahasiswaMap, mentionDirectory]);
 
   const activeSavedCount = useMemo(() => {
     if (bookmarkedIds.length === 0) return 0;
-    const idSet = new Set(visibleThreads.map((t) => String(t.id)));
+    const idSet = new Set(
+      visibleThreads
+        .filter((t) => !hiddenThreadIdSet.has(String(t.id)))
+        .map((t) => String(t.id))
+    );
     return bookmarkedIds.filter((id) => idSet.has(id)).length;
-  }, [visibleThreads, bookmarkedIds]);
+  }, [visibleThreads, hiddenThreadIdSet, bookmarkedIds]);
 
   const unansweredCount = useMemo(() => {
-    return visibleThreads.filter((t) => (commentsByThreadId.get(String(t.id))?.length || 0) === 0)
-      .length;
-  }, [visibleThreads, commentsByThreadId]);
+    return visibleThreads.filter(
+      (t) =>
+        !hiddenThreadIdSet.has(String(t.id)) &&
+        (commentsByThreadId.get(String(t.id))?.length || 0) === 0
+    ).length;
+  }, [visibleThreads, hiddenThreadIdSet, commentsByThreadId]);
 
   const selectedAuthorLabel = useMemo(() => {
     if (!authorFilter) return '';
@@ -3581,8 +3738,9 @@ export default function Forum({
       };
 
       const prevSnapshot = targetThread;
+      const tidStr = String(threadId);
       setThreads((prev) =>
-        prev.map((t) => (String(t.id) === String(threadId) ? { ...t, ...patch } : t))
+        prev.map((t) => (String(t.id) === tidStr ? { ...t, ...patch } : t))
       );
 
       try {
@@ -3596,6 +3754,13 @@ export default function Forum({
           throw error || new Error('Perubahan ditolak server.');
         }
 
+        setEditedThreadIds((prev) => {
+          if (prev.includes(tidStr)) return prev;
+          const next = [tidStr, ...prev].slice(0, 200);
+          writeStorageJson(EDITED_THREADS_STORAGE_KEY, next);
+          return next;
+        });
+
         emitPortalEvent(PORTAL_EVENTS.FORUM_UPDATED, {
           threadId,
           action: 'update',
@@ -3605,7 +3770,7 @@ export default function Forum({
       } catch (err) {
         if (isMountedRef.current) {
           setThreads((prev) =>
-            prev.map((t) => (String(t.id) === String(threadId) ? prevSnapshot : t))
+            prev.map((t) => (String(t.id) === tidStr ? prevSnapshot : t))
           );
           notifyAlert(mapSupabaseError(err, 'Gagal menyimpan perubahan.'), 'error');
         }
@@ -3876,7 +4041,7 @@ export default function Forum({
         savedScrollYRef.current = window.scrollY;
       }
       setActiveThreadId(thread.id);
-      syncThreadUrlParam();
+      syncThreadUrlParam(thread.id);
     },
     [syncThreadUrlParam]
   );
@@ -3888,7 +4053,7 @@ export default function Forum({
         savedScrollYRef.current = window.scrollY;
       }
       setActiveThreadId(threadId);
-      syncThreadUrlParam();
+      syncThreadUrlParam(threadId);
     },
     [syncThreadUrlParam]
   );
@@ -4233,7 +4398,8 @@ export default function Forum({
     },
     [showConfirm, executeDeleteComment, isAdmin]
   );
-const filteredThreads = useMemo(() => {
+
+  const filteredThreads = useMemo(() => {
     const bookmarkSet = onlyBookmarked ? new Set(bookmarkedIds) : null;
     const searchTokens = deferredSearchQuery
       .trim()
@@ -4243,6 +4409,9 @@ const filteredThreads = useMemo(() => {
 
     return visibleThreads
       .filter((t) => {
+        if (hiddenThreadIdSet.has(String(t.id))) {
+          return false;
+        }
         if (onlyMyThreads && !isGuest) {
           if (normalizeEmail(t.author_email) !== normalizedUserEmail) {
             return false;
@@ -4326,6 +4495,7 @@ const filteredThreads = useMemo(() => {
       });
   }, [
     visibleThreads,
+    hiddenThreadIdSet,
     onlyMyThreads,
     onlyMentionedMe,
     isGuest,
@@ -4371,6 +4541,14 @@ const filteredThreads = useMemo(() => {
     return visibleThreads.find((t) => String(t.id) === String(activeThreadId)) || null;
   }, [visibleThreads, activeThreadId]);
 
+  // Anti-Enumeration Guard untuk deep-link #forum?thread={id} yang tidak ditemukan atau privat (is_mention_only / ditolak RLS)
+  useEffect(() => {
+    if (isGuest || loading || !activeThreadId || activeThread) return;
+    setActiveThreadId(null);
+    syncThreadUrlParam(null);
+    notifyAlert(SAFE_ACCESS_DENIED_MESSAGES.THREAD_UNAVAILABLE, 'warning', { duration: 3000 });
+  }, [isGuest, loading, activeThreadId, activeThread, syncThreadUrlParam, notifyAlert]);
+
   const activeThreadComments = useMemo(() => {
     if (!activeThread) return [];
     return commentsByThreadId.get(String(activeThread.id)) || [];
@@ -4394,13 +4572,13 @@ const filteredThreads = useMemo(() => {
       const target = filteredThreads[activeThreadIndex + offset];
       if (!target) return;
       setActiveThreadId(target.id);
-      syncThreadUrlParam();
+      syncThreadUrlParam(target.id);
     },
     [activeThreadIndex, filteredThreads, syncThreadUrlParam]
   );
 
   const safeLightboxOriginalHref = useMemo(
-    () => sanitizeHttpUrl(lightboxMedia?.originalUrl || lightboxMedia?.url),
+    () => sanitizeHttpUrl(lightboxMedia?.originalUrl || lightboxMedia?.url, { httpsOnly: true }),
     [lightboxMedia]
   );
 
@@ -4472,6 +4650,7 @@ const filteredThreads = useMemo(() => {
     typeof document !== 'undefined' &&
     createPortal(
       <div
+        ref={filterBackdropRef}
         role="dialog"
         aria-modal="true"
         aria-label="Filter Forum"
@@ -4496,7 +4675,7 @@ const filteredThreads = useMemo(() => {
               <div className="flex items-center gap-2">
                 <Filter className="w-4 h-4 text-[var(--accent-cyan)]" />
                 <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
-                  Filter & Urutan
+                  Filter &amp; Urutan
                 </h3>
               </div>
               <button
@@ -5063,7 +5242,7 @@ const filteredThreads = useMemo(() => {
                   <button
                     type="button"
                     onClick={() => fetchForumData(true)}
-                    disabled={refreshing}
+                    disabled={refreshing || !isOnline}
                     aria-label="Segarkan forum"
                     className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
                   >
@@ -5078,7 +5257,7 @@ const filteredThreads = useMemo(() => {
             </div>
           </section>
 
-          {/* HEADER STRIP TIPIS DESKTOP (z-20 — lengkap Density Toggle Nyaman/Ringkas) */}
+          {/* HEADER STRIP TIPIS DESKTOP (z-20 — Pemicu Cari + Sort + Density Toggle) */}
           <div className="forum-header-strip hidden lg:flex items-center justify-between gap-2 px-3.5 py-2 rounded-2xl relative z-20">
             <div className="flex items-center gap-2 min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] tracking-tight">
@@ -5090,8 +5269,8 @@ const filteredThreads = useMemo(() => {
             </div>
 
             <div className="flex items-center gap-2">
-              {(searchExpanded || searchQuery) && (
-                <div className="relative w-56 animate-fade-in">
+              {searchExpanded || searchQuery ? (
+                <div className="relative w-52 animate-fade-in">
                   <Search className="w-3.5 h-3.5 text-[var(--accent-cyan)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     ref={searchInputRef}
@@ -5130,14 +5309,38 @@ const filteredThreads = useMemo(() => {
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={openExpandableSearch}
+                  aria-label="Cari diskusi"
+                  title="Cari diskusi"
+                  className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                </button>
               )}
+
+              <div className="inline-flex items-center gap-1 h-8 bg-[var(--surface-sub)] border border-[var(--border-widget)] rounded-xl px-2.5">
+                <ArrowDownUp className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  aria-label="Urutkan diskusi"
+                  className="text-[11px] font-bold text-[var(--text-primary)] bg-transparent focus:outline-none cursor-pointer"
+                >
+                  <option value="terbaru">Terbaru</option>
+                  <option value="populer">Populer</option>
+                  <option value="ramai">Terbanyak Dibahas</option>
+                </select>
+              </div>
 
               {densityToggleControl}
 
               <button
                 type="button"
                 onClick={() => fetchForumData(true)}
-                disabled={refreshing}
+                disabled={refreshing || !isOnline}
                 aria-label="Segarkan forum"
                 title="Segarkan forum"
                 className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 disabled:opacity-50 cursor-pointer"
@@ -5300,10 +5503,13 @@ const filteredThreads = useMemo(() => {
                     type="button"
                     role="switch"
                     aria-checked={isAnonymousPost}
-                    onClick={() => setIsAnonymousPost((prev) => !prev)}
+                    onClick={() => {
+                      triggerHaptic(8);
+                      setIsAnonymousPost((prev) => !prev);
+                    }}
                     className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
                       isAnonymousPost
-                        ? 'bg-[#0C2538] text-[#38BDF8] border-[#154C73]'
+                        ? 'bg-[#0C2538] text-[#38BDF8] border-[#154C73] toggle-squash-active'
                         : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -5324,10 +5530,13 @@ const filteredThreads = useMemo(() => {
                     type="button"
                     role="switch"
                     aria-checked={isMentionOnlyPost}
-                    onClick={() => setIsMentionOnlyPost((prev) => !prev)}
+                    onClick={() => {
+                      triggerHaptic(8);
+                      setIsMentionOnlyPost((prev) => !prev);
+                    }}
                     className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center gap-1.5 transition-colors duration-150 active:scale-95 cursor-pointer ${
                       isMentionOnlyPost
-                        ? 'bg-[#4F46E5] text-white border-[#4F46E5] dark:bg-[#1B1F44] dark:text-[#A5B4FC] dark:border-[#4338CA]'
+                        ? 'bg-[#4F46E5] text-white border-[#4F46E5] dark:bg-[#1B1F44] dark:text-[#A5B4FC] dark:border-[#4338CA] toggle-squash-active'
                         : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -5874,8 +6083,8 @@ const filteredThreads = useMemo(() => {
             )}
           </section>
 
-          {/* DERETAN PILL FILTER AKTIF */}
-          {activeFilterPills.length > 0 && (
+          {/* DERETAN PILL FILTER AKTIF & PULIHKAN TERSEMBUNYI */}
+          {(activeFilterPills.length > 0 || activeHiddenCount > 0) && (
             <div className="flex flex-wrap items-center gap-1.5 px-0.5 animate-fade-in">
               {activeFilterPills.map((pill) => (
                 <span
@@ -5894,6 +6103,17 @@ const filteredThreads = useMemo(() => {
                 </span>
               ))}
 
+              {activeHiddenCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleRestoreHiddenThreads}
+                  className="btn-ghost min-h-[30px] px-2.5 py-0.5 rounded-full text-[11px] font-bold tabular-nums"
+                >
+                  <EyeOff className="w-3 h-3 text-[var(--text-muted)]" />
+                  <span>{activeHiddenCount} disembunyikan · Pulihkan</span>
+                </button>
+              )}
+
               {activeFilterPills.length >= 2 && (
                 <button
                   type="button"
@@ -5910,7 +6130,7 @@ const filteredThreads = useMemo(() => {
             {filteredThreads.length} diskusi ditampilkan
           </span>
 
-          {/* DAFTAR KARTU THREAD (Nyaman vs Ringkas) */}
+          {/* DAFTAR KARTU THREAD (Nyaman vs Ringkas + Skeleton Handoff Nol-CLS) */}
           {loading ? (
             <ForumStreamSkeleton density={density} />
           ) : filteredThreads.length === 0 ? (
@@ -5935,13 +6155,16 @@ const filteredThreads = useMemo(() => {
               )}
             </div>
           ) : (
-            <div className={density === 'compact' ? 'space-y-2' : 'space-y-3'}>
+            <div className={`skeleton-handoff ${density === 'compact' ? 'space-y-2' : 'space-y-3'}`}>
               {displayedThreads.map((thread) => {
                 const tidStr = String(thread.id);
                 const upvoteList = Array.isArray(thread.upvotes) ? thread.upvotes : [];
                 const isUpvoted =
                   !isGuest && upvoteList.some((em) => normalizeEmail(em) === normalizedUserEmail);
                 const isBookmarked = bookmarkedIds.includes(tidStr);
+                const isEdited =
+                  editedThreadIdSet.has(tidStr) ||
+                  isRecordEdited(thread.created_at, thread.updated_at);
                 const threadComments = commentsByThreadId.get(tidStr) || [];
                 const recentActivity = recentActivityByThreadId.get(tidStr);
                 const hasSolution = Boolean(
@@ -5976,6 +6199,7 @@ const filteredThreads = useMemo(() => {
                     recentResponders={recentActivity?.responders || EMPTY_ARRAY}
                     latestReplyAt={recentActivity?.latestReplyAt || null}
                     isBookmarked={isBookmarked}
+                    isEdited={isEdited}
                     hasSolution={hasSolution}
                     isNewSinceVisit={isNewSinceVisit}
                     isAdmin={isAdmin}
@@ -5986,6 +6210,7 @@ const filteredThreads = useMemo(() => {
                     onToggleBookmark={handleToggleBookmark}
                     onShare={handleShareThreadInfo}
                     onOpenInNewTab={handleOpenThreadInNewTab}
+                    onHide={handleHideThread}
                     onReport={handleReportThread}
                     onDelete={handleRequestDeleteThread}
                     onOpenProfile={handleOpenProfile}
@@ -6101,6 +6326,10 @@ const filteredThreads = useMemo(() => {
             currentUserName={currentUserName}
             isAdmin={isAdmin}
             isBookmarked={bookmarkedIds.includes(String(activeThread.id))}
+            isThreadEditedProp={
+              editedThreadIdSet.has(String(activeThread.id)) ||
+              isRecordEdited(activeThread.created_at, activeThread.updated_at)
+            }
             solutionCommentId={
               activeThread.solution_comment_id ?? solutionsMap[String(activeThread.id)] ?? null
             }

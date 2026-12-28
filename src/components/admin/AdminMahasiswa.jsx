@@ -10,14 +10,17 @@ import { isAuthOriginTrusted, isSupabaseConfigured, supabase } from '../../lib/s
 import { usePortalData } from '../../context/PortalContext';
 import {
   PORTAL_EVENTS,
+  PORTAL_IDENTITY,
   copyToClipboard,
   createActionRateLimiter,
   createDebouncedFn,
   emitPortalEvent,
   getSafeAuthRedirectUrl,
+  logSafeSecurityEvent,
   mapSupabaseError,
   maskEmail,
   normalizeEmail,
+  normalizeSemesterJadwalConfig,
   readSecureStorageJson,
   removeStorageKey,
   sanitizePlainText,
@@ -27,6 +30,7 @@ import {
 } from '../../utils/portalUtils';
 import {
   ArrowLeft,
+  CalendarDays,
   Check,
   CheckCircle2,
   Copy,
@@ -42,6 +46,7 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  Sun,
   Trash2,
   Unlink,
   Users,
@@ -54,6 +59,11 @@ const ROSTER_CACHE_KEY = 'sifp013_mhs_roster_v5';
 const ANGGOTA_CACHE_KEY = 'sifp013_anggota_cache_v4';
 const AKADEMIK_EVENT_NAME = PORTAL_EVENTS.AKADEMIK_UPDATED || 'sifp013-akademik-updated';
 const STRICT_MODE_JOIN_DELAY_MS = 60;
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DEFAULT_SEMESTER_LIST = Array.from(
+  { length: PORTAL_IDENTITY.activeSemester },
+  (_, idx) => idx + 1
+);
 
 const MAHASISWA_COLUMNS = 'id, no, nim, nama, userId, username, email, nickname, avatar_url';
 const SAFE_EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
@@ -66,18 +76,6 @@ function sanitizeSingle(val, maxLen = 120) {
 
 function normalizeNim(raw) {
   return String(raw || '').replace(/\D/g, '').slice(0, 16);
-}
-
-function sanitizeSemesterList(rawList) {
-  if (!Array.isArray(rawList)) return [1, 2, 3];
-  const valid = Array.from(
-    new Set(
-      rawList
-        .map((n) => Number(n))
-        .filter((n) => Number.isInteger(n) && n >= 1 && n <= 14)
-    )
-  ).sort((a, b) => a - b);
-  return valid.length > 0 ? valid : [1, 2, 3];
 }
 
 function normalizeMahasiswaRow(row) {
@@ -102,24 +100,38 @@ function readMahasiswaCache() {
   removeStorageKey(LEGACY_MAHASISWA_CACHE_KEY);
   const parsed = readSecureStorageJson(MAHASISWA_CACHE_KEY, null);
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const semesterConfig = normalizeSemesterJadwalConfig(
+      parsed.semesterConfig || {
+        list: parsed.daftarSemester,
+        aktif: parsed.aktifSmt,
+      }
+    );
     return {
       mahasiswaList: Array.isArray(parsed.mahasiswaList)
         ? parsed.mahasiswaList.map(normalizeMahasiswaRow).filter(Boolean)
         : [],
-      daftarSemester: sanitizeSemesterList(parsed.daftarSemester),
-      aktifSmt: Number(parsed.aktifSmt) || 3,
+      daftarSemester: semesterConfig.list,
+      aktifSmt: semesterConfig.aktif,
+      semesterConfig,
     };
   }
   return null;
 }
 
 function writeMahasiswaCache(payload) {
+  const normalizedSmt = normalizeSemesterJadwalConfig(
+    payload.semesterConfig || {
+      list: payload.daftarSemester,
+      aktif: payload.aktifSmt,
+    }
+  );
   writeSecureStorageJson(MAHASISWA_CACHE_KEY, {
     mahasiswaList: (Array.isArray(payload.mahasiswaList) ? payload.mahasiswaList : [])
       .map(normalizeMahasiswaRow)
       .filter(Boolean),
-    daftarSemester: sanitizeSemesterList(payload.daftarSemester),
-    aktifSmt: Number(payload.aktifSmt) || 3,
+    daftarSemester: normalizedSmt.list,
+    aktifSmt: normalizedSmt.aktif,
+    semesterConfig: normalizedSmt,
   });
 }
 
@@ -177,16 +189,18 @@ export default function AdminMahasiswa({
   );
   // Map in-memory (tidak disimpan ke localStorage) untuk kode_aktivasi & verified_at
   const [activationMap, setActivationMap] = useState({});
-  const [daftarSemester, setDaftarSemester] = useState(
-    () =>
-      initialCache?.daftarSemester ||
-      (Array.isArray(portalCtx?.daftarSemester)
-        ? sanitizeSemesterList(portalCtx.daftarSemester)
-        : [1, 2, 3])
+  const [semesterConfig, setSemesterConfig] = useState(() =>
+    normalizeSemesterJadwalConfig(
+      portalCtx?.semesterConfig ||
+        initialCache?.semesterConfig || {
+          list: portalCtx?.daftarSemester || DEFAULT_SEMESTER_LIST,
+          aktif: portalCtx?.aktifSmt || PORTAL_IDENTITY.activeSemester,
+        }
+    )
   );
-  const [aktifSmt, setAktifSmt] = useState(
-    () => Number(portalCtx?.aktifSmt) || initialCache?.aktifSmt || 3
-  );
+  const daftarSemester = semesterConfig.list;
+  const aktifSmt = semesterConfig.aktif;
+
   const [loading, setLoading] = useState(() => !initialCache && isSupabaseConfigured);
 
   // Filter & Pencarian
@@ -212,9 +226,21 @@ export default function AdminMahasiswa({
   const [busyAkunId, setBusyAkunId] = useState(null);
   const [generatingCodeId, setGeneratingCodeId] = useState(null);
 
-  // Form Pengaturan Semester
+  // Form Pengaturan Semester, Periode & Holiday Override
   const [newSemesterInput, setNewSemesterInput] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
+  const [periodeDraft, setPeriodeDraft] = useState(() => {
+    const p = semesterConfig.periode[String(semesterConfig.aktif)] || {};
+    return {
+      mulai: p.mulai || '',
+      selesai: p.selesai || '',
+      mulai_berikutnya: p.mulai_berikutnya || '',
+      mode_override: p.mode_override || 'auto',
+      pesan_libur: p.pesan_libur || '',
+    };
+  });
+  const [holidayDateInput, setHolidayDateInput] = useState('');
+  const [holidayNoteInput, setHolidayNoteInput] = useState('');
 
   const isMountedRef = useRef(true);
   const fetchSeqRef = useRef(0);
@@ -223,7 +249,7 @@ export default function AdminMahasiswa({
   const copyTimerRef = useRef(null);
   const codeCopyTimerRef = useRef(null);
   const resetPwdLimiterRef = useRef(createActionRateLimiter(3000));
-  const semesterSnapshotRef = useRef({ daftarSemester, aktifSmt });
+  const semesterConfigRef = useRef(semesterConfig);
 
   const hasUnsavedChanges = Boolean(
     String(noUrut).trim() ||
@@ -231,6 +257,8 @@ export default function AdminMahasiswa({
       nama.trim() ||
       nickname.trim() ||
       String(newSemesterInput).trim() ||
+      holidayDateInput.trim() ||
+      holidayNoteInput.trim() ||
       editingId
   );
 
@@ -251,6 +279,27 @@ export default function AdminMahasiswa({
     onBack?.();
   }, [hasUnsavedChanges, showConfirm, onBack]);
 
+  const handleSwitchTab = useCallback(
+    (nextTabId) => {
+      if (nextTabId === activeTab) return;
+      if (hasUnsavedChanges && typeof showConfirm === 'function') {
+        showConfirm(
+          'Ada perubahan yang belum disimpan pada tab ini. Tetap pindah tab?',
+          () => setActiveTab(nextTabId),
+          {
+            title: 'Perubahan Belum Disimpan',
+            variant: 'warning',
+            confirmText: 'Pindah Tab',
+            requireAck: false,
+          }
+        );
+        return;
+      }
+      setActiveTab(nextTabId);
+    },
+    [activeTab, hasUnsavedChanges, showConfirm]
+  );
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -261,8 +310,16 @@ export default function AdminMahasiswa({
   }, []);
 
   useEffect(() => {
-    semesterSnapshotRef.current = { daftarSemester, aktifSmt };
-  }, [daftarSemester, aktifSmt]);
+    semesterConfigRef.current = semesterConfig;
+    const p = semesterConfig.periode[String(semesterConfig.aktif)] || {};
+    setPeriodeDraft({
+      mulai: p.mulai || '',
+      selesai: p.selesai || '',
+      mulai_berikutnya: p.mulai_berikutnya || '',
+      mode_override: p.mode_override || 'auto',
+      pesan_libur: p.pesan_libur || '',
+    });
+  }, [semesterConfig]);
 
   const broadcastRosterSync = useCallback(() => {
     removeStorageKey(ROSTER_CACHE_KEY);
@@ -327,22 +384,17 @@ export default function AdminMahasiswa({
         setActivationMap(nextMap);
       }
 
-      let nextSmtList = semesterSnapshotRef.current.daftarSemester;
-      let nextAktif = semesterSnapshotRef.current.aktifSmt;
+      let nextSmtConfig = semesterConfigRef.current;
       if (!smtRes.error && smtRes.data?.data) {
-        nextSmtList = sanitizeSemesterList(smtRes.data.data.list);
-        nextAktif =
-          Number(smtRes.data.data.aktif) || nextSmtList[nextSmtList.length - 1] || 3;
-        semesterSnapshotRef.current = { daftarSemester: nextSmtList, aktifSmt: nextAktif };
-        setDaftarSemester(nextSmtList);
-        setAktifSmt(nextAktif);
+        nextSmtConfig = normalizeSemesterJadwalConfig(smtRes.data.data);
+        semesterConfigRef.current = nextSmtConfig;
+        setSemesterConfig(nextSmtConfig);
       }
 
       if (nextMhs) {
         writeMahasiswaCache({
           mahasiswaList: nextMhs,
-          daftarSemester: nextSmtList,
-          aktifSmt: nextAktif,
+          semesterConfig: nextSmtConfig,
         });
       }
     } catch {
@@ -392,8 +444,7 @@ export default function AdminMahasiswa({
         const synced = readMahasiswaCache();
         if (synced) {
           setMahasiswaList(synced.mahasiswaList);
-          setDaftarSemester(synced.daftarSemester);
-          setAktifSmt(synced.aktifSmt);
+          setSemesterConfig(synced.semesterConfig);
         }
       }
     };
@@ -458,7 +509,7 @@ export default function AdminMahasiswa({
 
   const handleCopyActivationCode = async (item, code) => {
     if (!code) return;
-    const textToCopy = `Kode Aktivasi Portal SIFP013\nNama: ${item.nama}\nNIM: ${item.nim}\nKode: ${code}`;
+    const textToCopy = `Kode Aktivasi Portal ${PORTAL_IDENTITY.classSuffix}\nNama: ${item.nama}\nNIM: ${item.nim}\nKode: ${code}`;
     const ok = await copyToClipboard(textToCopy);
     if (!ok) {
       showAlert?.('Gagal menyalin kode.', 'error');
@@ -732,6 +783,8 @@ export default function AdminMahasiswa({
             throw error || { code: '42501' };
           }
 
+          logSafeSecurityEvent('account_unlinked', { mahasiswaId: String(item.id) });
+
           await fetchAll();
           broadcastRosterSync();
           showAlert?.(
@@ -752,45 +805,41 @@ export default function AdminMahasiswa({
         targetLabel: `${item.nama} (${item.email || item.nim})`,
         confirmText: 'Unlink & Buat Kode Baru',
         requireAck: true,
+        holdToConfirm: true,
       }
     );
   };
 
-  // ==================== PENGATURAN SEMESTER (pengaturan.semester_jadwal) ====================
-  const saveSemesterSettings = async (nextList, nextAktif, successMsg) => {
-    if (!isAdmin || savingSettings || !isSupabaseConfigured) return;
-    const cleanList = sanitizeSemesterList(nextList);
-    const safeAktif = cleanList.includes(Number(nextAktif))
-      ? Number(nextAktif)
-      : cleanList[cleanList.length - 1];
+  // ==================== PENGATURAN SEMESTER, PERIODE & HOLIDAY OVERRIDE ====================
+  const saveFullSemesterConfig = async (nextConfigInput, successMsg) => {
+    if (!isAdmin || savingSettings || !isSupabaseConfigured) return false;
+    const normalized = normalizeSemesterJadwalConfig(nextConfigInput);
 
     setSavingSettings(true);
     try {
       const authCheck = await verifyAuthorizedAdmin(supabase);
       if (!authCheck.authorized) {
         showAlert?.('Akses admin tidak terverifikasi.', 'error');
-        return;
+        return false;
       }
 
       const { error } = await supabase
         .from('pengaturan')
-        .upsert(
-          { id: 'semester_jadwal', data: { list: cleanList, aktif: safeAktif } },
-          { onConflict: 'id' }
-        );
+        .upsert({ id: 'semester_jadwal', data: normalized }, { onConflict: 'id' });
 
       if (error) throw error;
 
       if (isMountedRef.current) {
-        setDaftarSemester(cleanList);
-        setAktifSmt(safeAktif);
+        setSemesterConfig(normalized);
       }
       await fetchAll();
       emitPortalEvent(PORTAL_EVENTS.JADWAL_UPDATED);
-      emitPortalEvent(AKADEMIK_EVENT_NAME, { domain: 'semester', aktifSmt: safeAktif });
+      emitPortalEvent(AKADEMIK_EVENT_NAME, { domain: 'semester', aktifSmt: normalized.aktif });
       showAlert?.(successMsg, 'sukses');
+      return true;
     } catch (err) {
       showAlert?.(mapSupabaseError(err, 'Gagal menyimpan pengaturan semester.'), 'error');
+      return false;
     } finally {
       if (isMountedRef.current) setSavingSettings(false);
     }
@@ -807,12 +856,11 @@ export default function AdminMahasiswa({
       showAlert?.(`Semester ${smtNum} sudah ada.`, 'warning');
       return;
     }
-    await saveSemesterSettings(
-      [...daftarSemester, smtNum],
-      aktifSmt,
+    const ok = await saveFullSemesterConfig(
+      { ...semesterConfig, list: [...daftarSemester, smtNum] },
       `Semester ${smtNum} ditambahkan.`
     );
-    if (isMountedRef.current) setNewSemesterInput('');
+    if (ok && isMountedRef.current) setNewSemesterInput('');
   };
 
   const handleRemoveSemester = (smtNum) => {
@@ -828,7 +876,10 @@ export default function AdminMahasiswa({
       `Hapus Semester ${smtNum} dari daftar pilihan?`,
       async () => {
         const nextList = daftarSemester.filter((s) => Number(s) !== Number(smtNum));
-        await saveSemesterSettings(nextList, aktifSmt, `Semester ${smtNum} dihapus.`);
+        await saveFullSemesterConfig(
+          { ...semesterConfig, list: nextList },
+          `Semester ${smtNum} dihapus.`
+        );
       },
       {
         title: 'Hapus Semester?',
@@ -840,7 +891,68 @@ export default function AdminMahasiswa({
     );
   };
 
-  const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
+  const handleSavePeriodeSemester = async (e) => {
+    e.preventDefault();
+    const nextPeriode = {
+      ...semesterConfig.periode,
+      [String(aktifSmt)]: {
+        mulai: ISO_DATE_ONLY_RE.test(periodeDraft.mulai) ? periodeDraft.mulai : '',
+        selesai: ISO_DATE_ONLY_RE.test(periodeDraft.selesai) ? periodeDraft.selesai : '',
+        mulai_berikutnya: ISO_DATE_ONLY_RE.test(periodeDraft.mulai_berikutnya)
+          ? periodeDraft.mulai_berikutnya
+          : '',
+        mode_override: ['auto', 'active', 'holiday'].includes(periodeDraft.mode_override)
+          ? periodeDraft.mode_override
+          : 'auto',
+        pesan_libur: sanitizeSingle(periodeDraft.pesan_libur, 140),
+      },
+    };
+    await saveFullSemesterConfig(
+      { ...semesterConfig, periode: nextPeriode },
+      `Periode Semester ${aktifSmt} disimpan.`
+    );
+  };
+
+  const handleAddHoliday = async (e) => {
+    e.preventDefault();
+    const cleanDate = holidayDateInput.trim();
+    const cleanNote = sanitizeSingle(holidayNoteInput, 100) || 'Hari Libur';
+    if (!ISO_DATE_ONLY_RE.test(cleanDate)) {
+      showAlert?.('Pilih tanggal libur yang valid.', 'error');
+      return;
+    }
+    const existing = (semesterConfig.hari_libur || []).filter((h) => h.tanggal !== cleanDate);
+    const ok = await saveFullSemesterConfig(
+      { ...semesterConfig, hari_libur: [...existing, { tanggal: cleanDate, keterangan: cleanNote }] },
+      'Tanggal libur ditambahkan.'
+    );
+    if (ok && isMountedRef.current) {
+      setHolidayDateInput('');
+      setHolidayNoteInput('');
+    }
+  };
+
+  const handleRemoveHoliday = (tanggal) => {
+    showConfirm?.(
+      `Hapus tanggal libur ${tanggal}?`,
+      async () => {
+        const nextList = (semesterConfig.hari_libur || []).filter((h) => h.tanggal !== tanggal);
+        await saveFullSemesterConfig(
+          { ...semesterConfig, hari_libur: nextList },
+          'Tanggal libur dihapus.'
+        );
+      },
+      {
+        title: 'Hapus Tanggal Libur?',
+        variant: 'danger',
+        targetLabel: tanggal,
+        confirmText: 'Hapus',
+        requireAck: false,
+      }
+    );
+  };
+
+  const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
 
   const { counts, filteredList } = useMemo(() => {
     let active = 0;
@@ -933,7 +1045,7 @@ export default function AdminMahasiswa({
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => handleSwitchTab(tab.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
                     active
                       ? 'bg-[var(--accent-royal)] text-white'
@@ -1486,7 +1598,7 @@ export default function AdminMahasiswa({
         </div>
       )}
 
-      {/* ==================== TAB 3: PENGATURAN SEMESTER ==================== */}
+      {/* ==================== TAB 3: PENGATURAN SEMESTER, PERIODE & HARI LIBUR ==================== */}
       {activeTab === 'settings' && isAdmin && (
         <div className="space-y-5">
           <div className="surface-sub p-5 rounded-2xl space-y-4">
@@ -1520,9 +1632,8 @@ export default function AdminMahasiswa({
                       type="button"
                       disabled={savingSettings || isActive}
                       onClick={() =>
-                        saveSemesterSettings(
-                          daftarSemester,
-                          smt,
+                        saveFullSemesterConfig(
+                          { ...semesterConfig, aktif: smt },
                           `Semester aktif diubah ke Semester ${smt}.`
                         )
                       }
@@ -1572,6 +1683,179 @@ export default function AdminMahasiswa({
                 <span>Tambah</span>
               </button>
             </form>
+          </div>
+
+          {/* Periode Semester & Auto-Libur */}
+          <form
+            onSubmit={handleSavePeriodeSemester}
+            className="surface-sub p-5 rounded-2xl space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl badge-indigo flex items-center justify-center shrink-0">
+                <CalendarDays className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-[var(--text-primary)]">
+                  Periode &amp; Mode Libur (SMT {aktifSmt})
+                </h3>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Jadwal otomatis masuk Mode Libur setelah tanggal akhir semester terlewati.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Mulai Semester
+                </label>
+                <input
+                  type="date"
+                  value={periodeDraft.mulai}
+                  onChange={(e) => setPeriodeDraft((p) => ({ ...p, mulai: e.target.value }))}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Akhir Semester
+                </label>
+                <input
+                  type="date"
+                  value={periodeDraft.selesai}
+                  onChange={(e) => setPeriodeDraft((p) => ({ ...p, selesai: e.target.value }))}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Mulai SMT Berikutnya
+                </label>
+                <input
+                  type="date"
+                  value={periodeDraft.mulai_berikutnya}
+                  onChange={(e) =>
+                    setPeriodeDraft((p) => ({ ...p, mulai_berikutnya: e.target.value }))
+                  }
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Mode Jadwal
+                </label>
+                <select
+                  value={periodeDraft.mode_override}
+                  onChange={(e) =>
+                    setPeriodeDraft((p) => ({ ...p, mode_override: e.target.value }))
+                  }
+                  className={`${inputCls} font-bold`}
+                >
+                  <option value="auto">Otomatis (Sesuai Tanggal)</option>
+                  <option value="active">Paksa Aktif</option>
+                  <option value="holiday">Paksa Mode Libur</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2 lg:col-span-4">
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Pesan Mode Libur (Opsional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={140}
+                  value={periodeDraft.pesan_libur}
+                  onChange={(e) =>
+                    setPeriodeDraft((p) => ({ ...p, pesan_libur: e.target.value }))
+                  }
+                  placeholder={`Masa Libur Semester ${aktifSmt}`}
+                  className={inputCls}
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="btn-primary tactile-btn px-4 py-2 text-xs font-extrabold"
+            >
+              {savingSettings ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Check className="w-3.5 h-3.5" />
+              )}
+              <span>Simpan Periode</span>
+            </button>
+          </form>
+
+          {/* Kalender Tanggal Merah / Hari Libur */}
+          <div className="surface-sub p-5 rounded-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl badge-warning flex items-center justify-center shrink-0">
+                <Sun className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-extrabold text-[var(--text-primary)] tabular-nums">
+                  Hari Libur / Tanggal Merah ({(semesterConfig.hari_libur || []).length})
+                </h3>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Seluruh kelas pada tanggal ini otomatis ditandai libur lalu pulih keesokan harinya.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleAddHoliday} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+              <input
+                type="date"
+                value={holidayDateInput}
+                aria-label="Tanggal merah"
+                onChange={(e) => setHolidayDateInput(e.target.value)}
+                className={inputCls}
+              />
+              <input
+                type="text"
+                maxLength={100}
+                value={holidayNoteInput}
+                aria-label="Keterangan libur"
+                onChange={(e) => setHolidayNoteInput(e.target.value)}
+                placeholder="Keterangan (mis: Libur Nasional)"
+                className={`${inputCls} sm:col-span-2`}
+              />
+              <button
+                type="submit"
+                disabled={savingSettings || !holidayDateInput}
+                className="btn-success tactile-btn px-4 py-2 text-xs font-extrabold"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Tambah</span>
+              </button>
+            </form>
+
+            {(semesterConfig.hari_libur || []).length > 0 && (
+              <div className="surface-widget divide-y divide-[var(--border-widget)] rounded-xl overflow-hidden">
+                {semesterConfig.hari_libur.map((h) => (
+                  <div
+                    key={h.tanggal}
+                    className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-bold text-[var(--accent-royal)] tabular-nums mr-2">
+                        {h.tanggal}
+                      </span>
+                      <span className="font-bold text-[var(--text-primary)]">{h.keterangan}</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingSettings}
+                      onClick={() => handleRemoveHoliday(h.tanggal)}
+                      aria-label={`Hapus libur ${h.tanggal}`}
+                      className="badge-danger w-8 h-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

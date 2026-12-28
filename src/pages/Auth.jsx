@@ -1,7 +1,26 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
 import Login from './Login';
-import { isSupabaseAuthCallbackHash, sanitizePlainText } from '../utils/portalUtils';
+import {
+  isSupabaseAuthCallbackHash,
+  sanitizePlainText,
+  scrubAuthCallbackHash,
+} from '../utils/portalUtils';
+
+function hasAuthCallbackQueryParams(rawSearch = '') {
+  if (!rawSearch) return false;
+  try {
+    const params = new URLSearchParams(rawSearch);
+    return (
+      params.has('error') ||
+      params.has('error_code') ||
+      params.has('error_description') ||
+      params.has('type')
+    );
+  } catch {
+    return false;
+  }
+}
 
 function parseSafeCallbackNotice() {
   if (typeof window === 'undefined') return null;
@@ -85,10 +104,26 @@ export default function Auth({
         showAlert?.(cleanNotice, callbackNotice.type === 'error' ? 'error' : 'sukses');
       }
     }
+
+    const canonicalHash =
+      initialMode === 'register' || initialMode === 'register-eksternal'
+        ? '#register'
+        : '#login';
+
     if (isSupabaseAuthCallbackHash(window.location.hash)) {
-      window.history.replaceState(window.history.state, '', '/');
+      scrubAuthCallbackHash(canonicalHash);
+    } else if (hasAuthCallbackQueryParams(window.location.search)) {
+      try {
+        window.history.replaceState(
+          { route: canonicalHash.slice(1) },
+          '',
+          `/${canonicalHash}`
+        );
+      } catch {
+        // Abaikan jika browser membatasi history API
+      }
     }
-  }, [callbackNotice, showAlert]);
+  }, [callbackNotice, initialMode, showAlert]);
 
   const handleSuccess = useCallback(() => {
     setCallbackNotice(null);
@@ -97,7 +132,7 @@ export default function Auth({
   }, [showAlert, onLoginSuccess]);
 
   return (
-    <div className="min-h-[calc(100vh-36px)] flex flex-col justify-center px-4">
+    <div className="min-h-[calc(100dvh-36px)] flex flex-col justify-center px-4">
       {callbackNotice && (
         <div className="max-w-5xl w-full mx-auto mb-3 animate-fade-in">
           <div

@@ -19,7 +19,7 @@ import {
   Tent,
   User,
 } from 'lucide-react';
-import { sanitizePlainText } from '../utils/portalUtils';
+import { PORTAL_IDENTITY, sanitizePlainText } from '../utils/portalUtils';
 import {
   getContributorProgress,
   isModeratorEmail,
@@ -204,7 +204,7 @@ const ContributorBadge = memo(function ContributorBadge({
       return sanitizePlainText(title, { maxLen: 120, preserveNewlines: false }) || displayLabel;
     }
     if (isPointsMode) {
-      if (isModerator) return 'Moderator Portal 03SIFP013';
+      if (isModerator) return `Moderator Portal ${PORTAL_IDENTITY.classCode}`;
       if (progress?.nextTier) {
         return `${displayLabel} • ${safePoints}p (+${progress.remainingPoints}p ke ${progress.nextTier.label})`;
       }

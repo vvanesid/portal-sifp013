@@ -30,7 +30,7 @@
     window.setTimeout(function releasePreloadFallback() {
       root.classList.remove('portal-preload');
     }, 600);
-  } catch {
+  } catch (_err) {
     // Abaikan jika browser membatasi akses storage
   }
 })();

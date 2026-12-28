@@ -43,10 +43,10 @@ html[data-theme="light"] {
   --border-subtle: rgba(148, 163, 184, 0.28);
   --border-strong: #CBD5E1;
 
-  /* Tipografi */
+  /* Tipografi (Kontras AA+ untuk metadata waktu & semester) */
   --text-primary: #0F172A;
-  --text-secondary: #475569;
-  --text-muted: #64748B;
+  --text-secondary: #334155;
+  --text-muted: #52627A;
 
   /* Identitas Obsidian & 3-Role Blue Hierarchy */
   --obsidian: #0F172A;
@@ -196,7 +196,7 @@ html[data-theme="dark"] {
   --canvas-bg: #050914;
   --canvas-bg-end: #091021;
   --canvas-text: #F8FAFC;
-  --canvas-muted: #94A3B8;
+  --canvas-muted: #9FB0C7;
 
   /* Sistem Permukaan 3-Lapis — Dark */
   --surface-widget: rgba(15, 23, 42, 0.90);
@@ -222,10 +222,10 @@ html[data-theme="dark"] {
   --border-subtle: rgba(148, 163, 184, 0.18);
   --border-strong: #334155;
 
-  /* Tipografi */
+  /* Tipografi (Kontras tinggi untuk metadata waktu & semester di Dark Mode) */
   --text-primary: #F8FAFC;
   --text-secondary: #CBD5E1;
-  --text-muted: #94A3B8;
+  --text-muted: #9FB0C7;
 
   /* Identitas Obsidian & 3-Role Blue Hierarchy */
   --obsidian: #0F172A;
@@ -1816,16 +1816,18 @@ html.dark .portal-modal-backdrop {
   transform: translateY(1px) scale(0.96);
 }
 
-.segmented-control {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.125rem;
-  padding: 0.1875rem;
-  border-radius: 0.75rem;
-  background-color: var(--neu-inset-bg);
-  border: 1px solid var(--border-widget);
-  box-shadow: var(--neu-inset-shadow);
+@layer components {
+  .segmented-control {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.125rem;
+    padding: 0.1875rem;
+    border-radius: 0.75rem;
+    background-color: var(--neu-inset-bg);
+    border: 1px solid var(--border-widget);
+    box-shadow: var(--neu-inset-shadow);
+  }
 }
 
 .sliding-pill-thumb {
@@ -2637,6 +2639,234 @@ html.dark textarea::placeholder {
   animation: themeIconMorph 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* ==================== 10. 10 HIGH-CRAFT MICRO-TRANSITIONS (GPU-ONLY, REUSABLE) ==================== */
+
+/* 1. Toggle Squash (Switch Elastis via scaleX/scaleY GPU) */
+@keyframes toggleSquashBounce {
+  0% {
+    transform: translate3d(var(--toggle-x, 0), 0, 0) scale(1, 1);
+  }
+  45% {
+    transform: translate3d(var(--toggle-x, 0), 0, 0) scale(1.22, 0.84);
+  }
+  100% {
+    transform: translate3d(var(--toggle-x, 0), 0, 0) scale(1, 1);
+  }
+}
+
+.toggle-squash-thumb {
+  transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  will-change: transform;
+}
+
+.toggle-squash-active {
+  animation: toggleSquashBounce 220ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+/* 2. Hold to Confirm (Progress Fill Linear GPU scaleX, durasi ~800ms) */
+.hold-confirm-btn {
+  position: relative;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.hold-confirm-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: rgba(255, 255, 255, 0.24);
+  pointer-events: none;
+  will-change: transform;
+  transition: transform 140ms ease-out;
+}
+
+.hold-confirm-btn[data-holding="true"] .hold-confirm-fill {
+  transform: scaleX(1);
+  transition: transform 800ms linear;
+}
+
+/* 3. Magnetic Button (Desktop Pointer-Only, maks. 4-6px via CSS var & RAF) */
+.magnetic-btn {
+  will-change: transform;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .magnetic-btn[data-magnetic-active="true"] {
+    transition: transform 90ms linear;
+    transform: translate3d(var(--mag-x, 0px), var(--mag-y, 0px), 0);
+  }
+}
+
+/* 4. Tap Pill Glide (Indikator tab aktif meluncur mulus via translate3d + scaleX) */
+.tap-pill-track {
+  position: relative;
+}
+
+.tap-pill-thumb {
+  position: absolute;
+  top: 0.1875rem;
+  bottom: 0.1875rem;
+  left: 0;
+  border-radius: 0.625rem;
+  pointer-events: none;
+  transform-origin: left center;
+  transform: translate3d(var(--pill-x, 0px), 0, 0) scaleX(var(--pill-scale, 1));
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 150ms ease;
+  will-change: transform, opacity;
+}
+
+/* 5. Skeleton Handoff (Serah-Terima Nol-CLS: crossfade + micro-translate 6px) */
+@keyframes skeletonHandoffIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.skeleton-handoff {
+  animation: skeletonHandoffIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 6. Button to Progress (Morph indikator centang emerald singkat) */
+@keyframes btnMorphCheckPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.75);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.btn-morph-check {
+  animation: btnMorphCheckPop 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 7. Origin Aware Menu (Scale 0.94 -> 1 + Opacity tepat dari arah pemicu) */
+@keyframes originMenuReveal {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.menu-origin-tr {
+  transform-origin: top right;
+  animation: originMenuReveal 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.menu-origin-tl {
+  transform-origin: top left;
+  animation: originMenuReveal 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.menu-origin-tc {
+  transform-origin: top center;
+  animation: originMenuReveal 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.menu-origin-bc {
+  transform-origin: bottom center;
+  animation: sheetSlideUp 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 8. Search Expand (Pelebaran pencarian di tempat via clip-path + opacity GPU) */
+@keyframes searchExpandIn {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 0 82% round 9999px);
+    transform: translate3d(6px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0 round 9999px);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.search-expand-open {
+  animation: searchExpandIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity, clip-path;
+}
+
+/* 9. Velocity Tilt (Kemiringan 3D halus maks. ±4-6°, desktop pointer-only via RAF) */
+.velocity-tilt-card {
+  transform-style: preserve-3d;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .velocity-tilt-card[data-tilting="true"] {
+    transition: transform 80ms linear;
+    transform: perspective(900px) rotateX(var(--vtilt-x, 0deg)) rotateY(var(--vtilt-y, 0deg));
+  }
+}
+
+/* 10. Liquid Pop (Adaptasi Reaksi / Dukungan Biru & Bookmark Amber — GPU scale/opacity) */
+@keyframes liquidPopBurst {
+  0% {
+    transform: scale(0.86);
+  }
+  45% {
+    transform: scale(1.24);
+  }
+  75% {
+    transform: scale(0.95);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes liquidRingRipple {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.7);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.75);
+  }
+}
+
+.liquid-pop-active {
+  position: relative;
+  animation: liquidPopBurst 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.liquid-pop-active::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 2px solid var(--accent-royal);
+  pointer-events: none;
+  animation: liquidRingRipple 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.liquid-pop-amber::after {
+  border-color: var(--status-warning-text);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -2682,6 +2912,21 @@ html.dark textarea::placeholder {
   .animate-spin-once,
   .badge-urgent-pulse,
   .theme-icon-morph,
+  .toggle-squash-thumb,
+  .toggle-squash-active,
+  .hold-confirm-fill,
+  .magnetic-btn,
+  .tap-pill-thumb,
+  .skeleton-handoff,
+  .btn-morph-check,
+  .menu-origin-tr,
+  .menu-origin-tl,
+  .menu-origin-tc,
+  .menu-origin-bc,
+  .search-expand-open,
+  .velocity-tilt-card,
+  .liquid-pop-active,
+  .liquid-pop-active::after,
   .animate-pulse,
   .animate-bounce {
     animation: none !important;
@@ -2703,12 +2948,15 @@ html.dark textarea::placeholder {
   .auth-preview-glass,
   .tilt-3d-card,
   .holo-card-3d,
-  .holo-depth-sm {
+  .holo-depth-sm,
+  .velocity-tilt-card,
+  .magnetic-btn {
     transform: none !important;
   }
 
   .tilt-3d-glare,
-  .holo-foil-layer {
+  .holo-foil-layer,
+  .liquid-pop-active::after {
     display: none !important;
   }
 }

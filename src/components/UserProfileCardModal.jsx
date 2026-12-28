@@ -5,6 +5,7 @@ import Modal from './Modal';
 import SafeAvatar from './SafeAvatar';
 import ContributorBadge from './ContributorBadge';
 import {
+  PORTAL_IDENTITY,
   normalizeEmail,
   sanitizeAvatarUrl,
   sanitizePlainText,
@@ -75,8 +76,8 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
   const viewerIsAdmin = Boolean(
     typeof isCurrentUserAdmin === 'boolean' ? isCurrentUserAdmin : portalCtx?.isAdmin
   );
-  const aktifSmt = Number(portalCtx?.aktifSmt) || 3;
-  const kodeKelas = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
+  const aktifSmt = Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
+  const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
   const mahasiswaMap = portalCtx?.mahasiswaMap || {};
   const mahasiswaList = portalCtx?.mahasiswaList || [];
 
@@ -147,7 +148,7 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
       sanitizePlainText(
         mhsRecord?.nama || profile.nama || profile.name || profile.displayName || '',
         { maxLen: 120, preserveNewlines: false }
-      ) || (isTargetMod ? 'Admin SIFP013' : 'Anggota Kelas');
+      ) || (isTargetMod ? `Admin ${PORTAL_IDENTITY.classSuffix}` : 'Anggota Kelas');
 
     const nickname = sanitizePlainText(
       mhsRecord?.nickname || mhsRecord?.username || profile.nickname || profile.username || '',
@@ -523,7 +524,9 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
                       className="w-full neu-track rounded-full h-2"
                     >
                       <div
-                        className={`progress-shimmer bg-gradient-to-r ${progress.tier.barClass} h-2 rounded-full transition-all duration-300`}
+                        className={`progress-shimmer bg-gradient-to-r ${progress.tier.barClass} h-2 rounded-full transition-all duration-300 ${
+                          progress.progressPct > 0 ? 'glow-progress-tip' : ''
+                        }`}
                         style={{ width: `${progress.progressPct}%` }}
                       />
                     </div>

@@ -10,6 +10,7 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { usePortalData } from '../context/PortalContext';
 import {
   PORTAL_EVENTS,
+  PORTAL_IDENTITY,
   copyToClipboard,
   createActionRateLimiter,
   createDebouncedFn,
@@ -17,6 +18,7 @@ import {
   readStorageJson,
   sanitizeHttpUrl,
   sanitizePlainText,
+  triggerHaptic,
   withTransientRetry,
   writeStorageJson,
 } from '../utils/portalUtils';
@@ -85,7 +87,7 @@ function normalizeModulItems(rawModul) {
   for (let i = 0; i < rawModul.length; i += 1) {
     const entry = rawModul[i];
     if (typeof entry === 'string') {
-      const safeUrl = sanitizeHttpUrl(entry);
+      const safeUrl = sanitizeHttpUrl(entry, { httpsOnly: true });
       if (safeUrl) {
         items.push({ judul: `Modul ${i + 1}`, url: safeUrl });
       }
@@ -97,7 +99,9 @@ function normalizeModulItems(rawModul) {
         sanitizeText(entry.judul || entry.nama || entry.title || entry.label || '', 80) ||
         `Modul ${i + 1}`;
       const safeUrl =
-        sanitizeHttpUrl(entry.link || entry.url || entry.href || entry.tautan || '') || '';
+        sanitizeHttpUrl(entry.link || entry.url || entry.href || entry.tautan || '', {
+          httpsOnly: true,
+        }) || '';
       if (safeUrl || judul) {
         items.push({ judul, url: safeUrl });
       }
@@ -133,9 +137,10 @@ function normalizeMatkulRow(row) {
     jam: sanitizeText(row.jam || row.waktu || row.jadwal_jam || '', 60),
     ruang: sanitizeText(row.ruang || row.ruangan || '', 60),
     status_kelas: sanitizeText(row.status_kelas || '', 24),
-    link_grup: sanitizeHttpUrl(row.link_grup || row.link_wa || '') || '',
-    link_materi: sanitizeHttpUrl(row.link_materi || row.link_rps || '') || firstModulUrl,
-    link_lms: sanitizeHttpUrl(row.link_lms || row.link_mentari || '') || '',
+    link_grup: sanitizeHttpUrl(row.link_grup || row.link_wa || '', { httpsOnly: true }) || '',
+    link_materi:
+      sanitizeHttpUrl(row.link_materi || row.link_rps || '', { httpsOnly: true }) || firstModulUrl,
+    link_lms: sanitizeHttpUrl(row.link_lms || row.link_mentari || '', { httpsOnly: true }) || '',
     modul: modulList,
   };
 }
@@ -175,7 +180,8 @@ function mergeMatkulWithJadwal(matkulRows, jadwalRows) {
 
       const jadwalDosen = sanitizeText(matchedJadwal.dosen, 160);
       const jadwalRuang = sanitizeText(matchedJadwal.ruang, 60);
-      const jadwalLink = sanitizeHttpUrl(matchedJadwal.catatan_kelas || '') || '';
+      const jadwalLink =
+        sanitizeHttpUrl(matchedJadwal.catatan_kelas || '', { httpsOnly: true }) || '';
 
       return {
         ...base,
@@ -220,9 +226,12 @@ function getTodayJakartaDay() {
 
 export default function Matkul({ showAlert }) {
   const portalCtx = usePortalData();
-  const aktifSmt = Number(portalCtx?.aktifSmt) || 3;
-  const kodeKelasDinamis = `${String(aktifSmt).padStart(2, '0')}SIFP013`;
+  const aktifSmt = Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
+  const kodeKelasDinamis = PORTAL_IDENTITY.formatClassCode(aktifSmt);
 
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [matkulList, setMatkulList] = useState(() => readMatkulCache());
   const [loading, setLoading] = useState(
     () => readMatkulCache().length === 0 && isSupabaseConfigured
@@ -247,6 +256,17 @@ export default function Matkul({ showAlert }) {
     return () => {
       isMountedRef.current = false;
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
     };
   }, []);
 
@@ -349,6 +369,10 @@ export default function Matkul({ showAlert }) {
       }
     };
 
+    const handlePullRefresh = () => {
+      void fetchMatkul(true);
+    };
+
     const handleStorageSync = (e) => {
       if (e.key === MATKUL_CACHE_KEY) {
         setMatkulList(readMatkulCache());
@@ -357,6 +381,7 @@ export default function Matkul({ showAlert }) {
 
     document.addEventListener('visibilitychange', handleResume, { passive: true });
     window.addEventListener('pageshow', handleResume, { passive: true });
+    window.addEventListener('sifp013-pull-refresh', handlePullRefresh);
     window.addEventListener('storage', handleStorageSync);
 
     return () => {
@@ -367,6 +392,7 @@ export default function Matkul({ showAlert }) {
       unsubJadwal();
       document.removeEventListener('visibilitychange', handleResume);
       window.removeEventListener('pageshow', handleResume);
+      window.removeEventListener('sifp013-pull-refresh', handlePullRefresh);
       window.removeEventListener('storage', handleStorageSync);
       if (channel) {
         supabase.removeChannel(channel);
@@ -377,6 +403,7 @@ export default function Matkul({ showAlert }) {
   const handleCopy = useCallback(
     async (key, text, label) => {
       if (!text) return;
+      triggerHaptic(10);
       const ok = await copyToClipboard(text);
       if (!ok) {
         showAlert?.(`Gagal menyalin ${label.toLowerCase()}.`, 'error');
@@ -463,7 +490,9 @@ export default function Matkul({ showAlert }) {
           <div>
             <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#38BDF8] bg-[#0C2538] border border-[#154C73] px-2.5 py-0.5 rounded-full">
               <GraduationCap className="w-3 h-3" />
-              <span>{kodeKelasDinamis} • SI</span>
+              <span>
+                {kodeKelasDinamis} · {PORTAL_IDENTITY.shortLabel}
+              </span>
             </span>
             <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight mt-2">
               Mata Kuliah
@@ -475,7 +504,7 @@ export default function Matkul({ showAlert }) {
               href="https://mentari.unpam.ac.id"
               target="_blank"
               rel="noopener noreferrer nofollow"
-              className="btn-primary tactile-btn px-3.5 py-2 text-xs font-extrabold"
+              className="btn-primary tactile-btn min-h-[40px] px-3.5 py-2 text-xs font-extrabold"
             >
               <span>Mentari</span>
               <ExternalLink className="w-3 h-3" />
@@ -485,7 +514,7 @@ export default function Matkul({ showAlert }) {
               href="https://my.unpam.ac.id"
               target="_blank"
               rel="noopener noreferrer nofollow"
-              className="btn-hero-solid px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5"
+              className="btn-hero-solid min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5"
             >
               <span>MyUNPAM</span>
               <ExternalLink className="w-3 h-3 text-[#38BDF8]" />
@@ -494,10 +523,10 @@ export default function Matkul({ showAlert }) {
             <button
               type="button"
               onClick={() => fetchMatkul(true)}
-              disabled={refreshing}
+              disabled={refreshing || !isOnline}
               aria-label="Segarkan mata kuliah"
               title="Segarkan mata kuliah"
-              className="btn-hero-solid w-9 h-9 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-50"
+              className="btn-hero-solid w-10 h-10 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-50"
             >
               <RefreshCw
                 className={`w-4 h-4 ${refreshing ? 'animate-spin text-[#38BDF8]' : ''}`}
@@ -538,20 +567,22 @@ export default function Matkul({ showAlert }) {
         <div className="relative">
           <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
-            type="text"
+            type="search"
+            inputMode="search"
+            enterKeyHint="search"
             maxLength={100}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Cari matkul, dosen, hari, ruang..."
             aria-label="Cari mata kuliah"
-            className="w-full pl-10 pr-9 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-xs sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
+            className="w-full min-h-[42px] pl-10 pr-10 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
               aria-label="Hapus pencarian"
-              className="w-7 h-7 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-150 cursor-pointer"
+              className="w-8 h-8 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)] flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors duration-150 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -575,9 +606,9 @@ export default function Matkul({ showAlert }) {
                   type="button"
                   aria-pressed={active}
                   onClick={() => setSelectedDay(day)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
+                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
                     active
-                      ? 'bg-[var(--accent-royal)] text-white'
+                      ? 'bg-[var(--accent-royal)] text-white glow-density-active'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -605,15 +636,15 @@ export default function Matkul({ showAlert }) {
           ))}
         </div>
       ) : filteredMatkul.length === 0 ? (
-        <div className="surface-widget rounded-2xl p-8 text-center border-dashed space-y-3">
-          <div className="w-12 h-12 clay-icon badge-info flex items-center justify-center mx-auto">
-            <BookOpen className="w-6 h-6" />
-          </div>
-          <p className="text-sm font-extrabold text-[var(--text-primary)]">
-            {searchQuery || selectedDay !== 'ALL'
-              ? 'Mata kuliah tidak ditemukan.'
-              : 'Belum ada mata kuliah.'}
-          </p>
+        <div className="empty-line-compact px-1">
+          <span className="inline-flex items-center gap-1.5">
+            <BookOpen className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+            <span>
+              {searchQuery || selectedDay !== 'ALL'
+                ? 'Mata kuliah tidak ditemukan.'
+                : 'Belum ada mata kuliah.'}
+            </span>
+          </span>
           {(searchQuery || selectedDay !== 'ALL') && (
             <button
               type="button"
@@ -621,9 +652,9 @@ export default function Matkul({ showAlert }) {
                 setSearchQuery('');
                 setSelectedDay('ALL');
               }}
-              className="btn-primary tactile-btn px-3.5 py-1.5 text-xs"
+              className="btn-ghost min-h-[36px] px-3 py-1 text-xs"
             >
-              Reset Filter
+              Reset
             </button>
           )}
         </div>
@@ -698,7 +729,7 @@ export default function Matkul({ showAlert }) {
                         onClick={() => handleCopy(`dosen-${mk.id}`, mk.dosen, 'Dosen')}
                         aria-label={`Salin nama dosen ${mk.nama}`}
                         title="Salin nama dosen"
-                        className="w-8 h-8 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center shrink-0 transition-colors duration-150 cursor-pointer"
+                        className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center shrink-0 transition-colors duration-150 cursor-pointer"
                       >
                         {copiedId === `dosen-${mk.id}` ? (
                           <Check className="w-3.5 h-3.5 text-[var(--status-success-text)]" />
@@ -739,7 +770,7 @@ export default function Matkul({ showAlert }) {
                           href={mk.link_grup}
                           target="_blank"
                           rel="noopener noreferrer nofollow"
-                          className="badge-success px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-transform duration-150 active:scale-95"
+                          className="badge-success min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-transform duration-150 active:scale-95"
                         >
                           <MessageCircle className="w-3.5 h-3.5" />
                           <span>Grup WA</span>
@@ -751,7 +782,7 @@ export default function Matkul({ showAlert }) {
                           href={mk.link_materi}
                           target="_blank"
                           rel="noopener noreferrer nofollow"
-                          className="badge-indigo px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-transform duration-150 active:scale-95"
+                          className="badge-indigo min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-transform duration-150 active:scale-95"
                         >
                           <FolderKanban className="w-3.5 h-3.5" />
                           <span>Materi</span>
@@ -763,7 +794,7 @@ export default function Matkul({ showAlert }) {
                           href={mk.link_lms}
                           target="_blank"
                           rel="noopener noreferrer nofollow"
-                          className="btn-primary tactile-btn px-3 py-1.5 text-xs font-extrabold"
+                          className="btn-primary tactile-btn min-h-[38px] px-3 py-1.5 text-xs font-extrabold"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                           <span>LMS</span>

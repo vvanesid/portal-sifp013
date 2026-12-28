@@ -9,13 +9,13 @@ import {
   mapSupabaseError,
   normalizeEmail,
   onPortalEvent,
-  readStorageJson,
+  readSecureStorageJson,
   removeStorageKey,
   sanitizePlainText,
   triggerHaptic,
   verifyAuthorizedAdmin,
   withTransientRetry,
-  writeStorageJson,
+  writeSecureStorageJson,
 } from '../utils/portalUtils';
 import {
   BarChart3,
@@ -190,7 +190,7 @@ function buildPollingSignature(pollsList, votesList) {
 
 function readPollingCache() {
   removeStorageKey(LEGACY_POLLING_CACHE_KEY);
-  const raw = readStorageJson(POLLING_CACHE_KEY, null);
+  const raw = readSecureStorageJson(POLLING_CACHE_KEY, null);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   return {
     polls: Array.isArray(raw.polls) ? raw.polls.map(normalizePollRow).filter(Boolean) : [],
@@ -199,7 +199,7 @@ function readPollingCache() {
 }
 
 function writePollingCache(polls, votes) {
-  writeStorageJson(POLLING_CACHE_KEY, {
+  writeSecureStorageJson(POLLING_CACHE_KEY, {
     polls: (Array.isArray(polls) ? polls : []).map(normalizePollRow).filter(Boolean),
     votes: normalizeVotesList(votes),
   });
@@ -1160,7 +1160,7 @@ export default function PollingWidget({
                                 : 'text-[var(--text-secondary)]'
                             }`}
                           >
-                            {pct}% ({count})
+                            {count > 0 ? `${pct}% (${count})` : `${pct}%`}
                           </span>
                         </div>
                       </button>

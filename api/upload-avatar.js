@@ -1,9 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto';
 
-const DEFAULT_PRODUCTION_ORIGINS = ['https://portal-sifp013.vercel.app', 'https://sifp013.vercel.app'];
+const DEFAULT_PRODUCTION_ORIGINS = [
+  'https://portal-sifp013.vercel.app',
+  'https://sifp013.vercel.app',
+  'https://sysverse.site',
+  'https://www.sysverse.site',
+];
 const DEV_LOCAL_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
-const TRUSTED_IMGBB_HOSTS = new Set(['i.ibb.co']);
+const TRUSTED_IMGBB_HOSTS = new Set(['i.ibb.co', 'i.ibb.co.com']);
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const MAX_RAW_BODY_BYTES = 3_200_000; // ~3.2 MB batas payload HTTP mentah
@@ -517,7 +522,7 @@ export default async function handler(req, res) {
     }
     res.setHeader('Access-Control-Allow-Origin', originCheck.origin);
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Requested-With');
     res.setHeader('Access-Control-Max-Age', '600');
     return res.status(204).end();
   }
