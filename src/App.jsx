@@ -18,7 +18,7 @@ import {
   PORTAL_IDENTITY,
   PORTAL_ROUTE_CONFIG,
   SAFE_ACCESS_DENIED_MESSAGES,
-  buildSafeRouteHash,
+  buildSafeRoutePath,
   clearActiveSessionRoute,
   clearPendingForumThreadId,
   clearPendingPostLoginRoute,
@@ -35,8 +35,7 @@ import {
   logSafeSecurityEvent,
   normalizeEmail,
   onPortalEvent,
-  parseSafeRouteFromHash,
-  readActiveSessionRoute,
+  parseSafeRouteFromLocation,
   readSecureStorageJson,
   recordPwaInstallDismiss,
   removeStorageKey,
@@ -1729,8 +1728,12 @@ function AppShell({
               focusedThreadId={selectedForumThreadId}
               onClearFocusedThread={() => {
                 setSelectedForumThreadId(null);
-                if (typeof window !== 'undefined' && window.location.hash.includes('thread=')) {
-                  window.history.replaceState({ route: 'forum' }, '', '/#forum');
+                if (
+                  typeof window !== 'undefined' &&
+                  (window.location.search.includes('thread=') ||
+                    window.location.hash.includes('thread='))
+                ) {
+                  window.history.replaceState({ route: 'forum' }, '', '/forum');
                 }
               }}
               requireLogin={handleRequireLogin}
@@ -2233,61 +2236,30 @@ function AppShell({
 }
 
 export default function App() {
-  const [initialHashInfo] = useState(() => {
+  const [initialRouteInfo] = useState(() => {
     if (typeof window === 'undefined') {
       return {
         route: 'beranda',
         threadId: null,
+        canonicalUrl: '/',
         isAuthCallback: false,
         isInvalid: false,
         isDangerous: false,
+        needsCanonicalReplace: false,
       };
     }
 
-    let queryThreadId = null;
-    try {
-      queryThreadId = sanitizeThreadIdParam(
-        new URLSearchParams(window.location.search).get('thread')
-      );
-    } catch {
-      queryThreadId = null;
-    }
-
-    const rawHash = String(window.location.hash || '').trim();
-    if (rawHash && rawHash !== '#' && rawHash !== '#/') {
-      const parsed = parseSafeRouteFromHash(rawHash);
-      return {
-        ...parsed,
-        threadId: parsed.threadId || (parsed.route === 'forum' ? queryThreadId : null),
-      };
-    }
-
-    if (queryThreadId) {
-      return {
-        route: 'forum',
-        threadId: queryThreadId,
-        isAuthCallback: false,
-        isInvalid: false,
-        isDangerous: false,
-      };
-    }
-
-    const restoredRoute =
-      resolvePortalRouteId(window.history.state?.route) || readActiveSessionRoute() || 'beranda';
-
-    return {
-      route: restoredRoute,
-      threadId: null,
-      isAuthCallback: false,
-      isInvalid: false,
-      isDangerous: false,
-    };
+    return parseSafeRouteFromLocation(
+      window.location.pathname,
+      window.location.search,
+      window.location.hash
+    );
   });
 
   const [theme, setTheme] = useState(() => resolveInitialTheme());
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
-  const [activeTab, setActiveTabState] = useState(initialHashInfo.route);
+  const [activeTab, setActiveTabState] = useState(initialRouteInfo.route);
   const [fiturFlags, setFiturFlags] = useState(() => readCachedFiturFlags());
   const [profilMhs, setProfilMhs] = useState(() =>
     sanitizeCachedProfile(readSecureStorageJson(PROFILE_CACHE_KEY, null))
@@ -2304,7 +2276,7 @@ export default function App() {
     verified: false,
   });
   const [selectedForumThreadId, setSelectedForumThreadId] = useState(
-    () => initialHashInfo.threadId || null
+    () => initialRouteInfo.threadId || null
   );
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -2337,7 +2309,7 @@ export default function App() {
   const adminFetchSeqRef = useRef(0);
   const loggingOutRef = useRef(false);
   const sessionMetaRef = useRef({});
-  const activeTabRef = useRef(initialHashInfo.route);
+  const activeTabRef = useRef(initialRouteInfo.route);
   const initialInvalidHandledRef = useRef(false);
   const deferredInstallPromptRef = useRef(null);
   const pwaExitTimerRef = useRef(null);
@@ -2786,25 +2758,27 @@ export default function App() {
     window.dispatchEvent(new CustomEvent('sifp013-pwa-state', { detail: bridge }));
   }, [pwaInstallState, triggerPwaInstall]);
 
-  // Sinkronisasi 1 entri history ringan saat overlay App terbuka agar tombol Back Android menutup overlay tanpa merusak hash
+  // Sinkronisasi 1 entri history ringan saat overlay App terbuka agar tombol Back Android menutup overlay tanpa merusak URL
   const hasAppOverlayOpen =
     commandOpen || Boolean(infoModal) || confirmModal.isOpen || iosGuideOpen;
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    const currentHash = window.location.hash || buildSafeRouteHash(activeTabRef.current);
+    const currentUrl =
+      `${window.location.pathname}${window.location.search}` ||
+      buildSafeRoutePath(activeTabRef.current);
 
     if (hasAppOverlayOpen && !overlayPushedRef.current) {
       overlayPushedRef.current = true;
       window.history.pushState(
         { route: activeTabRef.current, overlay: 'app-overlay' },
         '',
-        `/${currentHash}`
+        currentUrl
       );
     } else if (!hasAppOverlayOpen && overlayPushedRef.current) {
       overlayPushedRef.current = false;
       if (window.history.state?.overlay === 'app-overlay') {
-        window.history.replaceState({ route: activeTabRef.current }, '', `/${currentHash}`);
+        window.history.replaceState({ route: activeTabRef.current }, '', currentUrl);
       }
     }
   }, [hasAppOverlayOpen]);
@@ -2828,7 +2802,7 @@ export default function App() {
     adminAccess.label,
   ]);
 
-  // Sinkronisasi Hash Instan kanonis (#beranda, #forum, #forum?thread=..., #profil, #login, #admin-panel)
+  // Sinkronisasi History API kanonis ('/', '/forum', '/forum?thread=...', '/profil', '/login', '/admin-panel')
   const commitTabToHistory = useCallback((routeId, replace = false, { threadId = null } = {}) => {
     const safeRoute = resolvePortalRouteId(routeId) || 'beranda';
     setActiveTabState(safeRoute);
@@ -2838,16 +2812,17 @@ export default function App() {
       const currentHash = String(window.location.hash || '').trim();
       if (isSupabaseAuthCallbackHash(currentHash)) return;
 
-      const nextHash = buildSafeRouteHash(safeRoute, {
+      const nextUrl = buildSafeRoutePath(safeRoute, {
         threadId: safeRoute === 'forum' ? threadId : null,
       });
+      const currentUrl = `${window.location.pathname}${window.location.search}`;
       const currentStateRoute = resolvePortalRouteId(window.history.state?.route);
-      const isSameTarget = window.location.pathname === '/' && currentHash === nextHash;
+      const isSameTarget = currentUrl === nextUrl && !currentHash;
 
       if (replace || isSameTarget || currentStateRoute === safeRoute) {
-        window.history.replaceState({ route: safeRoute }, '', `/${nextHash}`);
+        window.history.replaceState({ route: safeRoute }, '', nextUrl);
       } else {
-        window.history.pushState({ route: safeRoute }, '', `/${nextHash}`);
+        window.history.pushState({ route: safeRoute }, '', nextUrl);
       }
     }
   }, []);
@@ -2911,55 +2886,63 @@ export default function App() {
     ]
   );
 
-  // Kanonisasi URL awal ke hash yang sah (#beranda / #forum?thread=...) tanpa mencemari history
+  // Kanonisasi URL awal ke History API bersih ('/', '/forum', '/forum?thread=...') tanpa mencemari history
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (initialHashInfo.isAuthCallback) return;
+    if (initialRouteInfo.isAuthCallback) return;
 
-    const canonicalHash = buildSafeRouteHash(initialHashInfo.route, {
-      threadId: initialHashInfo.threadId,
+    const canonicalUrl = buildSafeRoutePath(initialRouteInfo.route, {
+      threadId: initialRouteInfo.threadId,
     });
-    window.history.replaceState({ route: initialHashInfo.route }, '', `/${canonicalHash}`);
-    saveActiveSessionRoute(initialHashInfo.route);
+    window.history.replaceState({ route: initialRouteInfo.route }, '', canonicalUrl);
+    saveActiveSessionRoute(initialRouteInfo.route);
 
-    if (initialHashInfo.isInvalid && !initialInvalidHandledRef.current) {
+    if (initialRouteInfo.isInvalid && !initialInvalidHandledRef.current) {
       initialInvalidHandledRef.current = true;
-      logSafeSecurityEvent('invalid_initial_hash', {
-        dangerous: Boolean(initialHashInfo.isDangerous),
+      logSafeSecurityEvent('invalid_initial_route', {
+        dangerous: Boolean(initialRouteInfo.isDangerous),
       });
       showAlert(SAFE_ACCESS_DENIED_MESSAGES.ROUTE_UNAVAILABLE, 'warning');
     }
-  }, [initialHashInfo, showAlert]);
+  }, [initialRouteInfo, showAlert]);
 
   // Bersihkan token callback Auth Supabase (#access_token, #type=recovery) seketika setelah sesi terbaca
   useEffect(() => {
     if (!authReady || typeof window === 'undefined') return;
     if (isSupabaseAuthCallbackHash(window.location.hash)) {
-      scrubAuthCallbackHash(buildSafeRouteHash(activeTabRef.current));
+      scrubAuthCallbackHash(buildSafeRoutePath(activeTabRef.current));
     }
   }, [authReady]);
 
-  // Tangkap Back/Forward (popstate) & perubahan hash manual — tutup overlay teratas dahulu
+  // Tangkap Back/Forward (popstate) & bookmark hash lama (hashchange) — tutup overlay teratas dahulu
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
 
-    const applyHashRoute = (rawHash) => {
-      const parsed = parseSafeRouteFromHash(rawHash);
-      window.history.replaceState({ route: parsed.route }, '', `/${parsed.canonicalHash}`);
+    const applyLocationRoute = () => {
+      const parsed = parseSafeRouteFromLocation(
+        window.location.pathname,
+        window.location.search,
+        window.location.hash
+      );
+      if (parsed.isAuthCallback) return;
+
+      if (parsed.needsCanonicalReplace) {
+        window.history.replaceState({ route: parsed.route }, '', parsed.canonicalUrl);
+      }
       setActiveTabState(parsed.route);
       saveActiveSessionRoute(parsed.route);
       if (parsed.route === 'forum' && parsed.threadId) {
         setSelectedForumThreadId(parsed.threadId);
       }
       if (parsed.isInvalid) {
-        logSafeSecurityEvent('invalid_hash_change', {
+        logSafeSecurityEvent('invalid_route_navigation', {
           dangerous: Boolean(parsed.isDangerous),
         });
         showAlert(SAFE_ACCESS_DENIED_MESSAGES.ROUTE_UNAVAILABLE, 'warning');
       }
     };
 
-    const handlePopState = (e) => {
+    const handlePopState = () => {
       const ov = overlayStateRef.current;
       if (ov.hasConfirmModal || ov.hasInfoModal || ov.iosGuideOpen || ov.commandOpen) {
         overlayPushedRef.current = false;
@@ -2975,26 +2958,7 @@ export default function App() {
         return;
       }
 
-      const rawHash = String(window.location.hash || '').trim();
-      if (rawHash && isSupabaseAuthCallbackHash(rawHash)) return;
-
-      if (rawHash && rawHash !== '#' && rawHash !== '#/') {
-        applyHashRoute(rawHash);
-        return;
-      }
-
-      const stateRoute = resolvePortalRouteId(e.state?.route);
-      if (stateRoute) {
-        setActiveTabState(stateRoute);
-        saveActiveSessionRoute(stateRoute);
-        const canonical = buildSafeRouteHash(stateRoute);
-        window.history.replaceState({ route: stateRoute }, '', `/${canonical}`);
-        return;
-      }
-
-      setActiveTabState('beranda');
-      saveActiveSessionRoute('beranda');
-      window.history.replaceState({ route: 'beranda' }, '', '/#beranda');
+      applyLocationRoute();
     };
 
     const handleHashChange = () => {
@@ -3002,7 +2966,7 @@ export default function App() {
       if (!rawHash || rawHash === '#' || rawHash === '#/' || isSupabaseAuthCallbackHash(rawHash)) {
         return;
       }
-      applyHashRoute(rawHash);
+      applyLocationRoute();
     };
 
     window.addEventListener('popstate', handlePopState);

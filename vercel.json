@@ -176,28 +176,6 @@
       ]
     }
   ],
-  "redirects": [
-    {
-      "source": "/admin",
-      "destination": "/",
-      "permanent": false
-    },
-    {
-      "source": "/admin/:path*",
-      "destination": "/",
-      "permanent": false
-    },
-    {
-      "source": "/admin-panel",
-      "destination": "/",
-      "permanent": false
-    },
-    {
-      "source": "/profil",
-      "destination": "/#profil",
-      "permanent": false
-    }
-  ],
   "rewrites": [
     {
       "source": "/((?!api/|assets/|sw\\.js$|manifest\\.webmanifest$|offline\\.html$|theme-init\\.js$|favicon\\.ico$|favicon\\.svg$|icons\\.svg$|pwa-icon\\.svg$|pwa-192x192\\.png$|pwa-512x512\\.png$|pwa-maskable-512x512\\.png$|apple-touch-icon\\.png$|robots\\.txt$|sitemap\\.xml$).*)",

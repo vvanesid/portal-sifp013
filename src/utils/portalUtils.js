@@ -708,33 +708,150 @@ export function isDangerousHashPayload(rawHash = '') {
   return false;
 }
 
-export function buildSafeRouteHash(routeId, { threadId = null } = {}) {
+/**
+ * Membangun URL bersih History API ('/', '/forum', '/forum?thread=...', '/profil').
+ */
+export function buildSafeRoutePath(routeId, { threadId = null } = {}) {
   const resolved = resolvePortalRouteId(routeId) || 'beranda';
+  if (resolved === 'beranda') return '/';
   if (resolved === 'forum' && threadId) {
     const safeThread = sanitizeThreadIdParam(String(threadId));
-    if (safeThread) return `#forum?thread=${encodeURIComponent(safeThread)}`;
+    if (safeThread) return `/forum?thread=${encodeURIComponent(safeThread)}`;
   }
-  return `#${resolved}`;
+  return `/${resolved}`;
+}
+
+/**
+ * Mem-parsing lokasi browser (History API pathname + search) sekaligus mendukung
+ * fallback otomatis dari bookmark hash lama (#forum, #profil, #forum?thread=...).
+ */
+export function parseSafeRouteFromLocation(
+  rawPathname = '/',
+  rawSearch = '',
+  rawHash = ''
+) {
+  const hashStr = String(rawHash || '').trim();
+  const pathStr = String(rawPathname || '/').trim();
+  const searchStr = String(rawSearch || '').trim();
+
+  if (hashStr && isSupabaseAuthCallbackHash(hashStr)) {
+    return {
+      route: 'beranda',
+      threadId: null,
+      canonicalUrl: '/',
+      isAuthCallback: true,
+      isInvalid: false,
+      isDangerous: false,
+      needsCanonicalReplace: false,
+    };
+  }
+
+  // Fallback kompatibel untuk bookmark hash lama (#forum, #profil, #forum?thread=...)
+  if (hashStr && hashStr !== '#' && hashStr !== '#/') {
+    const parsedHash = parseSafeRouteFromHash(hashStr);
+    const canonicalUrl = buildSafeRoutePath(parsedHash.route, {
+      threadId: parsedHash.threadId,
+    });
+    return {
+      route: parsedHash.route,
+      threadId: parsedHash.threadId,
+      canonicalUrl,
+      isAuthCallback: false,
+      isInvalid: parsedHash.isInvalid,
+      isDangerous: parsedHash.isDangerous,
+      needsCanonicalReplace: true,
+    };
+  }
+
+  if (isDangerousHashPayload(pathStr) || isDangerousHashPayload(searchStr)) {
+    return {
+      route: 'beranda',
+      threadId: null,
+      canonicalUrl: '/',
+      isAuthCallback: false,
+      isInvalid: true,
+      isDangerous: true,
+      needsCanonicalReplace: true,
+    };
+  }
+
+  const trimmedPath = pathStr.replace(/^\/+|\/+$/g, '').toLowerCase();
+  let queryThreadId = null;
+  if (searchStr) {
+    try {
+      queryThreadId = sanitizeThreadIdParam(new URLSearchParams(searchStr).get('thread'));
+    } catch {
+      queryThreadId = null;
+    }
+  }
+
+  if (!trimmedPath || trimmedPath === 'index.html') {
+    if (queryThreadId) {
+      return {
+        route: 'forum',
+        threadId: queryThreadId,
+        canonicalUrl: buildSafeRoutePath('forum', { threadId: queryThreadId }),
+        isAuthCallback: false,
+        isInvalid: false,
+        isDangerous: false,
+        needsCanonicalReplace: true,
+      };
+    }
+    return {
+      route: 'beranda',
+      threadId: null,
+      canonicalUrl: '/',
+      isAuthCallback: false,
+      isInvalid: false,
+      isDangerous: false,
+      needsCanonicalReplace: pathStr !== '/' || Boolean(searchStr),
+    };
+  }
+
+  const firstSegment = trimmedPath.split('/')[0];
+  const resolved = resolvePortalRouteId(firstSegment);
+  if (!resolved) {
+    return {
+      route: 'beranda',
+      threadId: null,
+      canonicalUrl: '/',
+      isAuthCallback: false,
+      isInvalid: true,
+      isDangerous: FORBIDDEN_JSON_KEYS.has(firstSegment),
+      needsCanonicalReplace: true,
+    };
+  }
+
+  const validThreadId = resolved === 'forum' ? queryThreadId : null;
+  const canonicalUrl = buildSafeRoutePath(resolved, { threadId: validThreadId });
+  const currentCombined = `${pathStr}${searchStr}`;
+
+  return {
+    route: resolved,
+    threadId: validThreadId,
+    canonicalUrl,
+    isAuthCallback: false,
+    isInvalid: false,
+    isDangerous: false,
+    needsCanonicalReplace: currentCombined !== canonicalUrl || Boolean(hashStr),
+  };
 }
 
 /**
  * Segera membersihkan token autentikasi Supabase (#access_token, #refresh_token, #type=recovery)
  * dari URL & browser history setelah sesi selesai dibaca.
  */
-export function scrubAuthCallbackHash(fallbackHash = '#beranda') {
+export function scrubAuthCallbackHash(fallbackUrl = '/') {
   if (typeof window === 'undefined') return false;
   try {
     const currentHash = window.location.hash || '';
     if (!isSupabaseAuthCallbackHash(currentHash)) return false;
     const safeTarget =
-      typeof fallbackHash === 'string' && fallbackHash.startsWith('#')
-        ? fallbackHash
-        : '#beranda';
-    window.history.replaceState(
-      { route: safeTarget.replace(/^#/, '').split('?')[0] || 'beranda' },
-      '',
-      `/${safeTarget}`
-    );
+      typeof fallbackUrl === 'string' && fallbackUrl.startsWith('/')
+        ? fallbackUrl
+        : '/';
+    const routeSegment = safeTarget.replace(/^\/+/, '').split('?')[0] || 'beranda';
+    window.history.replaceState({ route: routeSegment }, '', safeTarget);
     return true;
   } catch {
     return false;

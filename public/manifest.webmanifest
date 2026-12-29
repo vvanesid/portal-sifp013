@@ -5,7 +5,7 @@
   "description": "Portal informasi kelas 04SIFP013 Sistem Informasi: jadwal kuliah, daftar tugas, pengumuman kelas, dan agenda seminar.",
   "lang": "id-ID",
   "dir": "ltr",
-  "start_url": "/#beranda",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "display_override": [
@@ -51,7 +51,7 @@
       "name": "Beranda",
       "short_name": "Beranda",
       "description": "Lihat jadwal kuliah, tugas, dan pengumuman kelas.",
-      "url": "/#beranda",
+      "url": "/",
       "icons": [
         {
           "src": "/pwa-192x192.png",
@@ -64,7 +64,7 @@
       "name": "Forum Diskusi",
       "short_name": "Forum",
       "description": "Buka ruang diskusi anggota kelas 04SIFP013.",
-      "url": "/#forum",
+      "url": "/forum",
       "icons": [
         {
           "src": "/pwa-192x192.png",
@@ -77,7 +77,7 @@
       "name": "Profil Saya",
       "short_name": "Profil",
       "description": "Kelola akun, foto profil, dan instalasi aplikasi.",
-      "url": "/#profil",
+      "url": "/profil",
       "icons": [
         {
           "src": "/pwa-192x192.png",
