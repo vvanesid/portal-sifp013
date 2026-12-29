@@ -248,6 +248,20 @@ function syncPublicWebsiteJsonLd({ enabled, kodeKelas, description, canonicalUrl
   const scriptId = 'portal-jsonld-website';
   let el = document.getElementById(scriptId);
 
+  if (!el) {
+    const existingScripts = document.head.querySelectorAll('script[type="application/ld+json"]');
+    for (let i = 0; i < existingScripts.length; i += 1) {
+      const candidate = existingScripts[i];
+      if (candidate.id) continue;
+      const body = String(candidate.textContent || '');
+      if (body.includes('"@type"') && body.includes('WebSite')) {
+        candidate.id = scriptId;
+        el = candidate;
+        break;
+      }
+    }
+  }
+
   if (!enabled) {
     if (el) el.remove();
     return;
@@ -1551,6 +1565,14 @@ function AppShell({
       return renderForbidden();
     }
 
+    if (
+      ((activeTab === 'admin-panel' && hasAdminAccess) ||
+        (ADMIN_ONLY_ROUTES.includes(activeTab) && isSuperAdmin)) &&
+      !serverAdminVerified
+    ) {
+      return <RouteVerifyingFallback label="Memverifikasi izin..." />;
+    }
+
     switch (activeTab) {
       case 'beranda':
         return renderBeranda();
@@ -1738,9 +1760,6 @@ function AppShell({
       case 'admin-panel':
         if (!hasAdminAccess) {
           return renderForbidden();
-        }
-        if (!serverAdminVerified) {
-          return <RouteVerifyingFallback label="Memverifikasi izin..." />;
         }
         return (
           <Suspense fallback={<TabFallback />}>

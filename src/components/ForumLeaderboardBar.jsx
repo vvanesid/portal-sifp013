@@ -369,75 +369,71 @@ function ForumLeaderboardBar({
         return (
           <div key={itemKey} className="hover-dim-item transition-opacity duration-150">
             <div
-              role="button"
-              tabIndex={0}
-              aria-label={`Lihat profil ${safeName}${isMe ? ' (Anda)' : ''}, ${tierLabel}, ${itemPoints} poin`}
-              onClick={() => handleOpenContributorProfile(profilePayload)}
-              onKeyDown={(e) => {
-                if (e.target !== e.currentTarget) return;
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  handleOpenContributorProfile(profilePayload);
-                }
-              }}
-              className={`group w-full min-h-[48px] px-2.5 py-2 rounded-xl border text-left overflow-hidden active:scale-[0.98] cursor-pointer flex items-center gap-2 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${rowStateCls}`}
+              className={`group w-full min-h-[48px] px-2.5 py-2 rounded-xl border overflow-hidden flex items-center gap-2 transition-colors duration-150 ${rowStateCls}`}
             >
-              <span
-                aria-label={`Peringkat ${idx + 1}`}
-                className={`w-5 h-5 rounded-md text-[10px] font-black inline-flex items-center justify-center shrink-0 tabular-nums ${rankCls}`}
+              <button
+                type="button"
+                aria-label={`Lihat profil ${safeName}${isMe ? ' (Anda)' : ''}, ${tierLabel}, ${itemPoints} poin`}
+                onClick={() => handleOpenContributorProfile(profilePayload)}
+                className="flex-1 min-w-0 flex items-center gap-2 text-left rounded-lg active:scale-[0.98] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
               >
-                {idx + 1}
-              </span>
+                <span
+                  aria-hidden="true"
+                  className={`w-5 h-5 rounded-md text-[10px] font-black inline-flex items-center justify-center shrink-0 tabular-nums ${rankCls}`}
+                >
+                  {idx + 1}
+                </span>
 
-              <HoverMiniProfile
-                displayName={safeName}
-                avatarUrl={safeAvatar || ''}
-                points={itemPoints}
-                threadsCount={item.threadsCount || 0}
-                repliesCount={item.repliesCount || 0}
-                solvedCount={item.solvedCount || 0}
-                rank={idx + 1}
-                email={cleanEmailFilter}
-                isAnonymous={false}
-                isAdminViewer={isAdmin}
-                className="flex-1 min-w-0 gap-2"
-              >
-                <SafeAvatar
-                  src={safeAvatar}
-                  alt={safeName}
-                  className="w-7 h-7 rounded-full object-cover border border-[var(--border-solid)] shrink-0 bg-[var(--surface-1)]"
-                  fallback={
-                    <span className="w-7 h-7 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
-                      {getInitials(safeName)}
-                    </span>
-                  }
-                />
-
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1 min-w-0">
-                    <p
-                      className={`text-xs font-extrabold truncate leading-tight transition-colors duration-150 ${
-                        isSelected || isMe
-                          ? 'text-[var(--accent-royal)]'
-                          : 'text-[var(--text-primary)] group-hover:text-[var(--accent-royal)]'
-                      }`}
-                    >
-                      {safeName}
-                    </p>
-                    {isMe && (
-                      <span className="badge-royal text-[9px] font-extrabold px-1.5 py-0.2 rounded-full shrink-0">
-                        Anda
+                <HoverMiniProfile
+                  displayName={safeName}
+                  avatarUrl={safeAvatar || ''}
+                  points={itemPoints}
+                  threadsCount={item.threadsCount || 0}
+                  repliesCount={item.repliesCount || 0}
+                  solvedCount={item.solvedCount || 0}
+                  rank={idx + 1}
+                  email={cleanEmailFilter}
+                  isAnonymous={false}
+                  isAdminViewer={isAdmin}
+                  className="flex-1 min-w-0 gap-2"
+                >
+                  <SafeAvatar
+                    src={safeAvatar}
+                    alt={safeName}
+                    className="w-7 h-7 rounded-full object-cover border border-[var(--border-solid)] shrink-0 bg-[var(--surface-1)]"
+                    fallback={
+                      <span className="w-7 h-7 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
+                        {getInitials(safeName)}
                       </span>
-                    )}
+                    }
+                  />
+
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <p
+                        className={`text-xs font-extrabold truncate leading-tight transition-colors duration-150 ${
+                          isSelected || isMe
+                            ? 'text-[var(--accent-royal)]'
+                            : 'text-[var(--text-primary)] group-hover:text-[var(--accent-royal)]'
+                        }`}
+                      >
+                        {safeName}
+                      </p>
+                      {isMe && (
+                        <span className="badge-royal text-[9px] font-extrabold px-1.5 py-0.2 rounded-full shrink-0">
+                          Anda
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5 tabular-nums">
+                      {tierLabel} ·{' '}
+                      <b className="text-[var(--accent-royal)]">
+                        <LeaderboardCountUp value={itemPoints} />
+                      </b>
+                    </p>
                   </div>
-                  <p className="text-[10.5px] text-[var(--text-muted)] truncate mt-0.5 tabular-nums">
-                    {tierLabel} ·{' '}
-                    <b className="text-[var(--accent-royal)]">
-                      <LeaderboardCountUp value={itemPoints} />
-                    </b>
-                  </p>
-                </div>
-              </HoverMiniProfile>
+                </HoverMiniProfile>
+              </button>
 
               <div className="flex items-center gap-1 shrink-0">
                 {typeof onSelectAuthor === 'function' && (
@@ -450,8 +446,7 @@ function ForumLeaderboardBar({
                         : `Filter diskusi oleh ${safeName}`
                     }
                     title={isSelected ? 'Hapus filter' : `Filter diskusi ${safeName}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
+                    onClick={() => {
                       triggerHaptic(8);
                       onSelectAuthor(isSelected ? '' : filterValue);
                     }}
@@ -473,10 +468,7 @@ function ForumLeaderboardBar({
                   type="button"
                   aria-label={`Buka kartu profil ${safeName}`}
                   title={`Profil ${safeName}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenContributorProfile(profilePayload);
-                  }}
+                  onClick={() => handleOpenContributorProfile(profilePayload)}
                   className="w-9 h-9 lg:w-7 lg:h-7 rounded-lg bg-[var(--surface-1)] hover:bg-[var(--accent-royal-soft)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
                 >
                   {typeof onSelectAuthor === 'function' ? (

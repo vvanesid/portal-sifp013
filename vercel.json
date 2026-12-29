@@ -117,7 +117,7 @@
       ]
     },
     {
-      "source": "/(admin|admin/.*|admin-panel|profil|login|register|register-eksternal)",
+      "source": "/(admin|admin/.*|admin-panel|profil|login|register|register-eksternal|forum|jadwal|tugas|matkul|anggota|randomizer|kegiatan|offline.html)",
       "headers": [
         {
           "key": "X-Robots-Tag",

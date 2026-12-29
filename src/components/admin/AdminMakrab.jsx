@@ -215,13 +215,13 @@ function writeAdminKegiatanCache(payload) {
 async function verifyPanitiaOrAdminAccess({
   isAdminProp,
   targetKegiatanId = null,
-  requireAllScope = false,
+  requireSuperAdmin = false,
 }) {
   if (!isSupabaseConfigured) return false;
 
   const adminCheck = await verifyAuthorizedAdmin(supabase);
-  if (adminCheck.authorized) return true;
-  if (isAdminProp) return false;
+  if (adminCheck.authorized && adminCheck.isSuperAdmin) return true;
+  if (requireSuperAdmin || isAdminProp) return false;
 
   try {
     const { data, error } = await supabase.auth.getUser();
@@ -238,7 +238,6 @@ async function verifyPanitiaOrAdminAccess({
 
     const hasGlobalPanitia = roleRows.some((r) => !r.kegiatan_id);
     if (hasGlobalPanitia) return true;
-    if (requireAllScope) return false;
 
     if (targetKegiatanId) {
       return roleRows.some((r) => String(r.kegiatan_id) === String(targetKegiatanId));
@@ -318,7 +317,7 @@ export default function AdminMakrab({
   const [searchKeg, setSearchKeg] = useState('');
   const deferredSearchKeg = useDeferredValue(searchKeg);
 
-  // Form Tambah Kegiatan
+  // Form Tambah Kegiatan (Khusus Super Admin — selaras RLS INSERT public.kegiatan)
   const [kegNama, setKegNama] = useState('');
   const [kegIkon, setKegIkon] = useState('📌');
   const [kegStatus, setKegStatus] = useState('On Progress');
@@ -593,9 +592,10 @@ export default function AdminMakrab({
   }, [fetchAll]);
 
   // ==================== CRUD KEGIATAN (public.kegiatan) ====================
+  // Sesuai RLS Dokumen 2: INSERT & DELETE khusus Super Admin (is_admin()); UPDATE mendukung Panitia
   const handleTambahKegiatan = async (e) => {
     e.preventDefault();
-    if (!hasAllKegiatanScope || savingRef.current || !isSupabaseConfigured) return;
+    if (!isAdmin || savingRef.current || !isSupabaseConfigured) return;
 
     const cleanNama = sanitizeSingle(kegNama, MAX_NAMA_LEN);
     if (!cleanNama) {
@@ -608,10 +608,10 @@ export default function AdminMakrab({
     try {
       const allowed = await verifyPanitiaOrAdminAccess({
         isAdminProp: isAdmin,
-        requireAllScope: true,
+        requireSuperAdmin: true,
       });
       if (!allowed) {
-        showAlert?.('Akses ditolak.', 'error');
+        showAlert?.('Akses ditolak. Khusus Admin Utama.', 'error');
         return;
       }
 
@@ -737,17 +737,17 @@ export default function AdminMakrab({
   };
 
   const handleHapusKegiatan = (item) => {
-    if (!hasAllKegiatanScope || !isSupabaseConfigured) return;
+    if (!isAdmin || !isSupabaseConfigured) return;
     showConfirm?.(
       `Hapus kegiatan "${item.nama}"?`,
       async () => {
         try {
           const allowed = await verifyPanitiaOrAdminAccess({
             isAdminProp: isAdmin,
-            requireAllScope: true,
+            requireSuperAdmin: true,
           });
           if (!allowed) {
-            showAlert?.('Akses ditolak.', 'error');
+            showAlert?.('Akses ditolak. Khusus Admin Utama.', 'error');
             return;
           }
 
@@ -1267,7 +1267,7 @@ export default function AdminMakrab({
       {/* ==================== TAB 1: AGENDA KEGIATAN KELAS ==================== */}
       {activeTab === 'kegiatan' && (
         <div className="space-y-5">
-          {hasAllKegiatanScope && (
+          {isAdmin && (
             <form
               onSubmit={handleTambahKegiatan}
               className="surface-sub p-5 rounded-2xl space-y-3.5"
@@ -1513,7 +1513,7 @@ export default function AdminMakrab({
                             <Edit3 className="w-4 h-4" />
                           </button>
 
-                          {hasAllKegiatanScope && (
+                          {isAdmin && (
                             <button
                               type="button"
                               onClick={() => handleHapusKegiatan(item)}

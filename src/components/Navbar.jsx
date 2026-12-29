@@ -104,10 +104,15 @@ export default function Navbar({
   // Inline Expanding Search Desktop (Search Expand GPU)
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchActiveIdx, setSearchActiveIdx] = useState(0);
 
   const userMenuRef = useRef(null);
+  const userMenuBtnRef = useRef(null);
   const manageMenuRef = useRef(null);
+  const manageMenuBtnRef = useRef(null);
+  const mobileMenuBtnRef = useRef(null);
   const searchBoxRef = useRef(null);
+  const searchTriggerBtnRef = useRef(null);
   const searchInputRef = useRef(null);
   const navTrackRef = useRef(null);
   const activePillRef = useRef(null);
@@ -253,6 +258,11 @@ export default function Navbar({
     return () => window.clearTimeout(focusTimer);
   }, [searchOpen]);
 
+  // Reset indeks sorotan pencarian setiap kali kata kunci berubah
+  useEffect(() => {
+    setSearchActiveIdx(0);
+  }, [searchQuery, searchOpen]);
+
   const goTab = useCallback(
     (tabId) => {
       setMobileOpen(false);
@@ -260,6 +270,7 @@ export default function Navbar({
       setManageMenuOpen(false);
       setSearchOpen(false);
       setSearchQuery('');
+      setSearchActiveIdx(0);
       const safeRoute = resolvePortalRouteId(tabId);
       if (!safeRoute) return;
       const navigatorFn = navigateToRoute || setActiveTab || ctxNavigateToRoute;
@@ -329,13 +340,21 @@ export default function Navbar({
     };
 
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') {
+      if (e.key !== 'Escape') return;
+
+      if (userMenuOpen) {
         setUserMenuOpen(false);
+        window.requestAnimationFrame(() => userMenuBtnRef.current?.focus());
+      } else if (manageMenuOpen) {
         setManageMenuOpen(false);
+        window.requestAnimationFrame(() => manageMenuBtnRef.current?.focus());
+      } else if (mobileOpen) {
         setMobileOpen(false);
+        window.requestAnimationFrame(() => mobileMenuBtnRef.current?.focus());
+      } else if (searchOpen) {
         setSearchOpen(false);
         setSearchQuery('');
-        searchInputRef.current?.blur();
+        window.requestAnimationFrame(() => searchTriggerBtnRef.current?.focus());
       }
     };
 
@@ -347,7 +366,7 @@ export default function Navbar({
       document.removeEventListener('touchstart', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, []);
+  }, [userMenuOpen, manageMenuOpen, mobileOpen, searchOpen]);
 
   // Hasil Instan Inline Expanding Search (Mode Tamu: 0 hasil forum & 0 kueri forum_threads)
   const instantSearchResults = useMemo(() => {
@@ -360,6 +379,18 @@ export default function Navbar({
       { id: 'beranda', title: 'Beranda', sub: 'Jadwal & pengumuman', icon: Home },
       ...(canAccessForum
         ? [{ id: 'forum', title: 'Forum', sub: 'Diskusi kelas', icon: MessageSquare }]
+        : []),
+      ...(isAdmin
+        ? [
+            { id: 'jadwal', title: 'Jadwal', sub: 'Jadwal kuliah kelas', icon: Calendar },
+            { id: 'tugas', title: 'Tugas', sub: 'Daftar & tenggat tugas', icon: CheckSquare },
+            ...ADMIN_MANAGE_ITEMS.map((item) => ({
+              id: item.id,
+              title: item.label,
+              sub: 'Kelola modul kelas',
+              icon: item.icon,
+            })),
+          ]
         : []),
       ...(hasAdminAccess
         ? [{ id: 'admin-panel', title: 'Panel', sub: 'Pengaturan kelas', icon: ShieldCheck }]
@@ -649,6 +680,7 @@ export default function Navbar({
 
                   <div className="relative" ref={manageMenuRef}>
                     <button
+                      ref={manageMenuBtnRef}
                       type="button"
                       data-nav-active={isManageActive ? 'true' : undefined}
                       aria-expanded={manageMenuOpen}
@@ -737,6 +769,7 @@ export default function Navbar({
                 {!searchOpen ? (
                   <div className="nav-tooltip-host">
                     <button
+                      ref={searchTriggerBtnRef}
                       type="button"
                       onClick={() => {
                         setSearchOpen(true);
@@ -765,10 +798,22 @@ export default function Navbar({
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && searchQuery.trim().length > 0) {
+                        if (e.key === 'ArrowDown' && instantSearchResults.length > 0) {
                           e.preventDefault();
-                          if (instantSearchResults.length > 0) {
-                            instantSearchResults[0].onSelect();
+                          setSearchActiveIdx((prev) => (prev + 1) % instantSearchResults.length);
+                        } else if (e.key === 'ArrowUp' && instantSearchResults.length > 0) {
+                          e.preventDefault();
+                          setSearchActiveIdx(
+                            (prev) =>
+                              (prev - 1 + instantSearchResults.length) %
+                              instantSearchResults.length
+                          );
+                        } else if (e.key === 'Enter' && searchQuery.trim().length > 0) {
+                          e.preventDefault();
+                          const chosen =
+                            instantSearchResults[searchActiveIdx] || instantSearchResults[0];
+                          if (chosen) {
+                            chosen.onSelect();
                           } else if (onOpenCommandPalette) {
                             setSearchOpen(false);
                             setSearchQuery('');
@@ -831,21 +876,27 @@ export default function Navbar({
                       <div className="space-y-0.5 max-h-72 overflow-y-auto overscroll-contain">
                         {instantSearchResults.map((res, idx) => {
                           const IconComp = res.icon;
+                          const isSelected = idx === searchActiveIdx;
                           return (
                             <button
                               key={res.key}
                               type="button"
                               role="option"
-                              aria-selected={idx === 0}
+                              aria-selected={isSelected}
+                              onMouseEnter={() => setSearchActiveIdx(idx)}
                               onClick={res.onSelect}
-                              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
+                              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors duration-150 cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[var(--accent-royal-soft)] text-[var(--accent-royal)]'
+                                  : 'hover:bg-[var(--surface-sub)] text-[var(--text-primary)]'
+                              }`}
                             >
                               <span className="w-7 h-7 rounded-lg badge-info flex items-center justify-center shrink-0">
                                 <IconComp className="w-3.5 h-3.5" />
                               </span>
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center justify-between gap-2">
-                                  <span className="text-xs font-bold text-[var(--text-primary)] truncate">
+                                  <span className="text-xs font-bold truncate">
                                     {res.title}
                                   </span>
                                   <span className="badge-indigo text-[9.5px] font-bold px-1.5 py-0.2 rounded shrink-0">
@@ -899,9 +950,10 @@ export default function Navbar({
                 onNavigateTab={goTab}
                 onOpenTask={handleOpenTaskDestination}
                 onOpenLogin={() => (onOpenLogin ? onOpenLogin() : goTab('login'))}
-              /> 
-              {/* Tombol Keluar khusus Mobile / PWA (< md) */}
-              {!isGuest && (
+              />
+
+              {/* Tombol Keluar khusus Mobile / PWA Non-Admin (< md; Admin/Pengurus di Mobile Drawer agar bebas overflow 360px) */}
+              {!isGuest && !hasAdminAccess && (
                 <button
                   type="button"
                   onClick={() => onLogout?.()}
@@ -923,6 +975,7 @@ export default function Navbar({
               {!isGuest ? (
                 <div className="relative hidden md:block" ref={userMenuRef}>
                   <button
+                    ref={userMenuBtnRef}
                     type="button"
                     aria-label="Menu akun"
                     aria-expanded={userMenuOpen}
@@ -1032,6 +1085,7 @@ export default function Navbar({
               {/* Mobile Hamburger — Khusus Admin/Pengurus */}
               {hasAdminAccess && (
                 <button
+                  ref={mobileMenuBtnRef}
                   type="button"
                   aria-expanded={mobileOpen}
                   onClick={() => setMobileOpen((prev) => !prev)}
@@ -1049,10 +1103,14 @@ export default function Navbar({
 
           {/* Mobile Drawer Legacy — Khusus Admin/Pengurus */}
           {hasAdminAccess && mobileOpen && (
-            <div className="md:hidden surface-overlay border-x-0 border-b-0 rounded-b-2xl px-4 py-4 space-y-3 max-h-[75dvh] overflow-y-auto overscroll-contain animate-fade-in">
+            <nav
+              aria-label="Menu Navigasi Pengelola"
+              className="md:hidden surface-overlay border-x-0 border-b-0 rounded-b-2xl px-4 py-4 space-y-3 max-h-[75dvh] overflow-y-auto overscroll-contain animate-fade-in"
+            >
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
+                  aria-current={currentTab === 'beranda' ? 'page' : undefined}
                   onClick={() => goTab('beranda')}
                   className={mobileTabClass(currentTab === 'beranda')}
                 >
@@ -1063,6 +1121,7 @@ export default function Navbar({
                 {canAccessForum && (
                   <button
                     type="button"
+                    aria-current={currentTab === 'forum' ? 'page' : undefined}
                     onClick={() => goTab('forum')}
                     className={mobileTabClass(currentTab === 'forum')}
                   >
@@ -1075,6 +1134,7 @@ export default function Navbar({
                   <>
                     <button
                       type="button"
+                      aria-current={currentTab === 'jadwal' ? 'page' : undefined}
                       onClick={() => goTab('jadwal')}
                       className={mobileTabClass(currentTab === 'jadwal')}
                     >
@@ -1083,6 +1143,7 @@ export default function Navbar({
                     </button>
                     <button
                       type="button"
+                      aria-current={currentTab === 'tugas' ? 'page' : undefined}
                       onClick={() => goTab('tugas')}
                       className={mobileTabClass(currentTab === 'tugas')}
                     >
@@ -1095,6 +1156,7 @@ export default function Navbar({
                         <button
                           key={item.id}
                           type="button"
+                          aria-current={currentTab === item.id ? 'page' : undefined}
                           onClick={() => goTab(item.id)}
                           className={mobileTabClass(currentTab === item.id)}
                         >
@@ -1108,6 +1170,7 @@ export default function Navbar({
 
                 <button
                   type="button"
+                  aria-current={currentTab === 'admin-panel' ? 'page' : undefined}
                   onClick={() => goTab('admin-panel')}
                   className={mobileTabClass(currentTab === 'admin-panel')}
                 >
@@ -1119,6 +1182,7 @@ export default function Navbar({
               <div className="pt-3 border-t border-[var(--border-widget)] grid grid-cols-2 gap-2">
                 <button
                   type="button"
+                  aria-current={currentTab === 'profil' ? 'page' : undefined}
                   onClick={() => goTab('profil')}
                   className="btn-ghost min-h-[44px] py-2.5 text-xs"
                 >
@@ -1137,7 +1201,7 @@ export default function Navbar({
                   <span>Keluar</span>
                 </button>
               </div>
-            </div>
+            </nav>
           )}
         </div>
       </header>

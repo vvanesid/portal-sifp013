@@ -155,6 +155,8 @@ const THREAD_SELECT_COLUMNS =
 const COMMENT_COLUMNS =
   'id, thread_id, parent_id, author_email, author_name, konten, is_solution, agrees, created_at, is_anonymous';
 
+const MAX_FETCH_THREADS = 200;
+const MAX_FETCH_COMMENTS = 1000;
 const INITIAL_THREAD_LIMIT = 12;
 const THREAD_PAGE_STEP = 12;
 const MAX_JUDUL_LENGTH = 140;
@@ -1479,6 +1481,8 @@ export default function Forum({
   const [votingThreadId, setVotingThreadId] = useState(null);
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_THREAD_LIMIT);
   const [bookmarkedIds, setBookmarkedIds] = useState(() => readBookmarks());
+  const bookmarkedIdsRef = useRef(bookmarkedIds);
+  bookmarkedIdsRef.current = bookmarkedIds;
   const [hiddenThreadIds, setHiddenThreadIds] = useState(() =>
     isGuest ? [] : readHiddenThreadIds(normalizedUserEmail)
   );
@@ -1558,6 +1562,7 @@ export default function Forum({
     if (isGuest) return null;
     return readThreadParamFromUrl();
   });
+  const [deepLinkChecking, setDeepLinkChecking] = useState(false);
 
   const isMountedRef = useRef(true);
   const fetchSeqRef = useRef(0);
@@ -1578,6 +1583,7 @@ export default function Forum({
   const upvotingIdsRef = useRef(new Set());
   const reactingIdsRef = useRef(new Set());
   const hydratedThreadIdsRef = useRef(new Set());
+  const attemptedDeepLinkIdsRef = useRef(new Set());
   const refreshRateLimiterRef = useRef(createActionRateLimiter(1200));
 
   useEffect(() => {
@@ -1854,6 +1860,7 @@ export default function Forum({
       setProfileModalTarget(null);
       setActiveThreadId(null);
       setLoading(false);
+      attemptedDeepLinkIdsRef.current.clear();
       removeStorageKey(FORUM_CACHE_KEY);
     } else {
       setHiddenThreadIds(readHiddenThreadIds(normalizedUserEmail));
@@ -2328,19 +2335,21 @@ export default function Forum({
     [isGuest]
   );
 
+  // Deterministik di React 19: kalkulasi & side-effect dilakukan di luar updater setState
   const handleToggleBookmark = useCallback(
     (e, threadId) => {
       e?.stopPropagation();
       triggerHaptic(10);
       const targetStr = String(threadId);
-      let wasSaved = false;
+      const currentList = bookmarkedIdsRef.current;
+      const wasSaved = currentList.includes(targetStr);
+      const nextList = wasSaved
+        ? currentList.filter((id) => id !== targetStr)
+        : [targetStr, ...currentList];
 
-      setBookmarkedIds((prev) => {
-        wasSaved = prev.includes(targetStr);
-        const next = wasSaved ? prev.filter((id) => id !== targetStr) : [targetStr, ...prev];
-        persistBookmarksList(next);
-        return next;
-      });
+      bookmarkedIdsRef.current = nextList;
+      setBookmarkedIds(nextList);
+      persistBookmarksList(nextList);
 
       if (wasSaved) {
         notifyAlert('Dihapus dari koleksi.', 'info', {
@@ -2348,12 +2357,12 @@ export default function Forum({
           action: {
             label: 'Urungkan',
             onClick: () => {
-              setBookmarkedIds((curr) => {
-                if (curr.includes(targetStr)) return curr;
-                const restored = [targetStr, ...curr];
-                persistBookmarksList(restored);
-                return restored;
-              });
+              const curr = bookmarkedIdsRef.current;
+              if (curr.includes(targetStr)) return;
+              const restored = [targetStr, ...curr];
+              bookmarkedIdsRef.current = restored;
+              setBookmarkedIds(restored);
+              persistBookmarksList(restored);
             },
           },
         });
@@ -2363,11 +2372,11 @@ export default function Forum({
           action: {
             label: 'Urungkan',
             onClick: () => {
-              setBookmarkedIds((curr) => {
-                const reverted = curr.filter((id) => id !== targetStr);
-                persistBookmarksList(reverted);
-                return reverted;
-              });
+              const curr = bookmarkedIdsRef.current;
+              const reverted = curr.filter((id) => id !== targetStr);
+              bookmarkedIdsRef.current = reverted;
+              setBookmarkedIds(reverted);
+              persistBookmarksList(reverted);
             },
           },
         });
@@ -2923,6 +2932,7 @@ export default function Forum({
         if (!refreshRateLimiterRef.current.tryAcquire()) return;
         setRefreshing(true);
         hydratedThreadIdsRef.current.clear();
+        attemptedDeepLinkIdsRef.current.clear();
       }
 
       const seq = ++fetchSeqRef.current;
@@ -2948,12 +2958,14 @@ export default function Forum({
                 .from('forum_threads')
                 .select(THREAD_SELECT_COLUMNS)
                 .order('created_at', { ascending: false })
+                .limit(MAX_FETCH_THREADS)
             ),
             withTransientRetry(() =>
               supabase
                 .from('forum_comments')
                 .select(COMMENT_COLUMNS)
-                .order('created_at', { ascending: true })
+                .order('created_at', { ascending: false })
+                .limit(MAX_FETCH_COMMENTS)
             ),
           ]);
 
@@ -2984,6 +2996,7 @@ export default function Forum({
           const merged = Array.from(
             new Set([...meta.forum_bookmarks.map(String), ...readBookmarks()])
           );
+          bookmarkedIdsRef.current = merged;
           setBookmarkedIds(merged);
           writeStorageJson(BOOKMARKS_STORAGE_KEY, merged);
         }
@@ -3017,7 +3030,9 @@ export default function Forum({
 
         if (!matkulRes.error && Array.isArray(matkulRes.data)) setMatkulList(matkulRes.data);
         if (!threadRes.error && Array.isArray(threadRes.data)) setThreads(threadRes.data);
-        if (!commentRes.error && Array.isArray(commentRes.data)) setComments(commentRes.data);
+        if (!commentRes.error && Array.isArray(commentRes.data)) {
+          setComments([...commentRes.data].reverse());
+        }
       } catch {
         // Pertahankan cache terakhir saat offline
       } finally {
@@ -4541,13 +4556,62 @@ export default function Forum({
     return visibleThreads.find((t) => String(t.id) === String(activeThreadId)) || null;
   }, [visibleThreads, activeThreadId]);
 
-  // Anti-Enumeration Guard untuk deep-link #forum?thread={id} yang tidak ditemukan atau privat (is_mention_only / ditolak RLS)
+  // On-demand fetch untuk deep-link #forum?thread={id} di luar 200 thread terbaru + Anti-Enumeration Guard
   useEffect(() => {
-    if (isGuest || loading || !activeThreadId || activeThread) return;
-    setActiveThreadId(null);
-    syncThreadUrlParam(null);
-    notifyAlert(SAFE_ACCESS_DENIED_MESSAGES.THREAD_UNAVAILABLE, 'warning', { duration: 3000 });
-  }, [isGuest, loading, activeThreadId, activeThread, syncThreadUrlParam, notifyAlert]);
+    if (isGuest || loading || !activeThreadId || activeThread) return undefined;
+
+    const tidStr = String(activeThreadId);
+    if (isSupabaseConfigured && !attemptedDeepLinkIdsRef.current.has(tidStr)) {
+      attemptedDeepLinkIdsRef.current.add(tidStr);
+      let cancelled = false;
+      setDeepLinkChecking(true);
+
+      withTransientRetry(() =>
+        supabase
+          .from('forum_threads')
+          .select(THREAD_SELECT_COLUMNS)
+          .eq('id', activeThreadId)
+          .maybeSingle()
+      )
+        .then(({ data, error }) => {
+          if (cancelled || !isMountedRef.current) return;
+          if (!error && data && data.id !== null && data.id !== undefined) {
+            setThreads((prev) =>
+              prev.some((t) => String(t.id) === String(data.id)) ? prev : [data, ...prev]
+            );
+          } else {
+            setActiveThreadId(null);
+            syncThreadUrlParam(null);
+            notifyAlert(SAFE_ACCESS_DENIED_MESSAGES.THREAD_UNAVAILABLE, 'warning', {
+              duration: 3000,
+            });
+          }
+        })
+        .catch(() => {
+          if (!cancelled && isMountedRef.current) {
+            setActiveThreadId(null);
+            syncThreadUrlParam(null);
+            notifyAlert(SAFE_ACCESS_DENIED_MESSAGES.THREAD_UNAVAILABLE, 'warning', {
+              duration: 3000,
+            });
+          }
+        })
+        .finally(() => {
+          if (!cancelled && isMountedRef.current) setDeepLinkChecking(false);
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (!deepLinkChecking) {
+      setActiveThreadId(null);
+      syncThreadUrlParam(null);
+      notifyAlert(SAFE_ACCESS_DENIED_MESSAGES.THREAD_UNAVAILABLE, 'warning', { duration: 3000 });
+    }
+    return undefined;
+  }, [isGuest, loading, activeThreadId, activeThread, deepLinkChecking, syncThreadUrlParam, notifyAlert]);
 
   const activeThreadComments = useMemo(() => {
     if (!activeThread) return [];

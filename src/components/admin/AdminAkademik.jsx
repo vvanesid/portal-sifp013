@@ -326,6 +326,7 @@ export default function AdminAkademik({
   const savingEditRef = useRef(false);
   const copyTimerRef = useRef(null);
   const holdTimerRef = useRef(null);
+  const holdPointerSessionRef = useRef(false);
 
   const hasUnsavedChanges = Boolean(
     mkNama.trim() ||
@@ -959,9 +960,11 @@ export default function AdminAkademik({
     showAlert,
   ]);
 
-  const handleHoldPointerDown = () => {
+  const handleHoldPointerDown = (e) => {
+    if (e.button && e.button !== 0) return;
     if (todaySchedules.length === 0 || bulkHolidaySaving) return;
     clearHoldTimer();
+    holdPointerSessionRef.current = true;
     setHoldingHolidayBulk(true);
     holdTimerRef.current = window.setTimeout(() => {
       holdTimerRef.current = null;
@@ -975,6 +978,16 @@ export default function AdminAkademik({
   const handleHoldCancel = () => {
     clearHoldTimer();
     setHoldingHolidayBulk(false);
+  };
+
+  const handleHoldClick = (e) => {
+    // Abaikan click hasil pointer (baik klik singkat maupun pelepasan pasca-tahan 800ms);
+    // tetap izinkan aktivasi keyboard (e.detail === 0) demi aksesibilitas penuh.
+    if (holdPointerSessionRef.current || e.detail > 0) {
+      holdPointerSessionRef.current = false;
+      return;
+    }
+    confirmBulkHolidayToday();
   };
 
   const handleSimpanEditJadwal = async (id) => {
@@ -1814,9 +1827,7 @@ export default function AdminAkademik({
                     onPointerCancel={handleHoldCancel}
                     onPointerLeave={handleHoldCancel}
                     onBlur={handleHoldCancel}
-                    onClick={() => {
-                      if (!holdingHolidayBulk) confirmBulkHolidayToday();
-                    }}
+                    onClick={handleHoldClick}
                     className="hold-confirm-btn btn-danger px-3 py-1.5 text-[11px]"
                   >
                     <span aria-hidden="true" className="hold-confirm-fill" />

@@ -18,6 +18,7 @@ import {
   createThrottledFn,
   dismissNotice,
   emitPortalEvent,
+  escapeIcsText,
   formatTanggalIndo,
   isNoticeDismissed,
   mapSupabaseError,
@@ -92,10 +93,19 @@ import {
   MoreVertical,
   Pin,
   Sun,
+  Download,
 } from 'lucide-react';
 
 const NAMA_HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 const HARI_KULIAH = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const HARI_TO_ICS = {
+  senin: { byday: 'MO', jsDay: 1 },
+  selasa: { byday: 'TU', jsDay: 2 },
+  rabu: { byday: 'WE', jsDay: 3 },
+  kamis: { byday: 'TH', jsDay: 4 },
+  jumat: { byday: 'FR', jsDay: 5 },
+  sabtu: { byday: 'SA', jsDay: 6 },
+};
 const BERANDA_CACHE_KEY = 'beranda_dashboard_cache_v4';
 const MAKRAB_STATUS_CACHE_KEY = 'makrab_status_cache';
 const QUICK_WIDGET_POS_KEY = 'sifp013_quick_widget_pos_v3';
@@ -580,6 +590,66 @@ function parseEndMinutes(jamStr) {
   return parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
 }
 
+function buildJadwalIcsContent(jadwalItems, kodeKelas, aktifSmt) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const now = new Date();
+  const dtStamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(
+    now.getUTCDate()
+  )}T${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}Z`;
+
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    `PRODID:-//Portal ${escapeIcsText(kodeKelas)}//Jadwal Kuliah//ID`,
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    `X-WR-CALNAME:${escapeIcsText(`Jadwal ${kodeKelas} SMT ${aktifSmt}`)}`,
+    'X-WR-TIMEZONE:Asia/Jakarta',
+  ];
+
+  (Array.isArray(jadwalItems) ? jadwalItems : []).forEach((item, idx) => {
+    const dayMeta = HARI_TO_ICS[normalizeDayName(item.hari)];
+    const startMin = parseStartMinutes(item.jam);
+    const endMin = parseEndMinutes(item.jam);
+    if (!dayMeta || startMin === null) return;
+
+    const resolvedEnd = endMin !== null && endMin > startMin ? endMin : startMin + 100;
+    const baseDate = new Date();
+    const diffDays = (dayMeta.jsDay - baseDate.getDay() + 7) % 7;
+    baseDate.setDate(baseDate.getDate() + diffDays);
+
+    const y = baseDate.getFullYear();
+    const m = pad(baseDate.getMonth() + 1);
+    const d = pad(baseDate.getDate());
+    const sh = pad(Math.floor(startMin / 60));
+    const sm = pad(startMin % 60);
+    const eh = pad(Math.floor(resolvedEnd / 60));
+    const em = pad(resolvedEnd % 60);
+
+    const descParts = [
+      item.dosen ? `Dosen: ${item.dosen}` : null,
+      item.status_kelas ? `Status: ${item.status_kelas}` : null,
+      item.catatan_kelas ? `Catatan: ${item.catatan_kelas}` : null,
+    ].filter(Boolean);
+
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:jadwal-${escapeIcsText(String(item.id || idx))}@sysverse.site`,
+      `DTSTAMP:${dtStamp}`,
+      `DTSTART;TZID=Asia/Jakarta:${y}${m}${d}T${sh}${sm}00`,
+      `DTEND;TZID=Asia/Jakarta:${y}${m}${d}T${eh}${em}00`,
+      `RRULE:FREQ=WEEKLY;BYDAY=${dayMeta.byday};COUNT=16`,
+      `SUMMARY:${escapeIcsText(item.matkul || 'Kuliah')}`,
+      `LOCATION:${escapeIcsText(item.ruang ? `Ruang ${item.ruang}` : 'Kampus UNPAM')}`,
+      `DESCRIPTION:${escapeIcsText(descParts.join(' | '))}`,
+      'END:VEVENT'
+    );
+  });
+
+  lines.push('END:VCALENDAR');
+  return lines.join('\r\n');
+}
+
 function normalizeStatus(status) {
   if (status === 'Sedang Aktif') return 'On Progress';
   if (status === 'Akan Datang') return 'Coming Soon';
@@ -642,6 +712,7 @@ function getTugasScheduleBadge(tugasItem) {
         text: `Mulai ${startDate.toLocaleDateString('id-ID', {
           day: 'numeric',
           month: 'short',
+          timeZone: 'Asia/Jakarta',
         })}`,
         tone: 'future',
         cls: 'badge-indigo',
@@ -655,16 +726,55 @@ function formatCompactDeadline(deadlineStr) {
   if (!deadlineStr) return '';
   const d = new Date(deadlineStr);
   if (Number.isNaN(d.getTime())) return '';
-  const tanggal = d.toLocaleDateString('id-ID', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  });
-  const jam = d.toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-  return `${tanggal} · ${jam} WIB`;
+  try {
+    const tanggal = new Intl.DateTimeFormat('id-ID', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      timeZone: 'Asia/Jakarta',
+    }).format(d);
+    const jam = new Intl.DateTimeFormat('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      timeZone: 'Asia/Jakarta',
+    }).format(d);
+    return `${tanggal} · ${jam} WIB`;
+  } catch {
+    const tanggal = d.toLocaleDateString('id-ID', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+    });
+    const jam = d.toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    return `${tanggal} · ${jam} WIB`;
+  }
+}
+
+function formatWibDateTimeShort(dateStr) {
+  if (!dateStr) return '';
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('id-ID', {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      timeZone: 'Asia/Jakarta',
+    }).format(d);
+  } catch {
+    return d.toLocaleDateString('id-ID', {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
 }
 
 // Prioritas otomatis tugas paling mendesak: overdue -> <24j -> mendatang
@@ -967,6 +1077,7 @@ export default function Beranda({
       observer?.disconnect();
     };
   }, []);
+
   const [jadwalCollapseExpanded, setJadwalCollapseExpanded] = useState(false);
 
   const [loading, setLoading] = useState(!initialCache && isSupabaseConfigured);
@@ -1228,6 +1339,7 @@ export default function Beranda({
   const deferredKelompokSearch = useDeferredValue(kelompokSearch);
   const [modalJadwalHari, setModalJadwalHari] = useState('Semua');
   const [modalTugasKategori, setModalTugasKategori] = useState('Semua');
+  const [modalTugasStatusFilter, setModalTugasStatusFilter] = useState('Semua');
 
   const aktifSmtRef = useRef(aktifSmt);
   aktifSmtRef.current = aktifSmt;
@@ -1537,6 +1649,7 @@ export default function Beranda({
         setQuickDetailModal({ type: 'jadwal' });
       } else if (rawType === 'tugas') {
         setModalTugasKategori(payload.subKategori || 'Semua');
+        setModalTugasStatusFilter('Semua');
         setQuickDetailModal({ type: 'tugas' });
       } else if (rawType === 'kegiatan' || rawType === 'event') {
         setQuickDetailModal({ type: 'event' });
@@ -2373,6 +2486,7 @@ export default function Beranda({
 
   const handleOpenTugasModal = useCallback(() => {
     setModalTugasKategori('Semua');
+    setModalTugasStatusFilter('Semua');
     setQuickDetailModal({ type: 'tugas' });
   }, []);
 
@@ -2571,6 +2685,29 @@ export default function Beranda({
     [jadwalList, aktifSmt]
   );
 
+  const handleExportJadwalIcs = useCallback(() => {
+    if (jadwalSemesterIni.length === 0) {
+      showAlert?.('Belum ada jadwal untuk diekspor.', 'info');
+      return;
+    }
+    try {
+      triggerHaptic(10);
+      const icsContent = buildJadwalIcsContent(jadwalSemesterIni, kodeKelasDinamis, aktifSmt);
+      const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = `Jadwal-${kodeKelasDinamis}-SMT${aktifSmt}.ics`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+      showAlert?.('Kalender jadwal (.ics) diunduh.', 'sukses');
+    } catch {
+      showAlert?.('Gagal mengekspor kalender jadwal.', 'error');
+    }
+  }, [jadwalSemesterIni, kodeKelasDinamis, aktifSmt, showAlert]);
+
   const jadwalToday = useMemo(() => {
     const todayNorm = normalizeDayName(todayName);
     return jadwalSemesterIni
@@ -2763,18 +2900,34 @@ export default function Beranda({
     [allTugasList, aktifSmt]
   );
 
-  const modalTugasDoneCount = useMemo(() => {
-    const doneSet = new Set(doneTugasIds.map(String));
-    return modalTugasSemester.filter((t) => doneSet.has(String(t.id))).length;
-  }, [modalTugasSemester, doneTugasIds]);
+  const doneIdSet = useMemo(() => new Set(doneTugasIds.map(String)), [doneTugasIds]);
+
+  const modalTugasDoneCount = useMemo(
+    () => modalTugasSemester.filter((t) => doneIdSet.has(String(t.id))).length,
+    [modalTugasSemester, doneIdSet]
+  );
+
+  const modalTugasProgressPct = useMemo(
+    () =>
+      modalTugasSemester.length > 0
+        ? Math.round((modalTugasDoneCount / modalTugasSemester.length) * 100)
+        : 0,
+    [modalTugasDoneCount, modalTugasSemester.length]
+  );
 
   const modalTugasFiltered = useMemo(
     () =>
       modalTugasSemester.filter((t) => {
-        if (modalTugasKategori === 'Semua') return true;
-        return (t.kategori || 'MENTARI').toLowerCase() === modalTugasKategori.toLowerCase();
+        const katMatch =
+          modalTugasKategori === 'Semua' ||
+          (t.kategori || 'MENTARI').toLowerCase() === modalTugasKategori.toLowerCase();
+        if (!katMatch) return false;
+        const isDone = doneIdSet.has(String(t.id));
+        if (modalTugasStatusFilter === 'Aktif') return !isDone;
+        if (modalTugasStatusFilter === 'Selesai') return isDone;
+        return true;
       }),
-    [modalTugasSemester, modalTugasKategori]
+    [modalTugasSemester, modalTugasKategori, modalTugasStatusFilter, doneIdSet]
   );
 
   const modalMeta = useMemo(() => {
@@ -2790,7 +2943,7 @@ export default function Beranda({
       case 'tugas':
         return {
           title: `Tugas • SMT ${aktifSmt}`,
-          subtitle: `${modalTugasDoneCount}/${modalTugasSemester.length} Selesai`,
+          subtitle: `${modalTugasDoneCount}/${modalTugasSemester.length} Selesai (${modalTugasProgressPct}%)`,
           icon: <CheckSquare className="w-4 h-4" />,
           maxWidthClass: 'max-w-2xl',
         };
@@ -2805,13 +2958,7 @@ export default function Beranda({
         return {
           title: activeAnn?.judul || 'Pengumuman SIFP013',
           subtitle: activeAnn?.updatedAt
-            ? new Date(activeAnn.updatedAt).toLocaleDateString('id-ID', {
-                day: 'numeric',
-                month: 'short',
-                year: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit',
-              })
+            ? `${formatWibDateTimeShort(activeAnn.updatedAt)} WIB`
             : kodeKelasDinamis,
           icon: <Megaphone className="w-4 h-4" />,
           maxWidthClass: 'max-w-lg',
@@ -2847,6 +2994,7 @@ export default function Beranda({
     jadwalSemesterIni.length,
     modalTugasDoneCount,
     modalTugasSemester.length,
+    modalTugasProgressPct,
     modalSelectedRandom,
     activeAnn?.judul,
     activeAnn?.updatedAt,
@@ -2854,7 +3002,6 @@ export default function Beranda({
     kodeKelasDinamis,
   ]);
 
-  const doneIdSet = useMemo(() => new Set(doneTugasIds.map(String)), [doneTugasIds]);
   const showSeminarColumn = showSeminarWidget && hasVisibleSeminar;
 
   // Kondisi Split-View & Adaptive Collapse (sadar Mode Libur Otomatis)
@@ -3660,13 +3807,7 @@ export default function Beranda({
 
                     {activeAnn?.updatedAt && (
                       <span className="text-[11px] text-[var(--text-muted)] font-medium tabular-nums">
-                        ·{' '}
-                        {new Date(activeAnn.updatedAt).toLocaleDateString('id-ID', {
-                          day: 'numeric',
-                          month: 'short',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        · {formatWibDateTimeShort(activeAnn.updatedAt)}
                         {activeAnnIsEdited ? ' · diedit' : ''}
                       </span>
                     )}
@@ -4569,7 +4710,7 @@ export default function Beranda({
                       <h3 className="font-extrabold text-[var(--text-primary)] text-sm sm:text-base truncate">
                         {modalMeta.title}
                       </h3>
-                      <p className="text-[11px] text-[var(--text-muted)] truncate">
+                      <p className="text-[11px] text-[var(--text-muted)] truncate tabular-nums">
                         {modalMeta.subtitle}
                       </p>
                     </div>
@@ -4614,6 +4755,19 @@ export default function Beranda({
                         className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
                       >
                         <Share2 className="w-4 h-4" />
+                      </button>
+                    )}
+
+                    {quickDetailModal.type === 'jadwal' && jadwalSemesterIni.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleExportJadwalIcs}
+                        title="Ekspor ke kalender (.ics)"
+                        aria-label="Ekspor jadwal ke kalender .ics"
+                        className="btn-ghost min-h-[40px] px-3 py-1.5 text-xs"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
+                        <span>.ics</span>
                       </button>
                     )}
 
@@ -4680,7 +4834,7 @@ export default function Beranda({
                                 </span>
                                 {ann.updatedAt && (
                                   <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                                    {formatTanggalIndo(ann.updatedAt, { withTime: true })}
+                                    {formatWibDateTimeShort(ann.updatedAt)} WIB
                                   </span>
                                 )}
                               </div>
@@ -4935,25 +5089,77 @@ export default function Beranda({
 
                 {quickDetailModal.type === 'tugas' && (
                   <>
-                    <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-                      {['Semua', 'MENTARI', 'Mandiri', 'Kelompok'].map((kat) => {
-                        const active = modalTugasKategori === kat;
-                        return (
-                          <button
-                            key={kat}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => setModalTugasKategori(kat)}
-                            className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors duration-150 active:scale-95 cursor-pointer ${
-                              active
-                                ? 'bg-[var(--accent-royal)] text-white'
-                                : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border border-[var(--border-widget)] hover:border-[var(--accent-royal-border)]'
-                            }`}
-                          >
-                            {kat}
-                          </button>
-                        );
-                      })}
+                    {/* Progress Bar Tugas Semester Aktif */}
+                    {modalTugasSemester.length > 0 && (
+                      <div className="surface-sub rounded-xl p-3 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-bold text-[var(--text-secondary)]">
+                            Progres Tugas SMT {aktifSmt}
+                          </span>
+                          <span className="font-extrabold text-[var(--accent-royal)] tabular-nums">
+                            {modalTugasDoneCount}/{modalTugasSemester.length} ({modalTugasProgressPct}
+                            %)
+                          </span>
+                        </div>
+                        <div
+                          role="progressbar"
+                          aria-valuenow={modalTugasProgressPct}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-label={`Progres penyelesaian tugas ${modalTugasProgressPct} persen`}
+                          className="w-full neu-track rounded-full h-2"
+                        >
+                          <div
+                            className="bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#10B981] h-2 rounded-full transition-[width] duration-300 ease-out"
+                            style={{ width: `${modalTugasProgressPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Filter Kategori + Filter Status (Semua / Aktif / Selesai) */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                        {['Semua', 'MENTARI', 'Mandiri', 'Kelompok'].map((kat) => {
+                          const active = modalTugasKategori === kat;
+                          return (
+                            <button
+                              key={kat}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => setModalTugasKategori(kat)}
+                              className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-bold whitespace-nowrap transition-colors duration-150 active:scale-95 cursor-pointer ${
+                                active
+                                  ? 'bg-[var(--accent-royal)] text-white'
+                                  : 'bg-[var(--surface-sub)] text-[var(--text-secondary)] border border-[var(--border-widget)] hover:border-[var(--accent-royal-border)]'
+                              }`}
+                            >
+                              {kat}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="segmented-control" role="group" aria-label="Filter status tugas">
+                        {['Semua', 'Aktif', 'Selesai'].map((st) => {
+                          const active = modalTugasStatusFilter === st;
+                          return (
+                            <button
+                              key={st}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => setModalTugasStatusFilter(st)}
+                              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors duration-150 cursor-pointer ${
+                                active
+                                  ? 'bg-[var(--accent-royal)] text-white'
+                                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {st}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
 
                     <span className="sr-only" aria-live="polite">
@@ -4962,13 +5168,18 @@ export default function Beranda({
 
                     {modalTugasFiltered.length === 0 ? (
                       <div className="empty-line-compact px-2">
-                        <span>Tidak ada tugas {modalTugasKategori}.</span>
+                        <span>
+                          Tidak ada tugas ({modalTugasKategori} · {modalTugasStatusFilter}).
+                        </span>
                         <button
                           type="button"
-                          onClick={() => setModalTugasKategori('Semua')}
+                          onClick={() => {
+                            setModalTugasKategori('Semua');
+                            setModalTugasStatusFilter('Semua');
+                          }}
                           className="text-xs font-bold text-[var(--accent-royal)] hover:underline cursor-pointer"
                         >
-                          Semua Tugas
+                          Reset
                         </button>
                       </div>
                     ) : (
@@ -5060,15 +5271,7 @@ export default function Beranda({
                                       {hasValidStart && (
                                         <span className="inline-flex items-center gap-1">
                                           <CalendarRange className="w-3 h-3" />
-                                          <span>
-                                            Mulai{' '}
-                                            {startDateObj.toLocaleDateString('id-ID', {
-                                              day: 'numeric',
-                                              month: 'short',
-                                              hour: '2-digit',
-                                              minute: '2-digit',
-                                            })}
-                                          </span>
+                                          <span>Mulai {formatWibDateTimeShort(t.tanggal_mulai)}</span>
                                         </span>
                                       )}
                                       <span className="inline-flex items-center gap-1">

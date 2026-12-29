@@ -13,6 +13,7 @@ import {
   PORTAL_IDENTITY,
   emitPortalEvent,
   getSafeAuthRedirectUrl,
+  logSafeSecurityEvent,
   mapSupabaseError,
   maskEmail,
   normalizeEmail,
@@ -645,6 +646,42 @@ export default function Login({
     }
   };
 
+  // Penalti gagal login seragam (menutup celah brute-force & account enumeration side-channel)
+  const recordLoginFailure = useCallback(
+    (throttle) => {
+      const nextFails = throttle.fails + 1;
+      if (nextFails >= MAX_LOGIN_ATTEMPTS) {
+        const nextCycles = throttle.lockCycles + 1;
+        const lockDuration = BASE_LOCK_SECONDS * Math.min(4, nextCycles);
+        const lockUntil = Date.now() + lockDuration * 1000;
+        writeThrottle({
+          ...throttle,
+          fails: 0,
+          lockCycles: nextCycles,
+          lockUntil,
+        });
+        logSafeSecurityEvent('login_locked', { durationSec: lockDuration, cycle: nextCycles });
+        if (isMountedRef.current) {
+          setSubmitMorphState('idle');
+          setLoginLockSeconds(lockDuration);
+          triggerFailureFeedback(
+            `Gagal ${MAX_LOGIN_ATTEMPTS}x. Dikunci ${lockDuration} detik.`,
+            loginPwdInputRef
+          );
+        }
+        return;
+      }
+
+      writeThrottle({ ...throttle, fails: nextFails });
+      logSafeSecurityEvent('login_failed', { attempt: nextFails });
+      if (isMountedRef.current) {
+        setSubmitMorphState('idle');
+        triggerFailureFeedback('Identitas atau kata sandi salah.', loginPwdInputRef);
+      }
+    },
+    [triggerFailureFeedback]
+  );
+
   // ==================== LOGIN REGULER ====================
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
@@ -692,12 +729,7 @@ export default function Login({
     try {
       const resolvedEmail = await resolveEmailFromIdentifier(identifier);
       if (!resolvedEmail) {
-        const nextFails = throttle.fails + 1;
-        writeThrottle({ ...throttle, fails: nextFails });
-        if (isMountedRef.current) {
-          setSubmitMorphState('idle');
-          triggerFailureFeedback('Identitas atau kata sandi salah.', loginPwdInputRef);
-        }
+        recordLoginFailure(throttle);
         return;
       }
 
@@ -707,7 +739,6 @@ export default function Login({
       });
 
       if (error) {
-        const nextFails = throttle.fails + 1;
         const msg = String(error.message || '').toLowerCase();
 
         if (msg.includes('email not confirmed')) {
@@ -720,32 +751,7 @@ export default function Login({
           return;
         }
 
-        if (nextFails >= MAX_LOGIN_ATTEMPTS) {
-          const nextCycles = throttle.lockCycles + 1;
-          const lockDuration = BASE_LOCK_SECONDS * Math.min(4, nextCycles);
-          const lockUntil = Date.now() + lockDuration * 1000;
-          writeThrottle({
-            ...throttle,
-            fails: 0,
-            lockCycles: nextCycles,
-            lockUntil,
-          });
-          if (isMountedRef.current) {
-            setSubmitMorphState('idle');
-            setLoginLockSeconds(lockDuration);
-            triggerFailureFeedback(
-              `Gagal ${MAX_LOGIN_ATTEMPTS}x. Dikunci ${lockDuration} detik.`,
-              loginPwdInputRef
-            );
-          }
-          return;
-        }
-
-        writeThrottle({ ...throttle, fails: nextFails });
-        if (isMountedRef.current) {
-          setSubmitMorphState('idle');
-          triggerFailureFeedback('Identitas atau kata sandi salah.', loginPwdInputRef);
-        }
+        recordLoginFailure(throttle);
         return;
       }
 
@@ -925,6 +931,7 @@ export default function Login({
             claimFails: 0,
             claimLockUntil: Date.now() + lockDuration * 1000,
           });
+          logSafeSecurityEvent('claim_locked', { durationSec: lockDuration });
           if (isMountedRef.current) {
             setClaimLockSeconds(lockDuration);
             triggerFailureFeedback(
@@ -935,6 +942,7 @@ export default function Login({
           return;
         }
         writeThrottle({ ...throttle, claimFails: nextFails });
+        logSafeSecurityEvent('claim_verification_failed', { attempt: nextFails });
         if (isMountedRef.current) {
           triggerFailureFeedback('NIM atau Kode Aktivasi tidak valid.', claimCodeInputRef);
         }
