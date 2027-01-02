@@ -16,18 +16,20 @@ import {
   createActionRateLimiter,
   createDebouncedFn,
   emitPortalEvent,
+  logSafeSecurityEvent,
   mapSupabaseError,
   mergeRandomizerHistoryList,
+  normalizeFeatureFlags,
   normalizeKalenderAkademikConfig,
   normalizeRandomizerRecord,
-  readStorageJson,
+  readSecureStorageJson,
   removeRandomizerHistoryItem,
   removeStorageKey,
   sanitizeHttpUrl,
   sanitizePlainText,
   verifyAuthorizedAdmin,
   withTransientRetry,
-  writeStorageJson,
+  writeSecureStorageJson,
 } from '../../utils/portalUtils';
 import {
   AlertCircle,
@@ -36,10 +38,12 @@ import {
   Bell,
   CalendarDays,
   Check,
+  Clock,
   Copy,
   Edit3,
   ExternalLink,
   Eye,
+  FlaskConical,
   History,
   Layers,
   Loader2,
@@ -72,7 +76,7 @@ const PRIORITAS_OPTIONS = [
   { id: 'Info', badgeCls: 'badge-royal' },
 ];
 
-const DEFAULT_MODULE_FLAGS = [
+const V1_MODULE_FLAGS = [
   {
     key: 'modul_forum',
     label: 'Forum Diskusi',
@@ -97,6 +101,75 @@ const DEFAULT_MODULE_FLAGS = [
     key: 'verifikasi_nim_eksternal',
     label: 'Akses Tamu',
     description: 'Izinkan tamu melihat halaman publik.',
+  },
+];
+
+const V2_EXPERIMENTAL_FLAGS = [
+  {
+    key: 'knowledge_hub',
+    label: 'Academic Knowledge Hub',
+    phase: 'Beta',
+    description: 'Akses cepat repositori materi kuliah per semester & matkul.',
+  },
+  {
+    key: 'community_polling',
+    label: 'Community Polling',
+    phase: 'Beta',
+    description: 'Sakelar fitur polling komunitas di Forum 2.0.',
+  },
+  {
+    key: 'academic_analytics',
+    label: 'Personal Academic Analytics',
+    phase: 'RC',
+    description: 'Refleksi progres tugas pribadi di Profil (privat, non-ranking).',
+  },
+  {
+    key: 'experimental_ui',
+    label: 'Adaptive UI & Personalization',
+    phase: 'RC',
+    description: 'Sakelar eksperimen antarmuka lanjutan di atas WCAG 2.2.',
+  },
+  {
+    key: 'smart_recommendations',
+    label: 'Smart Recommendations (Non-AI)',
+    phase: 'V2.1',
+    description: 'Rekomendasi konten relevan berbasis aturan/tag deterministik tanpa AI.',
+  },
+  {
+    key: 'study_groups',
+    label: 'Study Groups (Pratinjau)',
+    phase: 'V2.2',
+    description: 'Pratinjau template check-in kelompok di Randomizer (ruang chat butuh migrasi DB).',
+  },
+  {
+    key: 'collaborative_notes',
+    label: 'Collaborative Notes (Rencana)',
+    phase: 'V2.2',
+    description: 'Sakelar catatan kuliah bersama berversi (membutuhkan migrasi tabel terpisah).',
+  },
+  {
+    key: 'study_focus_mode',
+    label: 'Study Focus Mode (Rencana)',
+    phase: 'V2.2',
+    description: 'Sakelar tampilan minim distraksi untuk membaca materi & tugas.',
+  },
+  {
+    key: 'academic_yearbook',
+    label: 'Academic Yearbook (Pratinjau)',
+    phase: 'V2.3',
+    description: 'Kilas balik teks kegiatan selesai di Kegiatan (galeri foto butuh Storage terpisah).',
+  },
+  {
+    key: 'achievement_system',
+    label: 'Achievement System (Rencana)',
+    phase: 'V2.3',
+    description: 'Sakelar apresiasi kontribusi komunitas non-akademik.',
+  },
+  {
+    key: 'community_insights',
+    label: 'Community Insights (Pratinjau)',
+    phase: 'V2.3',
+    description: 'Statistik agregat aktivasi kelas di Anggota (anonim, tanpa ranking individu).',
   },
 ];
 
@@ -147,38 +220,108 @@ function fromWibInputToIso(inputVal) {
   return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString();
 }
 
+function toWibInputValue(isoString) {
+  if (!isoString) return '';
+  const dt = new Date(isoString);
+  if (Number.isNaN(dt.getTime())) return '';
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(dt);
+    const get = (t) => parts.find((p) => p.type === t)?.value || '00';
+    return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
+  } catch {
+    return '';
+  }
+}
+
+function getAnnouncementScheduleState(item, nowMs = Date.now()) {
+  if (!item?.aktif) {
+    return {
+      key: 'hidden',
+      label: 'Disembunyikan',
+      badgeCls:
+        'bg-[var(--surface-1)] text-[var(--text-muted)] border border-[var(--border-widget)]',
+      isLive: false,
+    };
+  }
+  const startMs = item.mulai_tayang ? new Date(item.mulai_tayang).getTime() : NaN;
+  const endMs = item.selesai_tayang ? new Date(item.selesai_tayang).getTime() : NaN;
+
+  if (Number.isFinite(startMs) && nowMs < startMs) {
+    return {
+      key: 'scheduled',
+      label: 'Terjadwal',
+      badgeCls: 'badge-warning',
+      isLive: false,
+    };
+  }
+  if (Number.isFinite(endMs) && nowMs > endMs) {
+    return {
+      key: 'expired',
+      label: 'Kedaluwarsa',
+      badgeCls:
+        'bg-[var(--surface-1)] text-[var(--text-muted)] border border-[var(--border-widget)]',
+      isLive: false,
+    };
+  }
+  return {
+    key: 'active',
+    label: 'Tayang',
+    badgeCls: 'badge-success',
+    isLive: true,
+  };
+}
+
 function normalizePengumumanItems(rawData) {
   if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) return [];
 
   if (Array.isArray(rawData.items) && rawData.items.length > 0) {
     return rawData.items
       .filter((item) => item && typeof item === 'object' && !Array.isArray(item))
-      .map((item, idx) => ({
-        id: String(item.id || `ann-${idx + 1}`),
-        judul: sanitizeSingle(item.judul || 'Info Kelas', MAX_JUDUL_LEN),
-        prioritas: PRIORITAS_OPTIONS.some((p) => p.id === item.prioritas)
+      .map((item, idx) => {
+        const prio = PRIORITAS_OPTIONS.some((p) => p.id === item.prioritas)
           ? item.prioritas
-          : 'Info',
-        isi: sanitizeMulti(item.isi || '', MAX_ISI_LEN),
-        link_tautan: sanitizeHttpUrl(item.link_tautan || '', { httpsOnly: true }) || '',
-        aktif: item.aktif !== false,
-        created_at: item.created_at || rawData.updatedAt || new Date().toISOString(),
-        ...(item.updated_at ? { updated_at: item.updated_at } : {}),
-      }))
+          : 'Info';
+        return {
+          id: String(item.id || `ann-${idx + 1}`),
+          judul: sanitizeSingle(item.judul || 'Info Kelas', MAX_JUDUL_LEN),
+          prioritas: prio,
+          isi: sanitizeMulti(item.isi || '', MAX_ISI_LEN),
+          link_tautan: sanitizeHttpUrl(item.link_tautan || '', { httpsOnly: true }) || '',
+          aktif: item.aktif !== false,
+          pinned: Boolean(item.pinned || prio === 'Penting'),
+          mulai_tayang: typeof item.mulai_tayang === 'string' ? item.mulai_tayang.trim() : '',
+          selesai_tayang:
+            typeof item.selesai_tayang === 'string' ? item.selesai_tayang.trim() : '',
+          created_at: item.created_at || rawData.updatedAt || new Date().toISOString(),
+          ...(item.updated_at ? { updated_at: item.updated_at } : {}),
+        };
+      })
       .filter((item) => item.judul || item.isi);
   }
 
   if (rawData.judul || rawData.isi) {
+    const prio = PRIORITAS_OPTIONS.some((p) => p.id === rawData.prioritas)
+      ? rawData.prioritas
+      : 'Info';
     return [
       {
         id: 'ann-primary',
         judul: sanitizeSingle(rawData.judul || 'Info Kelas', MAX_JUDUL_LEN),
-        prioritas: PRIORITAS_OPTIONS.some((p) => p.id === rawData.prioritas)
-          ? rawData.prioritas
-          : 'Info',
+        prioritas: prio,
         isi: sanitizeMulti(rawData.isi || '', MAX_ISI_LEN),
         link_tautan: sanitizeHttpUrl(rawData.link_tautan || '', { httpsOnly: true }) || '',
         aktif: rawData.aktif !== false,
+        pinned: Boolean(rawData.pinned || prio === 'Penting'),
+        mulai_tayang: '',
+        selesai_tayang: '',
         created_at: rawData.updatedAt || new Date().toISOString(),
       },
     ];
@@ -189,8 +332,11 @@ function normalizePengumumanItems(rawData) {
 
 function buildPengumumanPayload(items) {
   const cleanItems = (Array.isArray(items) ? items : []).slice(0, 30);
-  const topActive = cleanItems.find((item) => item.aktif);
-  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const topActive =
+    cleanItems.find((item) => getAnnouncementScheduleState(item, nowMs).isLive) ||
+    cleanItems.find((item) => item.aktif);
+  const nowIso = new Date(nowMs).toISOString();
 
   return {
     judul: topActive ? topActive.judul : 'Info Kelas',
@@ -201,21 +347,6 @@ function buildPengumumanPayload(items) {
     updatedAt: nowIso,
     items: cleanItems,
   };
-}
-
-function normalizeFiturFlags(rawData) {
-  const result = {};
-  const source =
-    rawData && typeof rawData === 'object' && !Array.isArray(rawData)
-      ? rawData.flags && typeof rawData.flags === 'object'
-        ? rawData.flags
-        : rawData
-      : {};
-
-  DEFAULT_MODULE_FLAGS.forEach((def) => {
-    result[def.key] = source[def.key] !== false;
-  });
-  return result;
 }
 
 function normalizePengurusItems(rawData) {
@@ -231,13 +362,14 @@ function normalizePengurusItems(rawData) {
     .filter((item) => item.nama);
 }
 
+// UU PDP: Enkripsi cache lokal karena memuat mahasiswaList (id, nim, nama)
 function readFiturCache() {
   removeStorageKey(LEGACY_FITUR_CACHE_KEY);
-  const parsed = readStorageJson(FITUR_CACHE_KEY, null);
+  const parsed = readSecureStorageJson(FITUR_CACHE_KEY, null);
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
     return {
       pengumumanList: Array.isArray(parsed.pengumumanList) ? parsed.pengumumanList : [],
-      fiturMap: normalizeFiturFlags(parsed.fiturMap),
+      fiturMap: normalizeFeatureFlags(parsed.fiturMap),
       pengurusList: Array.isArray(parsed.pengurusList) ? parsed.pengurusList : [],
       mahasiswaList: Array.isArray(parsed.mahasiswaList) ? parsed.mahasiswaList : [],
       kalenderConfig: normalizeKalenderAkademikConfig(parsed.kalenderConfig),
@@ -247,7 +379,7 @@ function readFiturCache() {
 }
 
 function writeFiturCache(payload) {
-  writeStorageJson(FITUR_CACHE_KEY, payload);
+  writeSecureStorageJson(FITUR_CACHE_KEY, payload);
 }
 
 export default function AdminFiturKelas({
@@ -269,14 +401,18 @@ export default function AdminFiturKelas({
   const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
 
   const [initialCache] = useState(() => readFiturCache());
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [activeTab, setActiveTab] = useState(() =>
     initialView === 'pengurus' ? 'pengurus' : 'fitur'
   );
   const [loading, setLoading] = useState(() => !initialCache && isSupabaseConfigured);
 
-  // Data State
+  // Data State (terpusat memakai normalizeFeatureFlags V1.x + V2.0)
   const [fiturMap, setFiturMap] = useState(
-    () => initialCache?.fiturMap || normalizeFiturFlags(null)
+    () => initialCache?.fiturMap || normalizeFeatureFlags(null)
   );
   const [pengumumanList, setPengumumanList] = useState(
     () => initialCache?.pengumumanList || []
@@ -290,11 +426,13 @@ export default function AdminFiturKelas({
     )
   );
 
-  // Form Pengumuman, Filter & Menu Konteks ⋮
+  // Form Pengumuman + Announcement Scheduler WIB, Filter & Menu Konteks ⋮
   const [judul, setJudul] = useState('');
   const [prioritas, setPrioritas] = useState('Penting');
   const [isi, setIsi] = useState('');
   const [linkTautan, setLinkTautan] = useState('');
+  const [annMulai, setAnnMulai] = useState('');
+  const [annSelesai, setAnnSelesai] = useState('');
   const [annStatusFilter, setAnnStatusFilter] = useState('all');
   const [editingAnnId, setEditingAnnId] = useState(null);
   const [editAnnDraft, setEditAnnDraft] = useState(null);
@@ -350,6 +488,8 @@ export default function AdminFiturKelas({
     judul.trim() ||
       isi.trim() ||
       linkTautan.trim() ||
+      annMulai.trim() ||
+      annSelesai.trim() ||
       noticeJudul.trim() ||
       noticeIsi.trim() ||
       noticeLink.trim() ||
@@ -360,25 +500,49 @@ export default function AdminFiturKelas({
       editingPgId
   );
 
-  const annLinkValidation = useMemo(() => {
+  const annValidation = useMemo(() => {
     const raw = linkTautan.trim();
-    if (!raw) return { error: '', safeUrl: '' };
-    const safeUrl = sanitizeHttpUrl(raw, { httpsOnly: true }) || '';
-    return {
-      error: safeUrl ? '' : 'Tautan lampiran wajib diawali https://.',
-      safeUrl,
-    };
-  }, [linkTautan]);
+    const safeUrl = raw ? sanitizeHttpUrl(raw, { httpsOnly: true }) || '' : '';
+    const linkError = raw && !safeUrl ? 'Tautan lampiran wajib diawali https://.' : '';
 
-  const noticeLinkValidation = useMemo(() => {
-    const raw = noticeLink.trim();
-    if (!raw) return { error: '', safeUrl: '' };
-    const safeUrl = sanitizeHttpUrl(raw, { httpsOnly: true }) || '';
+    let scheduleError = '';
+    if (annMulai && annSelesai) {
+      const startIso = fromWibInputToIso(annMulai);
+      const endIso = fromWibInputToIso(annSelesai);
+      if (startIso && endIso && new Date(endIso).getTime() <= new Date(startIso).getTime()) {
+        scheduleError = 'Waktu selesai tayang harus setelah waktu mulai.';
+      }
+    }
+
     return {
-      error: safeUrl ? '' : 'Tautan notice wajib diawali https://.',
+      linkError,
+      scheduleError,
       safeUrl,
+      hasError: Boolean(linkError || scheduleError),
     };
-  }, [noticeLink]);
+  }, [linkTautan, annMulai, annSelesai]);
+
+  const noticeValidation = useMemo(() => {
+    const raw = noticeLink.trim();
+    const safeUrl = raw ? sanitizeHttpUrl(raw, { httpsOnly: true }) || '' : '';
+    const linkError = raw && !safeUrl ? 'Tautan notice wajib diawali https://.' : '';
+
+    let scheduleError = '';
+    if (noticeMulai && noticeSelesai) {
+      const startIso = fromWibInputToIso(noticeMulai);
+      const endIso = fromWibInputToIso(noticeSelesai);
+      if (startIso && endIso && new Date(endIso).getTime() <= new Date(startIso).getTime()) {
+        scheduleError = 'Waktu selesai notice harus setelah waktu mulai.';
+      }
+    }
+
+    return {
+      linkError,
+      scheduleError,
+      safeUrl,
+      hasError: Boolean(linkError || scheduleError),
+    };
+  }, [noticeLink, noticeMulai, noticeSelesai]);
 
   const handleSafeBack = useCallback(() => {
     if (hasUnsavedChanges && typeof showConfirm === 'function') {
@@ -427,6 +591,29 @@ export default function AdminFiturKelas({
     return () => {
       isMountedRef.current = false;
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    const tick = () => {
+      if (!document.hidden) setNowMs(Date.now());
+    };
+    const intervalId = window.setInterval(tick, 60000);
+    document.addEventListener('visibilitychange', tick, { passive: true });
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', tick);
     };
   }, []);
 
@@ -486,7 +673,7 @@ export default function AdminFiturKelas({
       const pengurusRow = pengaturanRows.find((r) => r?.id === 'pengurus_kelas')?.data;
       const kalenderRow = pengaturanRows.find((r) => r?.id === 'kalender_akademik')?.data;
 
-      const nextFiturMap = normalizeFiturFlags(fiturRow);
+      const nextFiturMap = normalizeFeatureFlags(fiturRow);
       const nextPengumuman = normalizePengumumanItems(annRow);
       const nextPengurus = normalizePengurusItems(pengurusRow);
       const nextKalender = normalizeKalenderAkademikConfig(kalenderRow);
@@ -578,11 +765,16 @@ export default function AdminFiturKelas({
     };
   }, [fetchAll, hasPortalRandomizerSync]);
 
-  // ==================== SAKELAR MODUL PORTAL ====================
+  // ==================== SAKELAR MODUL PORTAL & FEATURE FLAGS V2.0 ====================
   const handleToggleModule = async (mod) => {
     if (!isAdmin || busyModuleKey === mod.key || !isSupabaseConfigured) return;
-    const nextActive = !fiturMap[mod.key];
-    const nextMap = { ...fiturMap, [mod.key]: nextActive };
+    if (!isOnline) {
+      showAlert?.('Offline. Ubah sakelar fitur saat koneksi aktif.', 'warning');
+      return;
+    }
+    const currentValue = Boolean(fiturMap[mod.key]);
+    const nextActive = !currentValue;
+    const nextMap = normalizeFeatureFlags({ ...fiturMap, [mod.key]: nextActive });
 
     setBusyModuleKey(mod.key);
     try {
@@ -598,6 +790,11 @@ export default function AdminFiturKelas({
 
       if (error) throw error;
 
+      logSafeSecurityEvent('feature_flag_toggled', {
+        flag: mod.key,
+        enabled: String(nextActive),
+      });
+
       if (isMountedRef.current) setFiturMap(nextMap);
       await fetchAll();
       emitPortalEvent(PORTAL_EVENTS.FITUR_UPDATED, nextMap);
@@ -612,6 +809,10 @@ export default function AdminFiturKelas({
 
   // ==================== TIME-BOUNDED NOTICE & KALENDER AKADEMIK ====================
   const saveKalenderPayload = async (nextConfig, successMsg) => {
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan perubahan saat koneksi aktif.', 'warning');
+      return false;
+    }
     const authCheck = await verifyAuthorizedAdmin(supabase);
     if (!authCheck.authorized || !authCheck.isSuperAdmin) {
       showAlert?.('Akses admin tidak terverifikasi.', 'error');
@@ -645,10 +846,8 @@ export default function AdminFiturKelas({
       return;
     }
 
-    const rawLink = noticeLink.trim();
-    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink, { httpsOnly: true }) : '';
-    if (rawLink && !safeUrl) {
-      showAlert?.('Tautan notice harus diawali https://.', 'error');
+    if (noticeValidation.hasError) {
+      showAlert?.(noticeValidation.linkError || noticeValidation.scheduleError, 'error');
       return;
     }
 
@@ -662,7 +861,7 @@ export default function AdminFiturKelas({
       isi: sanitizeMulti(noticeIsi, MAX_ISI_LEN),
       mulai: fromWibInputToIso(noticeMulai),
       selesai: fromWibInputToIso(noticeSelesai),
-      link: safeUrl,
+      link: noticeValidation.safeUrl,
       linkLabel: 'Buka Tautan',
     };
 
@@ -689,6 +888,10 @@ export default function AdminFiturKelas({
 
   const handleHapusNotice = (noticeId) => {
     if (!isAdmin) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Hapus notice saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       'Hapus notice berjadwal ini?',
       async () => {
@@ -722,6 +925,11 @@ export default function AdminFiturKelas({
       return;
     }
 
+    if (cleanSelesai && ISO_DATE_ONLY_RE.test(cleanSelesai) && cleanSelesai < cleanMulai) {
+      showAlert?.('Tanggal selesai agenda tidak boleh sebelum tanggal mulai.', 'error');
+      return;
+    }
+
     const newAgenda = {
       id: `agenda-${Date.now()}`,
       semester: aktifSmt,
@@ -752,6 +960,10 @@ export default function AdminFiturKelas({
 
   const handleHapusAgenda = (agendaId) => {
     if (!isAdmin) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Hapus agenda saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       'Hapus agenda ini dari kalender akademik?',
       async () => {
@@ -790,14 +1002,16 @@ export default function AdminFiturKelas({
     });
   }, [randomizerHistoryList, deferredRandomizerSearch]);
 
-  const randomizerStatus = hasPortalRandomizerSync
+  const randomizerStatus = !isOnline
+    ? 'offline'
+    : hasPortalRandomizerSync
     ? ctxRandomizerStatus || (isSupabaseConfigured ? 'connecting' : 'offline')
     : isSupabaseConfigured
     ? 'live'
     : 'offline';
 
   const handleRefreshRandomizer = useCallback(async () => {
-    if (!isSupabaseConfigured || !actionLimiterRef.current.tryAcquire()) return;
+    if (!isSupabaseConfigured || !isOnline || !actionLimiterRef.current.tryAcquire()) return;
     setRefreshingRand(true);
     try {
       if (typeof ctxRefreshRandomizerData === 'function') {
@@ -808,10 +1022,14 @@ export default function AdminFiturKelas({
     } finally {
       if (isMountedRef.current) setRefreshingRand(false);
     }
-  }, [ctxRefreshRandomizerData, fetchAll]);
+  }, [isOnline, ctxRefreshRandomizerData, fetchAll]);
 
   const handleSimpanEditRandomizer = async (item) => {
     if (!isAdmin || !item?.id || randMutationRef.current || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan arsip saat koneksi aktif.', 'warning');
+      return;
+    }
     const cleanJudul = sanitizeSingle(editRandTitle, MAX_RANDOMIZER_JUDUL_LEN);
     if (!cleanJudul) {
       showAlert?.('Judul arsip wajib diisi.', 'error');
@@ -881,6 +1099,10 @@ export default function AdminFiturKelas({
 
   const handleHapusRandomizer = (item) => {
     if (!isAdmin || !item?.id || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Hapus arsip saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       `Hapus arsip kelompok "${item.judul}" secara permanen?`,
       async () => {
@@ -939,8 +1161,12 @@ export default function AdminFiturKelas({
     );
   };
 
-  // ==================== CRUD PENGUMUMAN (pengaturan.pengumuman_kelas) ====================
+  // ==================== CRUD PENGUMUMAN + ANNOUNCEMENT SCHEDULER (pengaturan.pengumuman_kelas) ====================
   const savePengumumanItems = async (nextItems, successMsg) => {
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan pengumuman saat koneksi aktif.', 'warning');
+      return false;
+    }
     const authCheck = await verifyAuthorizedAdmin(supabase);
     if (!authCheck.authorized || !authCheck.isSuperAdmin) {
       showAlert?.('Akses admin tidak terverifikasi.', 'error');
@@ -974,31 +1200,41 @@ export default function AdminFiturKelas({
       return;
     }
 
-    const rawLink = linkTautan.trim();
-    const safeUrl = rawLink ? sanitizeHttpUrl(rawLink, { httpsOnly: true }) : '';
-    if (rawLink && !safeUrl) {
-      showAlert?.('Link harus diawali https://.', 'error');
+    if (annValidation.hasError) {
+      showAlert?.(annValidation.linkError || annValidation.scheduleError, 'error');
       return;
     }
+
+    const mulaiIso = fromWibInputToIso(annMulai);
+    const selesaiIso = fromWibInputToIso(annSelesai);
+    const safePrio = PRIORITAS_OPTIONS.some((p) => p.id === prioritas) ? prioritas : 'Penting';
 
     const newItem = {
       id: `ann-${Date.now()}`,
       judul: cleanJudul,
-      prioritas: PRIORITAS_OPTIONS.some((p) => p.id === prioritas) ? prioritas : 'Penting',
+      prioritas: safePrio,
       isi: cleanIsi,
-      link_tautan: safeUrl,
+      link_tautan: annValidation.safeUrl,
       aktif: true,
+      pinned: safePrio === 'Penting',
+      mulai_tayang: mulaiIso,
+      selesai_tayang: selesaiIso,
       created_at: new Date().toISOString(),
     };
 
     savingRef.current = true;
     setSaving(true);
     try {
-      const ok = await savePengumumanItems([newItem, ...pengumumanList], 'Pengumuman diterbitkan.');
+      const ok = await savePengumumanItems(
+        [newItem, ...pengumumanList],
+        mulaiIso ? 'Pengumuman dijadwalkan.' : 'Pengumuman diterbitkan.'
+      );
       if (ok && isMountedRef.current) {
         setJudul('');
         setIsi('');
         setLinkTautan('');
+        setAnnMulai('');
+        setAnnSelesai('');
         setPrioritas('Penting');
       }
     } finally {
@@ -1040,6 +1276,17 @@ export default function AdminFiturKelas({
       return;
     }
 
+    const mulaiIso = fromWibInputToIso(editAnnDraft.mulai_tayang);
+    const selesaiIso = fromWibInputToIso(editAnnDraft.selesai_tayang);
+    if (mulaiIso && selesaiIso && new Date(selesaiIso).getTime() <= new Date(mulaiIso).getTime()) {
+      showAlert?.('Waktu selesai tayang harus setelah waktu mulai.', 'error');
+      return;
+    }
+
+    const safePrio = PRIORITAS_OPTIONS.some((p) => p.id === editAnnDraft.prioritas)
+      ? editAnnDraft.prioritas
+      : 'Info';
+
     savingEditRef.current = true;
     setSavingEdit(true);
     try {
@@ -1049,11 +1296,12 @@ export default function AdminFiturKelas({
           ? {
               ...entry,
               judul: cleanJudul,
-              prioritas: PRIORITAS_OPTIONS.some((p) => p.id === editAnnDraft.prioritas)
-                ? editAnnDraft.prioritas
-                : 'Info',
+              prioritas: safePrio,
               isi: cleanIsi,
               link_tautan: safeUrl,
+              pinned: Boolean(entry.pinned || safePrio === 'Penting'),
+              mulai_tayang: mulaiIso,
+              selesai_tayang: selesaiIso,
               updated_at: nowIso,
             }
           : entry
@@ -1071,6 +1319,10 @@ export default function AdminFiturKelas({
 
   const handleHapusPengumuman = (item) => {
     if (!isAdmin) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Hapus pengumuman saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       `Hapus pengumuman "${item.judul}"?`,
       async () => {
@@ -1089,21 +1341,29 @@ export default function AdminFiturKelas({
 
   const { annCounts, filteredPengumumanList } = useMemo(() => {
     let active = 0;
+    let scheduled = 0;
     let hidden = 0;
+
     for (let i = 0; i < pengumumanList.length; i += 1) {
-      if (pengumumanList[i].aktif) active += 1;
+      const st = getAnnouncementScheduleState(pengumumanList[i], nowMs);
+      if (st.key === 'active') active += 1;
+      else if (st.key === 'scheduled') scheduled += 1;
       else hidden += 1;
     }
+
     const list = pengumumanList.filter((item) => {
-      if (annStatusFilter === 'active') return Boolean(item.aktif);
-      if (annStatusFilter === 'hidden') return !item.aktif;
+      const st = getAnnouncementScheduleState(item, nowMs);
+      if (annStatusFilter === 'active') return st.key === 'active';
+      if (annStatusFilter === 'scheduled') return st.key === 'scheduled';
+      if (annStatusFilter === 'hidden') return st.key === 'hidden' || st.key === 'expired';
       return true;
     });
+
     return {
-      annCounts: { all: pengumumanList.length, active, hidden },
+      annCounts: { all: pengumumanList.length, active, scheduled, hidden },
       filteredPengumumanList: list,
     };
-  }, [pengumumanList, annStatusFilter]);
+  }, [pengumumanList, annStatusFilter, nowMs]);
 
   const handleCopyText = useCallback(
     async (key, text, msg) => {
@@ -1124,6 +1384,10 @@ export default function AdminFiturKelas({
 
   // ==================== CRUD PENGURUS KELAS (pengaturan.pengurus_kelas) ====================
   const savePengurusItems = async (nextItems, successMsg) => {
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan pengurus saat koneksi aktif.', 'warning');
+      return false;
+    }
     const authCheck = await verifyAuthorizedAdmin(supabase);
     if (!authCheck.authorized || !authCheck.isSuperAdmin) {
       showAlert?.('Akses admin tidak terverifikasi.', 'error');
@@ -1211,6 +1475,10 @@ export default function AdminFiturKelas({
 
   const handleHapusPengurus = (item) => {
     if (!isAdmin) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Hapus pengurus saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       `Hapus ${item.nama} (${item.jabatan}) dari struktur pengurus?`,
       async () => {
@@ -1231,6 +1499,11 @@ export default function AdminFiturKelas({
     PRIORITAS_OPTIONS.find((p) => p.id === prioritas) || PRIORITAS_OPTIONS[0];
   const previewNoticePrioMeta =
     PRIORITAS_OPTIONS.find((p) => p.id === noticePrioritas) || PRIORITAS_OPTIONS[0];
+
+  const activeV2Count = useMemo(
+    () => V2_EXPERIMENTAL_FLAGS.filter((f) => Boolean(fiturMap[f.key])).length,
+    [fiturMap]
+  );
 
   const inputCls =
     'w-full px-3.5 py-2 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150';
@@ -1254,7 +1527,7 @@ export default function AdminFiturKelas({
 
         <div className="segmented-control" role="tablist">
           {[
-            { id: 'fitur', label: 'Fitur', icon: Sliders },
+            { id: 'fitur', label: 'Fitur & Scheduler', icon: Sliders },
             { id: 'pengurus', label: 'Pengurus', icon: Award },
           ].map((tab) => {
             const IconComp = tab.icon;
@@ -1280,20 +1553,38 @@ export default function AdminFiturKelas({
         </div>
       </div>
 
-      {/* ==================== TAB 1: FITUR, NOTICE, KALENDER, PENGUMUMAN & ARSIP ==================== */}
+      {!isOnline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="badge-warning px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2"
+        >
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>Offline. Perubahan fitur, jadwal tayang &amp; pengurus menunggu koneksi aktif.</span>
+        </div>
+      )}
+
+      {/* ==================== TAB 1: FITUR, FEATURE FLAGS V2.0, NOTICE, KALENDER, PENGUMUMAN & ARSIP ==================== */}
       {activeTab === 'fitur' && (
         <div className="space-y-6">
-          {/* Sakelar Modul Portal */}
+          {/* Sakelar Modul Inti V1.x */}
           <section className="surface-sub p-5 rounded-2xl space-y-3.5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl badge-info flex items-center justify-center shrink-0">
                 <Sliders className="w-5 h-5" />
               </div>
-              <h3 className="text-base font-extrabold text-[var(--text-primary)]">Fitur Portal</h3>
+              <div>
+                <h3 className="text-base font-extrabold text-[var(--text-primary)]">
+                  Modul Inti Portal (V1.x)
+                </h3>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Sakelar modul operasional utama yang aktif di produksi.
+                </p>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {DEFAULT_MODULE_FLAGS.map((mod) => {
+              {V1_MODULE_FLAGS.map((mod) => {
                 const aktif = fiturMap[mod.key] !== false;
                 const isBusy = busyModuleKey === mod.key;
                 return (
@@ -1324,9 +1615,9 @@ export default function AdminFiturKelas({
                     <button
                       type="button"
                       aria-pressed={aktif}
-                      disabled={isBusy}
+                      disabled={isBusy || !isOnline}
                       onClick={() => handleToggleModule(mod)}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-60 ${
+                      className={`min-h-[38px] px-3 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-60 ${
                         aktif ? 'badge-success' : 'btn-ghost'
                       }`}
                     >
@@ -1336,6 +1627,80 @@ export default function AdminFiturKelas({
                         <Power className="w-3.5 h-3.5" />
                       )}
                       <span>{aktif ? 'Aktif' : 'Nonaktif'}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Feature Flags V2.0 (Terkendali & Fail-Closed, Default OFF, Zero AI Scope) */}
+          <section className="surface-sub p-5 rounded-2xl space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl badge-indigo flex items-center justify-center shrink-0">
+                  <FlaskConical className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-[var(--text-primary)]">
+                    Feature Flags V2.0 (Eksperimental)
+                  </h3>
+                  <p className="text-xs text-[var(--text-muted)]">
+                    Default nonaktif (fail-closed) untuk peluncuran bertahap tanpa deploy ulang.
+                  </p>
+                </div>
+              </div>
+              <span className="badge-indigo text-[11px] font-extrabold px-2.5 py-1 rounded-full tabular-nums">
+                {activeV2Count}/{V2_EXPERIMENTAL_FLAGS.length} Aktif
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {V2_EXPERIMENTAL_FLAGS.map((flag) => {
+                const aktif = Boolean(fiturMap[flag.key]);
+                const isBusy = busyModuleKey === flag.key;
+                return (
+                  <div
+                    key={flag.key}
+                    className={`p-3.5 rounded-xl border transition-colors duration-150 flex items-start justify-between gap-3 ${
+                      aktif
+                        ? 'surface-widget border-[var(--accent-royal-border)]'
+                        : 'bg-[var(--bg-muted)] border-[var(--border-widget)]'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h4
+                          className={`font-extrabold text-xs sm:text-sm ${
+                            aktif ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {flag.label}
+                        </h4>
+                        <span className="badge-indigo text-[9.5px] font-extrabold px-1.5 py-0.2 rounded-full">
+                          {flag.phase}
+                        </span>
+                      </div>
+                      <p className="text-[11.5px] text-[var(--text-muted)] leading-relaxed">
+                        {flag.description}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      aria-pressed={aktif}
+                      disabled={isBusy || !isOnline}
+                      onClick={() => handleToggleModule(flag)}
+                      className={`min-h-[38px] px-3 py-1.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-60 ${
+                        aktif ? 'badge-success' : 'btn-ghost'
+                      }`}
+                    >
+                      {isBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Power className="w-3.5 h-3.5" />
+                      )}
+                      <span>{aktif ? 'ON' : 'OFF'}</span>
                     </button>
                   </div>
                 );
@@ -1422,9 +1787,12 @@ export default function AdminFiturKelas({
                   </label>
                   <input
                     type="datetime-local"
+                    min={noticeMulai || undefined}
                     value={noticeSelesai}
                     onChange={(e) => setNoticeSelesai(e.target.value)}
-                    className={inputCls}
+                    className={`${inputCls} ${
+                      noticeValidation.scheduleError ? 'border-[var(--status-danger-text)]' : ''
+                    }`}
                   />
                 </div>
                 <div>
@@ -1436,7 +1804,9 @@ export default function AdminFiturKelas({
                     value={noticeLink}
                     onChange={(e) => setNoticeLink(e.target.value)}
                     placeholder="https://my.unpam.ac.id"
-                    className={inputCls}
+                    className={`${inputCls} ${
+                      noticeValidation.linkError ? 'border-[var(--status-danger-text)]' : ''
+                    }`}
                   />
                 </div>
                 <div className="sm:col-span-3">
@@ -1454,14 +1824,13 @@ export default function AdminFiturKelas({
                 </div>
               </div>
 
-              {noticeLinkValidation.error && (
+              {noticeValidation.hasError && (
                 <p className="text-[11px] font-semibold text-[var(--status-danger-text)] inline-flex items-center gap-1">
                   <AlertCircle className="w-3 h-3 shrink-0" />
-                  <span>{noticeLinkValidation.error}</span>
+                  <span>{noticeValidation.linkError || noticeValidation.scheduleError}</span>
                 </p>
               )}
 
-              {/* Live Preview Notice Berjadwal */}
               {(noticeJudul.trim() || noticeIsi.trim()) && (
                 <div className="surface-widget p-3.5 rounded-xl space-y-2 animate-fade-in">
                   <div className="flex items-center justify-between gap-2">
@@ -1490,7 +1859,7 @@ export default function AdminFiturKelas({
                         ? formatWibShort(fromWibInputToIso(noticeSelesai))
                         : 'Tanpa batas'}
                     </span>
-                    {noticeLinkValidation.safeUrl && (
+                    {noticeValidation.safeUrl && (
                       <span className="font-bold text-[var(--accent-royal)] inline-flex items-center gap-1">
                         <ExternalLink className="w-3 h-3" />
                         <span>Tautan CTA</span>
@@ -1502,7 +1871,7 @@ export default function AdminFiturKelas({
 
               <button
                 type="submit"
-                disabled={savingNotice || Boolean(noticeLinkValidation.error)}
+                disabled={savingNotice || noticeValidation.hasError || !isOnline}
                 className="btn-primary tactile-btn px-4 py-2 text-xs font-extrabold"
               >
                 {savingNotice ? (
@@ -1535,9 +1904,10 @@ export default function AdminFiturKelas({
                     </div>
                     <button
                       type="button"
+                      disabled={!isOnline}
                       onClick={() => handleHapusNotice(n.id)}
                       aria-label={`Hapus notice ${n.judul}`}
-                      className="badge-danger w-8 h-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
+                      className="badge-danger w-8 h-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -1584,6 +1954,7 @@ export default function AdminFiturKelas({
               />
               <input
                 type="date"
+                min={agendaMulai || undefined}
                 value={agendaSelesai}
                 onChange={(e) => setAgendaSelesai(e.target.value)}
                 aria-label="Tanggal selesai agenda"
@@ -1601,7 +1972,7 @@ export default function AdminFiturKelas({
               </select>
               <button
                 type="submit"
-                disabled={savingAgenda}
+                disabled={savingAgenda || !isOnline}
                 className="btn-success tactile-btn px-4 py-2 text-xs font-extrabold sm:col-span-3 w-fit"
               >
                 {savingAgenda ? (
@@ -1632,9 +2003,10 @@ export default function AdminFiturKelas({
                     </div>
                     <button
                       type="button"
+                      disabled={!isOnline}
                       onClick={() => handleHapusAgenda(a.id)}
                       aria-label={`Hapus agenda ${a.judul}`}
-                      className="badge-danger w-8 h-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
+                      className="badge-danger w-8 h-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -1683,7 +2055,7 @@ export default function AdminFiturKelas({
 
                 <button
                   type="button"
-                  disabled={refreshingRand}
+                  disabled={refreshingRand || !isOnline}
                   onClick={handleRefreshRandomizer}
                   aria-label="Segarkan arsip acak kelompok"
                   title="Segarkan"
@@ -1764,7 +2136,7 @@ export default function AdminFiturKelas({
                             />
                             <button
                               type="button"
-                              disabled={isBusy}
+                              disabled={isBusy || !isOnline}
                               onClick={() => handleSimpanEditRandomizer(item)}
                               aria-label="Simpan judul arsip"
                               className="btn-success w-8 h-8 p-0"
@@ -1802,7 +2174,7 @@ export default function AdminFiturKelas({
                         {!isEditing && (
                           <button
                             type="button"
-                            disabled={isBusy}
+                            disabled={isBusy || !isOnline}
                             onClick={() => {
                               setEditingRandId(item.id);
                               setEditRandTitle(item.judul || '');
@@ -1817,7 +2189,7 @@ export default function AdminFiturKelas({
 
                         <button
                           type="button"
-                          disabled={isBusy}
+                          disabled={isBusy || !isOnline}
                           onClick={() => handleHapusRandomizer(item)}
                           title="Hapus arsip"
                           aria-label={`Hapus ${item.judul}`}
@@ -1837,14 +2209,20 @@ export default function AdminFiturKelas({
             )}
           </section>
 
-          {/* Form Pengumuman Kelas */}
+          {/* Form Pengumuman Kelas + Announcement Scheduler WIB */}
           <form
             onSubmit={handleTambahPengumuman}
             className="surface-sub p-5 rounded-2xl space-y-3.5"
           >
-            <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
-              Pengumuman Baru ({kodeKelas})
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
+                Pengumuman Baru ({kodeKelas})
+              </h3>
+              <span className="badge-info text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                <Clock className="w-3 h-3" />
+                <span>Jadwal Tayang WIB Opsional</span>
+              </span>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2">
@@ -1892,7 +2270,34 @@ export default function AdminFiturKelas({
                 />
               </div>
 
-              <div className="sm:col-span-3">
+              <div>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Mulai Tayang (WIB)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={annMulai}
+                  onChange={(e) => setAnnMulai(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  Kedaluwarsa (WIB)
+                </label>
+                <input
+                  type="datetime-local"
+                  min={annMulai || undefined}
+                  value={annSelesai}
+                  onChange={(e) => setAnnSelesai(e.target.value)}
+                  className={`${inputCls} ${
+                    annValidation.scheduleError ? 'border-[var(--status-danger-text)]' : ''
+                  }`}
+                />
+              </div>
+
+              <div>
                 <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
                   Tautan Lampiran (HTTPS)
                 </label>
@@ -1902,17 +2307,18 @@ export default function AdminFiturKelas({
                   onChange={(e) => setLinkTautan(e.target.value)}
                   placeholder="https://drive.google.com/..."
                   className={`${inputCls} ${
-                    annLinkValidation.error ? 'border-[var(--status-danger-text)]' : ''
+                    annValidation.linkError ? 'border-[var(--status-danger-text)]' : ''
                   }`}
                 />
-                {annLinkValidation.error && (
-                  <p className="mt-1 text-[11px] font-semibold text-[var(--status-danger-text)] inline-flex items-center gap-1">
-                    <AlertCircle className="w-3 h-3 shrink-0" />
-                    <span>{annLinkValidation.error}</span>
-                  </p>
-                )}
               </div>
             </div>
+
+            {annValidation.hasError && (
+              <p className="text-[11px] font-semibold text-[var(--status-danger-text)] inline-flex items-center gap-1">
+                <AlertCircle className="w-3 h-3 shrink-0" />
+                <span>{annValidation.linkError || annValidation.scheduleError}</span>
+              </p>
+            )}
 
             {/* Pratinjau Pengumuman Sebelum Terbit */}
             {(judul.trim() || isi.trim()) && (
@@ -1936,7 +2342,14 @@ export default function AdminFiturKelas({
                     {sanitizeMulti(isi, MAX_ISI_LEN)}
                   </p>
                 )}
-                {annLinkValidation.safeUrl && (
+                {(annMulai || annSelesai) && (
+                  <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                    Jadwal:{' '}
+                    {annMulai ? formatWibShort(fromWibInputToIso(annMulai)) : 'Segera'} –{' '}
+                    {annSelesai ? formatWibShort(fromWibInputToIso(annSelesai)) : 'Tanpa batas'}
+                  </p>
+                )}
+                {annValidation.safeUrl && (
                   <span className="text-[11px] font-bold text-[var(--accent-royal)] inline-flex items-center gap-1">
                     <ExternalLink className="w-3 h-3" />
                     <span>Lampiran aktif</span>
@@ -1947,7 +2360,7 @@ export default function AdminFiturKelas({
 
             <button
               type="submit"
-              disabled={saving || Boolean(annLinkValidation.error)}
+              disabled={saving || annValidation.hasError || !isOnline}
               className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
@@ -1955,7 +2368,9 @@ export default function AdminFiturKelas({
               ) : (
                 <Plus className="w-4 h-4" />
               )}
-              <span>{saving ? 'Menerbitkan...' : 'Terbitkan'}</span>
+              <span>
+                {saving ? 'Menyimpan...' : annMulai ? 'Jadwalkan' : 'Terbitkan'}
+              </span>
             </button>
           </form>
 
@@ -1976,6 +2391,7 @@ export default function AdminFiturKelas({
                   {[
                     { id: 'all', label: 'Semua', count: annCounts.all },
                     { id: 'active', label: 'Tayang', count: annCounts.active },
+                    { id: 'scheduled', label: 'Terjadwal', count: annCounts.scheduled },
                     { id: 'hidden', label: 'Arsip', count: annCounts.hidden },
                   ].map((tab) => (
                     <button
@@ -2016,6 +2432,7 @@ export default function AdminFiturKelas({
                   const prioMeta =
                     PRIORITAS_OPTIONS.find((p) => p.id === (item.prioritas || 'Info')) ||
                     PRIORITAS_OPTIONS[2];
+                  const schedState = getAnnouncementScheduleState(item, nowMs);
                   const safeUrl = sanitizeHttpUrl(item.link_tautan, { httpsOnly: true });
                   const isMenuOpen = openAnnMenuId === item.id;
                   const isEdited = Boolean(
@@ -2029,7 +2446,7 @@ export default function AdminFiturKelas({
                     <div
                       key={item.id}
                       className={`p-4 rounded-2xl border transition-colors duration-150 ${
-                        item.aktif
+                        schedState.isLive
                           ? 'surface-widget hover:border-[var(--accent-royal-border)]'
                           : 'bg-[var(--bg-muted)] border-[var(--border-widget)]'
                       }`}
@@ -2044,13 +2461,9 @@ export default function AdminFiturKelas({
                                 {item.prioritas || 'Info'}
                               </span>
                               <span
-                                className={`text-[10.5px] font-bold px-2.5 py-0.5 rounded-full ${
-                                  item.aktif
-                                    ? 'badge-success'
-                                    : 'bg-[var(--surface-1)] text-[var(--text-muted)] border border-[var(--border-widget)]'
-                                }`}
+                                className={`text-[10.5px] font-bold px-2.5 py-0.5 rounded-full ${schedState.badgeCls}`}
                               >
-                                {item.aktif ? 'Tayang' : 'Disembunyikan'}
+                                {schedState.label}
                               </span>
                               {item.created_at && (
                                 <span className="text-[11px] text-[var(--text-muted)]">
@@ -2067,7 +2480,7 @@ export default function AdminFiturKelas({
 
                             <h4
                               className={`font-extrabold text-sm ${
-                                item.aktif
+                                schedState.isLive
                                   ? 'text-[var(--text-primary)]'
                                   : 'text-[var(--text-muted)]'
                               }`}
@@ -2078,16 +2491,33 @@ export default function AdminFiturKelas({
                               {item.isi}
                             </p>
 
+                            {(item.mulai_tayang || item.selesai_tayang) && (
+                              <p className="text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1 tabular-nums">
+                                <Clock className="w-3 h-3 text-[var(--accent-cyan)] shrink-0" />
+                                <span>
+                                  {item.mulai_tayang
+                                    ? formatWibShort(item.mulai_tayang)
+                                    : 'Segera'}{' '}
+                                  –{' '}
+                                  {item.selesai_tayang
+                                    ? formatWibShort(item.selesai_tayang)
+                                    : 'Tanpa batas'}
+                                </span>
+                              </p>
+                            )}
+
                             {safeUrl && (
-                              <a
-                                href={safeUrl}
-                                target="_blank"
-                                rel="noopener noreferrer nofollow"
-                                className="text-xs text-[var(--accent-royal)] hover:underline font-bold inline-flex items-center gap-1 pt-0.5"
-                              >
-                                <ExternalLink className="w-3 h-3" />
-                                <span>Buka Lampiran</span>
-                              </a>
+                              <div>
+                                <a
+                                  href={safeUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer nofollow"
+                                  className="text-xs text-[var(--accent-royal)] hover:underline font-bold inline-flex items-center gap-1 pt-0.5"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  <span>Buka Lampiran</span>
+                                </a>
+                              </div>
                             )}
                           </div>
 
@@ -2114,7 +2544,7 @@ export default function AdminFiturKelas({
                                 <button
                                   type="button"
                                   role="menuitem"
-                                  disabled={busyPengumumanId === item.id}
+                                  disabled={busyPengumumanId === item.id || !isOnline}
                                   onClick={() => {
                                     setOpenAnnMenuId(null);
                                     handleTogglePengumumanAktif(item);
@@ -2166,6 +2596,8 @@ export default function AdminFiturKelas({
                                       prioritas: item.prioritas || 'Info',
                                       isi: item.isi || '',
                                       link_tautan: item.link_tautan || '',
+                                      mulai_tayang: toWibInputValue(item.mulai_tayang),
+                                      selesai_tayang: toWibInputValue(item.selesai_tayang),
                                     });
                                   }}
                                   className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--surface-sub)] text-left transition-colors duration-150 cursor-pointer"
@@ -2177,11 +2609,12 @@ export default function AdminFiturKelas({
                                 <button
                                   type="button"
                                   role="menuitem"
+                                  disabled={!isOnline}
                                   onClick={() => {
                                     setOpenAnnMenuId(null);
                                     handleHapusPengumuman(item);
                                   }}
-                                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer"
+                                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer disabled:opacity-50"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                   <span>Hapus</span>
@@ -2239,7 +2672,37 @@ export default function AdminFiturKelas({
                                 className={editInputCls}
                               />
                             </div>
-                            <div className="sm:col-span-3">
+                            <div>
+                              <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
+                                Mulai Tayang (WIB)
+                              </label>
+                              <input
+                                type="datetime-local"
+                                value={editAnnDraft.mulai_tayang}
+                                onChange={(e) =>
+                                  setEditAnnDraft((p) => ({ ...p, mulai_tayang: e.target.value }))
+                                }
+                                className={editInputCls}
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
+                                Kedaluwarsa (WIB)
+                              </label>
+                              <input
+                                type="datetime-local"
+                                min={editAnnDraft.mulai_tayang || undefined}
+                                value={editAnnDraft.selesai_tayang}
+                                onChange={(e) =>
+                                  setEditAnnDraft((p) => ({
+                                    ...p,
+                                    selesai_tayang: e.target.value,
+                                  }))
+                                }
+                                className={editInputCls}
+                              />
+                            </div>
+                            <div>
                               <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
                                 Link Lampiran (HTTPS)
                               </label>
@@ -2257,7 +2720,7 @@ export default function AdminFiturKelas({
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              disabled={savingEdit}
+                              disabled={savingEdit || !isOnline}
                               onClick={() => handleSimpanEditPengumuman(item.id)}
                               className="btn-success text-xs px-3.5 py-1.5"
                             >
@@ -2336,7 +2799,7 @@ export default function AdminFiturKelas({
 
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || !isOnline}
               className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
@@ -2422,10 +2885,11 @@ export default function AdminFiturKelas({
                           </button>
                           <button
                             type="button"
+                            disabled={!isOnline}
                             onClick={() => handleHapusPengurus(item)}
                             title="Hapus pengurus"
                             aria-label={`Hapus ${item.nama}`}
-                            className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer"
+                            className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer disabled:opacity-50"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -2456,7 +2920,7 @@ export default function AdminFiturKelas({
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            disabled={savingEdit}
+                            disabled={savingEdit || !isOnline}
                             onClick={() => handleSimpanEditPengurus(item.id)}
                             className="btn-success px-3 py-1.5 text-xs"
                           >

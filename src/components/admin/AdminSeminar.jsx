@@ -44,6 +44,7 @@ import {
   Trash2,
   User,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 
@@ -73,31 +74,101 @@ function sanitizeMulti(val, maxLen = 450) {
   return sanitizePlainText(val, { maxLen, preserveNewlines: true });
 }
 
-function toLocalInputString(dateInput) {
+function toWibInputString(dateInput) {
   if (!dateInput) return '';
   const dateObj = dateInput instanceof Date ? dateInput : new Date(dateInput);
   if (Number.isNaN(dateObj.getTime())) return '';
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${dateObj.getFullYear()}-${pad(dateObj.getMonth() + 1)}-${pad(dateObj.getDate())}T${pad(
-    dateObj.getHours()
-  )}:${pad(dateObj.getMinutes())}`;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(dateObj);
+    const get = (t) => parts.find((p) => p.type === t)?.value || '00';
+    return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
+  } catch {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${dateObj.getFullYear()}-${pad(dateObj.getMonth() + 1)}-${pad(
+      dateObj.getDate()
+    )}T${pad(dateObj.getHours())}:${pad(dateObj.getMinutes())}`;
+  }
 }
 
-function addHoursToLocalInput(baseStr, hours) {
-  const base = baseStr ? new Date(baseStr) : new Date();
-  const safeBase = Number.isNaN(base.getTime()) ? new Date() : base;
-  return toLocalInputString(new Date(safeBase.getTime() + hours * 60 * 60 * 1000));
+function fromWibInputToIso(inputVal) {
+  const clean = String(inputVal || '').trim();
+  if (!clean) return '';
+  const parsed = new Date(`${clean}:00+07:00`);
+  return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString();
+}
+
+function addHoursToWibInput(baseStr, hours) {
+  const baseIso = fromWibInputToIso(baseStr);
+  const baseMs = baseIso ? new Date(baseIso).getTime() : Date.now();
+  const safeMs = Number.isFinite(baseMs) ? baseMs : Date.now();
+  return toWibInputString(new Date(safeMs + hours * 60 * 60 * 1000));
 }
 
 function getDefaultSeminarRange() {
-  const start = new Date();
-  start.setDate(start.getDate() + 1);
-  start.setHours(9, 0, 0, 0);
-  const end = new Date(start.getTime() + 2 * 60 * 60 * 1000);
-  return {
-    startStr: toLocalInputString(start),
-    endStr: toLocalInputString(end),
-  };
+  const tomorrowMs = Date.now() + 24 * 60 * 60 * 1000;
+  const tomorrowWibDate = getWibDateInfo(tomorrowMs).isoDate;
+  const startStr = `${tomorrowWibDate}T09:00`;
+  const endStr = `${tomorrowWibDate}T11:00`;
+  return { startStr, endStr };
+}
+
+function formatSeminarScheduleWib(startInput, endInput) {
+  if (!startInput) return '';
+  const startObj = startInput instanceof Date ? startInput : new Date(startInput);
+  if (Number.isNaN(startObj.getTime())) return '';
+
+  const endObj = endInput ? (endInput instanceof Date ? endInput : new Date(endInput)) : null;
+  const hasValidEnd = Boolean(endObj && !Number.isNaN(endObj.getTime()));
+
+  try {
+    const datePart = new Intl.DateTimeFormat('id-ID', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'Asia/Jakarta',
+    }).format(startObj);
+    const startTime = new Intl.DateTimeFormat('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      timeZone: 'Asia/Jakarta',
+    }).format(startObj);
+    const endTime = hasValidEnd
+      ? new Intl.DateTimeFormat('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23',
+          timeZone: 'Asia/Jakarta',
+        }).format(endObj)
+      : '';
+    return `${datePart} • ${startTime}${endTime ? ` - ${endTime}` : ''} WIB`;
+  } catch {
+    return `${startObj.toLocaleDateString('id-ID', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    })} • ${startObj.toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+    })}${
+      hasValidEnd
+        ? ` - ${endObj.toLocaleTimeString('id-ID', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })}`
+        : ''
+    } WIB`;
+  }
 }
 
 function getSeminarRuntimeState(item, nowMs = Date.now()) {
@@ -209,6 +280,9 @@ export default function AdminSeminar({
 }) {
   const [initialRange] = useState(() => getDefaultSeminarRange());
 
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [seminarList, setSeminarList] = useState(() => readSeminarCache());
   const [loading, setLoading] = useState(
     () => readSeminarCache().length === 0 && isSupabaseConfigured
@@ -222,8 +296,9 @@ export default function AdminSeminar({
   const deferredSearch = useDeferredValue(searchQuery);
   const [copiedId, setCopiedId] = useState(null);
   const [openMenuId, setOpenMenuId] = useState(null);
+  const [busyDeleteId, setBusyDeleteId] = useState('');
 
-  // Form Tambah Seminar
+  // Form Tambah Seminar (WIB)
   const [judul, setJudul] = useState('');
   const [kategori, setKategori] = useState('Seminar');
   const [waktuMulai, setWaktuMulai] = useState(initialRange.startStr);
@@ -243,6 +318,7 @@ export default function AdminSeminar({
   const fetchSeqRef = useRef(0);
   const savingRef = useRef(false);
   const savingEditRef = useRef(false);
+  const deletingRef = useRef(false);
   const formTopRef = useRef(null);
   const copyTimerRef = useRef(null);
   const refreshRateLimiterRef = useRef(createActionRateLimiter(1200));
@@ -256,12 +332,14 @@ export default function AdminSeminar({
       editingId
   );
 
-  // Validasi inline real-time untuk form tambah seminar
+  // Validasi inline real-time untuk form tambah seminar (WIB)
   const inlineValidation = useMemo(() => {
     let timeError = '';
-    if (waktuMulai && waktuSelesai) {
-      const sMs = new Date(waktuMulai).getTime();
-      const eMs = new Date(waktuSelesai).getTime();
+    const startIso = fromWibInputToIso(waktuMulai);
+    const endIso = fromWibInputToIso(waktuSelesai);
+    if (startIso && endIso) {
+      const sMs = new Date(startIso).getTime();
+      const eMs = new Date(endIso).getTime();
       if (!Number.isNaN(sMs) && !Number.isNaN(eMs) && eMs <= sMs) {
         timeError = 'Waktu selesai harus setelah waktu mulai.';
       }
@@ -301,6 +379,17 @@ export default function AdminSeminar({
     return () => {
       isMountedRef.current = false;
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
     };
   }, []);
 
@@ -372,7 +461,7 @@ export default function AdminSeminar({
   }, []);
 
   const handleManualRefresh = useCallback(async () => {
-    if (!isSupabaseConfigured) return;
+    if (!isSupabaseConfigured || !isOnline) return;
     if (!refreshRateLimiterRef.current.tryAcquire()) return;
 
     setRefreshing(true);
@@ -381,7 +470,7 @@ export default function AdminSeminar({
     } finally {
       if (isMountedRef.current) setRefreshing(false);
     }
-  }, [fetchSeminar]);
+  }, [isOnline, fetchSeminar]);
 
   useEffect(() => {
     fetchSeminar();
@@ -426,9 +515,13 @@ export default function AdminSeminar({
     setWaktuMulai(nextStartStr);
     if (!nextStartStr) return;
 
-    const nextStartMs = new Date(nextStartStr).getTime();
-    const prevStartMs = waktuMulai ? new Date(waktuMulai).getTime() : NaN;
-    const prevEndMs = waktuSelesai ? new Date(waktuSelesai).getTime() : NaN;
+    const nextStartIso = fromWibInputToIso(nextStartStr);
+    const prevStartIso = fromWibInputToIso(waktuMulai);
+    const prevEndIso = fromWibInputToIso(waktuSelesai);
+
+    const nextStartMs = nextStartIso ? new Date(nextStartIso).getTime() : NaN;
+    const prevStartMs = prevStartIso ? new Date(prevStartIso).getTime() : NaN;
+    const prevEndMs = prevEndIso ? new Date(prevEndIso).getTime() : NaN;
 
     if (Number.isNaN(nextStartMs)) return;
 
@@ -437,13 +530,17 @@ export default function AdminSeminar({
         !Number.isNaN(prevStartMs) && !Number.isNaN(prevEndMs) && prevEndMs > prevStartMs
           ? Math.max(1, (prevEndMs - prevStartMs) / (60 * 60 * 1000))
           : 2;
-      setWaktuSelesai(addHoursToLocalInput(nextStartStr, preservedHours));
+      setWaktuSelesai(addHoursToWibInput(nextStartStr, preservedHours));
     }
   };
 
   const handleTambah = async (e) => {
     e.preventDefault();
     if (savingRef.current || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Publikasikan seminar saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanJudul = sanitizeSingle(judul, MAX_JUDUL_LEN);
     if (!cleanJudul || !waktuMulai || !waktuSelesai) {
@@ -451,13 +548,13 @@ export default function AdminSeminar({
       return;
     }
 
-    const startObj = new Date(waktuMulai);
-    const endObj = new Date(waktuSelesai);
-    if (Number.isNaN(startObj.getTime()) || Number.isNaN(endObj.getTime())) {
+    const startIso = fromWibInputToIso(waktuMulai);
+    const endIso = fromWibInputToIso(waktuSelesai);
+    if (!startIso || !endIso) {
       showAlert?.('Format tanggal acara tidak valid.', 'error');
       return;
     }
-    if (endObj <= startObj) {
+    if (new Date(endIso).getTime() <= new Date(startIso).getTime()) {
       showAlert?.('Waktu selesai harus setelah waktu mulai.', 'error');
       return;
     }
@@ -488,8 +585,8 @@ export default function AdminSeminar({
           {
             judul: cleanJudul,
             kategori: cleanKategori,
-            waktu_mulai: startObj.toISOString(),
-            waktu_selesai: endObj.toISOString(),
+            waktu_mulai: startIso,
+            waktu_selesai: endIso,
             lokasi: cleanLokasi,
             pembicara: sanitizeSingle(pembicara, MAX_PEMBICARA_LEN) || null,
             link_daftar: safeUrl,
@@ -539,8 +636,8 @@ export default function AdminSeminar({
     setEditDraft({
       judul: item.judul || '',
       kategori: KATEGORI_SEMINAR.includes(item.kategori) ? item.kategori : 'Seminar',
-      waktu_mulai: toLocalInputString(item.waktu_mulai),
-      waktu_selesai: toLocalInputString(item.waktu_selesai || item.waktu_mulai),
+      waktu_mulai: toWibInputString(item.waktu_mulai),
+      waktu_selesai: toWibInputString(item.waktu_selesai || item.waktu_mulai),
       lokasi: item.lokasi || '',
       pembicara: item.pembicara || '',
       link_daftar: item.link_daftar || '',
@@ -551,9 +648,13 @@ export default function AdminSeminar({
   const handleEditStartSync = (nextStartStr) => {
     setEditDraft((prev) => {
       if (!prev) return prev;
-      const nextStartMs = nextStartStr ? new Date(nextStartStr).getTime() : NaN;
-      const prevStartMs = prev.waktu_mulai ? new Date(prev.waktu_mulai).getTime() : NaN;
-      const prevEndMs = prev.waktu_selesai ? new Date(prev.waktu_selesai).getTime() : NaN;
+      const nextStartIso = fromWibInputToIso(nextStartStr);
+      const prevStartIso = fromWibInputToIso(prev.waktu_mulai);
+      const prevEndIso = fromWibInputToIso(prev.waktu_selesai);
+
+      const nextStartMs = nextStartIso ? new Date(nextStartIso).getTime() : NaN;
+      const prevStartMs = prevStartIso ? new Date(prevStartIso).getTime() : NaN;
+      const prevEndMs = prevEndIso ? new Date(prevEndIso).getTime() : NaN;
 
       let nextEnd = prev.waktu_selesai;
       if (!Number.isNaN(nextStartMs) && (Number.isNaN(prevEndMs) || prevEndMs <= nextStartMs)) {
@@ -561,7 +662,7 @@ export default function AdminSeminar({
           !Number.isNaN(prevStartMs) && !Number.isNaN(prevEndMs) && prevEndMs > prevStartMs
             ? Math.max(1, (prevEndMs - prevStartMs) / (60 * 60 * 1000))
             : 2;
-        nextEnd = addHoursToLocalInput(nextStartStr, diffHours);
+        nextEnd = addHoursToWibInput(nextStartStr, diffHours);
       }
       return { ...prev, waktu_mulai: nextStartStr, waktu_selesai: nextEnd };
     });
@@ -569,6 +670,10 @@ export default function AdminSeminar({
 
   const handleSimpanEdit = async (id) => {
     if (savingEditRef.current || !editDraft || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan perubahan saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanJudul = sanitizeSingle(editDraft.judul, MAX_JUDUL_LEN);
     if (!cleanJudul || !editDraft.waktu_mulai || !editDraft.waktu_selesai) {
@@ -576,13 +681,13 @@ export default function AdminSeminar({
       return;
     }
 
-    const startObj = new Date(editDraft.waktu_mulai);
-    const endObj = new Date(editDraft.waktu_selesai);
-    if (Number.isNaN(startObj.getTime()) || Number.isNaN(endObj.getTime())) {
+    const startIso = fromWibInputToIso(editDraft.waktu_mulai);
+    const endIso = fromWibInputToIso(editDraft.waktu_selesai);
+    if (!startIso || !endIso) {
       showAlert?.('Format waktu tidak valid.', 'error');
       return;
     }
-    if (endObj <= startObj) {
+    if (new Date(endIso).getTime() <= new Date(startIso).getTime()) {
       showAlert?.('Waktu selesai harus setelah waktu mulai.', 'error');
       return;
     }
@@ -613,8 +718,8 @@ export default function AdminSeminar({
         .update({
           judul: cleanJudul,
           kategori: cleanKategori,
-          waktu_mulai: startObj.toISOString(),
-          waktu_selesai: endObj.toISOString(),
+          waktu_mulai: startIso,
+          waktu_selesai: endIso,
           lokasi: cleanLokasi,
           pembicara: sanitizeSingle(editDraft.pembicara, MAX_PEMBICARA_LEN) || null,
           link_daftar: safeUrl,
@@ -643,10 +748,17 @@ export default function AdminSeminar({
   };
 
   const handleHapus = (item) => {
-    if (!isSupabaseConfigured) return;
+    if (!isSupabaseConfigured || deletingRef.current) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Hapus acara saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       `Hapus acara "${item.judul}" dari portal?`,
       async () => {
+        if (deletingRef.current) return;
+        deletingRef.current = true;
+        setBusyDeleteId(String(item.id));
         try {
           const allowed = await verifySeminarAccess(isAdmin, userRoles);
           if (!allowed) {
@@ -669,6 +781,9 @@ export default function AdminSeminar({
           showAlert?.('Acara dihapus.', 'sukses');
         } catch (err) {
           showAlert?.(mapSupabaseError(err, 'Gagal menghapus acara.'), 'error');
+        } finally {
+          deletingRef.current = false;
+          if (isMountedRef.current) setBusyDeleteId('');
         }
       },
       {
@@ -683,29 +798,10 @@ export default function AdminSeminar({
 
   const handleCopyInfo = useCallback(
     async (item) => {
-      const startObj = new Date(item.waktu_mulai);
-      const endObj = new Date(item.waktu_selesai || item.waktu_mulai);
       const speakers = parsePembicaraList(item.pembicara);
       const safeUrl = sanitizeHttpUrl(item.link_daftar, { httpsOnly: true });
-
-      const scheduleStr = !Number.isNaN(startObj.getTime())
-        ? `${startObj.toLocaleDateString('id-ID', {
-            weekday: 'short',
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-          })} • ${startObj.toLocaleTimeString('id-ID', {
-            hour: '2-digit',
-            minute: '2-digit',
-          })}${
-            !Number.isNaN(endObj.getTime())
-              ? ` - ${endObj.toLocaleTimeString('id-ID', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}`
-              : ''
-          } WIB`
-        : '-';
+      const scheduleStr =
+        formatSeminarScheduleWib(item.waktu_mulai, item.waktu_selesai || item.waktu_mulai) || '-';
 
       const lines = [
         `*[${item.kategori || 'Seminar'}] ${item.judul}*`,
@@ -775,28 +871,10 @@ export default function AdminSeminar({
     };
   }, [seminarList, filterState, deferredSearch, nowMs]);
 
-  const previewStartObj = waktuMulai ? new Date(waktuMulai) : null;
-  const previewEndObj = waktuSelesai ? new Date(waktuSelesai) : null;
-  const previewCountdown = getSeminarCountdownLabel(waktuMulai, nowMs);
-  const previewScheduleStr =
-    previewStartObj && !Number.isNaN(previewStartObj.getTime())
-      ? `${previewStartObj.toLocaleDateString('id-ID', {
-          weekday: 'short',
-          day: 'numeric',
-          month: 'short',
-          year: 'numeric',
-        })} • ${previewStartObj.toLocaleTimeString('id-ID', {
-          hour: '2-digit',
-          minute: '2-digit',
-        })}${
-          previewEndObj && !Number.isNaN(previewEndObj.getTime())
-            ? ` - ${previewEndObj.toLocaleTimeString('id-ID', {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}`
-            : ''
-        } WIB`
-      : '';
+  const previewStartIso = fromWibInputToIso(waktuMulai);
+  const previewEndIso = fromWibInputToIso(waktuSelesai);
+  const previewCountdown = getSeminarCountdownLabel(previewStartIso, nowMs);
+  const previewScheduleStr = formatSeminarScheduleWib(previewStartIso, previewEndIso);
 
   const inputCls =
     'w-full px-3.5 py-2 bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150';
@@ -818,7 +896,7 @@ export default function AdminSeminar({
 
         <button
           type="button"
-          disabled={refreshing}
+          disabled={refreshing || !isOnline}
           onClick={handleManualRefresh}
           aria-label="Segarkan daftar seminar"
           title="Segarkan"
@@ -830,12 +908,23 @@ export default function AdminSeminar({
         </button>
       </div>
 
+      {!isOnline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="badge-warning px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2"
+        >
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>Offline. Perubahan seminar menunggu koneksi aktif.</span>
+        </div>
+      )}
+
       {/* Form Tambah Seminar */}
       <form
         onSubmit={handleTambah}
         className="surface-sub p-5 rounded-2xl space-y-3.5"
       >
-        <h3 className="font-extrabold text-[var(--text-primary)] text-sm">Seminar Baru</h3>
+        <h3 className="font-extrabold text-[var(--text-primary)] text-sm">Seminar Baru (WIB)</h3>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="sm:col-span-2">
@@ -885,7 +974,7 @@ export default function AdminSeminar({
 
           <div>
             <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-              Waktu Mulai *
+              Waktu Mulai (WIB) *
             </label>
             <input
               type="datetime-local"
@@ -898,14 +987,14 @@ export default function AdminSeminar({
           <div>
             <div className="flex items-center justify-between gap-1 mb-1">
               <label className="block text-[11px] font-bold text-[var(--text-secondary)]">
-                Waktu Selesai *
+                Waktu Selesai (WIB) *
               </label>
               <div className="flex items-center gap-1">
                 {[1.5, 2, 3].map((hrs) => (
                   <button
                     key={hrs}
                     type="button"
-                    onClick={() => setWaktuSelesai(addHoursToLocalInput(waktuMulai, hrs))}
+                    onClick={() => setWaktuSelesai(addHoursToWibInput(waktuMulai, hrs))}
                     className="badge-royal text-[10px] font-extrabold px-1.5 py-0.5 rounded-md transition-colors duration-150 cursor-pointer"
                   >
                     +{hrs}j
@@ -1015,7 +1104,7 @@ export default function AdminSeminar({
 
         <button
           type="submit"
-          disabled={saving || inlineValidation.hasError}
+          disabled={saving || inlineValidation.hasError || !isOnline}
           className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
         >
           {saving ? (
@@ -1112,11 +1201,14 @@ export default function AdminSeminar({
             const isEnded = runtimeState === 'ended';
             const isLive = runtimeState === 'live';
             const countdownLabel = getSeminarCountdownLabel(item.waktu_mulai, nowMs);
-            const startObj = new Date(item.waktu_mulai);
-            const endObj = new Date(item.waktu_selesai || item.waktu_mulai);
+            const scheduleDisplay = formatSeminarScheduleWib(
+              item.waktu_mulai,
+              item.waktu_selesai || item.waktu_mulai
+            );
             const speakers = parsePembicaraList(item.pembicara);
             const safeRegisterUrl = sanitizeHttpUrl(item.link_daftar, { httpsOnly: true });
             const isMenuOpen = openMenuId === item.id;
+            const isDeleting = busyDeleteId === String(item.id);
 
             return (
               <div
@@ -1168,28 +1260,10 @@ export default function AdminSeminar({
                       )}
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[var(--text-muted)]">
-                        {!Number.isNaN(startObj.getTime()) && (
+                        {scheduleDisplay && (
                           <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)] tabular-nums">
                             <CalendarClock className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                            <span>
-                              {startObj.toLocaleDateString('id-ID', {
-                                weekday: 'short',
-                                day: 'numeric',
-                                month: 'short',
-                                year: 'numeric',
-                              })}{' '}
-                              •{' '}
-                              {startObj.toLocaleTimeString('id-ID', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                              {!Number.isNaN(endObj.getTime()) &&
-                                ` - ${endObj.toLocaleTimeString('id-ID', {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })}`}{' '}
-                              WIB
-                            </span>
+                            <span>{scheduleDisplay}</span>
                           </span>
                         )}
 
@@ -1238,6 +1312,7 @@ export default function AdminSeminar({
                     <div data-seminar-menu-root="true" className="relative shrink-0">
                       <button
                         type="button"
+                        disabled={isDeleting}
                         aria-expanded={isMenuOpen}
                         aria-haspopup="menu"
                         aria-label={`Opsi acara ${item.judul}`}
@@ -1245,9 +1320,13 @@ export default function AdminSeminar({
                         onClick={() =>
                           setOpenMenuId((prev) => (prev === item.id ? null : item.id))
                         }
-                        className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+                        className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-50"
                       >
-                        <MoreVertical className="w-4 h-4" />
+                        {isDeleting ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-royal)]" />
+                        ) : (
+                          <MoreVertical className="w-4 h-4" />
+                        )}
                       </button>
 
                       {isMenuOpen && (
@@ -1301,11 +1380,12 @@ export default function AdminSeminar({
                           <button
                             type="button"
                             role="menuitem"
+                            disabled={!isOnline || isDeleting}
                             onClick={() => {
                               setOpenMenuId(null);
                               handleHapus(item);
                             }}
-                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer"
+                            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer disabled:opacity-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Hapus</span>
@@ -1368,7 +1448,7 @@ export default function AdminSeminar({
 
                       <div>
                         <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
-                          Waktu Mulai
+                          Waktu Mulai (WIB)
                         </label>
                         <input
                           type="datetime-local"
@@ -1380,7 +1460,7 @@ export default function AdminSeminar({
 
                       <div>
                         <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
-                          Waktu Selesai
+                          Waktu Selesai (WIB)
                         </label>
                         <input
                           type="datetime-local"
@@ -1441,7 +1521,7 @@ export default function AdminSeminar({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        disabled={savingEdit}
+                        disabled={savingEdit || !isOnline}
                         onClick={() => handleSimpanEdit(item.id)}
                         className="btn-success text-xs px-3.5 py-1.5"
                       >

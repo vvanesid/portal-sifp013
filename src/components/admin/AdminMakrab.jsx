@@ -42,6 +42,7 @@ import {
   Users,
   Utensils,
   Wallet,
+  WifiOff,
   X,
 } from 'lucide-react';
 
@@ -50,6 +51,8 @@ const LEGACY_KEGIATAN_CACHE_KEY = 'sifp013_admin_kegiatan_cache_v2';
 const MAKRAB_INFO_CACHE_KEY = 'makrab_info_cache';
 const MAKRAB_STATUS_CACHE_KEY = 'makrab_status_cache';
 const STRICT_MODE_JOIN_DELAY_MS = 60;
+const DEFAULT_MAKRAB_NOMINAL = 200000;
+const DEFAULT_MAKRAB_NOMINAL_DP = 100000;
 
 const KEGIATAN_COLUMNS = 'id, nama, ikon, deskripsi, status';
 const MAKRAB_COLUMNS = 'id, nama, status';
@@ -80,6 +83,8 @@ const DEFAULT_MAKRAB_INFO = {
   waktu: 'Sabtu - Minggu (Menyesuaikan)',
   lokasi: 'Kawasan Wisata / Vila',
   status: 'On Progress',
+  nominal: DEFAULT_MAKRAB_NOMINAL,
+  nominal_dp: DEFAULT_MAKRAB_NOMINAL_DP,
 };
 
 const MAX_NAMA_LEN = 140;
@@ -119,6 +124,12 @@ function normalizePaymentStatus(status) {
   if (upper === 'LUNAS') return 'LUNAS';
   if (upper === 'DP 50%' || upper === 'DP') return 'DP 50%';
   return 'BELUM';
+}
+
+function normalizeNominal(rawVal, fallback, maxVal = 10000000) {
+  const num = Number(rawVal);
+  if (!Number.isFinite(num) || num < 1000 || num > maxVal) return fallback;
+  return Math.round(num);
 }
 
 function normalizeKegiatanRow(row) {
@@ -176,10 +187,21 @@ function normalizeKoordinatorRow(row) {
 
 function normalizeMakrabInfo(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return DEFAULT_MAKRAB_INFO;
+  const nominal = normalizeNominal(
+    raw.nominal ?? raw.nominal_lunas,
+    DEFAULT_MAKRAB_NOMINAL
+  );
+  const nominal_dp = normalizeNominal(
+    raw.nominal_dp ?? raw.nominalDp,
+    Math.round(nominal / 2),
+    nominal
+  );
   return {
     waktu: sanitizeSingle(raw.waktu || DEFAULT_MAKRAB_INFO.waktu, MAX_WAKTU_LEN),
     lokasi: sanitizeSingle(raw.lokasi || DEFAULT_MAKRAB_INFO.lokasi, MAX_LOKASI_LEN),
     status: normalizeStatus(raw.status || DEFAULT_MAKRAB_INFO.status),
+    nominal,
+    nominal_dp,
   };
 }
 
@@ -216,6 +238,7 @@ async function verifyPanitiaOrAdminAccess({
   isAdminProp,
   targetKegiatanId = null,
   requireSuperAdmin = false,
+  requireMakrabScope = false,
 }) {
   if (!isSupabaseConfigured) return false;
 
@@ -230,7 +253,7 @@ async function verifyPanitiaOrAdminAccess({
 
     const { data: roleRows, error: roleErr } = await supabase
       .from('user_roles')
-      .select('id, kegiatan_id')
+      .select('id, kegiatan_id, kegiatan ( nama )')
       .ilike('user_email', userEmail)
       .eq('role', 'panitia');
 
@@ -238,6 +261,14 @@ async function verifyPanitiaOrAdminAccess({
 
     const hasGlobalPanitia = roleRows.some((r) => !r.kegiatan_id);
     if (hasGlobalPanitia) return true;
+
+    if (requireMakrabScope) {
+      return roleRows.some((r) =>
+        String(r.kegiatan?.nama || '')
+          .toLowerCase()
+          .includes('makrab')
+      );
+    }
 
     if (targetKegiatanId) {
       return roleRows.some((r) => String(r.kegiatan_id) === String(targetKegiatanId));
@@ -261,6 +292,10 @@ export default function AdminMakrab({
   const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
 
   const [initialCache] = useState(() => readAdminKegiatanCache());
+
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
 
   const panitiaRules = useMemo(
     () => (Array.isArray(userRoles) ? userRoles.filter((r) => r.role === 'panitia') : []),
@@ -340,7 +375,7 @@ export default function AdminMakrab({
   const [koorPosisi, setKoorPosisi] = useState('');
   const [koorNama, setKoorNama] = useState('');
 
-  // Form Makrab — Info & Status
+  // Form Makrab — Info, Status & Nominal Dinamis
   const [infoWaktu, setInfoWaktu] = useState(
     () => initialCache?.makrabInfo?.waktu || DEFAULT_MAKRAB_INFO.waktu
   );
@@ -350,6 +385,13 @@ export default function AdminMakrab({
   const [infoStatus, setInfoStatus] = useState(
     () => initialCache?.makrabInfo?.status || DEFAULT_MAKRAB_INFO.status
   );
+  const [infoNominal, setInfoNominal] = useState(
+    () => String(initialCache?.makrabInfo?.nominal || DEFAULT_MAKRAB_NOMINAL)
+  );
+  const [infoNominalDp, setInfoNominalDp] = useState(
+    () => String(initialCache?.makrabInfo?.nominal_dp || DEFAULT_MAKRAB_NOMINAL_DP)
+  );
+  const [infoDirty, setInfoDirty] = useState(false);
 
   // Busy & Copy States
   const [saving, setSaving] = useState(false);
@@ -362,6 +404,8 @@ export default function AdminMakrab({
   const savingRef = useRef(false);
   const savingEditRef = useRef(false);
   const copyTimerRef = useRef(null);
+  const infoDirtyRef = useRef(false);
+  infoDirtyRef.current = infoDirty;
 
   const hasUnsavedChanges = Boolean(
     kegNama.trim() ||
@@ -371,9 +415,7 @@ export default function AdminMakrab({
       koorPosisi.trim() ||
       koorNama.trim() ||
       editingKegId ||
-      infoWaktu !== makrabInfo.waktu ||
-      infoLokasi !== makrabInfo.lokasi ||
-      infoStatus !== makrabInfo.status
+      infoDirty
   );
 
   const handleSafeBack = useCallback(() => {
@@ -419,6 +461,17 @@ export default function AdminMakrab({
     return () => {
       isMountedRef.current = false;
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
     };
   }, []);
 
@@ -499,9 +552,13 @@ export default function AdminMakrab({
       if (nextKoor) setKoordinatorList(nextKoor);
       if (nextInfo) {
         setMakrabInfo(nextInfo);
-        setInfoWaktu(nextInfo.waktu);
-        setInfoLokasi(nextInfo.lokasi);
-        setInfoStatus(nextInfo.status);
+        if (!infoDirtyRef.current) {
+          setInfoWaktu(nextInfo.waktu);
+          setInfoLokasi(nextInfo.lokasi);
+          setInfoStatus(nextInfo.status);
+          setInfoNominal(String(nextInfo.nominal));
+          setInfoNominalDp(String(nextInfo.nominal_dp));
+        }
       }
       if (nextMhs) setMahasiswaList(nextMhs);
 
@@ -596,6 +653,10 @@ export default function AdminMakrab({
   const handleTambahKegiatan = async (e) => {
     e.preventDefault();
     if (!isAdmin || savingRef.current || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan kegiatan saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanNama = sanitizeSingle(kegNama, MAX_NAMA_LEN);
     if (!cleanNama) {
@@ -650,7 +711,10 @@ export default function AdminMakrab({
 
   const handleQuickStatusKegiatan = async (item, nextStatus) => {
     if (!canManageKegiatan(item.id) || item.status === nextStatus || busyId === item.id) return;
-    if (!isSupabaseConfigured) return;
+    if (!isSupabaseConfigured || !isOnline) {
+      if (!isOnline) showAlert?.('Offline. Ubah status saat koneksi aktif.', 'warning');
+      return;
+    }
 
     setBusyId(item.id);
     try {
@@ -686,6 +750,10 @@ export default function AdminMakrab({
 
   const handleSimpanEditKegiatan = async (id) => {
     if (!canManageKegiatan(id) || savingEditRef.current || !editKegDraft || !isSupabaseConfigured) {
+      return;
+    }
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan perubahan saat koneksi aktif.', 'warning');
       return;
     }
     const cleanNama = sanitizeSingle(editKegDraft.nama, MAX_NAMA_LEN);
@@ -738,6 +806,10 @@ export default function AdminMakrab({
 
   const handleHapusKegiatan = (item) => {
     if (!isAdmin || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Hapus kegiatan saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       `Hapus kegiatan "${item.nama}"?`,
       async () => {
@@ -782,6 +854,10 @@ export default function AdminMakrab({
   const handleTambahPesertaMakrab = async (e) => {
     e.preventDefault();
     if (!canManageMakrab || savingRef.current || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Tambah peserta saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanNama = sanitizeSingle(pesertaNama, MAX_NAMA_LEN);
     if (!cleanNama) {
@@ -796,7 +872,10 @@ export default function AdminMakrab({
     savingRef.current = true;
     setSaving(true);
     try {
-      const allowed = await verifyPanitiaOrAdminAccess({ isAdminProp: isAdmin });
+      const allowed = await verifyPanitiaOrAdminAccess({
+        isAdminProp: isAdmin,
+        requireMakrabScope: true,
+      });
       if (!allowed) {
         showAlert?.('Akses ditolak.', 'error');
         return;
@@ -830,12 +909,19 @@ export default function AdminMakrab({
 
   const handleUbahStatusPeserta = async (item, nextStatus) => {
     if (!canManageMakrab || busyId === item.id || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Ubah status saat koneksi aktif.', 'warning');
+      return;
+    }
     const safeStatus = normalizePaymentStatus(nextStatus);
     if (item.status === safeStatus) return;
 
     setBusyId(item.id);
     try {
-      const allowed = await verifyPanitiaOrAdminAccess({ isAdminProp: isAdmin });
+      const allowed = await verifyPanitiaOrAdminAccess({
+        isAdminProp: isAdmin,
+        requireMakrabScope: true,
+      });
       if (!allowed) {
         showAlert?.('Akses ditolak.', 'error');
         return;
@@ -862,11 +948,18 @@ export default function AdminMakrab({
 
   const handleHapusPeserta = (item) => {
     if (!canManageMakrab || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Hapus peserta saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       `Keluarkan ${item.nama} dari daftar peserta Makrab?`,
       async () => {
         try {
-          const allowed = await verifyPanitiaOrAdminAccess({ isAdminProp: isAdmin });
+          const allowed = await verifyPanitiaOrAdminAccess({
+            isAdminProp: isAdmin,
+            requireMakrabScope: true,
+          });
           if (!allowed) {
             showAlert?.('Akses ditolak.', 'error');
             return;
@@ -903,6 +996,10 @@ export default function AdminMakrab({
   const handleTambahKonsumsi = async (e) => {
     e.preventDefault();
     if (!canManageMakrab || savingRef.current || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Tambah konsumsi saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanMenu = sanitizeSingle(menuNama, MAX_NAMA_LEN);
     const cleanDivisi = sanitizeSingle(menuDivisi, MAX_DIVISI_LEN) || 'Panitia Konsumsi';
@@ -914,7 +1011,10 @@ export default function AdminMakrab({
     savingRef.current = true;
     setSaving(true);
     try {
-      const allowed = await verifyPanitiaOrAdminAccess({ isAdminProp: isAdmin });
+      const allowed = await verifyPanitiaOrAdminAccess({
+        isAdminProp: isAdmin,
+        requireMakrabScope: true,
+      });
       if (!allowed) {
         showAlert?.('Akses ditolak.', 'error');
         return;
@@ -943,11 +1043,18 @@ export default function AdminMakrab({
 
   const handleHapusKonsumsi = (item) => {
     if (!canManageMakrab || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Hapus konsumsi saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       `Hapus menu "${item.namamenu}"?`,
       async () => {
         try {
-          const allowed = await verifyPanitiaOrAdminAccess({ isAdminProp: isAdmin });
+          const allowed = await verifyPanitiaOrAdminAccess({
+            isAdminProp: isAdmin,
+            requireMakrabScope: true,
+          });
           if (!allowed) {
             showAlert?.('Akses ditolak.', 'error');
             return;
@@ -984,6 +1091,10 @@ export default function AdminMakrab({
   const handleTambahKoordinator = async (e) => {
     e.preventDefault();
     if (!canManageMakrab || savingRef.current || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Tambah koordinator saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanPosisi = sanitizeSingle(koorPosisi, MAX_POSISI_LEN);
     const cleanNama = sanitizeSingle(koorNama, MAX_NAMA_LEN);
@@ -995,7 +1106,10 @@ export default function AdminMakrab({
     savingRef.current = true;
     setSaving(true);
     try {
-      const allowed = await verifyPanitiaOrAdminAccess({ isAdminProp: isAdmin });
+      const allowed = await verifyPanitiaOrAdminAccess({
+        isAdminProp: isAdmin,
+        requireMakrabScope: true,
+      });
       if (!allowed) {
         showAlert?.('Akses ditolak.', 'error');
         return;
@@ -1027,11 +1141,18 @@ export default function AdminMakrab({
 
   const handleHapusKoordinator = (item) => {
     if (!canManageMakrab || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Hapus koordinator saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       `Hapus ${item.nama} (${item.posisi}) dari daftar panitia?`,
       async () => {
         try {
-          const allowed = await verifyPanitiaOrAdminAccess({ isAdminProp: isAdmin });
+          const allowed = await verifyPanitiaOrAdminAccess({
+            isAdminProp: isAdmin,
+            requireMakrabScope: true,
+          });
           if (!allowed) {
             showAlert?.('Akses ditolak.', 'error');
             return;
@@ -1068,21 +1189,36 @@ export default function AdminMakrab({
   const handleSimpanMakrabInfo = async (e) => {
     e.preventDefault();
     if (!canManageMakrab || savingRef.current || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan info Makrab saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanWaktu = sanitizeSingle(infoWaktu, MAX_WAKTU_LEN) || DEFAULT_MAKRAB_INFO.waktu;
     const cleanLokasi = sanitizeSingle(infoLokasi, MAX_LOKASI_LEN) || DEFAULT_MAKRAB_INFO.lokasi;
     const safeStatus = normalizeStatus(infoStatus);
+    const safeNominal = normalizeNominal(infoNominal, makrabInfo.nominal || DEFAULT_MAKRAB_NOMINAL);
+    const safeNominalDp = normalizeNominal(
+      infoNominalDp,
+      Math.round(safeNominal / 2),
+      safeNominal
+    );
 
     const payload = {
       waktu: cleanWaktu,
       lokasi: cleanLokasi,
       status: safeStatus,
+      nominal: safeNominal,
+      nominal_dp: safeNominalDp,
     };
 
     savingRef.current = true;
     setSaving(true);
     try {
-      const allowed = await verifyPanitiaOrAdminAccess({ isAdminProp: isAdmin });
+      const allowed = await verifyPanitiaOrAdminAccess({
+        isAdminProp: isAdmin,
+        requireMakrabScope: true,
+      });
       if (!allowed) {
         showAlert?.('Akses ditolak.', 'error');
         return;
@@ -1094,7 +1230,11 @@ export default function AdminMakrab({
 
       if (error) throw error;
 
-      if (isMountedRef.current) setMakrabInfo(payload);
+      if (isMountedRef.current) {
+        setMakrabInfo(payload);
+        setInfoDirty(false);
+        infoDirtyRef.current = false;
+      }
       await fetchAll();
       broadcastKegiatanSync(payload);
       showAlert?.('Info Makrab disimpan.', 'sukses');
@@ -1137,6 +1277,9 @@ export default function AdminMakrab({
     });
   }, [scopedKegiatanList, filterStatusKeg, deferredSearchKeg]);
 
+  const activeNominalLunas = makrabInfo.nominal || DEFAULT_MAKRAB_NOMINAL;
+  const activeNominalDp = makrabInfo.nominal_dp || DEFAULT_MAKRAB_NOMINAL_DP;
+
   const makrabStats = useMemo(() => {
     let lunas = 0;
     let dp = 0;
@@ -1146,10 +1289,10 @@ export default function AdminMakrab({
     makrabList.forEach((p) => {
       if (p.status === 'LUNAS') {
         lunas += 1;
-        dana += 200000;
+        dana += activeNominalLunas;
       } else if (p.status === 'DP 50%') {
         dp += 1;
-        dana += 100000;
+        dana += activeNominalDp;
       } else {
         belum += 1;
       }
@@ -1158,7 +1301,7 @@ export default function AdminMakrab({
     const total = makrabList.length;
     const pct = total > 0 ? Math.round(((lunas + dp) / total) * 100) : 0;
     return { total, lunas, dp, belum, dana, pct };
-  }, [makrabList]);
+  }, [makrabList, activeNominalLunas, activeNominalDp]);
 
   const filteredMakrabList = useMemo(() => {
     const q = deferredPesertaSearch.trim().toLowerCase();
@@ -1264,6 +1407,17 @@ export default function AdminMakrab({
         </span>
       </div>
 
+      {!isOnline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="badge-warning px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2"
+        >
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>Offline. Perubahan kegiatan &amp; Makrab menunggu koneksi aktif.</span>
+        </div>
+      )}
+
       {/* ==================== TAB 1: AGENDA KEGIATAN KELAS ==================== */}
       {activeTab === 'kegiatan' && (
         <div className="space-y-5">
@@ -1356,7 +1510,7 @@ export default function AdminMakrab({
 
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || !isOnline}
                 className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
               >
                 {saving ? (
@@ -1474,7 +1628,7 @@ export default function AdminMakrab({
                               </h4>
                               <select
                                 aria-label={`Ubah status ${item.nama}`}
-                                disabled={busyId === item.id}
+                                disabled={busyId === item.id || !isOnline}
                                 value={item.status}
                                 onChange={(e) => handleQuickStatusKegiatan(item, e.target.value)}
                                 className={`text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full cursor-pointer focus:outline-none disabled:opacity-60 ${statusMeta.badgeCls}`}
@@ -1487,7 +1641,7 @@ export default function AdminMakrab({
                               </select>
                             </div>
                             {item.deskripsi && (
-                              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                              <p className="text-xs text-[var(--text-secondary)] leading-relaxed whitespace-pre-line">
                                 {item.deskripsi}
                               </p>
                             )}
@@ -1516,10 +1670,11 @@ export default function AdminMakrab({
                           {isAdmin && (
                             <button
                               type="button"
+                              disabled={!isOnline}
                               onClick={() => handleHapusKegiatan(item)}
                               title="Hapus kegiatan"
                               aria-label={`Hapus ${item.nama}`}
-                              className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer"
+                              className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer disabled:opacity-50"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -1594,7 +1749,7 @@ export default function AdminMakrab({
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            disabled={savingEdit}
+                            disabled={savingEdit || !isOnline}
                             onClick={() => handleSimpanEditKegiatan(item.id)}
                             className="btn-success text-xs px-3.5 py-1.5"
                           >
@@ -1705,7 +1860,7 @@ export default function AdminMakrab({
                 </select>
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || !isOnline}
                   className="btn-success tactile-btn px-4 py-2 text-xs font-extrabold shrink-0"
                 >
                   {saving ? (
@@ -1818,7 +1973,7 @@ export default function AdminMakrab({
                         <div className="flex items-center gap-2 shrink-0">
                           <select
                             aria-label={`Status bayar ${p.nama}`}
-                            disabled={busyId === p.id}
+                            disabled={busyId === p.id || !isOnline}
                             value={p.status}
                             onChange={(e) => handleUbahStatusPeserta(p, e.target.value)}
                             className={`px-2.5 py-1.5 rounded-full text-[11px] font-extrabold cursor-pointer focus:outline-none disabled:opacity-60 ${stMeta.badgeCls}`}
@@ -1832,10 +1987,11 @@ export default function AdminMakrab({
 
                           <button
                             type="button"
+                            disabled={!isOnline}
                             onClick={() => handleHapusPeserta(p)}
                             title="Hapus peserta"
                             aria-label={`Hapus ${p.nama}`}
-                            className="w-9 h-9 rounded-xl badge-danger active:scale-95 flex items-center justify-center cursor-pointer transition-transform duration-150"
+                            className="w-9 h-9 rounded-xl badge-danger active:scale-95 flex items-center justify-center cursor-pointer transition-transform duration-150 disabled:opacity-50"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -1875,7 +2031,7 @@ export default function AdminMakrab({
                 />
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || !isOnline}
                   className="btn-success tactile-btn px-4 py-2 text-xs font-extrabold"
                 >
                   {saving ? (
@@ -1910,10 +2066,11 @@ export default function AdminMakrab({
                         </span>
                         <button
                           type="button"
+                          disabled={!isOnline}
                           onClick={() => handleHapusKonsumsi(item)}
                           title="Hapus menu"
                           aria-label={`Hapus menu ${item.namamenu}`}
-                          className="w-9 h-9 rounded-xl badge-danger active:scale-95 flex items-center justify-center cursor-pointer transition-transform duration-150"
+                          className="w-9 h-9 rounded-xl badge-danger active:scale-95 flex items-center justify-center cursor-pointer transition-transform duration-150 disabled:opacity-50"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -1953,7 +2110,7 @@ export default function AdminMakrab({
                 />
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || !isOnline}
                   className="btn-success tactile-btn px-4 py-2 text-xs font-extrabold"
                 >
                   {saving ? (
@@ -1986,10 +2143,11 @@ export default function AdminMakrab({
                       </div>
                       <button
                         type="button"
+                        disabled={!isOnline}
                         onClick={() => handleHapusKoordinator(item)}
                         title="Hapus koordinator"
                         aria-label={`Hapus koordinator ${item.nama}`}
-                        className="w-9 h-9 rounded-xl badge-danger active:scale-95 flex items-center justify-center cursor-pointer shrink-0 transition-transform duration-150"
+                        className="w-9 h-9 rounded-xl badge-danger active:scale-95 flex items-center justify-center cursor-pointer shrink-0 transition-transform duration-150 disabled:opacity-50"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -2000,7 +2158,7 @@ export default function AdminMakrab({
             </div>
           )}
 
-          {/* SUB-TAB 4: INFO & STATUS MAKRAB */}
+          {/* SUB-TAB 4: INFO, STATUS & NOMINAL MAKRAB */}
           {makrabSubTab === 'info' && (
             <form
               onSubmit={handleSimpanMakrabInfo}
@@ -2015,7 +2173,10 @@ export default function AdminMakrab({
                   </label>
                   <select
                     value={infoStatus}
-                    onChange={(e) => setInfoStatus(e.target.value)}
+                    onChange={(e) => {
+                      setInfoDirty(true);
+                      setInfoStatus(e.target.value);
+                    }}
                     className={`${inputCls} font-bold`}
                   >
                     {STATUS_KEGIATAN_OPTIONS.map((st) => (
@@ -2036,11 +2197,50 @@ export default function AdminMakrab({
                       type="text"
                       maxLength={MAX_WAKTU_LEN}
                       value={infoWaktu}
-                      onChange={(e) => setInfoWaktu(e.target.value)}
+                      onChange={(e) => {
+                        setInfoDirty(true);
+                        setInfoWaktu(e.target.value);
+                      }}
                       placeholder="Sabtu - Minggu, 14–15 Des"
                       className={`${inputCls} pl-9`}
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                    Nominal Lunas (Rp)
+                  </label>
+                  <input
+                    type="number"
+                    min={1000}
+                    max={10000000}
+                    step={1000}
+                    value={infoNominal}
+                    onChange={(e) => {
+                      setInfoDirty(true);
+                      setInfoNominal(e.target.value);
+                    }}
+                    className={`${inputCls} font-mono tabular-nums`}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                    Nominal DP 50% (Rp)
+                  </label>
+                  <input
+                    type="number"
+                    min={1000}
+                    max={10000000}
+                    step={1000}
+                    value={infoNominalDp}
+                    onChange={(e) => {
+                      setInfoDirty(true);
+                      setInfoNominalDp(e.target.value);
+                    }}
+                    className={`${inputCls} font-mono tabular-nums`}
+                  />
                 </div>
 
                 <div className="sm:col-span-3">
@@ -2052,7 +2252,10 @@ export default function AdminMakrab({
                       type="text"
                       maxLength={MAX_LOKASI_LEN}
                       value={infoLokasi}
-                      onChange={(e) => setInfoLokasi(e.target.value)}
+                      onChange={(e) => {
+                        setInfoDirty(true);
+                        setInfoLokasi(e.target.value);
+                      }}
                       placeholder="Villa Puncak atau https://maps.app.goo.gl/..."
                       className={inputCls}
                     />
@@ -2073,7 +2276,7 @@ export default function AdminMakrab({
 
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || !isOnline}
                 className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
               >
                 {saving ? (

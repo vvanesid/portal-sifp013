@@ -14,23 +14,36 @@ import Modal from '../components/Modal';
 import ContributorBadge from '../components/ContributorBadge';
 import { buildContributorMap, getContributorProgress } from '../utils/contributorUtils';
 import {
+  DEFAULT_UI_PREFS,
+  FORUM_DENSITY_STORAGE_KEY,
   HAPTIC_PREF_STORAGE_KEY,
+  OFFLINE_QUEUE_STORAGE_PREFIX,
   PORTAL_EVENTS,
   PORTAL_IDENTITY,
+  PORTAL_RELEASE_META,
+  UI_PREFS_STORAGE_KEY,
   clearPortalSensitiveStorage,
+  clearPortalStaticPwaCache,
   copyToClipboard,
   emitPortalEvent,
+  getPortalPwaCacheStats,
   mapSupabaseError,
   normalizeEmail,
+  normalizeUiPreferences,
   onPortalEvent,
+  readOfflineDraftQueue,
   readSecureStorageJson,
+  readUiPreferences,
   removeStorageKey,
   sanitizeAvatarUrl,
   sanitizePlainText,
   savePendingPostLoginRoute,
   triggerHaptic,
   validateStrongPassword,
+  withTransientRetry,
+  writeForumDensity,
   writeSecureStorageJson,
+  writeUiPreferences,
 } from '../utils/portalUtils';
 import {
   User,
@@ -68,6 +81,15 @@ import {
   LogOut,
   WifiOff,
   ChevronRight,
+  Palette,
+  Type,
+  LayoutGrid,
+  SlidersHorizontal,
+  HardDrive,
+  Database,
+  BarChart3,
+  Clock,
+  CheckSquare,
 } from 'lucide-react';
 
 const ADMIN_EMAIL = normalizeEmail(
@@ -81,6 +103,14 @@ const ANGGOTA_CACHE_KEY = 'sifp013_anggota_cache_v4';
 const OTP_THROTTLE_PREFIX = 'sifp013_otp_guard_v1_';
 const OTP_COOLDOWN_SECONDS = 60;
 const MAX_OTP_ATTEMPTS = 5;
+
+const MAX_CONTRIB_THREADS = 200;
+const MAX_CONTRIB_COMMENTS = 1000;
+const MAX_ANALYTICS_TASKS = 200;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const RING_RADIUS = 32;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 const ALLOWED_AVATAR_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_RAW_AVATAR_BYTES = 10 * 1024 * 1024;
@@ -98,6 +128,7 @@ const PROFIL_SELECT_COLUMNS =
 
 const SAFE_EMAIL_RE = /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const EMPTY_MAP = Object.freeze({});
 
 const STRENGTH_SEGMENT_COLORS = [
   'bg-[#F43F5E]',
@@ -106,27 +137,32 @@ const STRENGTH_SEGMENT_COLORS = [
   'bg-[#10B981]',
 ];
 
-function clearSwAndBadgeSafe() {
-  if (typeof window !== 'undefined') {
-    try {
-      if (typeof window.__SIFP013_SW__?.clearUserCaches === 'function') {
-        void window.__SIFP013_SW__.clearUserCaches();
-      } else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-        navigator.serviceWorker.controller?.postMessage({ type: 'CLEAR_USER_CACHES' });
-      }
-    } catch {
-      // Abaikan jika SW tidak aktif
-    }
-  }
-  if (typeof navigator !== 'undefined') {
-    try {
-      if (typeof navigator.clearAppBadge === 'function') {
-        navigator.clearAppBadge().catch(() => {});
-      }
-    } catch {
-      // Abaikan jika App Badging API tidak didukung
-    }
-  }
+const ACCENT_OPTIONS = [
+  { id: 'blue', label: 'Biru', swatchCls: 'bg-[#2563EB]' },
+  { id: 'cyan', label: 'Cyan', swatchCls: 'bg-[#0369A1]' },
+  { id: 'indigo', label: 'Indigo', swatchCls: 'bg-[#4F46E5]' },
+  { id: 'emerald', label: 'Emerald', swatchCls: 'bg-[#047857]' },
+];
+
+const FONT_SCALE_OPTIONS = [
+  { id: 'normal', label: 'Normal', desc: '100%' },
+  { id: 'large', label: 'Besar', desc: '106%' },
+];
+
+const MOTION_OPTIONS = [
+  { id: 'system', label: 'Ikuti Sistem' },
+  { id: 'reduced', label: 'Kurangi Animasi' },
+];
+
+const DENSITY_OPTIONS = [
+  { id: 'comfortable', label: 'Nyaman' },
+  { id: 'compact', label: 'Ringkas' },
+];
+
+function getOwnValue(obj, key) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  if (!key || FORBIDDEN_JSON_KEYS.has(key)) return null;
+  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : null;
 }
 
 function readHapticPreference() {
@@ -429,6 +465,89 @@ function getInitials(name) {
   return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase() || 'SI';
 }
 
+// Perhitungan analitik belajar deterministik (non-AI, murni refleksi pribadi)
+function computePersonalTaskAnalytics(tasks = [], doneIds = [], nowMs = Date.now()) {
+  const safeTasks = Array.isArray(tasks) ? tasks : [];
+  const doneSet = new Set(
+    (Array.isArray(doneIds) ? doneIds : [])
+      .map((id) => String(id ?? '').trim())
+      .filter(Boolean)
+  );
+
+  let completedTasks = 0;
+  let urgentTasks = 0;
+  let upcomingTasks = 0;
+  let overdueTasks = 0;
+  const matkulMap = new Map();
+
+  for (let i = 0; i < safeTasks.length; i += 1) {
+    const task = safeTasks[i];
+    if (!task || task.id === null || task.id === undefined) continue;
+    const tid = String(task.id).trim();
+    const isDone = doneSet.has(tid);
+    const matkulName = sanitizePlainText(task.matkul || 'Umum', { maxLen: 48 }) || 'Umum';
+
+    let bucket = matkulMap.get(matkulName);
+    if (!bucket) {
+      bucket = { matkul: matkulName, total: 0, done: 0 };
+      matkulMap.set(matkulName, bucket);
+    }
+    bucket.total += 1;
+
+    if (isDone) {
+      completedTasks += 1;
+      bucket.done += 1;
+      continue;
+    }
+
+    const deadlineMs = task.deadline ? new Date(task.deadline).getTime() : Number.NaN;
+    if (Number.isFinite(deadlineMs)) {
+      const diffMs = deadlineMs - nowMs;
+      if (diffMs < 0) {
+        overdueTasks += 1;
+      } else if (diffMs <= DAY_MS) {
+        urgentTasks += 1;
+      } else {
+        upcomingTasks += 1;
+      }
+    } else {
+      upcomingTasks += 1;
+    }
+  }
+
+  const totalTasks = completedTasks + urgentTasks + upcomingTasks + overdueTasks;
+  const completionPct =
+    totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+
+  const byMatkul = Array.from(matkulMap.values())
+    .sort((a, b) => b.total - a.total || b.done - a.done)
+    .slice(0, 4);
+
+  let reflectionNote = 'Belum ada tugas tercatat pada semester ini.';
+  if (totalTasks > 0) {
+    if (urgentTasks > 0) {
+      reflectionNote = `${urgentTasks} tugas mendekati tenggat dalam 24 jam ke depan. Prioritaskan item yang paling dekat terlebih dahulu.`;
+    } else if (overdueTasks > 0) {
+      reflectionNote = `Ada ${overdueTasks} tugas melewati tenggat yang belum ditandai selesai. Periksa kembali status pengumpulannya.`;
+    } else if (completionPct >= 80) {
+      reflectionNote = 'Sebagian besar tugas semester ini sudah ditandai selesai. Pertahankan ritme belajar Anda.';
+    } else {
+      reflectionNote = `${completedTasks} dari ${totalTasks} tugas sudah ditandai selesai. Anda dapat mencicil ${upcomingTasks} agenda berikutnya secara bertahap.`;
+    }
+  }
+
+  return {
+    totalTasks,
+    completedTasks,
+    urgentTasks,
+    upcomingTasks,
+    overdueTasks,
+    completionPct,
+    byMatkul,
+    reflectionNote,
+  };
+}
+
 // Export Kartu Anggota PNG (bersih dari email privat, kode aktivasi, dan artefak shadow DOM)
 async function exportStudentIdCardPng({
   kodeKelas,
@@ -559,6 +678,183 @@ async function exportStudentIdCardPng({
   return true;
 }
 
+const PersonalAcademicAnalyticsCard = memo(function PersonalAcademicAnalyticsCard({
+  semester,
+  loading,
+  analytics,
+  reducedMotion,
+}) {
+  const dashOffset =
+    RING_CIRCUMFERENCE * (1 - Math.max(0, Math.min(100, analytics.completionPct)) / 100);
+
+  return (
+    <section
+      aria-label="Refleksi belajar pribadi"
+      className="surface-sub p-4 rounded-xl space-y-3.5 animate-fade-in"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-8 h-8 rounded-lg badge-indigo flex items-center justify-center shrink-0">
+            <BarChart3 className="w-4 h-4" />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+              Refleksi Belajar · SMT {semester}
+            </h3>
+            <p className="text-[10.5px] text-[var(--text-muted)] truncate">
+              Ringkasan tugas pribadi (non-kompetitif)
+            </p>
+          </div>
+        </div>
+
+        <span className="badge-royal text-[10px] font-extrabold px-2 py-0.5 rounded-full inline-flex items-center gap-1 shrink-0">
+          <Lock className="w-2.5 h-2.5" />
+          <span>Privat · Hanya Anda</span>
+        </span>
+      </div>
+
+      {loading ? (
+        <div className="h-24 rounded-xl skeleton-shimmer" aria-hidden="true" />
+      ) : (
+        <>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+            {/* Ring SVG Inline Ringan (nol library chart eksternal) */}
+            <div className="flex items-center gap-3 shrink-0">
+              <div className="relative w-20 h-20 shrink-0">
+                <svg
+                  viewBox="0 0 80 80"
+                  role="img"
+                  aria-label={`Progres penyelesaian tugas ${analytics.completionPct} persen`}
+                  className="w-full h-full -rotate-90"
+                >
+                  <circle
+                    cx="40"
+                    cy="40"
+                    r={RING_RADIUS}
+                    fill="none"
+                    stroke="var(--border-solid)"
+                    strokeWidth="7"
+                  />
+                  <circle
+                    cx="40"
+                    cy="40"
+                    r={RING_RADIUS}
+                    fill="none"
+                    stroke="var(--accent-royal)"
+                    strokeWidth="7"
+                    strokeLinecap="round"
+                    strokeDasharray={RING_CIRCUMFERENCE}
+                    strokeDashoffset={dashOffset}
+                    style={{
+                      transition: reducedMotion ? 'none' : 'stroke-dashoffset 320ms ease',
+                    }}
+                  />
+                </svg>
+                <span className="absolute inset-0 flex items-center justify-center text-sm font-black text-[var(--text-primary)] tabular-nums">
+                  {analytics.completionPct}%
+                </span>
+              </div>
+
+              <div className="sm:hidden text-xs space-y-0.5">
+                <p className="font-extrabold text-[var(--text-primary)] tabular-nums">
+                  {analytics.completedTasks} / {analytics.totalTasks} selesai
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Progress semester aktif
+                </p>
+              </div>
+            </div>
+
+            <div className="flex-1 min-w-0 grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+              <div className="bg-[var(--surface-1)] border border-[var(--border-widget)] rounded-xl p-2">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[var(--status-success-text)]">
+                  <CheckSquare className="w-3 h-3" />
+                  <span>Selesai</span>
+                </span>
+                <p className="text-sm font-black text-[var(--text-primary)] tabular-nums mt-0.5">
+                  {analytics.completedTasks}
+                </p>
+              </div>
+
+              <div className="bg-[var(--surface-1)] border border-[var(--border-widget)] rounded-xl p-2">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[var(--status-warning-text)]">
+                  <Clock className="w-3 h-3" />
+                  <span>Mendesak</span>
+                </span>
+                <p className="text-sm font-black text-[var(--text-primary)] tabular-nums mt-0.5">
+                  {analytics.urgentTasks}
+                </p>
+              </div>
+
+              <div className="bg-[var(--surface-1)] border border-[var(--border-widget)] rounded-xl p-2">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[var(--accent-royal)]">
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>Mendatang</span>
+                </span>
+                <p className="text-sm font-black text-[var(--text-primary)] tabular-nums mt-0.5">
+                  {analytics.upcomingTasks}
+                </p>
+              </div>
+
+              <div className="bg-[var(--surface-1)] border border-[var(--border-widget)] rounded-xl p-2">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[var(--status-danger-text)]">
+                  <AlertCircle className="w-3 h-3" />
+                  <span>Terlewat</span>
+                </span>
+                <p className="text-sm font-black text-[var(--text-primary)] tabular-nums mt-0.5">
+                  {analytics.overdueTasks}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {analytics.byMatkul.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-[var(--border-widget)]">
+              <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
+                Distribusi per Mata Kuliah
+              </p>
+              <div className="space-y-1.5">
+                {analytics.byMatkul.map((item) => {
+                  const pct =
+                    item.total > 0 ? Math.round((item.done / item.total) * 100) : 0;
+                  return (
+                    <div key={item.matkul} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-bold text-[var(--text-primary)] truncate">
+                          {item.matkul}
+                        </span>
+                        <span className="text-[var(--text-muted)] tabular-nums shrink-0">
+                          {item.done}/{item.total} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="w-full neu-track rounded-full h-1.5">
+                        <div
+                          className="h-1.5 rounded-full bg-[var(--accent-royal)]"
+                          style={{
+                            width: `${pct}%`,
+                            transition: reducedMotion ? 'none' : 'width 260ms ease',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="p-2.5 rounded-lg bg-[var(--surface-1)] border border-[var(--border-widget)] text-[11px] text-[var(--text-secondary)] leading-relaxed">
+            <p className="font-semibold text-[var(--text-primary)]">{analytics.reflectionNote}</p>
+            <p className="mt-1 text-[10px] text-[var(--text-muted)]">
+              Refleksi pribadi berbasis data tugas Anda sendiri — bukan penilaian atau peringkat akademik.
+            </p>
+          </div>
+        </>
+      )}
+    </section>
+  );
+});
+
 const StudentIdCard = memo(function StudentIdCard({
   kodeKelas,
   avatarUrl,
@@ -574,6 +870,7 @@ const StudentIdCard = memo(function StudentIdCard({
   exportingCard,
   exportSuccess,
   copiedField,
+  reducedMotion,
   onPickAvatar,
   onExportPng,
   onCopyText,
@@ -589,35 +886,39 @@ const StudentIdCard = memo(function StudentIdCard({
     };
   }, []);
 
-  const handleCardPointerMove = useCallback((e) => {
-    if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
-    if (
-      typeof window === 'undefined' ||
-      !window.matchMedia?.('(hover: hover) and (pointer: fine)').matches ||
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return;
-    }
+  const handleCardPointerMove = useCallback(
+    (e) => {
+      if (reducedMotion) return;
+      if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+      if (
+        typeof window === 'undefined' ||
+        !window.matchMedia?.('(hover: hover) and (pointer: fine)').matches ||
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ) {
+        return;
+      }
 
-    const clientX = e.clientX;
-    const clientY = e.clientY;
+      const clientX = e.clientX;
+      const clientY = e.clientY;
 
-    if (tiltRafRef.current !== null) return;
-    tiltRafRef.current = window.requestAnimationFrame(() => {
-      tiltRafRef.current = null;
-      const el = cardRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      const px = (clientX - rect.left) / rect.width;
-      const py = (clientY - rect.top) / rect.height;
-      const rotY = Math.max(-6, Math.min(6, (px - 0.5) * 10));
-      const rotX = Math.max(-5, Math.min(5, (0.5 - py) * 9));
-      el.style.transform = `rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`;
-      el.style.setProperty('--holo-x', `${Math.round(px * 100)}%`);
-      el.style.setProperty('--holo-y', `${Math.round(py * 100)}%`);
-    });
-  }, []);
+      if (tiltRafRef.current !== null) return;
+      tiltRafRef.current = window.requestAnimationFrame(() => {
+        tiltRafRef.current = null;
+        const el = cardRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const px = (clientX - rect.left) / rect.width;
+        const py = (clientY - rect.top) / rect.height;
+        const rotY = Math.max(-6, Math.min(6, (px - 0.5) * 10));
+        const rotX = Math.max(-5, Math.min(5, (0.5 - py) * 9));
+        el.style.transform = `rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`;
+        el.style.setProperty('--holo-x', `${Math.round(px * 100)}%`);
+        el.style.setProperty('--holo-y', `${Math.round(py * 100)}%`);
+      });
+    },
+    [reducedMotion]
+  );
 
   const handleCardPointerLeave = useCallback(() => {
     if (tiltRafRef.current !== null) {
@@ -1286,7 +1587,12 @@ function ProfilContent({
   const aktifSmt = Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
   const patchLocalProfile = portalCtx?.patchLocalProfile;
   const navigateToRoute = portalCtx?.navigateToRoute;
-  const mahasiswaMap = portalCtx?.mahasiswaMap || {};
+  const mahasiswaMap = portalCtx?.mahasiswaMap || EMPTY_MAP;
+  const analyticsFlagEnabled = Boolean(
+    typeof portalCtx?.isFiturAktif === 'function'
+      ? portalCtx.isFiturAktif('academic_analytics')
+      : false
+  );
   const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
 
   const normalizedEmail = normalizeEmail(userEmail);
@@ -1328,6 +1634,21 @@ function ProfilContent({
   const [pwaState, setPwaState] = useState(() => readPwaBridgeState());
   const [installingPwa, setInstallingPwa] = useState(false);
 
+  // State Adaptive UI V2.0 & Pengelolaan Cache PWA
+  const [uiPrefs, setUiPrefs] = useState(() => readUiPreferences());
+  const [cacheStats, setCacheStats] = useState({
+    supported: false,
+    version: null,
+    staticCache: null,
+    entryCount: 0,
+    cacheCount: 0,
+  });
+  const [loadingCacheStats, setLoadingCacheStats] = useState(false);
+  const [clearingCache, setClearingCache] = useState(false);
+  const [offlineDraftCount, setOfflineDraftCount] = useState(() =>
+    normalizedEmail ? readOfflineDraftQueue(normalizedEmail).length : 0
+  );
+
   const [activeSubTab, setActiveSubTab] = useState('profil');
   const [profil, setProfil] = useState(() => initialSeed?.profil || null);
   const [loading, setLoading] = useState(() => !initialSeed && isSupabaseConfigured);
@@ -1340,6 +1661,15 @@ function ProfilContent({
     solvedCount: 0,
     likesCount: 0,
   });
+
+  // Personal Academic Analytics (Feature-Flagged academic_analytics — non-kompetitif)
+  const [analyticsData, setAnalyticsData] = useState({
+    tasks: [],
+    doneIds: [],
+    fetchedAt: Date.now(),
+  });
+  const [loadingAnalytics, setLoadingAnalytics] = useState(false);
+
   const [exportingCard, setExportingCard] = useState(false);
   const [exportSuccess, setExportSuccess] = useState(false);
 
@@ -1361,7 +1691,7 @@ function ProfilContent({
   const [copiedField, setCopiedField] = useState('');
   const fileInputRef = useRef(null);
 
-  // State Tab 2: Keamanan
+  // State Tab 3: Keamanan
   const [emailBaru, setEmailBaru] = useState('');
   const [passwordBaru, setPasswordBaru] = useState('');
   const [konfirmasiPassword, setKonfirmasiPassword] = useState('');
@@ -1384,6 +1714,7 @@ function ProfilContent({
   const exportTimerRef = useRef(null);
   const savingProfilRef = useRef(false);
   const uploadingAvatarRef = useRef(false);
+  const clearingCacheRef = useRef(false);
   const otpActionRef = useRef(false);
   const cropSourceUrlRef = useRef('');
 
@@ -1402,7 +1733,12 @@ function ProfilContent({
 
   // Pantau status koneksi online/offline
   useEffect(() => {
-    const onOnline = () => setIsOnline(true);
+    const onOnline = () => {
+      setIsOnline(true);
+      if (normalizedEmail) {
+        setOfflineDraftCount(readOfflineDraftQueue(normalizedEmail).length);
+      }
+    };
     const onOffline = () => setIsOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
@@ -1410,7 +1746,7 @@ function ProfilContent({
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, []);
+  }, [normalizedEmail]);
 
   // Sinkronisasi status instalasi PWA dari bridge App.jsx (tanpa listener ganda)
   useEffect(() => {
@@ -1426,6 +1762,54 @@ function ProfilContent({
     window.addEventListener('sifp013-pwa-state', handlePwaState);
     return () => window.removeEventListener('sifp013-pwa-state', handlePwaState);
   }, []);
+
+  const refreshPwaCacheInfo = useCallback(async () => {
+    if (isMountedRef.current) {
+      setLoadingCacheStats(true);
+      if (normalizedEmail) {
+        setOfflineDraftCount(readOfflineDraftQueue(normalizedEmail).length);
+      }
+    }
+    try {
+      const stats = await getPortalPwaCacheStats();
+      if (isMountedRef.current) {
+        setCacheStats(stats);
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setLoadingCacheStats(false);
+      }
+    }
+  }, [normalizedEmail]);
+
+  useEffect(() => {
+    if (activeSubTab === 'tampilan') {
+      void refreshPwaCacheInfo();
+    }
+  }, [activeSubTab, refreshPwaCacheInfo]);
+
+  const handleUpdateUiPref = useCallback((patch) => {
+    triggerHaptic(8);
+    const next = writeUiPreferences(patch);
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'density')) {
+      writeForumDensity(next.density);
+    }
+    setUiPrefs(next);
+    if (isSupabaseConfigured && typeof navigator !== 'undefined' && navigator.onLine) {
+      supabase.auth.updateUser({ data: { ui_prefs: next } }).catch(() => {});
+    }
+  }, []);
+
+  const handleResetUiPrefs = useCallback(() => {
+    triggerHaptic(8);
+    const reset = writeUiPreferences(DEFAULT_UI_PREFS);
+    writeForumDensity(DEFAULT_UI_PREFS.density);
+    setUiPrefs(reset);
+    if (isSupabaseConfigured && typeof navigator !== 'undefined' && navigator.onLine) {
+      supabase.auth.updateUser({ data: { ui_prefs: reset } }).catch(() => {});
+    }
+    showAlert?.('Preferensi tampilan dikembalikan ke default.', 'info');
+  }, [showAlert]);
 
   const handleInstallPwaClick = useCallback(async () => {
     if (installingPwa) return;
@@ -1453,6 +1837,46 @@ function ProfilContent({
       return next;
     });
   }, []);
+
+  const executeClearStaticCache = useCallback(async () => {
+    if (clearingCacheRef.current) return;
+    clearingCacheRef.current = true;
+    setClearingCache(true);
+    try {
+      const res = await clearPortalStaticPwaCache();
+      await refreshPwaCacheInfo();
+      if (res?.cleared) {
+        triggerHaptic(10);
+        showAlert?.('Cache statis dibersihkan. Halaman offline tetap siap.', 'sukses');
+      } else {
+        showAlert?.('Cache browser tidak dapat dibersihkan.', 'warning');
+      }
+    } catch {
+      showAlert?.('Gagal membersihkan cache statis.', 'error');
+    } finally {
+      clearingCacheRef.current = false;
+      if (isMountedRef.current) setClearingCache(false);
+    }
+  }, [refreshPwaCacheInfo, showAlert]);
+
+  const handleRequestClearStaticCache = useCallback(() => {
+    if (clearingCacheRef.current) return;
+    if (typeof showConfirm === 'function') {
+      showConfirm(
+        'Bersihkan cache aset statis portal di browser ini? Halaman offline minimal tetap dipertahankan.',
+        executeClearStaticCache,
+        {
+          title: 'Bersihkan Cache Statis?',
+          variant: 'warning',
+          confirmText: 'Bersihkan',
+          impactNote: 'Aset statis akan diunduh ulang saat Anda online.',
+          requireAck: false,
+        }
+      );
+    } else {
+      void executeClearStaticCache();
+    }
+  }, [executeClearStaticCache, showConfirm]);
 
   const handleRequestLogout = useCallback(() => {
     if (typeof onLogout !== 'function') return;
@@ -1529,14 +1953,32 @@ function ProfilContent({
       const meta = authUser?.user_metadata || {};
       const uid = authUser?.id || userId || null;
 
+      const remoteUiPrefs = meta?.ui_prefs;
+      if (remoteUiPrefs && typeof remoteUiPrefs === 'object' && !Array.isArray(remoteUiPrefs)) {
+        const normalizedRemote = normalizeUiPreferences(remoteUiPrefs);
+        const localPrefs = readUiPreferences();
+        const isDifferent =
+          normalizedRemote.accent !== localPrefs.accent ||
+          normalizedRemote.fontScale !== localPrefs.fontScale ||
+          normalizedRemote.motion !== localPrefs.motion ||
+          normalizedRemote.density !== localPrefs.density;
+        if (isDifferent) {
+          const applied = writeUiPreferences(normalizedRemote);
+          writeForumDensity(applied.density);
+          if (isMountedRef.current) setUiPrefs(applied);
+        }
+      }
+
       let mhsData = null;
 
       if (!resolvedIsAdmin && uid) {
-        const { data: byUid, error: uidErr } = await supabase
-          .from('mahasiswa')
-          .select(PROFIL_SELECT_COLUMNS)
-          .eq('userId', uid)
-          .maybeSingle();
+        const { data: byUid, error: uidErr } = await withTransientRetry(() =>
+          supabase
+            .from('mahasiswa')
+            .select(PROFIL_SELECT_COLUMNS)
+            .eq('userId', uid)
+            .maybeSingle()
+        );
 
         if (!uidErr && byUid) {
           mhsData = byUid;
@@ -1571,18 +2013,30 @@ function ProfilContent({
     }
   }, [userId, resolvedIsAdmin, cacheKey]);
 
-  // Muat ringkasan kontribusi forum pribadi (non-anonim)
+  // Muat ringkasan kontribusi forum pribadi (non-anonim, dibatasi .limit())
   useEffect(() => {
     if (!isSupabaseConfigured || !normalizedEmail) return undefined;
     let cancelled = false;
 
     Promise.allSettled([
-      supabase
-        .from('forum_threads')
-        .select('id, author_email, author_name, konten, upvotes, solution_comment_id, is_anonymous'),
-      supabase
-        .from('forum_comments')
-        .select('id, thread_id, author_email, author_name, konten, is_solution, agrees, is_anonymous'),
+      withTransientRetry(() =>
+        supabase
+          .from('forum_threads')
+          .select(
+            'id, author_email, author_name, konten, upvotes, solution_comment_id, is_anonymous'
+          )
+          .order('created_at', { ascending: false })
+          .limit(MAX_CONTRIB_THREADS)
+      ),
+      withTransientRetry(() =>
+        supabase
+          .from('forum_comments')
+          .select(
+            'id, thread_id, author_email, author_name, konten, is_solution, agrees, is_anonymous'
+          )
+          .order('created_at', { ascending: false })
+          .limit(MAX_CONTRIB_COMMENTS)
+      ),
     ]).then(([tRes, cRes]) => {
       if (cancelled || !isMountedRef.current) return;
       const threads =
@@ -1590,7 +2044,7 @@ function ProfilContent({
       const comments =
         cRes.status === 'fulfilled' && Array.isArray(cRes.value?.data) ? cRes.value.data : [];
       const { scoreMap } = buildContributorMap(threads, comments, mahasiswaMap);
-      const entry = scoreMap?.[normalizedEmail];
+      const entry = getOwnValue(scoreMap, normalizedEmail);
       if (entry) {
         setContribStats({
           points: Number(entry.points) || 0,
@@ -1607,6 +2061,59 @@ function ProfilContent({
     };
   }, [normalizedEmail, mahasiswaMap]);
 
+  // Muat Personal Academic Analytics hanya bila Feature Flag academic_analytics aktif (nol kueri saat OFF)
+  useEffect(() => {
+    if (!analyticsFlagEnabled || !isSupabaseConfigured || !userId) {
+      setLoadingAnalytics(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setLoadingAnalytics(true);
+
+    Promise.allSettled([
+      withTransientRetry(() =>
+        supabase
+          .from('tugas_kuliah')
+          .select('id, semester, matkul, judul, deadline, kategori')
+          .eq('semester', aktifSmt)
+          .limit(MAX_ANALYTICS_TASKS)
+      ),
+      withTransientRetry(() =>
+        supabase
+          .from('tugas_mahasiswa')
+          .select('user_id, done_ids, updated_at')
+          .eq('user_id', userId)
+          .maybeSingle()
+      ),
+    ])
+      .then(([tugasRes, doneRes]) => {
+        if (cancelled || !isMountedRef.current) return;
+        const taskRows =
+          tugasRes.status === 'fulfilled' && Array.isArray(tugasRes.value?.data)
+            ? tugasRes.value.data
+            : [];
+        const rawDoneIds =
+          doneRes.status === 'fulfilled' && Array.isArray(doneRes.value?.data?.done_ids)
+            ? doneRes.value.data.done_ids
+            : [];
+        setAnalyticsData({
+          tasks: taskRows,
+          doneIds: rawDoneIds,
+          fetchedAt: Date.now(),
+        });
+      })
+      .finally(() => {
+        if (!cancelled && isMountedRef.current) {
+          setLoadingAnalytics(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [analyticsFlagEnabled, userId, aktifSmt]);
+
   useEffect(() => {
     fetchProfil();
 
@@ -1621,16 +2128,34 @@ function ProfilContent({
         }
       } else if (e.key === HAPTIC_PREF_STORAGE_KEY && isMountedRef.current) {
         setHapticEnabled(readHapticPreference());
+      } else if (
+        (e.key === UI_PREFS_STORAGE_KEY || e.key === FORUM_DENSITY_STORAGE_KEY) &&
+        isMountedRef.current
+      ) {
+        setUiPrefs(readUiPreferences());
+      } else if (
+        e.key &&
+        e.key.startsWith(OFFLINE_QUEUE_STORAGE_PREFIX) &&
+        normalizedEmail &&
+        isMountedRef.current
+      ) {
+        setOfflineDraftCount(readOfflineDraftQueue(normalizedEmail).length);
       }
     };
 
     const unsubAnggotaEvent = onPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED, fetchProfil);
+    const unsubUiPrefs = onPortalEvent(PORTAL_EVENTS.UI_PREFS_UPDATED, (detail) => {
+      if (isMountedRef.current && detail) {
+        setUiPrefs(normalizeUiPreferences(detail));
+      }
+    });
     window.addEventListener('storage', handleStorageSync);
     return () => {
       unsubAnggotaEvent();
+      unsubUiPrefs();
       window.removeEventListener('storage', handleStorageSync);
     };
-  }, [fetchProfil, cacheKey]);
+  }, [fetchProfil, cacheKey, normalizedEmail]);
 
   useEffect(() => {
     const syncOtpTimer = () => {
@@ -1963,6 +2488,16 @@ function ProfilContent({
     [passwordBaru, profil?.nim, profil?.username, normalizedEmail]
   );
 
+  const computedAnalytics = useMemo(
+    () =>
+      computePersonalTaskAnalytics(
+        analyticsData.tasks,
+        analyticsData.doneIds,
+        analyticsData.fetchedAt
+      ),
+    [analyticsData]
+  );
+
   const triggerSendOtp = async () => {
     if (otpActionRef.current) return;
     if (!isOnline) {
@@ -2138,8 +2673,8 @@ function ProfilContent({
       }
 
       if (isPassChanged) {
+        // Memicu wipe localStorage privat, antrean draf offline, App Badge & cache privat SW
         clearPortalSensitiveStorage();
-        clearSwAndBadgeSafe();
 
         const logoutMsg = `Sandi diperbarui. Masuk ulang.${emailNotice}`;
         if (onPasswordChanged) {
@@ -2203,6 +2738,12 @@ function ProfilContent({
     passwordBaru.trim() !== konfirmasiPassword.trim();
   const isOtpLocked = otpAttempts >= MAX_OTP_ATTEMPTS;
   const progress = getContributorProgress(contribStats.points);
+  const isReducedMotion = uiPrefs.motion === 'reduced';
+  const isDefaultUiPrefs =
+    uiPrefs.accent === DEFAULT_UI_PREFS.accent &&
+    uiPrefs.fontScale === DEFAULT_UI_PREFS.fontScale &&
+    uiPrefs.motion === DEFAULT_UI_PREFS.motion &&
+    uiPrefs.density === DEFAULT_UI_PREFS.density;
 
   const syncStatusMeta = !isOnline
     ? {
@@ -2304,34 +2845,48 @@ function ProfilContent({
               </div>
             </div>
 
-            <div className="segmented-control grid grid-cols-2 w-full sm:w-auto" role="tablist">
+            <div className="segmented-control grid grid-cols-3 w-full sm:w-auto" role="tablist">
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeSubTab === 'profil'}
                 onClick={() => handleSwitchTab('profil')}
-                className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                className={`min-h-[40px] px-2.5 sm:px-3.5 py-2 rounded-lg text-[11px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
                   activeSubTab === 'profil'
                     ? 'bg-[var(--accent-royal)] text-white glow-density-active'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <User className="w-3.5 h-3.5" />
-                <span>Profil</span>
+                <User className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Profil</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeSubTab === 'tampilan'}
+                onClick={() => handleSwitchTab('tampilan')}
+                className={`min-h-[40px] px-2.5 sm:px-3.5 py-2 rounded-lg text-[11px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
+                  activeSubTab === 'tampilan'
+                    ? 'bg-[var(--accent-royal)] text-white glow-density-active'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Palette className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Tampilan</span>
               </button>
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeSubTab === 'pengaturan'}
                 onClick={() => handleSwitchTab('pengaturan')}
-                className={`min-h-[40px] px-4 py-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                className={`min-h-[40px] px-2.5 sm:px-3.5 py-2 rounded-lg text-[11px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
                   activeSubTab === 'pengaturan'
                     ? 'bg-[var(--accent-royal)] text-white glow-density-active'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <Shield className="w-3.5 h-3.5" />
-                <span>Keamanan</span>
+                <Shield className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Keamanan</span>
               </button>
             </div>
           </div>
@@ -2361,12 +2916,23 @@ function ProfilContent({
                 exportingCard={exportingCard}
                 exportSuccess={exportSuccess}
                 copiedField={copiedField}
+                reducedMotion={isReducedMotion}
                 onPickAvatar={handleTriggerPickAvatar}
                 onExportPng={handleExportCardPng}
                 onCopyText={handleCopyText}
               />
 
-              {/* Ringkasan Kontribusi Forum Pribadi + Strip Statistik Horizontal 1 Baris (flex divide-x) */}
+              {/* Personal Academic Analytics — Di Balik Feature Flag academic_analytics (default OFF) */}
+              {analyticsFlagEnabled && (
+                <PersonalAcademicAnalyticsCard
+                  semester={aktifSmt}
+                  loading={loadingAnalytics}
+                  analytics={computedAnalytics}
+                  reducedMotion={isReducedMotion}
+                />
+              )}
+
+              {/* Ringkasan Kontribusi Forum Pribadi (non-anonim) + Strip Statistik Horizontal 1 Baris */}
               <div className="surface-sub p-4 rounded-xl space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <ContributorBadge
@@ -2596,10 +3162,203 @@ function ProfilContent({
             </form>
           )}
 
-          {/* TAB 2: KEAMANAN & PREFERENSI */}
-          {activeSubTab === 'pengaturan' && (
-            <div className="space-y-5 animate-fade-in">
-              {/* Baris Status & Instalasi Aplikasi PWA (terhubung ke state terpusat App.jsx) */}
+          {/* TAB 2: TAMPILAN (Adaptive UI & Personalization V2.0 + PWA 2.0 Cache Management) */}
+          {activeSubTab === 'tampilan' && (
+            <div className="space-y-4 animate-fade-in">
+              {/* Pilihan Warna Aksen (WCAG 2.2 AA+, label teks + swatch) */}
+              <div className="surface-sub p-4 rounded-xl space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Palette className="w-4 h-4 text-[var(--accent-royal)]" />
+                    <span className="text-xs font-extrabold text-[var(--text-primary)]">
+                      Warna Aksen
+                    </span>
+                  </div>
+                  {!isDefaultUiPrefs && (
+                    <button
+                      type="button"
+                      onClick={handleResetUiPrefs}
+                      className="text-[11px] font-bold text-[var(--accent-royal)] hover:underline cursor-pointer"
+                    >
+                      Reset Default
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Pilih warna aksen"
+                  className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+                >
+                  {ACCENT_OPTIONS.map((opt) => {
+                    const active = uiPrefs.accent === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => handleUpdateUiPref({ accent: opt.id })}
+                        className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-2 transition-colors duration-150 cursor-pointer ${
+                          active
+                            ? 'bg-[var(--accent-royal-soft)] text-[var(--accent-royal)] border-[var(--accent-royal)] ring-1 ring-[var(--accent-royal)]'
+                            : 'bg-[var(--surface-1)] text-[var(--text-secondary)] border-[var(--border-widget)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`w-3.5 h-3.5 rounded-full shrink-0 ${opt.swatchCls}`}
+                        />
+                        <span>{opt.label}</span>
+                        {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Ukuran Teks, Animasi & Kepadatan */}
+              <div className="surface-sub p-4 rounded-xl space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Type className="w-4 h-4 text-[var(--accent-cyan)]" />
+                    <div>
+                      <span className="text-xs font-extrabold text-[var(--text-primary)] block">
+                        Ukuran Teks
+                      </span>
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        Nyaman dibaca di layar kecil
+                      </span>
+                    </div>
+                  </div>
+                  <div className="segmented-control grid grid-cols-2 w-full sm:w-48" role="group">
+                    {FONT_SCALE_OPTIONS.map((opt) => {
+                      const active = uiPrefs.fontScale === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleUpdateUiPref({ fontScale: opt.id })}
+                          className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-colors duration-150 cursor-pointer ${
+                            active
+                              ? 'bg-[var(--accent-royal)] text-white'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {opt.label} ({opt.desc})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-[var(--border-widget)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <SlidersHorizontal className="w-4 h-4 text-[var(--accent-indigo)]" />
+                    <div>
+                      <span className="text-xs font-extrabold text-[var(--text-primary)] block">
+                        Animasi &amp; Transisi
+                      </span>
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        Hemat daya &amp; ramah sensitivitas gerak
+                      </span>
+                    </div>
+                  </div>
+                  <div className="segmented-control grid grid-cols-2 w-full sm:w-56" role="group">
+                    {MOTION_OPTIONS.map((opt) => {
+                      const active = uiPrefs.motion === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleUpdateUiPref({ motion: opt.id })}
+                          className={`min-h-[38px] px-2 py-1.5 rounded-lg text-[11px] font-extrabold transition-colors duration-150 cursor-pointer ${
+                            active
+                              ? 'bg-[var(--accent-royal)] text-white'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-[var(--border-widget)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <LayoutGrid className="w-4 h-4 text-[var(--accent-cyan)]" />
+                    <div>
+                      <span className="text-xs font-extrabold text-[var(--text-primary)] block">
+                        Kepadatan Daftar &amp; Forum
+                      </span>
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        Sinkron otomatis dengan Forum
+                      </span>
+                    </div>
+                  </div>
+                  <div className="segmented-control grid grid-cols-2 w-full sm:w-48" role="group">
+                    {DENSITY_OPTIONS.map((opt) => {
+                      const active = uiPrefs.density === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleUpdateUiPref({ density: opt.id })}
+                          className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-colors duration-150 cursor-pointer ${
+                            active
+                              ? 'bg-[var(--accent-royal)] text-white'
+                              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Haptik */}
+              <div className="surface-sub p-4 rounded-xl flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-9 h-9 rounded-xl badge-info flex items-center justify-center shrink-0">
+                    <Vibrate className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <span className="text-xs font-extrabold text-[var(--text-primary)] block">
+                      Haptik
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)] block">
+                      Getaran ringan saat aksi
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={hapticEnabled}
+                  aria-label="Aktifkan atau matikan umpan balik haptik"
+                  onClick={handleToggleHaptic}
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${
+                    hapticEnabled
+                      ? 'bg-[var(--accent-royal)] border-[var(--accent-royal)]'
+                      : 'bg-[var(--bg-muted)] border-[var(--border-strong)]'
+                  }`}
+                >
+                  <span
+                    key={hapticEnabled ? 'haptic-on' : 'haptic-off'}
+                    aria-hidden="true"
+                    style={{ '--toggle-x': hapticEnabled ? '1.5rem' : '0.25rem' }}
+                    className="toggle-squash-thumb toggle-squash-active inline-block h-5 w-5 rounded-full bg-white shadow"
+                  />
+                </button>
+              </div>
+
+              {/* Status & Instalasi Aplikasi PWA */}
               <div className="surface-sub p-4 rounded-xl space-y-2.5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -2653,42 +3412,84 @@ function ProfilContent({
                 )}
               </div>
 
-              <div className="surface-sub p-4 rounded-xl flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-9 h-9 rounded-xl badge-info flex items-center justify-center shrink-0">
-                    <Vibrate className="w-4 h-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <span className="text-xs font-extrabold text-[var(--text-primary)] block">
-                      Haptik
+              {/* Pengelolaan Cache PWA 2.0 & Status Antrean Offline */}
+              <div className="surface-sub p-4 rounded-xl space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <HardDrive className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
+                    <span className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+                      Cache &amp; Penyimpanan Lokal
                     </span>
-                    <span className="text-[11px] text-[var(--text-muted)] block">
-                      Getaran saat aksi
+                  </div>
+                  <button
+                    type="button"
+                    disabled={loadingCacheStats}
+                    onClick={refreshPwaCacheInfo}
+                    aria-label="Segarkan status cache"
+                    className="w-9 h-9 rounded-full bg-[var(--surface-1)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 cursor-pointer shrink-0 disabled:opacity-50"
+                  >
+                    <RefreshCcw
+                      className={`w-3.5 h-3.5 ${loadingCacheStats ? 'animate-spin' : ''}`}
+                    />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                  <div className="bg-[var(--surface-1)] border border-[var(--border-widget)] rounded-xl p-2.5">
+                    <span className="text-[10px] font-bold text-[var(--text-muted)] block">
+                      Versi Rilis / SW
+                    </span>
+                    <span className="font-mono font-extrabold text-[var(--text-primary)] tabular-nums block mt-0.5 truncate">
+                      {PORTAL_RELEASE_META.version}
+                      {cacheStats.version ? ` · ${cacheStats.version}` : ''}
+                    </span>
+                  </div>
+
+                  <div className="bg-[var(--surface-1)] border border-[var(--border-widget)] rounded-xl p-2.5">
+                    <span className="text-[10px] font-bold text-[var(--text-muted)] block">
+                      Aset Statis Tersimpan
+                    </span>
+                    <span className="font-mono font-extrabold text-[var(--text-primary)] tabular-nums block mt-0.5">
+                      {loadingCacheStats ? '...' : `${cacheStats.entryCount} entri`}
+                    </span>
+                  </div>
+
+                  <div className="bg-[var(--surface-1)] border border-[var(--border-widget)] rounded-xl p-2.5">
+                    <span className="text-[10px] font-bold text-[var(--text-muted)] block inline-flex items-center gap-1">
+                      <Database className="w-3 h-3 text-[var(--accent-indigo)]" />
+                      <span>Antrean Draf Offline</span>
+                    </span>
+                    <span className="font-mono font-extrabold text-[var(--text-primary)] tabular-nums block mt-0.5">
+                      {offlineDraftCount} item
                     </span>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={hapticEnabled}
-                  aria-label="Aktifkan atau matikan umpan balik haptik"
-                  onClick={handleToggleHaptic}
-                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)] ${
-                    hapticEnabled
-                      ? 'bg-[var(--accent-royal)] border-[var(--accent-royal)]'
-                      : 'bg-[var(--bg-muted)] border-[var(--border-strong)]'
-                  }`}
-                >
-                  <span
-                    key={hapticEnabled ? 'haptic-on' : 'haptic-off'}
-                    aria-hidden="true"
-                    style={{ '--toggle-x': hapticEnabled ? '1.5rem' : '0.25rem' }}
-                    className="toggle-squash-thumb toggle-squash-active inline-block h-5 w-5 rounded-full bg-white shadow"
-                  />
-                </button>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+                  <p className="text-[10.5px] text-[var(--text-muted)] leading-relaxed">
+                    Data akun, forum, dan API tidak di-cache di Service Worker. Cache privat dihapus otomatis saat logout.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={clearingCache || !cacheStats.supported}
+                    onClick={handleRequestClearStaticCache}
+                    className="btn-ghost min-h-[40px] px-3.5 py-2 text-xs shrink-0"
+                  >
+                    {clearingCache ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5 text-[var(--status-warning-text)]" />
+                    )}
+                    <span>{clearingCache ? 'Membersihkan...' : 'Bersihkan Cache'}</span>
+                  </button>
+                </div>
               </div>
+            </div>
+          )}
 
+          {/* TAB 3: KEAMANAN */}
+          {activeSubTab === 'pengaturan' && (
+            <div className="space-y-5 animate-fade-in">
               <div className="surface-sub p-4 rounded-xl flex items-center justify-between gap-3 text-sm">
                 <div className="min-w-0">
                   <span className="text-[11px] text-[var(--text-muted)] flex items-center gap-1 font-bold">

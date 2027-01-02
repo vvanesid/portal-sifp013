@@ -50,6 +50,7 @@ import {
   Trash2,
   Unlink,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 
@@ -183,6 +184,9 @@ export default function AdminMahasiswa({
 
   const [initialCache] = useState(() => readMahasiswaCache());
 
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [activeTab, setActiveTab] = useState(resolvedInitialTab);
   const [mahasiswaList, setMahasiswaList] = useState(
     () => initialCache?.mahasiswaList || []
@@ -229,6 +233,7 @@ export default function AdminMahasiswa({
   // Form Pengaturan Semester, Periode & Holiday Override
   const [newSemesterInput, setNewSemesterInput] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
+  const [periodeDirty, setPeriodeDirty] = useState(false);
   const [periodeDraft, setPeriodeDraft] = useState(() => {
     const p = semesterConfig.periode[String(semesterConfig.aktif)] || {};
     return {
@@ -250,6 +255,7 @@ export default function AdminMahasiswa({
   const codeCopyTimerRef = useRef(null);
   const resetPwdLimiterRef = useRef(createActionRateLimiter(3000));
   const semesterConfigRef = useRef(semesterConfig);
+  const lastDraftSmtRef = useRef(semesterConfig.aktif);
 
   const hasUnsavedChanges = Boolean(
     String(noUrut).trim() ||
@@ -259,6 +265,7 @@ export default function AdminMahasiswa({
       String(newSemesterInput).trim() ||
       holidayDateInput.trim() ||
       holidayNoteInput.trim() ||
+      periodeDirty ||
       editingId
   );
 
@@ -310,16 +317,37 @@ export default function AdminMahasiswa({
   }, []);
 
   useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  useEffect(() => {
     semesterConfigRef.current = semesterConfig;
-    const p = semesterConfig.periode[String(semesterConfig.aktif)] || {};
-    setPeriodeDraft({
-      mulai: p.mulai || '',
-      selesai: p.selesai || '',
-      mulai_berikutnya: p.mulai_berikutnya || '',
-      mode_override: p.mode_override || 'auto',
-      pesan_libur: p.pesan_libur || '',
-    });
-  }, [semesterConfig]);
+    const smtChanged = Number(lastDraftSmtRef.current) !== Number(semesterConfig.aktif);
+    if (smtChanged || !periodeDirty) {
+      lastDraftSmtRef.current = semesterConfig.aktif;
+      if (smtChanged) setPeriodeDirty(false);
+      const p = semesterConfig.periode[String(semesterConfig.aktif)] || {};
+      setPeriodeDraft({
+        mulai: p.mulai || '',
+        selesai: p.selesai || '',
+        mulai_berikutnya: p.mulai_berikutnya || '',
+        mode_override: p.mode_override || 'auto',
+        pesan_libur: p.pesan_libur || '',
+      });
+    }
+  }, [semesterConfig, periodeDirty]);
+
+  const updatePeriodeDraft = useCallback((patch) => {
+    setPeriodeDirty(true);
+    setPeriodeDraft((prev) => ({ ...prev, ...patch }));
+  }, []);
 
   const broadcastRosterSync = useCallback(() => {
     removeStorageKey(ROSTER_CACHE_KEY);
@@ -464,6 +492,10 @@ export default function AdminMahasiswa({
     if (!canManageRoster || !item?.id || generatingCodeId === item.id || !isSupabaseConfigured) {
       return;
     }
+    if (!isOnline) {
+      showAlert?.('Offline. Buat kode saat koneksi aktif.', 'warning');
+      return;
+    }
 
     setGeneratingCodeId(item.id);
     try {
@@ -528,6 +560,10 @@ export default function AdminMahasiswa({
   const handleTambah = async (e) => {
     e.preventDefault();
     if (!canManageRoster || savingRef.current || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan mahasiswa saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanNim = normalizeNim(nim);
     const cleanNama = sanitizeSingle(nama, MAX_NAMA_LEN);
@@ -579,9 +615,16 @@ export default function AdminMahasiswa({
         throw error || { code: '42501' };
       }
 
-      await supabase
-        .rpc('admin_generate_activation_code', { p_mahasiswa_id: nextId })
-        .catch(() => {});
+      let codeGenerated = false;
+      try {
+        const { data: rpcData, error: rpcErr } = await supabase.rpc(
+          'admin_generate_activation_code',
+          { p_mahasiswa_id: nextId }
+        );
+        codeGenerated = Boolean(!rpcErr && rpcData?.success && rpcData?.kode_aktivasi);
+      } catch {
+        codeGenerated = false;
+      }
 
       if (isMountedRef.current) {
         setNoUrut('');
@@ -591,7 +634,15 @@ export default function AdminMahasiswa({
       }
       await fetchAll();
       broadcastRosterSync();
-      showAlert?.(`${cleanNama} ditambahkan beserta kode aktivasi.`, 'sukses');
+
+      if (codeGenerated) {
+        showAlert?.(`${cleanNama} ditambahkan beserta kode aktivasi.`, 'sukses');
+      } else {
+        showAlert?.(
+          `${cleanNama} ditambahkan, tetapi kode aktivasi belum dibuat. Klik "Buat Kode".`,
+          'warning'
+        );
+      }
     } catch (err) {
       showAlert?.(mapSupabaseError(err, 'Gagal menambahkan mahasiswa.'), 'error');
     } finally {
@@ -614,6 +665,10 @@ export default function AdminMahasiswa({
 
   const handleSimpanEdit = async (id) => {
     if (!canManageRoster || savingEditRef.current || !editDraft || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan perubahan saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanNim = normalizeNim(editDraft.nim);
     const cleanNama = sanitizeSingle(editDraft.nama, MAX_NAMA_LEN);
@@ -682,6 +737,10 @@ export default function AdminMahasiswa({
 
   const handleHapus = (item) => {
     if (!isAdmin || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Hapus mahasiswa saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       `Hapus ${item.nama} (${item.nim}) dari direktori kelas?`,
       async () => {
@@ -722,6 +781,10 @@ export default function AdminMahasiswa({
   // ==================== AKUN LOGIN: RESET SANDI & UNLINK ====================
   const handleSendPasswordReset = async (item) => {
     if (!canManageRoster || !item?.email || busyAkunId === item.id || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Kirim reset sandi saat koneksi aktif.', 'warning');
+      return;
+    }
     const safeRedirectUrl = getSafeAuthRedirectUrl('/#reset-password');
     if (!isAuthOriginTrusted || !safeRedirectUrl) {
       showAlert?.('Domain tidak resmi. Reset sandi diblokir.', 'error');
@@ -759,6 +822,10 @@ export default function AdminMahasiswa({
 
   const handleUnlinkAkun = (item) => {
     if (!canManageRoster || !item?.userId || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Unlink akun saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       `Putuskan tautan akun login milik ${item.nama}? Sistem otomatis membuat Kode Aktivasi baru agar mahasiswa dapat klaim ulang.`,
       async () => {
@@ -813,6 +880,10 @@ export default function AdminMahasiswa({
   // ==================== PENGATURAN SEMESTER, PERIODE & HOLIDAY OVERRIDE ====================
   const saveFullSemesterConfig = async (nextConfigInput, successMsg) => {
     if (!isAdmin || savingSettings || !isSupabaseConfigured) return false;
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan pengaturan saat koneksi aktif.', 'warning');
+      return false;
+    }
     const normalized = normalizeSemesterJadwalConfig(nextConfigInput);
 
     setSavingSettings(true);
@@ -893,24 +964,36 @@ export default function AdminMahasiswa({
 
   const handleSavePeriodeSemester = async (e) => {
     e.preventDefault();
+    const cleanMulai = ISO_DATE_ONLY_RE.test(periodeDraft.mulai) ? periodeDraft.mulai : '';
+    const cleanSelesai = ISO_DATE_ONLY_RE.test(periodeDraft.selesai) ? periodeDraft.selesai : '';
+    const cleanNext = ISO_DATE_ONLY_RE.test(periodeDraft.mulai_berikutnya)
+      ? periodeDraft.mulai_berikutnya
+      : '';
+
+    if (cleanMulai && cleanSelesai && cleanSelesai < cleanMulai) {
+      showAlert?.('Tanggal akhir semester tidak boleh sebelum tanggal mulai.', 'error');
+      return;
+    }
+
     const nextPeriode = {
       ...semesterConfig.periode,
       [String(aktifSmt)]: {
-        mulai: ISO_DATE_ONLY_RE.test(periodeDraft.mulai) ? periodeDraft.mulai : '',
-        selesai: ISO_DATE_ONLY_RE.test(periodeDraft.selesai) ? periodeDraft.selesai : '',
-        mulai_berikutnya: ISO_DATE_ONLY_RE.test(periodeDraft.mulai_berikutnya)
-          ? periodeDraft.mulai_berikutnya
-          : '',
+        mulai: cleanMulai,
+        selesai: cleanSelesai,
+        mulai_berikutnya: cleanNext,
         mode_override: ['auto', 'active', 'holiday'].includes(periodeDraft.mode_override)
           ? periodeDraft.mode_override
           : 'auto',
         pesan_libur: sanitizeSingle(periodeDraft.pesan_libur, 140),
       },
     };
-    await saveFullSemesterConfig(
+    const ok = await saveFullSemesterConfig(
       { ...semesterConfig, periode: nextPeriode },
       `Periode Semester ${aktifSmt} disimpan.`
     );
+    if (ok && isMountedRef.current) {
+      setPeriodeDirty(false);
+    }
   };
 
   const handleAddHoliday = async (e) => {
@@ -1065,6 +1148,17 @@ export default function AdminMahasiswa({
         </span>
       </div>
 
+      {!isOnline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="badge-warning px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2"
+        >
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>Offline. Perubahan data mahasiswa &amp; semester menunggu koneksi aktif.</span>
+        </div>
+      )}
+
       {/* ==================== TAB 1 & 2: DATA MAHASISWA & VERIFIKASI KODE ==================== */}
       {(activeTab === 'mhs' || activeTab === 'akun') && (
         <div className="space-y-5">
@@ -1138,7 +1232,7 @@ export default function AdminMahasiswa({
 
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || !isOnline}
                 className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
               >
                 {saving ? (
@@ -1336,7 +1430,7 @@ export default function AdminMahasiswa({
                                 {item.email && (
                                   <button
                                     type="button"
-                                    disabled={isBusy}
+                                    disabled={isBusy || !isOnline}
                                     onClick={() => handleSendPasswordReset(item)}
                                     className="badge-warning active:scale-95 text-xs font-bold px-3 py-2 rounded-xl transition-transform duration-150 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                   >
@@ -1350,7 +1444,7 @@ export default function AdminMahasiswa({
                                 )}
                                 <button
                                   type="button"
-                                  disabled={isBusy}
+                                  disabled={isBusy || !isOnline}
                                   onClick={() => handleUnlinkAkun(item)}
                                   className="badge-danger active:scale-95 text-xs font-bold px-3 py-2 rounded-xl transition-transform duration-150 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                 >
@@ -1383,7 +1477,7 @@ export default function AdminMahasiswa({
 
                                 <button
                                   type="button"
-                                  disabled={isGenerating}
+                                  disabled={isGenerating || !isOnline}
                                   onClick={() => handleGenerateActivationCode(item)}
                                   className="badge-warning active:scale-95 text-xs font-bold px-3 py-2 rounded-xl transition-transform duration-150 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                 >
@@ -1421,7 +1515,7 @@ export default function AdminMahasiswa({
                               {!hasAccount && !activeCode && canManageRoster && (
                                 <button
                                   type="button"
-                                  disabled={isGenerating}
+                                  disabled={isGenerating || !isOnline}
                                   onClick={() => handleGenerateActivationCode(item)}
                                   className="badge-royal active:scale-95 text-xs font-bold px-2.5 h-9 rounded-xl transition-transform duration-150 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                 >
@@ -1449,10 +1543,11 @@ export default function AdminMahasiswa({
                               {isAdmin && (
                                 <button
                                   type="button"
+                                  disabled={!isOnline}
                                   onClick={() => handleHapus(item)}
                                   title="Hapus mahasiswa"
                                   aria-label={`Hapus ${item.nama}`}
-                                  className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer"
+                                  className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer disabled:opacity-50"
                                 >
                                   <Trash2 className="w-4 h-4" />
                                 </button>
@@ -1565,7 +1660,7 @@ export default function AdminMahasiswa({
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            disabled={savingEdit}
+                            disabled={savingEdit || !isOnline}
                             onClick={() => handleSimpanEdit(item.id)}
                             className="btn-success text-xs px-3.5 py-1.5"
                           >
@@ -1630,7 +1725,7 @@ export default function AdminMahasiswa({
                   >
                     <button
                       type="button"
-                      disabled={savingSettings || isActive}
+                      disabled={savingSettings || isActive || !isOnline}
                       onClick={() =>
                         saveFullSemesterConfig(
                           { ...semesterConfig, aktif: smt },
@@ -1646,10 +1741,10 @@ export default function AdminMahasiswa({
                     {!isActive && daftarSemester.length > 1 && (
                       <button
                         type="button"
-                        disabled={savingSettings}
+                        disabled={savingSettings || !isOnline}
                         onClick={() => handleRemoveSemester(smt)}
                         aria-label={`Hapus Semester ${smt}`}
-                        className="w-6 h-6 rounded-full hover:bg-[var(--status-danger-bg)] text-[var(--text-muted)] hover:text-[var(--status-danger-text)] flex items-center justify-center transition-colors duration-150 cursor-pointer"
+                        className="w-6 h-6 rounded-full hover:bg-[var(--status-danger-bg)] text-[var(--text-muted)] hover:text-[var(--status-danger-text)] flex items-center justify-center transition-colors duration-150 cursor-pointer disabled:opacity-50"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -1672,7 +1767,7 @@ export default function AdminMahasiswa({
               />
               <button
                 type="submit"
-                disabled={savingSettings || !newSemesterInput}
+                disabled={savingSettings || !newSemesterInput || !isOnline}
                 className="btn-success tactile-btn px-4 py-2 text-xs font-extrabold"
               >
                 {savingSettings ? (
@@ -1712,7 +1807,7 @@ export default function AdminMahasiswa({
                 <input
                   type="date"
                   value={periodeDraft.mulai}
-                  onChange={(e) => setPeriodeDraft((p) => ({ ...p, mulai: e.target.value }))}
+                  onChange={(e) => updatePeriodeDraft({ mulai: e.target.value })}
                   className={inputCls}
                 />
               </div>
@@ -1722,8 +1817,9 @@ export default function AdminMahasiswa({
                 </label>
                 <input
                   type="date"
+                  min={periodeDraft.mulai || undefined}
                   value={periodeDraft.selesai}
-                  onChange={(e) => setPeriodeDraft((p) => ({ ...p, selesai: e.target.value }))}
+                  onChange={(e) => updatePeriodeDraft({ selesai: e.target.value })}
                   className={inputCls}
                 />
               </div>
@@ -1734,9 +1830,7 @@ export default function AdminMahasiswa({
                 <input
                   type="date"
                   value={periodeDraft.mulai_berikutnya}
-                  onChange={(e) =>
-                    setPeriodeDraft((p) => ({ ...p, mulai_berikutnya: e.target.value }))
-                  }
+                  onChange={(e) => updatePeriodeDraft({ mulai_berikutnya: e.target.value })}
                   className={inputCls}
                 />
               </div>
@@ -1746,9 +1840,7 @@ export default function AdminMahasiswa({
                 </label>
                 <select
                   value={periodeDraft.mode_override}
-                  onChange={(e) =>
-                    setPeriodeDraft((p) => ({ ...p, mode_override: e.target.value }))
-                  }
+                  onChange={(e) => updatePeriodeDraft({ mode_override: e.target.value })}
                   className={`${inputCls} font-bold`}
                 >
                   <option value="auto">Otomatis (Sesuai Tanggal)</option>
@@ -1764,9 +1856,7 @@ export default function AdminMahasiswa({
                   type="text"
                   maxLength={140}
                   value={periodeDraft.pesan_libur}
-                  onChange={(e) =>
-                    setPeriodeDraft((p) => ({ ...p, pesan_libur: e.target.value }))
-                  }
+                  onChange={(e) => updatePeriodeDraft({ pesan_libur: e.target.value })}
                   placeholder={`Masa Libur Semester ${aktifSmt}`}
                   className={inputCls}
                 />
@@ -1775,7 +1865,7 @@ export default function AdminMahasiswa({
 
             <button
               type="submit"
-              disabled={savingSettings}
+              disabled={savingSettings || !isOnline}
               className="btn-primary tactile-btn px-4 py-2 text-xs font-extrabold"
             >
               {savingSettings ? (
@@ -1822,7 +1912,7 @@ export default function AdminMahasiswa({
               />
               <button
                 type="submit"
-                disabled={savingSettings || !holidayDateInput}
+                disabled={savingSettings || !holidayDateInput || !isOnline}
                 className="btn-success tactile-btn px-4 py-2 text-xs font-extrabold"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -1845,10 +1935,10 @@ export default function AdminMahasiswa({
                     </div>
                     <button
                       type="button"
-                      disabled={savingSettings}
+                      disabled={savingSettings || !isOnline}
                       onClick={() => handleRemoveHoliday(h.tanggal)}
                       aria-label={`Hapus libur ${h.tanggal}`}
-                      className="badge-danger w-8 h-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
+                      className="badge-danger w-8 h-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

@@ -2,7 +2,11 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App.jsx';
-import { PORTAL_IDENTITY } from './utils/portalUtils';
+import {
+  PORTAL_IDENTITY,
+  applyUiPreferencesToDocument,
+  readUiPreferences,
+} from './utils/portalUtils';
 
 const CSS_RELOAD_FLAG = 'sifp013_css_reload_v2';
 const SW_RELOAD_FLAG = 'sifp013_sw_reload_v1';
@@ -15,7 +19,7 @@ function stripRecoveryQueryParam() {
     if (url.searchParams.has('_r')) {
       url.searchParams.delete('_r');
       const cleanPath = `${url.pathname}${url.search}${url.hash}`;
-      window.history.replaceState(null, '', cleanPath);
+      window.history.replaceState(window.history.state ?? null, '', cleanPath);
     }
   } catch {
     // Abaikan jika browser membatasi history API
@@ -79,13 +83,31 @@ async function registerPortalServiceWorker() {
       const controller = navigator.serviceWorker.controller || activeRegistration?.active;
       if (controller && typeof controller.postMessage === 'function') {
         await new Promise((resolve) => {
-          const channel = new MessageChannel();
-          const timer = window.setTimeout(resolve, 800);
-          channel.port1.onmessage = () => {
-            window.clearTimeout(timer);
+          let settled = false;
+          const channel = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null;
+          let timer = null;
+
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            if (timer !== null) window.clearTimeout(timer);
+            try {
+              channel?.port1?.close();
+            } catch {
+              // Abaikan error penutupan port
+            }
             resolve();
           };
-          controller.postMessage({ type: 'CLEAR_USER_CACHES' }, [channel.port2]);
+
+          timer = window.setTimeout(finish, 800);
+
+          if (channel) {
+            channel.port1.onmessage = finish;
+            controller.postMessage({ type: 'CLEAR_USER_CACHES' }, [channel.port2]);
+          } else {
+            controller.postMessage({ type: 'CLEAR_USER_CACHES' });
+            finish();
+          }
         });
       }
     } catch {
@@ -97,6 +119,11 @@ async function registerPortalServiceWorker() {
     const waiting = activeRegistration?.waiting;
     if (!waiting) return false;
     userRequestedUpdate = true;
+    try {
+      window.sessionStorage.removeItem(SW_RELOAD_FLAG);
+    } catch {
+      // Abaikan jika sessionStorage dibatasi
+    }
     try {
       waiting.postMessage({ type: 'SKIP_WAITING' });
       return true;
@@ -344,6 +371,7 @@ function renderFrameBlockedNotice(container) {
 }
 
 stripRecoveryQueryParam();
+applyUiPreferencesToDocument(readUiPreferences());
 installStylesheetRecoveryGuard();
 void registerPortalServiceWorker();
 

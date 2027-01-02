@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   Award,
@@ -17,11 +18,16 @@ import {
   BookOpen,
   CalendarDays,
   CalendarRange,
+  CheckCircle2,
   CheckSquare,
   ChevronRight,
   Clock,
   Copy,
+  Database,
+  Download,
+  ExternalLink,
   Eye,
+  Flag,
   KeyRound,
   Loader2,
   Megaphone,
@@ -43,6 +49,7 @@ import { usePortalData } from '../context/PortalContext';
 import { sendPortalNotification } from '../utils/notificationHelper';
 import {
   PORTAL_EVENTS,
+  PORTAL_IDENTITY,
   SAFE_ACCESS_DENIED_MESSAGES,
   createActionRateLimiter,
   createDebouncedFn,
@@ -51,9 +58,12 @@ import {
   mapSupabaseError,
   normalizeEmail,
   onPortalEvent,
+  readClientHealthSummary,
   readSecureStorageJson,
   readStorageJson,
+  recordClientTelemetryError,
   sanitizePlainText,
+  sanitizeThreadIdParam,
   verifyAuthorizedAdmin,
   withTransientRetry,
   writeSecureStorageJson,
@@ -79,6 +89,7 @@ const ROLE_OPTIONS = [
 ];
 
 const NOTIF_CATEGORIES = [
+  { id: 'pengumuman', label: 'Pengumuman', defaultTab: 'beranda', badgeCls: 'badge-info' },
   { id: 'jadwal', label: 'Info Jadwal', defaultTab: 'jadwal', badgeCls: 'badge-indigo' },
   { id: 'tugas', label: 'Tugas Kuliah', defaultTab: 'tugas', badgeCls: 'badge-warning' },
   { id: 'kegiatan', label: 'Kegiatan Kelas', defaultTab: 'kegiatan', badgeCls: 'badge-success' },
@@ -219,6 +230,10 @@ class AdminSubViewErrorBoundary extends Component {
 
   static getDerivedStateFromError() {
     return { hasError: true };
+  }
+
+  componentDidCatch(error) {
+    recordClientTelemetryError('admin-subview', error);
   }
 
   componentDidUpdate(prevProps) {
@@ -427,9 +442,14 @@ function BroadcastNotificationManager({
   const handleReuseBroadcast = (item) => {
     const validCat = NOTIF_CATEGORIES.some((c) => c.id === item.category)
       ? item.category
-      : 'kegiatan';
+      : 'pengumuman';
+    const matchedMeta = NOTIF_CATEGORIES.find((c) => c.id === validCat);
     setCategory(validCat);
-    setTargetTab(VALID_TARGET_TABS.has(item.target_tab) ? item.target_tab : validCat);
+    setTargetTab(
+      VALID_TARGET_TABS.has(item.target_tab)
+        ? item.target_tab
+        : matchedMeta?.defaultTab || 'beranda'
+    );
     if (item.sender_name) setSenderLabel(sanitizeSingleLine(item.sender_name, 40));
     setTitle(sanitizeSingleLine(item.title, 120));
     setMessage(sanitizeMultiline(item.message, 140));
@@ -448,7 +468,9 @@ function BroadcastNotificationManager({
     const cleanMessage = sanitizeMultiline(message, 140);
     const cleanSender = sanitizeSingleLine(senderLabel, 40) || 'Pengurus Kelas';
     const safeCategory = NOTIF_CATEGORIES.some((c) => c.id === category) ? category : 'jadwal';
-    const safeTargetTab = VALID_TARGET_TABS.has(targetTab) ? targetTab : safeCategory;
+    const defaultTabForCat =
+      NOTIF_CATEGORIES.find((c) => c.id === safeCategory)?.defaultTab || 'beranda';
+    const safeTargetTab = VALID_TARGET_TABS.has(targetTab) ? targetTab : defaultTabForCat;
 
     if (!cleanTitle) {
       showAlert?.('Judul wajib diisi.', 'error');
@@ -474,9 +496,18 @@ function BroadcastNotificationManager({
         return;
       }
 
+      const notifType =
+        safeCategory === 'tugas'
+          ? 'deadline'
+          : safeCategory === 'jadwal'
+          ? 'update'
+          : safeCategory === 'pengumuman'
+          ? 'announcement'
+          : 'event';
+
       const result = await sendPortalNotification({
         category: safeCategory,
-        type: safeCategory === 'tugas' ? 'deadline' : safeCategory === 'jadwal' ? 'update' : 'event',
+        type: notifType,
         recipientEmails: 'all',
         senderEmail: authCheck.email,
         senderName: cleanSender,
@@ -880,6 +911,610 @@ function BroadcastNotificationManager({
               );
             })}
           </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Antrean Moderasi Laporan Forum (V2.0 Alpha — menggunakan public.portal_notifications type = 'report').
+ */
+function ModerationQueueManager({ isAdmin, onBack, showAlert, showConfirm }) {
+  const portalCtx = usePortalData();
+  const navigateToRoute = portalCtx?.navigateToRoute;
+
+  const [reports, setReports] = useState([]);
+  const [filterStatus, setFilterStatus] = useState('pending');
+  const [loading, setLoading] = useState(() => isSupabaseConfigured);
+  const [busyId, setBusyId] = useState('');
+
+  const isMountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const fetchReports = useCallback(async () => {
+    if (!isAdmin || !isSupabaseConfigured) {
+      if (isMountedRef.current) setLoading(false);
+      return;
+    }
+
+    const seq = ++fetchSeqRef.current;
+    try {
+      const { data, error } = await withTransientRetry(() =>
+        supabase
+          .from('portal_notifications')
+          .select('id, title, message, sender_name, target_id, is_read, created_at')
+          .eq('type', 'report')
+          .order('created_at', { ascending: false })
+          .limit(30)
+      );
+
+      if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
+      if (!error && Array.isArray(data)) {
+        setReports(data);
+      }
+    } catch {
+      // Abaikan gangguan jaringan sementara
+    } finally {
+      if (isMountedRef.current && seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [isAdmin]);
+
+  useEffect(() => {
+    fetchReports();
+    const debounced = createDebouncedFn(fetchReports, 350);
+
+    let cancelled = false;
+    let channel = null;
+    const joinTimer = isSupabaseConfigured
+      ? window.setTimeout(() => {
+          if (cancelled || !isMountedRef.current) return;
+          const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          channel = supabase
+            .channel(`admin-moderation-queue-${uid}`)
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'portal_notifications' },
+              debounced
+            )
+            .subscribe();
+        }, STRICT_MODE_JOIN_DELAY_MS)
+      : null;
+
+    return () => {
+      cancelled = true;
+      if (joinTimer) window.clearTimeout(joinTimer);
+      debounced.cancel();
+      if (channel) supabase.removeChannel(channel);
+    };
+  }, [fetchReports]);
+
+  const handleToggleResolved = async (item) => {
+    if (!isAdmin || busyId === String(item.id) || !isSupabaseConfigured) return;
+    const nextRead = !item.is_read;
+    setBusyId(String(item.id));
+    try {
+      const authCheck = await verifyAuthorizedAdmin(supabase);
+      if (!authCheck.authorized || !authCheck.isSuperAdmin) {
+        showAlert?.('Akses admin tidak terverifikasi.', 'error');
+        return;
+      }
+
+      const { data: updatedRows, error } = await supabase
+        .from('portal_notifications')
+        .update({ is_read: nextRead })
+        .eq('id', item.id)
+        .select('id');
+
+      if (error || !updatedRows || updatedRows.length === 0) {
+        throw error || new Error('42501');
+      }
+
+      logSafeSecurityEvent('moderation_report_status', {
+        resolved: String(nextRead),
+      });
+
+      if (isMountedRef.current) {
+        setReports((prev) =>
+          prev.map((r) => (r.id === item.id ? { ...r, is_read: nextRead } : r))
+        );
+      }
+      showAlert?.(nextRead ? 'Laporan ditandai selesai.' : 'Laporan dibuka kembali.', 'sukses');
+    } catch (err) {
+      showAlert?.(mapSupabaseError(err, 'Gagal memperbarui status laporan.'), 'error');
+    } finally {
+      if (isMountedRef.current) setBusyId('');
+    }
+  };
+
+  const handleDeleteReport = (item) => {
+    if (!isAdmin || !isSupabaseConfigured) return;
+    showConfirm?.(
+      `Hapus catatan laporan "${item.title}"?`,
+      async () => {
+        setBusyId(String(item.id));
+        try {
+          const authCheck = await verifyAuthorizedAdmin(supabase);
+          if (!authCheck.authorized || !authCheck.isSuperAdmin) {
+            showAlert?.('Akses admin tidak terverifikasi.', 'error');
+            return;
+          }
+          const { data: deletedRows, error } = await supabase
+            .from('portal_notifications')
+            .delete()
+            .eq('id', item.id)
+            .select('id');
+          if (error || !deletedRows || deletedRows.length === 0) {
+            throw error || new Error('42501');
+          }
+          if (isMountedRef.current) {
+            setReports((prev) => prev.filter((r) => r.id !== item.id));
+          }
+          showAlert?.('Laporan dihapus.', 'sukses');
+        } catch (err) {
+          showAlert?.(mapSupabaseError(err, 'Gagal menghapus laporan.'), 'error');
+        } finally {
+          if (isMountedRef.current) setBusyId('');
+        }
+      },
+      {
+        title: 'Hapus Laporan?',
+        variant: 'danger',
+        targetLabel: item.title,
+        confirmText: 'Hapus',
+        requireAck: false,
+      }
+    );
+  };
+
+  const { counts, filteredReports } = useMemo(() => {
+    let pending = 0;
+    let resolved = 0;
+    reports.forEach((r) => {
+      if (r.is_read) resolved += 1;
+      else pending += 1;
+    });
+    const list = reports.filter((r) => {
+      if (filterStatus === 'pending') return !r.is_read;
+      if (filterStatus === 'resolved') return Boolean(r.is_read);
+      return true;
+    });
+    return {
+      counts: { all: reports.length, pending, resolved },
+      filteredReports: list,
+    };
+  }, [reports, filterStatus]);
+
+  return (
+    <div className="space-y-5 animate-fade-in">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-widget)]">
+        <div className="flex items-center gap-2.5">
+          <h3 className="text-base font-extrabold text-[var(--text-primary)]">
+            Antrean Moderasi
+          </h3>
+          {counts.pending > 0 && (
+            <span className="badge-warning text-[11px] font-extrabold px-2.5 py-0.5 rounded-full tabular-nums">
+              {counts.pending} Menunggu
+            </span>
+          )}
+        </div>
+        <button type="button" onClick={onBack} className="btn-ghost px-3.5 py-2 text-xs group">
+          <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
+          <span>Kembali</span>
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="segmented-control" role="group" aria-label="Filter status moderasi">
+          {[
+            { id: 'pending', label: 'Menunggu', count: counts.pending },
+            { id: 'resolved', label: 'Selesai', count: counts.resolved },
+            { id: 'all', label: 'Semua', count: counts.all },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              aria-pressed={filterStatus === tab.id}
+              onClick={() => setFilterStatus(tab.id)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer tabular-nums ${
+                filterStatus === tab.id
+                  ? 'bg-[var(--accent-royal)] text-white'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <span>{tab.label}</span>
+              {tab.count > 0 && <span className="text-[10px]">({tab.count})</span>}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={fetchReports}
+          aria-label="Segarkan antrean moderasi"
+          className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer"
+        >
+          <RefreshCw className="w-4 h-4" />
+        </button>
+      </div>
+
+      {loading ? (
+        <div className="space-y-2.5" aria-hidden="true">
+          {[1, 2].map((n) => (
+            <div key={n} className="h-20 rounded-2xl skeleton-shimmer" />
+          ))}
+        </div>
+      ) : filteredReports.length === 0 ? (
+        <div className="surface-sub p-8 text-center border-dashed border-[var(--border-strong)] rounded-2xl text-xs text-[var(--text-muted)]">
+          Tidak ada laporan pada filter ini.
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {filteredReports.map((item) => {
+            const safeThreadId = sanitizeThreadIdParam(String(item.target_id || ''));
+            const isBusy = busyId === String(item.id);
+            return (
+              <div
+                key={item.id}
+                className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  item.is_read
+                    ? 'bg-[var(--bg-muted)] border-[var(--border-widget)]'
+                    : 'surface-widget border-l-[3px] border-l-[var(--status-warning-text)]'
+                }`}
+              >
+                <div className="min-w-0 space-y-1 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                        item.is_read ? 'badge-success' : 'badge-warning'
+                      }`}
+                    >
+                      {item.is_read ? 'Selesai' : 'Menunggu Tinjauan'}
+                    </span>
+                    <span className="text-[11px] font-bold text-[var(--text-secondary)]">
+                      Pelapor: {item.sender_name || 'Anggota'}
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                      • {formatShortDate(item.created_at)}
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
+                    {item.title}
+                  </p>
+                  {item.message && (
+                    <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
+                      {item.message}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {safeThreadId && typeof navigateToRoute === 'function' && (
+                    <button
+                      type="button"
+                      onClick={() => navigateToRoute('forum', { threadId: safeThreadId })}
+                      className="btn-ghost px-3 py-1.5 text-xs"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
+                      <span>Buka Diskusi</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleToggleResolved(item)}
+                    className={`${
+                      item.is_read ? 'btn-ghost' : 'btn-success'
+                    } px-3 py-1.5 text-xs disabled:opacity-50`}
+                  >
+                    {isBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>{item.is_read ? 'Buka Lagi' : 'Selesaikan'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleDeleteReport(item)}
+                    aria-label="Hapus laporan"
+                    className="badge-danger w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Dashboard Kesehatan Sistem & Backup Snapshot Operasional (V2.0 Alpha — Khusus Super Admin).
+ */
+function SystemHealthBackupManager({ isAdmin, onBack, showAlert }) {
+  const portalCtx = usePortalData();
+  const systemHealth = portalCtx?.systemHealth || readClientHealthSummary();
+  const aktifSmt = Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
+  const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
+
+  const [pingResult, setPingResult] = useState(null);
+  const [pinging, setPinging] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  const handlePingDatabase = async () => {
+    if (!isSupabaseConfigured || pinging) return;
+    setPinging(true);
+    const start = performance.now();
+    try {
+      const { error } = await supabase.from('pengaturan').select('id').limit(1);
+      const latencyMs = Math.round(performance.now() - start);
+      if (error) throw error;
+      setPingResult({ ok: true, latencyMs, checkedAt: new Date().toISOString() });
+    } catch {
+      setPingResult({ ok: false, latencyMs: null, checkedAt: new Date().toISOString() });
+    } finally {
+      setPinging(false);
+    }
+  };
+
+  const handleExportSafeBackup = async () => {
+    if (!isAdmin || !isSupabaseConfigured || exporting) return;
+    setExporting(true);
+    try {
+      const authCheck = await verifyAuthorizedAdmin(supabase);
+      if (!authCheck.authorized || !authCheck.isSuperAdmin) {
+        showAlert?.('Akses admin tidak terverifikasi.', 'error');
+        return;
+      }
+
+      const [pengaturanRes, matkulRes, jadwalRes, tugasRes, kegiatanRes, seminarRes, randRes] =
+        await Promise.all([
+          supabase.from('pengaturan').select('id, data'),
+          supabase.from('matkul').select('id, nama, dosen, semester, modul'),
+          supabase
+            .from('jadwal_kuliah')
+            .select('id, semester, hari, jam, matkul, dosen, ruang, status_kelas, catatan_kelas'),
+          supabase
+            .from('tugas_kuliah')
+            .select(
+              'id, semester, matkul, judul, deskripsi, deadline, link_kumpul, kategori, label, tanggal_mulai, jenis_kumpul'
+            ),
+          supabase.from('kegiatan').select('id, nama, ikon, deskripsi, status'),
+          supabase
+            .from('seminar_workshop')
+            .select(
+              'id, judul, kategori, pembicara, lokasi, waktu_mulai, waktu_selesai, deskripsi, link_daftar'
+            ),
+          supabase
+            .from('riwayat_randomizer')
+            .select('id, judul, groups, created_at')
+            .order('created_at', { ascending: false })
+            .limit(20),
+        ]);
+
+      const queryEntries = [
+        ['pengaturan', pengaturanRes],
+        ['matkul', matkulRes],
+        ['jadwal_kuliah', jadwalRes],
+        ['tugas_kuliah', tugasRes],
+        ['kegiatan', kegiatanRes],
+        ['seminar_workshop', seminarRes],
+        ['riwayat_randomizer', randRes],
+      ];
+
+      const failedTables = queryEntries
+        .filter(([, res]) => Boolean(res?.error))
+        .map(([name]) => name);
+
+      if (failedTables.length === queryEntries.length) {
+        throw pengaturanRes.error || new Error('Gagal membaca data backup.');
+      }
+
+      const snapshot = {
+        meta: {
+          portal: kodeKelas,
+          version: systemHealth.version,
+          exportedAt: new Date().toISOString(),
+          partial: failedTables.length > 0,
+          failedTables,
+          note: 'Snapshot operasional kelas (tanpa email, token, kode aktivasi, maupun thread privat; riwayat_randomizer memuat nama/NIM anggota kelompok).',
+        },
+        pengaturan: pengaturanRes.error ? [] : pengaturanRes.data || [],
+        matkul: matkulRes.error ? [] : matkulRes.data || [],
+        jadwal_kuliah: jadwalRes.error ? [] : jadwalRes.data || [],
+        tugas_kuliah: tugasRes.error ? [] : tugasRes.data || [],
+        kegiatan: kegiatanRes.error ? [] : kegiatanRes.data || [],
+        seminar_workshop: seminarRes.error ? [] : seminarRes.data || [],
+        riwayat_randomizer: randRes.error ? [] : randRes.data || [],
+      };
+
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `backup-portal-${kodeKelas.toLowerCase()}-${dateStamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      logSafeSecurityEvent('admin_backup_exported', {
+        scope: 'operational',
+        partial: String(failedTables.length > 0),
+      });
+
+      if (failedTables.length > 0) {
+        showAlert?.(
+          `Backup parsial diunduh. Gagal memuat: ${failedTables.join(', ')}.`,
+          'warning'
+        );
+      } else {
+        showAlert?.('Backup operasional JSON berhasil diunduh.', 'sukses');
+      }
+    } catch (err) {
+      showAlert?.(mapSupabaseError(err, 'Gagal mengekspor backup.'), 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5 animate-fade-in">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-widget)]">
+        <div className="flex items-center gap-2.5">
+          <h3 className="text-base font-extrabold text-[var(--text-primary)]">
+            Kesehatan Sistem &amp; Backup
+          </h3>
+          <span className="badge-indigo text-[10.5px] font-extrabold px-2.5 py-0.5 rounded-full">
+            {systemHealth.version}
+          </span>
+        </div>
+        <button type="button" onClick={onBack} className="btn-ghost px-3.5 py-2 text-xs group">
+          <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
+          <span>Kembali</span>
+        </button>
+      </div>
+
+      {/* Ringkasan Status */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="surface-sub p-4 rounded-2xl space-y-1">
+          <span className="text-[11px] font-bold text-[var(--text-muted)]">Jaringan Klien</span>
+          <p className="text-sm font-extrabold text-[var(--text-primary)]">
+            {systemHealth.online ? 'Online' : 'Offline'}
+          </p>
+        </div>
+
+        <div className="surface-sub p-4 rounded-2xl space-y-1">
+          <span className="text-[11px] font-bold text-[var(--text-muted)]">Supabase</span>
+          <p className="text-sm font-extrabold text-[var(--text-primary)]">
+            {systemHealth.supabaseConfigured ? 'Terkonfigurasi' : 'Belum Aktif'}
+          </p>
+        </div>
+
+        <div className="surface-sub p-4 rounded-2xl space-y-1">
+          <span className="text-[11px] font-bold text-[var(--text-muted)]">Realtime</span>
+          <p className="text-sm font-extrabold text-[var(--text-primary)] capitalize">
+            {systemHealth.realtimeStatus || 'connecting'}
+          </p>
+        </div>
+
+        <div className="surface-sub p-4 rounded-2xl space-y-1">
+          <span className="text-[11px] font-bold text-[var(--text-muted)]">Error Sesi Ini</span>
+          <p className="text-sm font-extrabold text-[var(--text-primary)] tabular-nums">
+            {systemHealth.errorCount} tercatat
+          </p>
+        </div>
+      </div>
+
+      {/* Uji Koneksi & Backup */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="surface-sub p-4 sm:p-5 rounded-2xl space-y-3">
+          <div className="flex items-center gap-2.5">
+            <Database className="w-4 h-4 text-[var(--accent-cyan)]" />
+            <h4 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)]">
+              Uji Latensi Database
+            </h4>
+          </div>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Memeriksa waktu respons baca ringan ke tabel <code>pengaturan</code> Supabase.
+          </p>
+          {pingResult && (
+            <p
+              className={`text-xs font-bold tabular-nums ${
+                pingResult.ok
+                  ? 'text-[var(--status-success-text)]'
+                  : 'text-[var(--status-danger-text)]'
+              }`}
+            >
+              {pingResult.ok
+                ? `Sehat · ${pingResult.latencyMs} ms (${formatShortDate(pingResult.checkedAt)})`
+                : 'Gagal menghubungi database.'}
+            </p>
+          )}
+          <button
+            type="button"
+            disabled={pinging || !isSupabaseConfigured}
+            onClick={handlePingDatabase}
+            className="btn-primary tactile-btn px-4 py-2 text-xs"
+          >
+            {pinging ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Activity className="w-3.5 h-3.5" />
+            )}
+            <span>{pinging ? 'Menguji...' : 'Uji Koneksi DB'}</span>
+          </button>
+        </div>
+
+        <div className="surface-sub p-4 sm:p-5 rounded-2xl space-y-3">
+          <div className="flex items-center gap-2.5">
+            <Download className="w-4 h-4 text-[var(--accent-cyan)]" />
+            <h4 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)]">
+              Backup Operasional (JSON)
+            </h4>
+          </div>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Ekspor snapshot pengaturan, matkul, jadwal, tugas, kegiatan, seminar &amp; arsip
+            randomizer (tanpa email, token, kode aktivasi, maupun thread privat).
+          </p>
+          <button
+            type="button"
+            disabled={exporting || !isSupabaseConfigured}
+            onClick={handleExportSafeBackup}
+            className="btn-success tactile-btn px-4 py-2 text-xs"
+          >
+            {exporting ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            <span>{exporting ? 'Menyiapkan...' : 'Unduh Backup JSON'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Telemetry Error Teredaksi */}
+      <div className="surface-sub p-4 sm:p-5 rounded-2xl space-y-2.5">
+        <h4 className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
+          Log Error Teredaksi (Sesi Klien)
+        </h4>
+        {Array.isArray(systemHealth.recentErrors) && systemHealth.recentErrors.length > 0 ? (
+          <div className="surface-widget divide-y divide-[var(--border-widget)] rounded-xl overflow-hidden text-xs">
+            {systemHealth.recentErrors.map((err, idx) => (
+              <div
+                key={`${err.ts}-${idx}`}
+                className="px-3.5 py-2 flex items-center justify-between gap-2"
+              >
+                <span className="font-mono font-bold text-[var(--status-danger-text)] truncate">
+                  [{err.source}] {err.code}
+                </span>
+                <span className="text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">
+                  {formatShortDate(err.ts)}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-[var(--text-muted)]">
+            Tidak ada error runtime tercatat pada sesi ini.
+          </p>
         )}
       </div>
     </div>
@@ -1355,13 +1990,21 @@ function RoleDelegationManager({ isAdmin, onBack, showAlert, showConfirm }) {
         </div>
       ) : (
         <div className="surface-sub overflow-x-auto rounded-2xl">
-          <table className="w-full text-left text-xs">
+          <table aria-label="Daftar delegasi hak akses pengurus" className="w-full text-left text-xs">
             <thead className="bg-[var(--surface-sub)] text-[var(--text-secondary)] uppercase border-b border-[var(--border-widget)]">
               <tr>
-                <th className="px-4 py-3 font-extrabold">Mahasiswa</th>
-                <th className="px-4 py-3 font-extrabold">Email</th>
-                <th className="px-4 py-3 font-extrabold">Peran</th>
-                <th className="px-4 py-3 text-right font-extrabold">Aksi</th>
+                <th scope="col" className="px-4 py-3 font-extrabold">
+                  Mahasiswa
+                </th>
+                <th scope="col" className="px-4 py-3 font-extrabold">
+                  Email
+                </th>
+                <th scope="col" className="px-4 py-3 font-extrabold">
+                  Peran
+                </th>
+                <th scope="col" className="px-4 py-3 text-right font-extrabold">
+                  Aksi
+                </th>
               </tr>
             </thead>
             <tbody className="bg-transparent divide-y divide-[var(--border-widget)]">
@@ -1509,9 +2152,23 @@ function AdminPanelContent({
       },
       {
         id: 'fitur',
-        title: 'Fitur',
-        desc: 'Modul, banner & arsip',
+        title: 'Fitur & Flags',
+        desc: 'Modul, flags V2 & scheduler',
         icon: <Sliders className="w-5 h-5" />,
+        roles: [],
+      },
+      {
+        id: 'moderasi',
+        title: 'Moderasi',
+        desc: 'Antrean laporan forum',
+        icon: <Flag className="w-5 h-5" />,
+        roles: [],
+      },
+      {
+        id: 'kesehatan',
+        title: 'Kesehatan & Backup',
+        desc: 'Status sistem & ekspor JSON',
+        icon: <Activity className="w-5 h-5" />,
         roles: [],
       },
       {
@@ -1714,6 +2371,23 @@ function AdminPanelContent({
                   onBack={() => handleSelectView('menu')}
                   showAlert={showAlert}
                   showConfirm={showConfirm}
+                />
+              )}
+
+              {safeActiveView === 'moderasi' && isAdmin && (
+                <ModerationQueueManager
+                  isAdmin={isAdmin}
+                  onBack={() => handleSelectView('menu')}
+                  showAlert={showAlert}
+                  showConfirm={showConfirm}
+                />
+              )}
+
+              {safeActiveView === 'kesehatan' && isAdmin && (
+                <SystemHealthBackupManager
+                  isAdmin={isAdmin}
+                  onBack={() => handleSelectView('menu')}
+                  showAlert={showAlert}
                 />
               )}
 

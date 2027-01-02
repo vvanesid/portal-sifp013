@@ -371,6 +371,7 @@ html[data-theme="dark"] {
 
   html {
     scroll-behavior: smooth;
+    scroll-padding-top: 5.5rem;
     overflow-x: clip;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
@@ -466,7 +467,7 @@ html[data-theme="dark"] {
   }
 }
 
-/* Tautan Aksesibilitas Skip-to-Content (WCAG AA+) */
+/* Tautan Aksesibilitas Skip-to-Content (WCAG 2.2 AA+) */
 .skip-to-content {
   position: fixed;
   top: calc(0.75rem + env(safe-area-inset-top, 0px));
@@ -2867,6 +2868,220 @@ html.dark textarea::placeholder {
   border-color: var(--status-warning-text);
 }
 
+/* ==================== 11. V2.0 ADAPTIVE UI & PERSONALIZATION (WCAG 2.2 AA+) ==================== */
+/* Pilihan Warna Aksen Harmonis (tetap di atas kanvas #E8F0FA & #050914, kontras teks putih AA >= 4.5:1) */
+html[data-accent="cyan"] {
+  --accent-royal: #0369A1;
+  --accent-royal-hover: #075985;
+  --accent-royal-soft: #F0F9FF;
+  --accent-royal-border: #BAE6FD;
+  --btn-primary-bg: linear-gradient(135deg, #0369A1 0%, #075985 100%);
+  --btn-primary-hover: linear-gradient(135deg, #075985 0%, #0C4A6E 100%);
+  --btn-primary-glow: rgba(3, 105, 161, 0.30);
+}
+
+html[data-accent="cyan"] .btn-primary {
+  border-color: #075985;
+}
+
+html.dark[data-accent="cyan"],
+html[data-theme="dark"][data-accent="cyan"] {
+  --accent-royal: #38BDF8;
+  --accent-royal-hover: #7DD3FC;
+  --accent-royal-soft: #0C2538;
+  --accent-royal-border: #154C73;
+  --btn-primary-bg: linear-gradient(135deg, #0369A1 0%, #075985 100%);
+  --btn-primary-hover: linear-gradient(135deg, #075985 0%, #0C4A6E 100%);
+  --btn-primary-glow: rgba(56, 189, 248, 0.32);
+}
+
+html.dark[data-accent="cyan"] .btn-primary,
+html[data-theme="dark"][data-accent="cyan"] .btn-primary {
+  border-color: #38BDF8;
+}
+
+html[data-accent="indigo"] {
+  --accent-royal: #4338CA;
+  --accent-royal-hover: #3730A3;
+  --accent-royal-soft: #EEF2FF;
+  --accent-royal-border: #C7D2FE;
+  --btn-primary-bg: linear-gradient(135deg, #4F46E5 0%, #4338CA 100%);
+  --btn-primary-hover: linear-gradient(135deg, #4338CA 0%, #3730A3 100%);
+  --btn-primary-glow: rgba(79, 70, 229, 0.30);
+}
+
+html[data-accent="indigo"] .btn-primary {
+  border-color: #3730A3;
+}
+
+html.dark[data-accent="indigo"],
+html[data-theme="dark"][data-accent="indigo"] {
+  --accent-royal: #818CF8;
+  --accent-royal-hover: #A5B4FC;
+  --accent-royal-soft: #1B1F44;
+  --accent-royal-border: #373E85;
+  --btn-primary-bg: linear-gradient(135deg, #4F46E5 0%, #4338CA 100%);
+  --btn-primary-hover: linear-gradient(135deg, #4338CA 0%, #3730A3 100%);
+  --btn-primary-glow: rgba(129, 140, 248, 0.34);
+}
+
+html.dark[data-accent="indigo"] .btn-primary,
+html[data-theme="dark"][data-accent="indigo"] .btn-primary {
+  border-color: #818CF8;
+}
+
+html[data-accent="emerald"] {
+  --accent-royal: #047857;
+  --accent-royal-hover: #065F46;
+  --accent-royal-soft: #ECFDF5;
+  --accent-royal-border: #A7F3D0;
+  --btn-primary-bg: linear-gradient(135deg, #047857 0%, #065F46 100%);
+  --btn-primary-hover: linear-gradient(135deg, #065F46 0%, #064E3B 100%);
+  --btn-primary-glow: rgba(4, 120, 87, 0.28);
+}
+
+html[data-accent="emerald"] .btn-primary {
+  border-color: #065F46;
+}
+
+html.dark[data-accent="emerald"],
+html[data-theme="dark"][data-accent="emerald"] {
+  --accent-royal: #34D399;
+  --accent-royal-hover: #6EE7B7;
+  --accent-royal-soft: #0B2A24;
+  --accent-royal-border: #145343;
+  --btn-primary-bg: linear-gradient(135deg, #047857 0%, #065F46 100%);
+  --btn-primary-hover: linear-gradient(135deg, #065F46 0%, #064E3B 100%);
+  --btn-primary-glow: rgba(52, 211, 153, 0.32);
+}
+
+html.dark[data-accent="emerald"] .btn-primary,
+html[data-theme="dark"][data-accent="emerald"] .btn-primary {
+  border-color: #34D399;
+}
+
+/* Skala Teks Nyaman (WCAG 2.2 — bebas overflow horizontal di viewport 360px) */
+html[data-font-scale="large"] {
+  font-size: 106.25%;
+}
+
+/* Spacing Hook Ringan untuk Mode Kepadatan Ringkas (sinkron atribut data-density) */
+html[data-density="compact"] .open-canvas-section {
+  padding-top: 0.875rem;
+}
+
+html[data-density="compact"] .open-canvas-collapse-row {
+  min-height: 2.5rem;
+  padding-block: 0.375rem;
+}
+
+html[data-density="compact"] .empty-line-compact {
+  min-height: 2.25rem;
+  padding-block: 0.375rem;
+}
+
+html[data-density="compact"] .forum-card-elevated:not(.forum-card-compact) {
+  padding: 0.75rem 0.875rem;
+}
+
+/* Preferensi Pengurangan Animasi Manual (setara penuh dengan prefers-reduced-motion OS) */
+html[data-motion="reduced"] {
+  scroll-behavior: auto;
+}
+
+html[data-motion="reduced"] .skip-to-content,
+html[data-motion="reduced"] .ambient-orb,
+html[data-motion="reduced"] .auth-brand-aura,
+html[data-motion="reduced"] .auth-shake,
+html[data-motion="reduced"] .auth-panel-enter-right,
+html[data-motion="reduced"] .auth-panel-enter-left,
+html[data-motion="reduced"] .auth-height-stage,
+html[data-motion="reduced"] .navbar-headroom,
+html[data-motion="reduced"] .nav-ghost-pill,
+html[data-motion="reduced"] .nav-context-swap,
+html[data-motion="reduced"] .nav-tooltip-bubble,
+html[data-motion="reduced"] .bell-pendulum-icon,
+html[data-motion="reduced"] .border-beam-card::before,
+html[data-motion="reduced"] .click-ripple-wave,
+html[data-motion="reduced"] .svg-check-draw,
+html[data-motion="reduced"] .hero-breathing-aura,
+html[data-motion="reduced"] .drawer-slide-in-right,
+html[data-motion="reduced"] .mobile-dock-capsule,
+html[data-motion="reduced"] .forum-composer-sticky,
+html[data-motion="reduced"] .forum-fab-post,
+html[data-motion="reduced"] .forum-fab-hidden,
+html[data-motion="reduced"] .glow-rim-card-cyan::after,
+html[data-motion="reduced"] .glow-quick-check,
+html[data-motion="reduced"] .ticker-marquee,
+html[data-motion="reduced"] .skeleton-shimmer,
+html[data-motion="reduced"] .progress-shimmer::after,
+html[data-motion="reduced"] .animate-fade-in,
+html[data-motion="reduced"] .animate-card-enter,
+html[data-motion="reduced"] .animate-sheet-up,
+html[data-motion="reduced"] .animate-scale-fade,
+html[data-motion="reduced"] .animate-slide-in-right,
+html[data-motion="reduced"] .animate-slide-in-left,
+html[data-motion="reduced"] .animate-route-progress,
+html[data-motion="reduced"] .animate-widget-float,
+html[data-motion="reduced"] .animate-upvote-pop,
+html[data-motion="reduced"] .animate-bookmark-pop,
+html[data-motion="reduced"] .animate-odometer-up,
+html[data-motion="reduced"] .animate-spin-once,
+html[data-motion="reduced"] .badge-urgent-pulse,
+html[data-motion="reduced"] .theme-icon-morph,
+html[data-motion="reduced"] .toggle-squash-thumb,
+html[data-motion="reduced"] .toggle-squash-active,
+html[data-motion="reduced"] .hold-confirm-fill,
+html[data-motion="reduced"] .magnetic-btn,
+html[data-motion="reduced"] .tap-pill-thumb,
+html[data-motion="reduced"] .skeleton-handoff,
+html[data-motion="reduced"] .btn-morph-check,
+html[data-motion="reduced"] .menu-origin-tr,
+html[data-motion="reduced"] .menu-origin-tl,
+html[data-motion="reduced"] .menu-origin-tc,
+html[data-motion="reduced"] .menu-origin-bc,
+html[data-motion="reduced"] .search-expand-open,
+html[data-motion="reduced"] .velocity-tilt-card,
+html[data-motion="reduced"] .liquid-pop-active,
+html[data-motion="reduced"] .liquid-pop-active::after,
+html[data-motion="reduced"] .animate-pulse,
+html[data-motion="reduced"] .animate-bounce {
+  animation: none !important;
+  transition-duration: 0.01ms !important;
+}
+
+html[data-motion="reduced"] .border-beam-card::before {
+  display: none !important;
+}
+
+html[data-motion="reduced"] .border-beam-card {
+  border-color: var(--glow-border-cyan) !important;
+}
+
+html[data-motion="reduced"] .hero-breathing-aura {
+  display: none !important;
+}
+
+html[data-motion="reduced"] .svg-check-draw {
+  stroke-dashoffset: 0 !important;
+}
+
+html[data-motion="reduced"] .auth-preview-glass,
+html[data-motion="reduced"] .tilt-3d-card,
+html[data-motion="reduced"] .holo-card-3d,
+html[data-motion="reduced"] .holo-depth-sm,
+html[data-motion="reduced"] .velocity-tilt-card,
+html[data-motion="reduced"] .magnetic-btn {
+  transform: none !important;
+}
+
+html[data-motion="reduced"] .tilt-3d-glare,
+html[data-motion="reduced"] .holo-foil-layer,
+html[data-motion="reduced"] .liquid-pop-active::after,
+html[data-motion="reduced"] .click-ripple-wave {
+  display: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -2945,6 +3160,10 @@ html.dark textarea::placeholder {
     display: none !important;
   }
 
+  .svg-check-draw {
+    stroke-dashoffset: 0 !important;
+  }
+
   .auth-preview-glass,
   .tilt-3d-card,
   .holo-card-3d,
@@ -2956,7 +3175,8 @@ html.dark textarea::placeholder {
 
   .tilt-3d-glare,
   .holo-foil-layer,
-  .liquid-pop-active::after {
+  .liquid-pop-active::after,
+  .click-ripple-wave {
     display: none !important;
   }
 }

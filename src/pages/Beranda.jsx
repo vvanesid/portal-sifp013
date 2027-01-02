@@ -61,6 +61,7 @@ import {
   ExternalLink,
   ArrowUpRight,
   BookOpen,
+  FolderKanban,
   GraduationCap,
   Dices,
   ShieldCheck,
@@ -301,7 +302,16 @@ function sanitizeAnnouncementText(val, maxLen = 400, multiline = false) {
   return sanitizePlainText(val, { maxLen, multiline });
 }
 
-function normalizePengumumanPayload(rawData) {
+function isAnnouncementWithinSchedule(item, nowMs = Date.now()) {
+  if (!item?.aktif) return false;
+  const startMs = item.mulai_tayang ? new Date(item.mulai_tayang).getTime() : NaN;
+  const endMs = item.selesai_tayang ? new Date(item.selesai_tayang).getTime() : NaN;
+  if (Number.isFinite(startMs) && nowMs < startMs) return false;
+  if (Number.isFinite(endMs) && nowMs > endMs) return false;
+  return true;
+}
+
+function normalizePengumumanPayload(rawData, nowMs = Date.now()) {
   const defaultSingle = {
     id: 'ann-primary',
     judul: 'Pengumuman SIFP013',
@@ -310,6 +320,8 @@ function normalizePengumumanPayload(rawData) {
     link_tautan: '',
     aktif: true,
     pinned: false,
+    mulai_tayang: '',
+    selesai_tayang: '',
     created_at: null,
     updatedAt: null,
   };
@@ -331,10 +343,12 @@ function normalizePengumumanPayload(rawData) {
       link_tautan: sanitizeHttpUrl(item.link_tautan || '', { httpsOnly: true }) || '',
       aktif: item.aktif !== false,
       pinned: Boolean(item.pinned || item.prioritas === 'Penting'),
+      mulai_tayang: typeof item.mulai_tayang === 'string' ? item.mulai_tayang.trim() : '',
+      selesai_tayang: typeof item.selesai_tayang === 'string' ? item.selesai_tayang.trim() : '',
       created_at: item.created_at || rawData.updatedAt || null,
       updatedAt: item.updated_at || item.updatedAt || rawData.updatedAt || null,
     }))
-    .filter((item) => item.aktif && (item.judul || item.isi))
+    .filter((item) => isAnnouncementWithinSchedule(item, nowMs) && (item.judul || item.isi))
     .sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
       const prioRank = { Penting: 0, Akademik: 1, Info: 2 };
@@ -350,6 +364,10 @@ function normalizePengumumanPayload(rawData) {
     return { primary: parsedItems[0], items: parsedItems };
   }
 
+  if (rawItems.length > 0) {
+    return { primary: defaultSingle, items: [] };
+  }
+
   const singleAktif = rawData.aktif !== false;
   const single = {
     id: 'ann-primary',
@@ -361,6 +379,8 @@ function normalizePengumumanPayload(rawData) {
     link_tautan: sanitizeHttpUrl(rawData.link_tautan || '', { httpsOnly: true }) || '',
     aktif: singleAktif,
     pinned: rawData.prioritas === 'Penting',
+    mulai_tayang: '',
+    selesai_tayang: '',
     created_at: rawData.created_at || rawData.updatedAt || null,
     updatedAt: rawData.updatedAt || null,
   };
@@ -415,7 +435,27 @@ function readMergedDoneIds(doneStorageKey, doneMapKey) {
   return Array.from(doneSet);
 }
 
-function persistMergedDoneIds(doneStorageKey, doneMapKey, nextIds, toggledId = null, isDone = null) {
+function readDirtyDoneEntries(doneMapKey) {
+  const rawMap = readStorageJson(doneMapKey, null);
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return {};
+  const dirty = {};
+  Object.entries(rawMap).forEach(([id, entry]) => {
+    if (!id || FORBIDDEN_KEYS.has(id)) return;
+    if (entry && typeof entry === 'object' && entry.dirty === true) {
+      dirty[String(id)] = Boolean(entry.done);
+    }
+  });
+  return dirty;
+}
+
+function persistMergedDoneIds(
+  doneStorageKey,
+  doneMapKey,
+  nextIds,
+  toggledId = null,
+  isDone = null,
+  markDirty = false
+) {
   const cleanIds = Array.from(
     new Set(
       (Array.isArray(nextIds) ? nextIds : [])
@@ -436,6 +476,7 @@ function persistMergedDoneIds(doneStorageKey, doneMapKey, nextIds, toggledId = n
         nextMap[k] = {
           done: cleanIds.includes(k),
           updatedAt: typeof val.updatedAt === 'string' ? val.updatedAt : nowIso,
+          ...(markDirty === false ? {} : val.dirty ? { dirty: true } : {}),
         };
       }
     });
@@ -448,7 +489,11 @@ function persistMergedDoneIds(doneStorageKey, doneMapKey, nextIds, toggledId = n
   });
 
   if (toggledId && !FORBIDDEN_KEYS.has(String(toggledId))) {
-    nextMap[String(toggledId)] = { done: Boolean(isDone), updatedAt: nowIso };
+    nextMap[String(toggledId)] = {
+      done: Boolean(isDone),
+      updatedAt: nowIso,
+      ...(markDirty ? { dirty: true } : {}),
+    };
   }
 
   writeStorageJson(doneMapKey, nextMap);
@@ -830,7 +875,8 @@ function readBerandaCache() {
   const raw = readSecureStorageJson(BERANDA_CACHE_KEY, null);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
 
-  const parsedAnn = normalizePengumumanPayload(raw.pengumumanRaw || raw.pengumuman);
+  const rawAnn = raw.pengumumanRaw || raw.pengumuman || null;
+  const parsedAnn = normalizePengumumanPayload(rawAnn);
 
   return {
     totalMahasiswa: typeof raw.totalMahasiswa === 'number' ? raw.totalMahasiswa : 0,
@@ -855,6 +901,7 @@ function readBerandaCache() {
     upcomingTugas: Array.isArray(raw.upcomingTugas) ? raw.upcomingTugas : [],
     pengumuman: parsedAnn.primary,
     pengumumanItems: parsedAnn.items,
+    pengumumanRaw: rawAnn,
   };
 }
 
@@ -1223,6 +1270,12 @@ export default function Beranda({
   }, [allTugasList, aktifSmt, doneTugasIds]);
 
   // State Papan Pengumuman (judul default "Pengumuman SIFP013" utuh tanpa prefiks 04)
+  const [rawPengumumanData, setRawPengumumanData] = useState(
+    () => initialCache?.pengumumanRaw || null
+  );
+  const rawPengumumanRef = useRef(rawPengumumanData);
+  rawPengumumanRef.current = rawPengumumanData;
+
   const [pengumuman, setPengumuman] = useState(
     initialCache?.pengumuman || {
       id: 'ann-primary',
@@ -1244,6 +1297,14 @@ export default function Beranda({
   const [editJudul, setEditJudul] = useState('');
   const [editIsi, setEditIsi] = useState('');
   const [savingInfo, setSavingInfo] = useState(false);
+
+  // Evaluasi ulang jadwal tayang/kedaluwarsa pengumuman tiap ticker WIB (60 detik)
+  useEffect(() => {
+    if (!rawPengumumanData) return;
+    const parsed = normalizePengumumanPayload(rawPengumumanData, nowTimestamp);
+    setPengumuman(parsed.primary);
+    setPengumumanItems(parsed.items);
+  }, [rawPengumumanData, nowTimestamp]);
 
   useEffect(() => {
     setReadAnnIds(readReadAnnouncementIds(annReadScope));
@@ -1376,6 +1437,12 @@ export default function Beranda({
     (typeof portalCtx?.isFiturAktif === 'function'
       ? portalCtx.isFiturAktif('modul_randomizer')
       : true);
+
+  const showKnowledgeHub = Boolean(
+    typeof portalCtx?.isFiturAktif === 'function'
+      ? portalCtx.isFiturAktif('knowledge_hub')
+      : false
+  );
 
   const visibleFloatingTabs = useMemo(
     () =>
@@ -1675,18 +1742,18 @@ export default function Beranda({
     };
   }, [consumePendingQuickModal]);
 
-  // Sinkronisasi 1 entri history ringan + Back Android handler untuk quickDetailModal (menjaga hash aktif)
+  // Sinkronisasi 1 entri history ringan + Back Android handler untuk quickDetailModal (pertahankan URL bersih History API)
   useEffect(() => {
     if (!quickDetailModal || typeof window === 'undefined') return undefined;
 
-    const currentHash = window.location.hash || '#beranda';
+    const currentUrl = `${window.location.pathname}${window.location.search}` || '/';
 
     if (!overlayHistoryPushedRef.current) {
       overlayHistoryPushedRef.current = true;
       window.history.pushState(
         { route: 'beranda', overlay: 'beranda-detail' },
         '',
-        `/${currentHash}`
+        currentUrl
       );
     }
 
@@ -1702,7 +1769,7 @@ export default function Beranda({
       if (overlayHistoryPushedRef.current) {
         overlayHistoryPushedRef.current = false;
         if (window.history.state?.overlay === 'beranda-detail') {
-          window.history.replaceState({ route: 'beranda' }, '', `/${currentHash}`);
+          window.history.replaceState({ route: 'beranda' }, '', currentUrl);
         }
       }
     };
@@ -1933,6 +2000,8 @@ export default function Beranda({
 
       if (setInfoData) {
         const parsedAnn = normalizePengumumanPayload(setInfoData);
+        setRawPengumumanData(setInfoData);
+        rawPengumumanRef.current = setInfoData;
         setPengumuman(parsedAnn.primary);
         setPengumumanItems(parsedAnn.items);
         patch.pengumuman = parsedAnn.primary;
@@ -2106,13 +2175,39 @@ export default function Beranda({
           });
 
           const localDoneIds = readMergedDoneIds(doneStorageKey, doneMapKey);
-          const doneIds =
+          const dirtyEntries = readDirtyDoneEntries(doneMapKey);
+          const dirtyKeys = Object.keys(dirtyEntries);
+
+          let doneIds =
             !cloudDoneRes.error && Array.isArray(cloudDoneRes.data?.done_ids)
               ? cloudDoneRes.data.done_ids.map(String)
               : localDoneIds;
 
-          if (!cloudDoneRes.error && Array.isArray(cloudDoneRes.data?.done_ids)) {
-            persistMergedDoneIds(doneStorageKey, doneMapKey, doneIds);
+          if (dirtyKeys.length > 0) {
+            const mergedSet = new Set(doneIds);
+            dirtyKeys.forEach((taskId) => {
+              if (dirtyEntries[taskId]) mergedSet.add(taskId);
+              else mergedSet.delete(taskId);
+            });
+            doneIds = Array.from(mergedSet);
+            persistMergedDoneIds(doneStorageKey, doneMapKey, doneIds, null, null, false);
+
+            if (validUserId && navigator.onLine) {
+              supabase
+                .from('tugas_mahasiswa')
+                .upsert(
+                  {
+                    user_id: validUserId,
+                    user_email: normalizeEmail(userEmail) || null,
+                    done_ids: doneIds,
+                    updated_at: new Date().toISOString(),
+                  },
+                  { onConflict: 'user_id' }
+                )
+                .catch(() => {});
+            }
+          } else if (!cloudDoneRes.error && Array.isArray(cloudDoneRes.data?.done_ids)) {
+            persistMergedDoneIds(doneStorageKey, doneMapKey, doneIds, null, null, false);
           }
 
           setDoneTugasIds(doneIds);
@@ -2127,7 +2222,7 @@ export default function Beranda({
         // Pertahankan cache terakhir saat offline
       }
     },
-    [validUserId, doneStorageKey, doneMapKey, writeCachePatch]
+    [validUserId, userEmail, doneStorageKey, doneMapKey, writeCachePatch]
   );
 
   const fetchAllInitial = useCallback(async () => {
@@ -2156,7 +2251,7 @@ export default function Beranda({
     fetchTugas,
   ]);
 
-  useEffect(() => {
+useEffect(() => {
     fetchAllInitial();
 
     const debouncedSchedule = createDebouncedFn(() => {
@@ -2335,6 +2430,10 @@ export default function Beranda({
         }
         if (Array.isArray(synced.allTugasList)) setAllTugasList(synced.allTugasList);
         if (Array.isArray(synced.upcomingTugas)) setUpcomingTugas(synced.upcomingTugas);
+        if (synced.pengumumanRaw) {
+          setRawPengumumanData(synced.pengumumanRaw);
+          rawPengumumanRef.current = synced.pengumumanRaw;
+        }
         if (synced.pengumuman) setPengumuman(synced.pengumuman);
         if (Array.isArray(synced.pengumumanItems)) setPengumumanItems(synced.pengumumanItems);
       } else if (e.key === MAKRAB_STATUS_CACHE_KEY && e.newValue) {
@@ -2414,34 +2513,72 @@ export default function Beranda({
       const cleanJudul = sanitizeAnnouncementText(editJudul, 120) || 'Pengumuman SIFP013';
       const cleanIsi = sanitizeAnnouncementText(editIsi, 500, true) || 'Belum ada pengumuman.';
 
-      const existingItems =
-        pengumumanItems.length > 0
-          ? pengumumanItems.map((item, idx) =>
-              idx === safeAnnIndex
-                ? { ...item, judul: cleanJudul, isi: cleanIsi, updatedAt: nowIso }
-                : item
-            )
-          : [
-              {
-                id: 'ann-primary',
-                judul: cleanJudul,
-                isi: cleanIsi,
-                prioritas: 'Info',
-                link_tautan: '',
-                aktif: true,
-                created_at: nowIso,
-                updatedAt: nowIso,
-              },
-            ];
+      const rawBase =
+        rawPengumumanRef.current &&
+        typeof rawPengumumanRef.current === 'object' &&
+        !Array.isArray(rawPengumumanRef.current)
+          ? rawPengumumanRef.current
+          : {};
+      const rawItems = Array.isArray(rawBase.items) ? rawBase.items : [];
+      const targetId = activeAnn?.id || 'ann-primary';
+
+      let mergedItems;
+      if (rawItems.length > 0) {
+        let matched = false;
+        mergedItems = rawItems.map((item) => {
+          if (String(item?.id || '') === String(targetId)) {
+            matched = true;
+            return {
+              ...item,
+              judul: cleanJudul,
+              isi: cleanIsi,
+              updatedAt: nowIso,
+              updated_at: nowIso,
+            };
+          }
+          return item;
+        });
+        if (!matched) {
+          mergedItems = [
+            {
+              id: targetId,
+              judul: cleanJudul,
+              isi: cleanIsi,
+              prioritas: activeAnn?.prioritas || 'Info',
+              link_tautan: activeAnn?.link_tautan || '',
+              aktif: true,
+              pinned: Boolean(activeAnn?.pinned),
+              created_at: nowIso,
+              updatedAt: nowIso,
+            },
+            ...mergedItems,
+          ];
+        }
+      } else {
+        mergedItems = [
+          {
+            id: 'ann-primary',
+            judul: cleanJudul,
+            isi: cleanIsi,
+            prioritas: rawBase.prioritas || activeAnn?.prioritas || 'Info',
+            link_tautan: rawBase.link_tautan || activeAnn?.link_tautan || '',
+            aktif: true,
+            pinned: Boolean(rawBase.prioritas === 'Penting' || activeAnn?.pinned),
+            created_at: rawBase.created_at || nowIso,
+            updatedAt: nowIso,
+          },
+        ];
+      }
 
       const payload = {
-        judul: existingItems[0].judul,
-        isi: existingItems[0].isi,
-        prioritas: existingItems[0].prioritas || 'Info',
-        link_tautan: existingItems[0].link_tautan || '',
+        ...rawBase,
+        judul: mergedItems[0].judul,
+        isi: mergedItems[0].isi,
+        prioritas: mergedItems[0].prioritas || 'Info',
+        link_tautan: mergedItems[0].link_tautan || '',
         aktif: true,
         updatedAt: nowIso,
-        items: existingItems,
+        items: mergedItems,
       };
 
       const { error } = await supabase
@@ -2451,7 +2588,9 @@ export default function Beranda({
       if (!isMountedRef.current) return;
 
       if (!error) {
-        const parsed = normalizePengumumanPayload(payload);
+        const parsed = normalizePengumumanPayload(payload, Date.now());
+        setRawPengumumanData(payload);
+        rawPengumumanRef.current = payload;
         setPengumuman(parsed.primary);
         setPengumumanItems(parsed.items);
         writeCachePatch({ pengumuman: parsed.primary, pengumumanRaw: payload });
@@ -2600,12 +2739,16 @@ export default function Beranda({
       latestDoneIdsRef.current = next;
       setDoneTugasIds(next);
 
+      const isOfflineMutation =
+        isGuest || !validUserId || !isSupabaseConfigured || !navigator.onLine;
+
       const persistedIds = persistMergedDoneIds(
         doneStorageKey,
         doneMapKey,
         next,
         cleanTaskId,
-        targetDone
+        targetDone,
+        isOfflineMutation
       );
       window.dispatchEvent(new Event('tugas-status-changed'));
       emitPortalEvent(PORTAL_EVENTS.TUGAS_UPDATED, { tugasId: cleanTaskId, done: targetDone });
@@ -2621,7 +2764,7 @@ export default function Beranda({
           const sessionUid = sessionRes?.session?.user?.id;
           if (!sessionUid || sessionUid !== validUserId || seq !== tugasSyncSeqRef.current) return;
 
-          await supabase.from('tugas_mahasiswa').upsert(
+          const { error } = await supabase.from('tugas_mahasiswa').upsert(
             {
               user_id: validUserId,
               user_email: normalizeEmail(userEmail) || null,
@@ -2630,8 +2773,11 @@ export default function Beranda({
             },
             { onConflict: 'user_id' }
           );
+          if (!error) {
+            persistMergedDoneIds(doneStorageKey, doneMapKey, persistedIds, null, null, false);
+          }
         } catch {
-          // Tetap tersimpan lokal jika sedang offline
+          persistMergedDoneIds(doneStorageKey, doneMapKey, persistedIds, cleanTaskId, targetDone, true);
         }
       }
     },
@@ -2662,15 +2808,19 @@ export default function Beranda({
 
       void commitTugasToggleInModal(cleanTaskId, nextDone);
 
-      showAlert?.(nextDone ? 'Tugas selesai' : 'Tugas belum selesai', nextDone ? 'sukses' : 'info', {
-        duration: 4000,
-        action: {
-          label: 'Urungkan',
-          onClick: () => {
-            void commitTugasToggleInModal(cleanTaskId, prevDone);
+      showAlert?.(
+        nextDone ? 'Tugas selesai' : 'Tugas belum selesai',
+        nextDone ? 'sukses' : 'info',
+        {
+          duration: 4000,
+          action: {
+            label: 'Urungkan',
+            onClick: () => {
+              void commitTugasToggleInModal(cleanTaskId, prevDone);
+            },
           },
-        },
-      });
+        }
+      );
     },
     [isGuest, commitTugasToggleInModal, showAlert]
   );
@@ -2965,7 +3115,7 @@ export default function Beranda({
         };
       case 'kalender':
         return {
-          title: `Kalender Akademik`,
+          title: 'Kalender Akademik',
           subtitle: portalCtx?.kalenderAkademik?.tahun_ajaran
             ? `TA ${portalCtx.kalenderAkademik.tahun_ajaran} · SMT ${aktifSmt}`
             : `Semester ${aktifSmt}`,
@@ -3025,7 +3175,6 @@ export default function Beranda({
       );
     }
 
-    // Mode Libur Otomatis (Masa Libur Semester / Tanggal Merah) -> Adaptive Collapse tenang 1 baris
     if (isHolidayCollapsed) {
       return (
         <section className="open-canvas-collapse-row skeleton-handoff">
@@ -3282,7 +3431,6 @@ export default function Beranda({
                     )}
                   </div>
 
-                  {/* Metadata sekunder polos bertitik (maks. 2-3 pill per kartu) */}
                   <p className="text-xs text-[var(--text-muted)] truncate tabular-nums">
                     {item.dosen || '-'} · R.{item.ruang || '-'}
                   </p>
@@ -3435,7 +3583,6 @@ export default function Beranda({
                   </p>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {/* Quick Action Hover ✓ (khusus pointer presisi desktop & user login) */}
                     {!isGuest && (
                       <button
                         type="button"
@@ -3535,13 +3682,11 @@ export default function Beranda({
         </aside>
       )}
 
-      {/* 1. HERO HEADER — PADAT 2 BARIS DI MOBILE (< sm), LEGA DI DESKTOP (>= sm) */}
+      {/* 1. HERO HEADER */}
       <div
         className={`hero-pattern ${heroTimeTheme.cls} hero-glow-border rounded-2xl p-4 sm:p-6 text-white relative overflow-hidden`}
       >
-        {/* Mobile Compact 2-Row Hero (< sm) */}
         <div className="sm:hidden relative z-10 space-y-3">
-          {/* Baris 1: Avatar rounded-full + Sapaan singkat + Badge kelas aktif */}
           <div className="flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
               {!isGuest && (
@@ -3566,7 +3711,6 @@ export default function Beranda({
             </span>
           </div>
 
-          {/* Baris 2: Tanggal ringkas + titik Online + 1 Primary CTA + ikon Pengingat bulat */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-[11px] text-[#CBD5E1] min-w-0">
               <span className="truncate">{compactDate}</span>
@@ -3620,7 +3764,6 @@ export default function Beranda({
           </div>
         </div>
 
-        {/* Desktop Hero (>= sm) */}
         <div className="hidden sm:flex relative z-10 flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             {!isGuest && (
@@ -3743,6 +3886,17 @@ export default function Beranda({
                   </button>
                 )}
 
+                {showKnowledgeHub && isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('matkul')}
+                    className="btn-hero-solid min-h-[40px] font-bold px-3.5 py-2 rounded-xl inline-flex items-center gap-1.5 text-xs whitespace-nowrap cursor-pointer"
+                  >
+                    <FolderKanban className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    <span>Materi</span>
+                  </button>
+                )}
+
                 {isAdmin && (
                   <button
                     type="button"
@@ -3759,7 +3913,7 @@ export default function Beranda({
         </div>
       </div>
 
-      {/* 2. PENGUMUMAN SIFP013 — OPEN CANVAS HAIRLINE (TEKS JUDUL UTUH, FITUR & INTERAKSI DIKEMBANGKAN) */}
+      {/* 2. PENGUMUMAN SIFP013 */}
       <section className="py-2.5 border-y open-canvas-divider">
         <div className="flex items-start sm:items-center justify-between gap-2.5">
           <div className="flex items-start gap-2.5 flex-1 min-w-0">
@@ -3907,7 +4061,6 @@ export default function Beranda({
                 </div>
               )}
 
-              {/* Menu Aksi Cepat ⋮ (Origin Aware Menu) */}
               <div ref={annMenuRef} className="relative">
                 <button
                   type="button"
@@ -3990,7 +4143,7 @@ export default function Beranda({
         </div>
       </section>
 
-      {/* 2B. KALENDER AKADEMIK — 1 BARIS OPEN CANVAS TERDEKAT (KLIK -> TIMELINE LENGKAP) */}
+      {/* 2B. KALENDER AKADEMIK */}
       {nearestMilestone && (
         <section
           role="button"
@@ -4027,10 +4180,9 @@ export default function Beranda({
         </section>
       )}
 
-      {/* 3. TATA LETAK ADAPTIF: MODE TAMU (FRONT PAGE) VS MAHASISWA/ADMIN (WORKSPACE) */}
+      {/* 3. TATA LETAK ADAPTIF */}
       {isGuest ? (
         <div className="space-y-5">
-          {/* Sorotan Publik Aktif (Kartu Elevated Tunggal di Mode Tamu) */}
           {showSeminarWidget && (
             <SeminarBerandaWidget
               showAlert={showAlert}
@@ -4038,7 +4190,6 @@ export default function Beranda({
             />
           )}
 
-          {/* Blok Akademik & Forum Terkunci Turun Rapi (Open Canvas + Adaptive Collapse) */}
           <div className="space-y-4">
             {renderJadwalSection()}
             {renderTugasSection()}
@@ -4055,7 +4206,6 @@ export default function Beranda({
         </div>
       ) : (
         <div className="space-y-5">
-          {/* Baris Akademik: Split-View Kondisional (>= lg) bila keduanya aktif, atau Adaptive Stack */}
           {useSplitViewDesktop ? (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-7 min-w-0">{renderJadwalSection()}</div>
@@ -4068,7 +4218,6 @@ export default function Beranda({
             </div>
           )}
 
-          {/* Baris Sekunder: Forum Terhangat (Open Canvas) + Seminar (Kartu Sorotan Frosted Elevated, Proporsi 7:5 Seimbang) */}
           {(showForumWidget || showSeminarColumn) && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               {showForumWidget && (
@@ -4103,7 +4252,7 @@ export default function Beranda({
         </div>
       )}
 
-      {/* 3B. MODAL TIME-BOUNDED NOTICE 1X (z-50 Portal, menunda Install PWA via data-portal-modal) */}
+      {/* 3B. MODAL TIME-BOUNDED NOTICE 1X */}
       {visibleModalNotice &&
         !quickDetailModal &&
         typeof document !== 'undefined' &&
@@ -4189,7 +4338,7 @@ export default function Beranda({
           document.body
         )}
 
-      {/* 4. DRAGGABLE FLOATING AKSES CEPAT (z-[36], auto-hide saat keyboard aktif) */}
+      {/* 4. DRAGGABLE FLOATING AKSES CEPAT */}
       {typeof document !== 'undefined' &&
         !keyboardOpen &&
         createPortal(
@@ -4614,7 +4763,6 @@ export default function Beranda({
               </div>
             )}
 
-            {/* FAB Menu Cepat */}
             <div className="relative group">
               {!floatingOpen && !isDraggingWidget && (
                 <span
@@ -4658,7 +4806,7 @@ export default function Beranda({
           document.body
         )}
 
-      {/* 5. POP-UP MODAL DETAIL (z-50 — Bottom Sheet di Mobile < md + Swipe-Down + Focus Trap + Back Android) */}
+      {/* 5. POP-UP MODAL DETAIL */}
       {quickDetailModal &&
         modalMeta &&
         typeof document !== 'undefined' &&
@@ -5049,7 +5197,7 @@ export default function Beranda({
                                   </span>
                                   <span>·</span>
                                   <span className="inline-flex items-center gap-1">
-                                    <MapPin className="w-3 h-3 shrink-0" />
+                                    <MapPin className="w-3.5 h-3.5 shrink-0" />
                                     <span>R.{item.ruang || '-'}</span>
                                   </span>
                                 </p>
@@ -5089,7 +5237,6 @@ export default function Beranda({
 
                 {quickDetailModal.type === 'tugas' && (
                   <>
-                    {/* Progress Bar Tugas Semester Aktif */}
                     {modalTugasSemester.length > 0 && (
                       <div className="surface-sub rounded-xl p-3 space-y-1.5">
                         <div className="flex items-center justify-between gap-2 text-xs">
@@ -5117,7 +5264,6 @@ export default function Beranda({
                       </div>
                     )}
 
-                    {/* Filter Kategori + Filter Status (Semua / Aktif / Selesai) */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
                         {['Semua', 'MENTARI', 'Mandiri', 'Kelompok'].map((kat) => {

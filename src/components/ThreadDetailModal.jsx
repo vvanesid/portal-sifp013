@@ -5,6 +5,7 @@ import SafeAvatar from './SafeAvatar';
 import ContributorBadge from './ContributorBadge';
 import {
   UPVOTE_BUTTON_CLASSES,
+  buildSafeRoutePath,
   normalizeEmail,
   readStorageJson,
   readStorageJsonWithTTL,
@@ -41,6 +42,8 @@ import {
   ArrowBigUp,
   ArrowDownUp,
   Award,
+  Bell,
+  BellRing,
   Bold,
   Bookmark,
   Check,
@@ -714,6 +717,7 @@ export default function ThreadDetailModal({
   currentUserName,
   isAdmin,
   isBookmarked,
+  isFollowed = false,
   isThreadEditedProp = false,
   solutionCommentId,
   reactionsMap,
@@ -721,6 +725,7 @@ export default function ThreadDetailModal({
   votingThreadId,
   mentionCandidates = [],
   mentionDirectory = null,
+  relatedThreads = [],
   resolveAuthorProfile,
   hasPrevThread,
   hasNextThread,
@@ -728,9 +733,11 @@ export default function ThreadDetailModal({
   nextThreadTitle = '',
   onPrevThread,
   onNextThread,
+  onSelectRelatedThread,
   onClose,
   onToggleUpvote,
   onToggleBookmark,
+  onToggleFollow,
   onShareThreadInfo,
   onToggleReaction,
   onTogglePin,
@@ -843,17 +850,17 @@ export default function ThreadDetailModal({
     };
   }, []);
 
-  // Sinkronisasi 1 entri history ringan agar tombol Back Android menutup ThreadDetailModal sambil menjaga hash #forum?thread={id}
+  // Sinkronisasi 1 entri history ringan (URL bersih History API /forum?thread={id}) agar Back Android menutup modal
   useEffect(() => {
     if (isGuest || !threadId || typeof window === 'undefined') return undefined;
 
-    const targetHash = `#forum?thread=${encodeURIComponent(String(threadId))}`;
+    const targetPath = buildSafeRoutePath('forum', { threadId: String(threadId) });
     if (!historyPushedRef.current) {
       historyPushedRef.current = true;
       window.history.pushState(
         { route: 'forum', overlay: 'thread-detail', threadId: String(threadId) },
         '',
-        targetHash
+        targetPath
       );
     }
 
@@ -875,7 +882,7 @@ export default function ThreadDetailModal({
       if (historyPushedRef.current) {
         historyPushedRef.current = false;
         if (window.history.state?.overlay === 'thread-detail') {
-          window.history.replaceState({ route: 'forum' }, '', '#forum');
+          window.history.replaceState({ route: 'forum' }, '', '/forum');
         }
       }
     };
@@ -1847,6 +1854,8 @@ export default function ThreadDetailModal({
       ? 'text-[var(--status-warning-text)] font-bold'
       : 'text-[var(--text-muted)] font-semibold';
 
+  const safeRelatedThreads = Array.isArray(relatedThreads) ? relatedThreads.slice(0, 3) : [];
+
   // Popover reaction picker (+) dirender lewat Portal (z-[60]) agar aman di layar 360px & bebas clip scroll
   const reactionPickerPortal =
     reactionPickerOpen &&
@@ -2601,6 +2610,30 @@ export default function ThreadDetailModal({
                       </div>
 
                       <div className="flex items-center gap-1.5">
+                        {typeof onToggleFollow === 'function' && (
+                          <button
+                            type="button"
+                            aria-pressed={Boolean(isFollowed)}
+                            onClick={(e) => onToggleFollow(e, thread.id)}
+                            title={isFollowed ? 'Berhenti mengikuti diskusi' : 'Ikuti diskusi ini'}
+                            aria-label={
+                              isFollowed ? 'Berhenti mengikuti diskusi' : 'Ikuti diskusi ini'
+                            }
+                            className={`min-h-[40px] sm:min-h-[38px] px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1 transition-colors duration-150 active:scale-95 cursor-pointer ${
+                              isFollowed ? 'badge-royal' : 'btn-ghost'
+                            }`}
+                          >
+                            {isFollowed ? (
+                              <BellRing className="w-3.5 h-3.5" />
+                            ) : (
+                              <Bell className="w-3.5 h-3.5" />
+                            )}
+                            <span className="hidden sm:inline">
+                              {isFollowed ? 'Mengikuti' : 'Ikuti'}
+                            </span>
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           aria-pressed={Boolean(isBookmarked)}
@@ -2686,7 +2719,7 @@ export default function ThreadDetailModal({
                             <ShieldCheck className="w-3.5 h-3.5" />
                           </span>
                           <span className="text-xs font-extrabold text-[var(--status-success-text)]">
-                            Jawaban Terpilih
+                            Jawaban Terverifikasi
                           </span>
                         </div>
 
@@ -2827,6 +2860,36 @@ export default function ThreadDetailModal({
                     </div>
                   )}
                 </section>
+
+                {/* Diskusi Terkait Deterministik (Non-AI — Feature-Flagged smart_recommendations) */}
+                {safeRelatedThreads.length > 0 && typeof onSelectRelatedThread === 'function' && (
+                  <section className="pt-2 border-t border-[var(--border-widget)] space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-[var(--text-primary)]">
+                      <Sparkles className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                      <span>Diskusi Terkait</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {safeRelatedThreads.map((rel) => {
+                        const relSpec = getThreadBadgeSpec(rel);
+                        return (
+                          <button
+                            key={rel.id}
+                            type="button"
+                            onClick={() => onSelectRelatedThread(rel)}
+                            className="surface-sub hover:border-[var(--accent-royal-border)] p-2.5 rounded-xl text-left space-y-1 transition-colors duration-150 cursor-pointer"
+                          >
+                            <p className="text-xs font-extrabold text-[var(--text-primary)] line-clamp-2 leading-snug">
+                              {rel.judul}
+                            </p>
+                            <p className="text-[10.5px] text-[var(--text-muted)] truncate">
+                              {relSpec.breadcrumbLabel} · {relSpec.semesterLabel}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
               </div>
             </div>
 

@@ -52,6 +52,7 @@ import {
   Square,
   Trash2,
   UserCheck,
+  Users,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -292,6 +293,11 @@ export default function Randomizer({
   const ctxRefreshRandomizerData = portalCtx?.refreshRandomizerData;
   const ctxSyncLocalRandomizerMutation = portalCtx?.syncLocalRandomizerMutation;
   const hasPortalHistorySync = Array.isArray(ctxRandomizerHistory);
+  const studyGroupsEnabled = Boolean(
+    typeof portalCtx?.isFiturAktif === 'function'
+      ? portalCtx.isFiturAktif('study_groups')
+      : false
+  );
 
   const showAlert = propShowAlert || ctxShowAlert || null;
   const isGuestView = ctxIsAuthenticated === false && !isAdmin;
@@ -366,6 +372,7 @@ export default function Randomizer({
   const [liveBanner, setLiveBanner] = useState(null);
   const [highlightedId, setHighlightedId] = useState('');
   const [copiedAll, setCopiedAll] = useState(false);
+  const [copiedGroupKey, setCopiedGroupKey] = useState('');
 
   // Pencarian, Edit Judul & Aksi Arsip
   const [historySearch, setHistorySearch] = useState('');
@@ -378,6 +385,7 @@ export default function Randomizer({
 
   const isMountedRef = useRef(true);
   const copyTimerRef = useRef(null);
+  const groupCopyTimerRef = useRef(null);
   const highlightTimerRef = useRef(null);
   const rosterSeqRef = useRef(0);
   const historySeqRef = useRef(0);
@@ -414,6 +422,7 @@ export default function Randomizer({
     return () => {
       isMountedRef.current = false;
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (groupCopyTimerRef.current) window.clearTimeout(groupCopyTimerRef.current);
       if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
     };
   }, []);
@@ -870,6 +879,35 @@ export default function Randomizer({
     [students, excludedIds]
   );
 
+  // Estimasi distribusi anggota per kelompok sebelum tombol "Acak Sekarang" ditekan
+  const distributionSummary = useMemo(() => {
+    const total = activeParticipants.length;
+    if (total < 2) return null;
+
+    let numGroups = 2;
+    if (splitMode === 'byGroupCount') {
+      numGroups = Math.max(2, Math.min(total, Math.floor(Number(groupCount) || 2)));
+    } else {
+      const safeSize = Math.max(
+        1,
+        Math.min(Math.max(1, total - 1), Math.floor(Number(groupSize) || 2))
+      );
+      numGroups = Math.max(2, Math.min(total, Math.ceil(total / safeSize)));
+    }
+
+    const minSize = Math.floor(total / numGroups);
+    const maxSize = Math.ceil(total / numGroups);
+    return {
+      numGroups,
+      minSize,
+      maxSize,
+      label:
+        minSize === maxSize
+          ? `Estimasi: ${numGroups} kelompok · ${minSize} org/kelompok`
+          : `Estimasi: ${numGroups} kelompok · ${minSize}–${maxSize} org/kelompok`,
+    };
+  }, [activeParticipants.length, splitMode, groupCount, groupSize]);
+
   const filteredDrawerStudents = useMemo(() => {
     const q = deferredParticipantSearch.trim().toLowerCase();
     if (!q) return students;
@@ -1020,6 +1058,45 @@ export default function Randomizer({
     }, 2000);
   }, [formatPlainTextResult, showAlert]);
 
+  // Salin template check-in Study Group (tanpa NIM demi privasi)
+  const handleCopyStudyGroupCheckin = useCallback(
+    async (grp) => {
+      if (!grp || !Array.isArray(grp.anggota)) return;
+      triggerHaptic(10);
+      const leader = grp.anggota.find((m) => m.isLeader) || grp.anggota[0];
+      const memberNames = grp.anggota.map((m, idx) => `${idx + 1}. ${m.nama}`).join('\n');
+      const groupTitle = grp.namaKelompok || `Kelompok ${grp.nomor}`;
+      const template = [
+        `*CHECK-IN ${groupTitle.toUpperCase()} — ${auditInfo?.judul || kodeKelas}*`,
+        leader ? `Koordinator: ${leader.nama}` : '',
+        '',
+        '*Anggota:*',
+        memberNames,
+        '',
+        'Topik / Target minggu ini:',
+        '- [ ] ',
+        'Jadwal diskusi berikutnya:',
+      ]
+        .filter((line, idx) => line !== '' || idx === 2 || idx === 4)
+        .join('\n');
+
+      const ok = await copyToClipboard(template);
+      if (!ok) {
+        showAlert?.('Gagal menyalin template check-in.', 'error');
+        return;
+      }
+
+      const key = String(grp.nomor);
+      setCopiedGroupKey(key);
+      showAlert?.(`Template ${groupTitle} tersalin.`, 'sukses');
+      if (groupCopyTimerRef.current) window.clearTimeout(groupCopyTimerRef.current);
+      groupCopyTimerRef.current = window.setTimeout(() => {
+        if (isMountedRef.current) setCopiedGroupKey('');
+      }, 2000);
+    },
+    [auditInfo?.judul, kodeKelas, showAlert]
+  );
+
   const handleExportCsv = useCallback(() => {
     if (groups.length === 0) return;
     triggerHaptic(10);
@@ -1109,13 +1186,24 @@ export default function Randomizer({
     ctx.fillStyle = barGrad;
     ctx.fillRect(0, 0, width, 6);
 
+    const headerInnerW = width - pad * 2;
     ctx.fillStyle = '#38BDF8';
     ctx.font = '800 18px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(`PORTAL ${kodeKelas} • PEMBAGIAN KELOMPOK`, pad, 46);
+    ctx.fillText(
+      `PORTAL ${kodeKelas} • PEMBAGIAN KELOMPOK`,
+      pad,
+      46,
+      auditInfo?.hash ? headerInnerW - 210 : headerInnerW
+    );
 
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '800 30px system-ui, -apple-system, sans-serif';
-    ctx.fillText(String(auditInfo?.judul || 'Pembagian Kelompok').slice(0, 44), pad, 88);
+    ctx.fillText(
+      String(auditInfo?.judul || 'Pembagian Kelompok').slice(0, 56),
+      pad,
+      88,
+      headerInnerW
+    );
 
     ctx.fillStyle = '#CBD5E1';
     ctx.font = '600 16px system-ui, -apple-system, sans-serif';
@@ -1124,18 +1212,19 @@ export default function Randomizer({
         auditInfo?.timestamp
       )}`,
       pad,
-      120
+      120,
+      headerInnerW
     );
 
     if (auditInfo?.hash) {
       ctx.textAlign = 'right';
       ctx.fillStyle = '#93C5FD';
       ctx.font = '700 18px ui-monospace, SFMono-Regular, Menlo, monospace';
-      ctx.fillText(`#${auditInfo.hash}`, width - pad, 46);
+      ctx.fillText(`#${auditInfo.hash}`, width - pad, 46, 196);
       ctx.textAlign = 'left';
     }
 
-    // Grid kartu kelompok
+    // Grid kartu kelompok (dengan maxWidth agar teks panjang tidak saling bertabrakan)
     let curY = headerH + pad;
     for (let r = 0; r < rowHeights.length; r += 1) {
       const cardH = rowHeights[r];
@@ -1156,18 +1245,20 @@ export default function Randomizer({
         drawRoundedRect(ctx, x + 1, curY + 1, colW - 2, cardHeaderH - 2, 16);
         ctx.fill();
 
+        const headerCountReserve = 76;
         ctx.fillStyle = '#38BDF8';
         ctx.font = '800 18px system-ui, -apple-system, sans-serif';
         ctx.fillText(
-          String(grp.namaKelompok || `Kelompok ${grp.nomor}`).slice(0, 28),
+          String(grp.namaKelompok || `Kelompok ${grp.nomor}`).slice(0, 32),
           x + 20,
-          curY + 30
+          curY + 30,
+          Math.max(100, colW - 40 - headerCountReserve)
         );
 
         ctx.textAlign = 'right';
         ctx.fillStyle = '#94A3B8';
         ctx.font = '700 14px system-ui, -apple-system, sans-serif';
-        ctx.fillText(`${grp.anggota.length} org`, x + colW - 20, curY + 30);
+        ctx.fillText(`${grp.anggota.length} org`, x + colW - 20, curY + 30, 68);
         ctx.textAlign = 'left';
 
         // Daftar anggota
@@ -1175,24 +1266,31 @@ export default function Randomizer({
           const itemY = curY + cardHeaderH + 24 + mIdx * rowH;
           const visibleNim = formatVisibleNim(m.nim);
           const leaderTag = m.isLeader ? ' ★ Ketua' : '';
+          const rightReserve = leaderTag ? 92 : visibleNim ? 148 : 0;
+          const nameMaxW = Math.max(120, colW - 40 - rightReserve);
 
           ctx.fillStyle = '#F8FAFC';
           ctx.font = m.isLeader
             ? '800 16px system-ui, -apple-system, sans-serif'
             : '600 15px system-ui, -apple-system, sans-serif';
-          ctx.fillText(`${mIdx + 1}. ${String(m.nama).slice(0, 32)}`, x + 20, itemY);
+          ctx.fillText(
+            `${mIdx + 1}. ${String(m.nama).slice(0, 40)}`,
+            x + 20,
+            itemY,
+            nameMaxW
+          );
 
           if (leaderTag) {
             ctx.textAlign = 'right';
             ctx.fillStyle = '#38BDF8';
             ctx.font = '800 13px system-ui, -apple-system, sans-serif';
-            ctx.fillText(leaderTag, x + colW - 20, itemY);
+            ctx.fillText(leaderTag, x + colW - 20, itemY, 84);
             ctx.textAlign = 'left';
           } else if (visibleNim) {
             ctx.textAlign = 'right';
             ctx.fillStyle = '#94A3B8';
             ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace';
-            ctx.fillText(visibleNim, x + colW - 20, itemY);
+            ctx.fillText(visibleNim, x + colW - 20, itemY, 136);
             ctx.textAlign = 'left';
           }
         });
@@ -1202,7 +1300,12 @@ export default function Randomizer({
 
     ctx.fillStyle = '#64748B';
     ctx.font = '600 13px system-ui, -apple-system, sans-serif';
-    ctx.fillText(`Portal ${kodeKelas} • ${PORTAL_IDENTITY.shortLabel}`, pad, height - 18);
+    ctx.fillText(
+      `Portal ${kodeKelas} • ${PORTAL_IDENTITY.shortLabel}`,
+      pad,
+      height - 18,
+      headerInnerW
+    );
 
     const link = document.createElement('a');
     link.download = `kelompok-${kodeKelas.toLowerCase()}-${auditInfo?.hash || 'export'}.png`;
@@ -1520,6 +1623,8 @@ export default function Randomizer({
               </span>
 
               <span
+                role="status"
+                aria-live="polite"
                 title={realtimeStatus === 'live' ? 'Live' : 'Segarkan'}
                 className={`inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${statusMeta.cls}`}
               >
@@ -1557,6 +1662,17 @@ export default function Randomizer({
           </div>
         </div>
       </div>
+
+      {!isOnline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="badge-warning px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2"
+        >
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>Offline. Pengacakan lokal tetap tersedia; penyimpanan arsip menunggu koneksi.</span>
+        </div>
+      )}
 
       {/* Bar Kontrol Konfigurasi */}
       <div className="surface-widget rounded-2xl p-5 space-y-4">
@@ -1665,13 +1781,22 @@ export default function Randomizer({
                 Peserta ({activeParticipants.length}/{students.length})
               </span>
             </button>
+
+            {distributionSummary && (
+              <span
+                aria-live="polite"
+                className="badge-indigo text-[10.5px] font-bold px-2.5 py-1 rounded-full tabular-nums"
+              >
+                {distributionSummary.label}
+              </span>
+            )}
           </div>
 
           <button
             type="button"
             disabled={loadingRoster || activeParticipants.length < 2}
             onClick={handleGenerateGroups}
-            className="btn-primary tactile-btn min-h-[42px] px-5 py-2.5 text-xs font-extrabold"
+            className="btn-primary tactile-btn min-h-[42px] px-5 py-2.5 text-xs font-extrabold shrink-0"
           >
             <Shuffle className="w-4 h-4" />
             <span>Acak Sekarang</span>
@@ -1937,6 +2062,74 @@ export default function Randomizer({
               </div>
             ))}
           </div>
+
+          {/* Pratinjau Study Groups (Feature-Flagged study_groups — default OFF, read-only) */}
+          {studyGroupsEnabled && (
+            <section
+              aria-label="Pratinjau Study Groups"
+              className="surface-widget rounded-2xl p-4 sm:p-5 space-y-3 animate-fade-in"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-8 h-8 rounded-lg badge-indigo flex items-center justify-center shrink-0">
+                    <Users className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <h4 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
+                      Study Groups · Template Check-in
+                    </h4>
+                    <p className="text-[10.5px] text-[var(--text-muted)]">
+                      Pratinjau read-only dari pembagian kelompok aktif
+                    </p>
+                  </div>
+                </div>
+                <span className="badge-indigo text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
+                  Eksperimental
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {groups.map((grp) => {
+                  const key = String(grp.nomor);
+                  const leader = grp.anggota.find((m) => m.isLeader) || grp.anggota[0];
+                  const isCopied = copiedGroupKey === key;
+                  return (
+                    <div
+                      key={`sg-${key}`}
+                      className="surface-sub p-3 rounded-xl flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+                          {grp.namaKelompok || `Kelompok ${grp.nomor}`}
+                        </p>
+                        <p className="text-[10.5px] text-[var(--text-muted)] truncate tabular-nums">
+                          {leader ? `PJ: ${leader.nama}` : `${grp.anggota.length} anggota`}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyStudyGroupCheckin(grp)}
+                        className={`${
+                          isCopied ? 'btn-success' : 'btn-ghost'
+                        } min-h-[38px] px-2.5 py-1.5 text-[11px] shrink-0`}
+                      >
+                        {isCopied ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5 text-[var(--accent-royal)]" />
+                        )}
+                        <span>{isCopied ? 'Tersalin' : 'Check-in'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <p className="text-[10.5px] text-[var(--text-muted)] leading-relaxed">
+                Template disalin tanpa NIM. Ruang diskusi kelompok privat terisolasi RLS belum diaktifkan dan memerlukan migrasi tabel terpisah.
+              </p>
+            </section>
+          )}
         </div>
       )}
 
@@ -2009,20 +2202,7 @@ export default function Randomizer({
               return (
                 <div
                   key={item.id}
-                  role={isEditing ? undefined : 'button'}
-                  tabIndex={isEditing ? undefined : 0}
-                  onClick={() => {
-                    if (!isEditing) handleLoadHistoryItem(item);
-                  }}
-                  onKeyDown={(e) => {
-                    if (!isEditing && (e.key === 'Enter' || e.key === ' ')) {
-                      e.preventDefault();
-                      handleLoadHistoryItem(item);
-                    }
-                  }}
-                  className={`group py-3 px-3 -mx-2.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-colors duration-150 ${
-                    isEditing ? '' : 'cursor-pointer'
-                  } ${
+                  className={`py-2.5 px-3 -mx-2.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-colors duration-150 ${
                     isFresh
                       ? 'bg-[var(--accent-royal-soft)] border border-[var(--accent-royal-border)]'
                       : isSelected
@@ -2030,124 +2210,120 @@ export default function Randomizer({
                       : 'hover:bg-[var(--surface-sub)]'
                   }`}
                 >
-                  <div className="min-w-0 flex-1">
-                    {isEditing ? (
-                      <div
-                        className="flex items-center gap-1.5"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <input
-                          type="text"
-                          maxLength={120}
-                          value={editHistoryTitle}
-                          aria-label="Edit judul arsip"
-                          onChange={(e) => setEditHistoryTitle(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleSaveEditHistory(item);
-                            } else if (e.key === 'Escape') {
-                              setEditingHistoryId('');
-                              setEditHistoryTitle('');
-                            }
-                          }}
-                          className="flex-1 min-h-[40px] px-2.5 py-1.5 bg-[var(--surface-1)] border border-[var(--accent-royal)] rounded-lg text-base sm:text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)]"
-                        />
-                        <button
-                          type="button"
-                          disabled={savingEditId === item.id || !isOnline}
-                          onClick={() => handleSaveEditHistory(item)}
-                          aria-label="Simpan judul arsip"
-                          className="btn-success w-10 h-10 sm:w-9 sm:h-9 p-0 shrink-0"
-                        >
-                          {savingEditId === item.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Check className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
+                  {isEditing ? (
+                    <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={editHistoryTitle}
+                        aria-label="Edit judul arsip"
+                        onChange={(e) => setEditHistoryTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSaveEditHistory(item);
+                          } else if (e.key === 'Escape') {
                             setEditingHistoryId('');
                             setEditHistoryTitle('');
-                          }}
-                          aria-label="Batal edit judul"
-                          className="btn-ghost w-10 h-10 sm:w-9 sm:h-9 p-0 shrink-0"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-150 truncate">
-                          {item.judul || 'Pembagian Kelompok'}
-                        </span>
-                        {item.audit_hash && (
-                          <span className="badge-indigo text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full">
-                            #{item.audit_hash}
-                          </span>
-                        )}
-                        {isFresh && (
-                          <span className="badge-success text-[10px] font-extrabold px-1.5 py-0.5 rounded-full">
-                            Baru
-                          </span>
-                        )}
-                        {isSelected && (
-                          <span className="bg-[var(--accent-royal)] text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full">
-                            Tampil
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    <p className="text-[11px] text-[var(--text-muted)] tabular-nums mt-0.5">
-                      {item.jumlah_kelompok} kelompok · {item.total_peserta} peserta ·{' '}
-                      {formatWibTimestamp(item.created_at)}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {isAdmin && !isEditing && (
+                          }
+                        }}
+                        className="flex-1 min-w-0 min-h-[40px] px-2.5 py-1.5 bg-[var(--surface-1)] border border-[var(--accent-royal)] rounded-lg text-base sm:text-xs font-bold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)]"
+                      />
                       <button
                         type="button"
-                        disabled={!isOnline}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleStartEditHistory(item);
-                        }}
-                        title="Ubah judul"
-                        aria-label={`Ubah judul ${item.judul || 'arsip'}`}
-                        className="badge-warning w-10 h-10 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center transition-transform duration-150 active:scale-95 cursor-pointer disabled:opacity-50"
+                        disabled={savingEditId === item.id || !isOnline}
+                        onClick={() => handleSaveEditHistory(item)}
+                        aria-label="Simpan judul arsip"
+                        className="btn-success w-10 h-10 sm:w-9 sm:h-9 p-0 shrink-0"
                       >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-
-                    {isAdmin && !isEditing && (
-                      <button
-                        type="button"
-                        disabled={deletingHistoryId === item.id || !isOnline}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleRequestDeleteHistory(item);
-                        }}
-                        title="Hapus arsip"
-                        aria-label={`Hapus arsip ${item.judul || 'kelompok'}`}
-                        className="badge-danger w-10 h-10 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center transition-transform duration-150 active:scale-95 cursor-pointer disabled:opacity-50"
-                      >
-                        {deletingHistoryId === item.id ? (
+                        {savingEditId === item.id ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : (
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Check className="w-3.5 h-3.5" />
                         )}
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingHistoryId('');
+                          setEditHistoryTitle('');
+                        }}
+                        aria-label="Batal edit judul"
+                        className="btn-ghost w-10 h-10 sm:w-9 sm:h-9 p-0 shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleLoadHistoryItem(item)}
+                        aria-label={`Buka arsip ${item.judul || 'Pembagian Kelompok'}`}
+                        className="group flex-1 min-w-0 flex items-center justify-between gap-2 text-left rounded-lg py-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-extrabold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] transition-colors duration-150 truncate">
+                              {item.judul || 'Pembagian Kelompok'}
+                            </span>
+                            {item.audit_hash && (
+                              <span className="badge-indigo text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full">
+                                #{item.audit_hash}
+                              </span>
+                            )}
+                            {isFresh && (
+                              <span className="badge-success text-[10px] font-extrabold px-1.5 py-0.5 rounded-full">
+                                Baru
+                              </span>
+                            )}
+                            {isSelected && (
+                              <span className="bg-[var(--accent-royal)] text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full">
+                                Tampil
+                              </span>
+                            )}
+                          </div>
 
-                    {!isEditing && (
-                      <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] group-hover:translate-x-0.5 transition-transform duration-150 shrink-0" />
-                    )}
-                  </div>
+                          <p className="text-[11px] text-[var(--text-muted)] tabular-nums mt-0.5">
+                            {item.jumlah_kelompok} kelompok · {item.total_peserta} peserta ·{' '}
+                            {formatWibTimestamp(item.created_at)}
+                          </p>
+                        </div>
+
+                        <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] group-hover:translate-x-0.5 transition-transform duration-150 shrink-0" />
+                      </button>
+
+                      {isAdmin && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={!isOnline}
+                            onClick={() => handleStartEditHistory(item)}
+                            title="Ubah judul"
+                            aria-label={`Ubah judul ${item.judul || 'arsip'}`}
+                            className="badge-warning w-10 h-10 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center transition-transform duration-150 active:scale-95 cursor-pointer disabled:opacity-50"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={deletingHistoryId === item.id || !isOnline}
+                            onClick={() => handleRequestDeleteHistory(item)}
+                            title="Hapus arsip"
+                            aria-label={`Hapus arsip ${item.judul || 'kelompok'}`}
+                            className="badge-danger w-10 h-10 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center transition-transform duration-150 active:scale-95 cursor-pointer disabled:opacity-50"
+                          >
+                            {deletingHistoryId === item.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
               );
             })}

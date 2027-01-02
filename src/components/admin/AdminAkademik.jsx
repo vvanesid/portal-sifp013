@@ -16,7 +16,6 @@ import {
   emitPortalEvent,
   getWibDateInfo,
   mapSupabaseError,
-  normalizeEmail,
   onPortalEvent,
   readStorageJson,
   removeStorageKey,
@@ -47,6 +46,7 @@ import {
   Search,
   Trash2,
   User,
+  WifiOff,
   X,
 } from 'lucide-react';
 
@@ -67,7 +67,15 @@ const TUGAS_COLUMNS =
   'id, semester, matkul, judul, deskripsi, deadline, link_kumpul, created_at, kategori, label, tanggal_mulai, jenis_kumpul';
 
 const HARI_OPTIONS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-const HARI_JS_MAP = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const WEEKDAY_EN_TO_ID = {
+  Sun: 'Minggu',
+  Mon: 'Senin',
+  Tue: 'Selasa',
+  Wed: 'Rabu',
+  Thu: 'Kamis',
+  Fri: 'Jumat',
+  Sat: 'Sabtu',
+};
 const STATUS_KELAS_OPTIONS = ['Offline', 'Online', 'Diliburkan'];
 const KATEGORI_TUGAS_OPTIONS = [
   'Mentari',
@@ -118,21 +126,85 @@ function sanitizeMulti(val, maxLen = 450) {
   return sanitizePlainText(val, { maxLen, preserveNewlines: true });
 }
 
-function toLocalInputString(dateInput) {
+function getWibWeekdayName(nowMs = Date.now()) {
+  try {
+    const shortEn = new Intl.DateTimeFormat('en-US', {
+      weekday: 'short',
+      timeZone: 'Asia/Jakarta',
+    }).format(new Date(nowMs));
+    return WEEKDAY_EN_TO_ID[shortEn] || 'Senin';
+  } catch {
+    const fallbackDays = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+    return fallbackDays[new Date(nowMs).getDay()] || 'Senin';
+  }
+}
+
+function toWibInputString(dateInput) {
   if (!dateInput) return '';
   const dateObj = dateInput instanceof Date ? dateInput : new Date(dateInput);
   if (Number.isNaN(dateObj.getTime())) return '';
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${dateObj.getFullYear()}-${pad(dateObj.getMonth() + 1)}-${pad(dateObj.getDate())}T${pad(
-    dateObj.getHours()
-  )}:${pad(dateObj.getMinutes())}`;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(dateObj);
+    const get = (t) => parts.find((p) => p.type === t)?.value || '00';
+    return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
+  } catch {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${dateObj.getFullYear()}-${pad(dateObj.getMonth() + 1)}-${pad(
+      dateObj.getDate()
+    )}T${pad(dateObj.getHours())}:${pad(dateObj.getMinutes())}`;
+  }
+}
+
+function fromWibInputToIso(inputVal) {
+  const clean = String(inputVal || '').trim();
+  if (!clean) return '';
+  const parsed = new Date(`${clean}:00+07:00`);
+  return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString();
 }
 
 function getDeadlineOffset(days) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  d.setHours(23, 59, 0, 0);
-  return toLocalInputString(d);
+  const targetWibDate = getWibDateInfo(Date.now() + days * 24 * 60 * 60 * 1000).isoDate;
+  return `${targetWibDate}T23:59`;
+}
+
+function formatWibDeadline(dateInput, { weekday = 'short', includeYear = true } = {}) {
+  if (!dateInput) return '';
+  const dObj = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(dObj.getTime())) return '';
+  try {
+    const datePart = new Intl.DateTimeFormat('id-ID', {
+      ...(weekday ? { weekday } : {}),
+      day: 'numeric',
+      month: 'short',
+      ...(includeYear ? { year: 'numeric' } : {}),
+      timeZone: 'Asia/Jakarta',
+    }).format(dObj);
+    const timePart = new Intl.DateTimeFormat('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      timeZone: 'Asia/Jakarta',
+    }).format(dObj);
+    return `${datePart} • ${timePart} WIB`;
+  } catch {
+    return `${dObj.toLocaleDateString('id-ID', {
+      ...(weekday ? { weekday } : {}),
+      day: 'numeric',
+      month: 'short',
+      ...(includeYear ? { year: 'numeric' } : {}),
+    })} • ${dObj.toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+    })} WIB`;
+  }
 }
 
 function normalizeModulArray(rawModul) {
@@ -191,50 +263,14 @@ function writeAkademikCache(payload) {
   });
 }
 
-async function verifyAkademikAccess(isAdminProp, userRolesProp) {
+async function verifyAkademikAccess() {
   if (!isSupabaseConfigured) return false;
-  if (isAdminProp) {
-    const adminCheck = await verifyAuthorizedAdmin(supabase);
-    if (adminCheck.authorized) return true;
-  }
-
-  try {
-    const { data, error } = await supabase.auth.getUser();
-    const userEmail = normalizeEmail(data?.user?.email || '');
-    if (error || !userEmail) return false;
-
-    const adminCheck = await verifyAuthorizedAdmin(supabase);
-    if (adminCheck.authorized) return true;
-
-    if (
-      Array.isArray(userRolesProp) &&
-      userRolesProp.some((r) => String(r?.role || '').toLowerCase() === 'sekretaris')
-    ) {
-      const { data: roleRow } = await supabase
-        .from('user_roles')
-        .select('id')
-        .ilike('user_email', userEmail)
-        .eq('role', 'sekretaris')
-        .maybeSingle();
-      if (roleRow?.id) return true;
-    }
-
-    const { data: fallbackRole } = await supabase
-      .from('user_roles')
-      .select('id')
-      .ilike('user_email', userEmail)
-      .eq('role', 'sekretaris')
-      .maybeSingle();
-    return Boolean(fallbackRole?.id);
-  } catch {
-    return false;
-  }
+  const authCheck = await verifyAuthorizedAdmin(supabase, { allowPengurus: true });
+  return Boolean(authCheck.authorized);
 }
 
 export default function AdminAkademik({
   initialView = 'matkul',
-  isAdmin = false,
-  userRoles = [],
   onBack,
   showAlert,
   showConfirm,
@@ -262,6 +298,9 @@ export default function AdminAkademik({
   const [initialCache] = useState(() => readAkademikCache());
   const [defaultDeadline] = useState(() => getDeadlineOffset(3));
 
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [activeTab, setActiveTab] = useState(resolvedInitialTab);
   const [pickedSmt, setPickedSmt] = useState(null);
   const selectedSmt =
@@ -404,6 +443,17 @@ export default function AdminAkademik({
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
     };
   }, [clearHoldTimer]);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     if (!openTugasMenuId) return undefined;
@@ -559,6 +609,10 @@ export default function AdminAkademik({
   const handleTambahMatkul = async (e) => {
     e.preventDefault();
     if (savingRef.current || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan mata kuliah saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanNama = sanitizeSingle(mkNama, MAX_MATKUL_LEN);
     const cleanDosen = sanitizeSingle(mkDosen, MAX_DOSEN_LEN) || 'Belum ditentukan';
@@ -581,7 +635,7 @@ export default function AdminAkademik({
     savingRef.current = true;
     setSaving(true);
     try {
-      const allowed = await verifyAkademikAccess(isAdmin, userRoles);
+      const allowed = await verifyAkademikAccess();
       if (!allowed) {
         showAlert?.('Akses ditolak. Khusus Admin atau Sekretaris.', 'error');
         return;
@@ -622,6 +676,10 @@ export default function AdminAkademik({
 
   const handleSimpanEditMatkul = async (id) => {
     if (savingEditRef.current || !editMkDraft || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan perubahan saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanNama = sanitizeSingle(editMkDraft.nama, MAX_MATKUL_LEN);
     const cleanDosen = sanitizeSingle(editMkDraft.dosen, MAX_DOSEN_LEN) || 'Belum ditentukan';
@@ -651,7 +709,7 @@ export default function AdminAkademik({
     savingEditRef.current = true;
     setSavingEdit(true);
     try {
-      const allowed = await verifyAkademikAccess(isAdmin, userRoles);
+      const allowed = await verifyAkademikAccess();
       if (!allowed) {
         showAlert?.('Akses ditolak.', 'error');
         return;
@@ -688,11 +746,15 @@ export default function AdminAkademik({
   };
 
   const handleHapusMatkul = (item) => {
+    if (!isOnline) {
+      showAlert?.('Offline. Hapus mata kuliah saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       `Hapus mata kuliah "${item.nama}"?`,
       async () => {
         try {
-          const allowed = await verifyAkademikAccess(isAdmin, userRoles);
+          const allowed = await verifyAkademikAccess();
           if (!allowed) {
             showAlert?.('Akses ditolak.', 'error');
             return;
@@ -726,6 +788,10 @@ export default function AdminAkademik({
   const handleTambahJadwal = async (e) => {
     e.preventDefault();
     if (savingRef.current || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan jadwal saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanMatkul = sanitizeSingle(jdMatkul, MAX_MATKUL_LEN);
     const cleanJam = sanitizeSingle(jdJam, MAX_JAM_LEN);
@@ -746,7 +812,7 @@ export default function AdminAkademik({
     savingRef.current = true;
     setSaving(true);
     try {
-      const allowed = await verifyAkademikAccess(isAdmin, userRoles);
+      const allowed = await verifyAkademikAccess();
       if (!allowed) {
         showAlert?.('Akses ditolak. Khusus Admin atau Sekretaris.', 'error');
         return;
@@ -792,10 +858,13 @@ export default function AdminAkademik({
 
   const handleQuickStatusJadwal = async (item, nextStatus) => {
     if (!STATUS_KELAS_OPTIONS.includes(nextStatus) || item.status_kelas === nextStatus) return;
-    if (!isSupabaseConfigured) return;
+    if (!isSupabaseConfigured || !isOnline) {
+      if (!isOnline) showAlert?.('Offline. Ubah status saat koneksi aktif.', 'warning');
+      return;
+    }
 
     try {
-      const allowed = await verifyAkademikAccess(isAdmin, userRoles);
+      const allowed = await verifyAkademikAccess();
       if (!allowed) {
         showAlert?.('Akses ditolak.', 'error');
         return;
@@ -819,10 +888,7 @@ export default function AdminAkademik({
     }
   };
 
-  const todayWibName = useMemo(() => {
-    const idx = new Date(getWibDateInfo(nowMs).timestamp).getDay();
-    return HARI_JS_MAP[idx] || 'Senin';
-  }, [nowMs]);
+  const todayWibName = useMemo(() => getWibWeekdayName(nowMs), [nowMs]);
 
   const todaySchedules = useMemo(
     () =>
@@ -857,12 +923,16 @@ export default function AdminAkademik({
 
   const handleCopyPrevSemesterSchedules = useCallback(() => {
     if (!prevSemesterNum || copyablePrevSchedules.length === 0 || copyingPrevSchedules) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Salin jadwal saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       `Salin ${copyablePrevSchedules.length} jadwal dari Semester ${prevSemesterNum} ke Semester ${selectedSmt}? Status kelas akan direset ke Offline.`,
       async () => {
         setCopyingPrevSchedules(true);
         try {
-          const allowed = await verifyAkademikAccess(isAdmin, userRoles);
+          const allowed = await verifyAkademikAccess();
           if (!allowed) {
             showAlert?.('Akses ditolak.', 'error');
             return;
@@ -879,12 +949,17 @@ export default function AdminAkademik({
             catatan_kelas: '',
           }));
 
-          const { error } = await supabase.from('jadwal_kuliah').insert(payload);
-          if (error) throw error;
+          const { data: insertedRows, error } = await supabase
+            .from('jadwal_kuliah')
+            .insert(payload)
+            .select('id');
+          if (error || !insertedRows || insertedRows.length === 0) {
+            throw error || new Error('42501');
+          }
 
           await fetchAllAkademik();
           broadcastSync('jadwal');
-          showAlert?.(`${payload.length} jadwal disalin ke SMT ${selectedSmt}.`, 'sukses');
+          showAlert?.(`${insertedRows.length} jadwal disalin ke SMT ${selectedSmt}.`, 'sukses');
         } catch (err) {
           showAlert?.(mapSupabaseError(err, 'Gagal menyalin jadwal.'), 'error');
         } finally {
@@ -903,9 +978,8 @@ export default function AdminAkademik({
     prevSemesterNum,
     copyablePrevSchedules,
     copyingPrevSchedules,
+    isOnline,
     selectedSmt,
-    isAdmin,
-    userRoles,
     showConfirm,
     fetchAllAkademik,
     broadcastSync,
@@ -914,22 +988,29 @@ export default function AdminAkademik({
 
   const confirmBulkHolidayToday = useCallback(() => {
     if (todaySchedules.length === 0 || bulkHolidaySaving) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Ubah jadwal saat koneksi aktif.', 'warning');
+      return;
+    }
     const ids = todaySchedules.map((j) => j.id);
     showConfirm?.(
       `Liburkan seluruh ${todaySchedules.length} jadwal hari ${todayWibName} (SMT ${selectedSmt})?`,
       async () => {
         setBulkHolidaySaving(true);
         try {
-          const allowed = await verifyAkademikAccess(isAdmin, userRoles);
+          const allowed = await verifyAkademikAccess();
           if (!allowed) {
             showAlert?.('Akses ditolak.', 'error');
             return;
           }
-          const { error } = await supabase
+          const { data: updatedRows, error } = await supabase
             .from('jadwal_kuliah')
             .update({ status_kelas: 'Diliburkan' })
-            .in('id', ids);
-          if (error) throw error;
+            .in('id', ids)
+            .select('id');
+          if (error || !updatedRows || updatedRows.length === 0) {
+            throw error || new Error('42501');
+          }
           await fetchAllAkademik();
           broadcastSync('jadwal');
           showAlert?.(`Jadwal ${todayWibName} diliburkan.`, 'sukses');
@@ -950,10 +1031,9 @@ export default function AdminAkademik({
   }, [
     todaySchedules,
     bulkHolidaySaving,
+    isOnline,
     todayWibName,
     selectedSmt,
-    isAdmin,
-    userRoles,
     showConfirm,
     fetchAllAkademik,
     broadcastSync,
@@ -962,7 +1042,7 @@ export default function AdminAkademik({
 
   const handleHoldPointerDown = (e) => {
     if (e.button && e.button !== 0) return;
-    if (todaySchedules.length === 0 || bulkHolidaySaving) return;
+    if (todaySchedules.length === 0 || bulkHolidaySaving || !isOnline) return;
     clearHoldTimer();
     holdPointerSessionRef.current = true;
     setHoldingHolidayBulk(true);
@@ -992,6 +1072,10 @@ export default function AdminAkademik({
 
   const handleSimpanEditJadwal = async (id) => {
     if (savingEditRef.current || !editJdDraft || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan perubahan saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanMatkul = sanitizeSingle(editJdDraft.matkul, MAX_MATKUL_LEN);
     const cleanJam = sanitizeSingle(editJdDraft.jam, MAX_JAM_LEN);
@@ -1003,7 +1087,7 @@ export default function AdminAkademik({
     savingEditRef.current = true;
     setSavingEdit(true);
     try {
-      const allowed = await verifyAkademikAccess(isAdmin, userRoles);
+      const allowed = await verifyAkademikAccess();
       if (!allowed) {
         showAlert?.('Akses ditolak.', 'error');
         return;
@@ -1046,11 +1130,15 @@ export default function AdminAkademik({
   };
 
   const handleHapusJadwal = (item) => {
+    if (!isOnline) {
+      showAlert?.('Offline. Hapus jadwal saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       `Hapus jadwal "${item.matkul}" (${item.hari} • ${item.jam})?`,
       async () => {
         try {
-          const allowed = await verifyAkademikAccess(isAdmin, userRoles);
+          const allowed = await verifyAkademikAccess();
           if (!allowed) {
             showAlert?.('Akses ditolak.', 'error');
             return;
@@ -1084,6 +1172,10 @@ export default function AdminAkademik({
   const handleTambahTugas = async (e) => {
     e.preventDefault();
     if (savingRef.current || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Publikasikan tugas saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanMatkul = sanitizeSingle(tgMatkul, MAX_MATKUL_LEN);
     const cleanJudul = sanitizeSingle(tgJudul, MAX_JUDUL_LEN);
@@ -1092,20 +1184,20 @@ export default function AdminAkademik({
       return;
     }
 
-    const deadlineObj = new Date(tgDeadline);
-    if (Number.isNaN(deadlineObj.getTime())) {
+    const deadlineIso = fromWibInputToIso(tgDeadline);
+    if (!deadlineIso) {
       showAlert?.('Format deadline tidak valid.', 'error');
       return;
     }
 
     let mulaiIso = null;
     if (tgMulai) {
-      const startObj = new Date(tgMulai);
-      if (Number.isNaN(startObj.getTime())) {
+      const parsedMulai = fromWibInputToIso(tgMulai);
+      if (!parsedMulai) {
         showAlert?.('Format tanggal mulai tidak valid.', 'error');
         return;
       }
-      mulaiIso = startObj.toISOString();
+      mulaiIso = parsedMulai;
     }
 
     const rawLink = tgLink.trim();
@@ -1118,7 +1210,7 @@ export default function AdminAkademik({
     savingRef.current = true;
     setSaving(true);
     try {
-      const allowed = await verifyAkademikAccess(isAdmin, userRoles);
+      const allowed = await verifyAkademikAccess();
       if (!allowed) {
         showAlert?.('Akses ditolak. Khusus Admin atau Sekretaris.', 'error');
         return;
@@ -1132,7 +1224,7 @@ export default function AdminAkademik({
             matkul: cleanMatkul,
             judul: cleanJudul,
             deskripsi: sanitizeMulti(tgDeskripsi, MAX_DESK_LEN) || null,
-            deadline: deadlineObj.toISOString(),
+            deadline: deadlineIso,
             link_kumpul: safeUrl,
             kategori: KATEGORI_TUGAS_OPTIONS.includes(tgKategori) ? tgKategori : 'Mentari',
             label: sanitizeSingle(tgLabel, 40) || 'Digital/Online',
@@ -1165,6 +1257,10 @@ export default function AdminAkademik({
 
   const handleSimpanEditTugas = async (id) => {
     if (savingEditRef.current || !editTgDraft || !isSupabaseConfigured) return;
+    if (!isOnline) {
+      showAlert?.('Offline. Simpan perubahan saat koneksi aktif.', 'warning');
+      return;
+    }
 
     const cleanMatkul = sanitizeSingle(editTgDraft.matkul, MAX_MATKUL_LEN);
     const cleanJudul = sanitizeSingle(editTgDraft.judul, MAX_JUDUL_LEN);
@@ -1173,16 +1269,16 @@ export default function AdminAkademik({
       return;
     }
 
-    const deadlineObj = new Date(editTgDraft.deadline);
-    if (Number.isNaN(deadlineObj.getTime())) {
+    const deadlineIso = fromWibInputToIso(editTgDraft.deadline);
+    if (!deadlineIso) {
       showAlert?.('Format deadline tidak valid.', 'error');
       return;
     }
 
     let mulaiIso = null;
     if (editTgDraft.tanggal_mulai) {
-      const startObj = new Date(editTgDraft.tanggal_mulai);
-      if (!Number.isNaN(startObj.getTime())) mulaiIso = startObj.toISOString();
+      const parsedMulai = fromWibInputToIso(editTgDraft.tanggal_mulai);
+      if (parsedMulai) mulaiIso = parsedMulai;
     }
 
     const rawLink = String(editTgDraft.link_kumpul || '').trim();
@@ -1195,7 +1291,7 @@ export default function AdminAkademik({
     savingEditRef.current = true;
     setSavingEdit(true);
     try {
-      const allowed = await verifyAkademikAccess(isAdmin, userRoles);
+      const allowed = await verifyAkademikAccess();
       if (!allowed) {
         showAlert?.('Akses ditolak.', 'error');
         return;
@@ -1208,7 +1304,7 @@ export default function AdminAkademik({
           matkul: cleanMatkul,
           judul: cleanJudul,
           deskripsi: sanitizeMulti(editTgDraft.deskripsi, MAX_DESK_LEN) || null,
-          deadline: deadlineObj.toISOString(),
+          deadline: deadlineIso,
           link_kumpul: safeUrl,
           kategori: KATEGORI_TUGAS_OPTIONS.includes(editTgDraft.kategori)
             ? editTgDraft.kategori
@@ -1240,11 +1336,15 @@ export default function AdminAkademik({
   };
 
   const handleHapusTugas = (item) => {
+    if (!isOnline) {
+      showAlert?.('Offline. Hapus tugas saat koneksi aktif.', 'warning');
+      return;
+    }
     showConfirm?.(
       `Hapus tugas "${item.judul}" (${item.matkul})?`,
       async () => {
         try {
-          const allowed = await verifyAkademikAccess(isAdmin, userRoles);
+          const allowed = await verifyAkademikAccess();
           if (!allowed) {
             showAlert?.('Akses ditolak.', 'error');
             return;
@@ -1369,19 +1469,8 @@ export default function AdminAkademik({
   }, [tugasList, selectedSmt, aktifSmt, tugasFilter, deferredSearch, nowMs]);
 
   const handleCopySingleTugas = (item) => {
-    const dObj = new Date(item.deadline);
     const safeUrl = sanitizeHttpUrl(item.link_kumpul, { httpsOnly: true });
-    const deadlineText = !Number.isNaN(dObj.getTime())
-      ? `${dObj.toLocaleDateString('id-ID', {
-          weekday: 'long',
-          day: 'numeric',
-          month: 'short',
-          year: 'numeric',
-        })} • ${dObj.toLocaleTimeString('id-ID', {
-          hour: '2-digit',
-          minute: '2-digit',
-        })} WIB`
-      : '-';
+    const deadlineText = formatWibDeadline(item.deadline, { weekday: 'long' }) || '-';
 
     const lines = [
       `*[TUGAS ${kodeKelas} — ${item.kategori || 'Mentari'}]*`,
@@ -1405,16 +1494,8 @@ export default function AdminAkademik({
     const lines = [
       `*[REKAP TUGAS AKTIF ${kodeKelas} SMT ${selectedSmt} (${activeItems.length})]*`,
       ...activeItems.map((item, idx) => {
-        const dObj = new Date(item.deadline);
-        const tgl = !Number.isNaN(dObj.getTime())
-          ? `${dObj.toLocaleDateString('id-ID', {
-              day: 'numeric',
-              month: 'short',
-            })} ${dObj.toLocaleTimeString('id-ID', {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}`
-          : '-';
+        const tgl =
+          formatWibDeadline(item.deadline, { weekday: null, includeYear: false }) || '-';
         return `${idx + 1}. *${item.matkul}* — ${item.judul} (${item.kategori || 'Mentari'} • ${tgl})`;
       }),
     ];
@@ -1521,6 +1602,17 @@ export default function AdminAkademik({
         </div>
       </div>
 
+      {!isOnline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="badge-warning px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2"
+        >
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>Offline. Perubahan data akademik menunggu koneksi aktif.</span>
+        </div>
+      )}
+
       <span className="sr-only" aria-live="polite">
         {activeListCount} item {activeTab} ditampilkan
       </span>
@@ -1591,7 +1683,7 @@ export default function AdminAkademik({
 
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || !isOnline}
               className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
@@ -1683,10 +1775,11 @@ export default function AdminAkademik({
 
                           <button
                             type="button"
+                            disabled={!isOnline}
                             onClick={() => handleHapusMatkul(item)}
                             title="Hapus mata kuliah"
                             aria-label={`Hapus ${item.nama}`}
-                            className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer"
+                            className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer disabled:opacity-50"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -1755,7 +1848,7 @@ export default function AdminAkademik({
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            disabled={savingEdit}
+                            disabled={savingEdit || !isOnline}
                             onClick={() => handleSimpanEditMatkul(item.id)}
                             className="btn-success text-xs px-3.5 py-1.5"
                           >
@@ -1804,7 +1897,7 @@ export default function AdminAkademik({
                 {copyablePrevSchedules.length > 0 && (
                   <button
                     type="button"
-                    disabled={copyingPrevSchedules}
+                    disabled={copyingPrevSchedules || !isOnline}
                     onClick={handleCopyPrevSemesterSchedules}
                     className="btn-ghost px-3 py-1.5 text-[11px]"
                   >
@@ -1821,7 +1914,7 @@ export default function AdminAkademik({
                   <button
                     type="button"
                     data-holding={holdingHolidayBulk ? 'true' : 'false'}
-                    disabled={bulkHolidaySaving}
+                    disabled={bulkHolidaySaving || !isOnline}
                     onPointerDown={handleHoldPointerDown}
                     onPointerUp={handleHoldCancel}
                     onPointerCancel={handleHoldCancel}
@@ -1962,7 +2055,7 @@ export default function AdminAkademik({
 
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || !isOnline}
               className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
@@ -2012,9 +2105,10 @@ export default function AdminAkademik({
                             </span>
                             <select
                               aria-label={`Ubah status kelas ${item.matkul}`}
+                              disabled={!isOnline}
                               value={item.status_kelas || 'Offline'}
                               onChange={(e) => handleQuickStatusJadwal(item, e.target.value)}
-                              className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full cursor-pointer focus:outline-none ${
+                              className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full cursor-pointer focus:outline-none disabled:opacity-60 ${
                                 item.status_kelas === 'Diliburkan'
                                   ? 'badge-danger'
                                   : item.status_kelas === 'Online'
@@ -2092,10 +2186,11 @@ export default function AdminAkademik({
                           </button>
                           <button
                             type="button"
+                            disabled={!isOnline}
                             onClick={() => handleHapusJadwal(item)}
                             title="Hapus jadwal"
                             aria-label={`Hapus jadwal ${item.matkul}`}
-                            className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer"
+                            className="badge-danger active:scale-95 w-9 h-9 rounded-xl flex items-center justify-center transition-transform duration-150 cursor-pointer disabled:opacity-50"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -2215,7 +2310,7 @@ export default function AdminAkademik({
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            disabled={savingEdit}
+                            disabled={savingEdit || !isOnline}
                             onClick={() => handleSimpanEditJadwal(item.id)}
                             className="btn-success text-xs px-3.5 py-1.5"
                           >
@@ -2256,7 +2351,7 @@ export default function AdminAkademik({
             className="surface-sub p-5 rounded-2xl space-y-3.5"
           >
             <h3 className="font-extrabold text-[var(--text-primary)] text-sm">
-              Tambah Tugas (SMT {selectedSmt})
+              Tambah Tugas (SMT {selectedSmt} · WIB)
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -2326,7 +2421,7 @@ export default function AdminAkademik({
               <div>
                 <div className="flex items-center justify-between gap-1 mb-1">
                   <label className="block text-[11px] font-bold text-[var(--text-secondary)]">
-                    Deadline *
+                    Deadline (WIB) *
                   </label>
                   <div className="flex items-center gap-1">
                     {[
@@ -2372,7 +2467,7 @@ export default function AdminAkademik({
 
               <div>
                 <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
-                  Mulai
+                  Mulai (WIB)
                 </label>
                 <input
                   type="datetime-local"
@@ -2412,7 +2507,7 @@ export default function AdminAkademik({
 
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || !isOnline}
               className="btn-success tactile-btn px-5 py-2.5 text-xs font-extrabold"
             >
               {saving ? (
@@ -2482,7 +2577,7 @@ export default function AdminAkademik({
               {filteredTugas.map((item) => {
                 const isEditing = editingTgId === item.id && editTgDraft;
                 const meta = getDeadlineMeta(item, nowMs);
-                const dObj = new Date(item.deadline);
+                const deadlineDisplay = formatWibDeadline(item.deadline);
                 const safeUrl = sanitizeHttpUrl(item.link_kumpul, { httpsOnly: true });
                 const isMenuOpen = openTugasMenuId === item.id;
 
@@ -2528,23 +2623,10 @@ export default function AdminAkademik({
                           )}
 
                           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-muted)]">
-                            {!Number.isNaN(dObj.getTime()) && (
+                            {deadlineDisplay && (
                               <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)] tabular-nums">
                                 <CalendarClock className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                                <span>
-                                  {dObj.toLocaleDateString('id-ID', {
-                                    weekday: 'short',
-                                    day: 'numeric',
-                                    month: 'short',
-                                    year: 'numeric',
-                                  })}{' '}
-                                  •{' '}
-                                  {dObj.toLocaleTimeString('id-ID', {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                  })}{' '}
-                                  WIB
-                                </span>
+                                <span>{deadlineDisplay}</span>
                               </span>
                             )}
 
@@ -2614,8 +2696,8 @@ export default function AdminAkademik({
                                     kategori: item.kategori || 'Mentari',
                                     label: item.label || 'Digital/Online',
                                     jenis_kumpul: item.jenis_kumpul || 'mentari',
-                                    tanggal_mulai: toLocalInputString(item.tanggal_mulai),
-                                    deadline: toLocalInputString(item.deadline),
+                                    tanggal_mulai: toWibInputString(item.tanggal_mulai),
+                                    deadline: toWibInputString(item.deadline),
                                     link_kumpul: item.link_kumpul || '',
                                     deskripsi: item.deskripsi || '',
                                   });
@@ -2629,11 +2711,12 @@ export default function AdminAkademik({
                               <button
                                 type="button"
                                 role="menuitem"
+                                disabled={!isOnline}
                                 onClick={() => {
                                   setOpenTugasMenuId(null);
                                   handleHapusTugas(item);
                                 }}
-                                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer"
+                                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-[var(--status-danger-text)] hover:bg-[var(--status-danger-bg)] text-left transition-colors duration-150 cursor-pointer disabled:opacity-50"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                                 <span>Hapus</span>
@@ -2711,7 +2794,7 @@ export default function AdminAkademik({
                           </div>
                           <div>
                             <label className="block text-[10px] font-bold text-[var(--text-secondary)] mb-1">
-                              Deadline
+                              Deadline (WIB)
                             </label>
                             <input
                               type="datetime-local"
@@ -2754,7 +2837,7 @@ export default function AdminAkademik({
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            disabled={savingEdit}
+                            disabled={savingEdit || !isOnline}
                             onClick={() => handleSimpanEditTugas(item.id)}
                             className="btn-success text-xs px-3.5 py-1.5"
                           >

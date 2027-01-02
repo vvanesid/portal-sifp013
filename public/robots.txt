@@ -8,6 +8,13 @@ Disallow: /api/
 Disallow: /offline.html
 Disallow: /admin
 Disallow: /admin-panel
+Disallow: /forum
+Disallow: /jadwal
+Disallow: /tugas
+Disallow: /matkul
+Disallow: /anggota
+Disallow: /randomizer
+Disallow: /kegiatan
 Disallow: /profil
 Disallow: /login
 Disallow: /register

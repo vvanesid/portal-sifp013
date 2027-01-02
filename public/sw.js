@@ -1,5 +1,5 @@
-/* Service Worker Produksi — Portal 04SIFP013 (BSSN / UU PDP Safe Cache) */
-const CACHE_VERSION = 'v4';
+/* Service Worker Produksi — Portal 04SIFP013 (PWA 2.0 · BSSN / UU PDP Safe Cache) */
+const CACHE_VERSION = 'v5';
 const STATIC_CACHE = `sifp013-static-${CACHE_VERSION}`;
 const ALLOWED_CACHES = new Set([STATIC_CACHE]);
 
@@ -153,12 +153,12 @@ function buildEmergencyOfflineResponse() {
   });
 }
 
-async function precacheOptionalAssets() {
+async function precacheOptionalAssets(urls = PRECACHE_URLS) {
   if (!globalThis.caches) return;
   const cache = await globalThis.caches.open(STATIC_CACHE);
 
   await Promise.allSettled(
-    PRECACHE_URLS.map(async (assetPath) => {
+    urls.map(async (assetPath) => {
       try {
         const res = await globalThis.fetch(assetPath, { cache: 'reload' });
         if (!res || !res.ok || res.status !== 200 || res.type !== 'basic') return;
@@ -304,6 +304,38 @@ async function clearUserCaches() {
   }
 }
 
+async function clearStaticCachesSafe() {
+  if (!globalThis.caches) return { cleared: false };
+  try {
+    const names = await globalThis.caches.keys();
+    await Promise.all(names.map((name) => globalThis.caches.delete(name)));
+    // Pastikan fallback offline minimal tetap tersedia setelah reset cache manual
+    await precacheOptionalAssets(['/offline.html', '/manifest.webmanifest', '/theme-init.js']);
+    return { cleared: true, version: CACHE_VERSION };
+  } catch {
+    return { cleared: false, version: CACHE_VERSION };
+  }
+}
+
+async function getCacheStats() {
+  if (!globalThis.caches) {
+    return { version: CACHE_VERSION, staticCache: STATIC_CACHE, entryCount: 0, cacheCount: 0 };
+  }
+  try {
+    const names = await globalThis.caches.keys();
+    const staticCache = await globalThis.caches.open(STATIC_CACHE);
+    const keys = await staticCache.keys();
+    return {
+      version: CACHE_VERSION,
+      staticCache: STATIC_CACHE,
+      entryCount: keys.length,
+      cacheCount: names.length,
+    };
+  } catch {
+    return { version: CACHE_VERSION, staticCache: STATIC_CACHE, entryCount: 0, cacheCount: 0 };
+  }
+}
+
 globalThis.addEventListener('install', (event) => {
   // Tanpa skipWaiting() otomatis agar pembaruan menunggu konfirmasi tombol "Muat Ulang"
   event.waitUntil(precacheOptionalAssets());
@@ -328,6 +360,36 @@ globalThis.addEventListener('activate', (event) => {
   );
 });
 
+globalThis.addEventListener('notificationclick', (event) => {
+  event.notification?.close?.();
+  if (!globalThis.clients) return;
+
+  event.waitUntil(
+    (async () => {
+      try {
+        const windowClients = await globalThis.clients.matchAll({
+          type: 'window',
+          includeUncontrolled: true,
+        });
+        for (let i = 0; i < windowClients.length; i += 1) {
+          const client = windowClients[i];
+          if (client.url && new URL(client.url).origin === globalThis.location.origin) {
+            if (typeof client.focus === 'function') {
+              await client.focus();
+              return;
+            }
+          }
+        }
+        if (typeof globalThis.clients.openWindow === 'function') {
+          await globalThis.clients.openWindow('/');
+        }
+      } catch {
+        // Abaikan error fokus jendela browser
+      }
+    })()
+  );
+});
+
 globalThis.addEventListener('message', (event) => {
   if (!isTrustedMessageEvent(event)) return;
   const payload = event.data;
@@ -342,6 +404,24 @@ globalThis.addEventListener('message', (event) => {
     event.waitUntil(
       clearUserCaches().then(() => {
         event.ports?.[0]?.postMessage({ cleared: true });
+      })
+    );
+    return;
+  }
+
+  if (payload.type === 'CLEAR_STATIC_CACHE') {
+    event.waitUntil(
+      clearStaticCachesSafe().then((result) => {
+        event.ports?.[0]?.postMessage(result);
+      })
+    );
+    return;
+  }
+
+  if (payload.type === 'GET_CACHE_STATS') {
+    event.waitUntil(
+      getCacheStats().then((stats) => {
+        event.ports?.[0]?.postMessage(stats);
       })
     );
     return;

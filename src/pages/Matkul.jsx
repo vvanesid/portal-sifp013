@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { usePortalData } from '../context/PortalContext';
 import {
@@ -14,6 +15,7 @@ import {
   copyToClipboard,
   createActionRateLimiter,
   createDebouncedFn,
+  normalizeEmail,
   onPortalEvent,
   readStorageJson,
   sanitizeHttpUrl,
@@ -24,17 +26,23 @@ import {
 } from '../utils/portalUtils';
 import {
   BookOpen,
+  Bookmark,
   CalendarDays,
   Check,
   Clock,
   Copy,
   ExternalLink,
+  Eye,
+  FileText,
   FolderKanban,
   GraduationCap,
+  History,
+  Layers,
   MapPin,
   MessageCircle,
   RefreshCw,
   Search,
+  Sparkles,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -44,6 +52,10 @@ const MATKUL_SELECT_COLUMNS = 'id, nama, dosen, semester, modul';
 const JADWAL_SELECT_COLUMNS =
   'id, semester, hari, jam, matkul, dosen, ruang, status_kelas, catatan_kelas';
 const STRICT_MODE_JOIN_DELAY_MS = 60;
+const DRIVE_FILE_RE =
+  /^https:\/\/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,80})(?:\/|$)/i;
+const DRIVE_OPEN_RE =
+  /^https:\/\/drive\.google\.com\/open\?(?:.*&)?id=([a-zA-Z0-9_-]{10,80})/i;
 
 const DAY_ORDER = {
   senin: 1,
@@ -80,7 +92,21 @@ function normalizeDayLabel(rawHari) {
   return clean;
 }
 
-function normalizeModulItems(rawModul) {
+function resolveDrivePreviewUrl(rawUrl) {
+  const safe = sanitizeHttpUrl(rawUrl || '', { httpsOnly: true });
+  if (!safe) return '';
+  const mFile = safe.match(DRIVE_FILE_RE);
+  if (mFile?.[1]) {
+    return `https://drive.google.com/file/d/${mFile[1]}/preview`;
+  }
+  const mOpen = safe.match(DRIVE_OPEN_RE);
+  if (mOpen?.[1]) {
+    return `https://drive.google.com/file/d/${mOpen[1]}/preview`;
+  }
+  return '';
+}
+
+function normalizeModulItems(rawModul, matkulId = '') {
   if (!Array.isArray(rawModul)) return [];
   const items = [];
 
@@ -89,21 +115,62 @@ function normalizeModulItems(rawModul) {
     if (typeof entry === 'string') {
       const safeUrl = sanitizeHttpUrl(entry, { httpsOnly: true });
       if (safeUrl) {
-        items.push({ judul: `Modul ${i + 1}`, url: safeUrl });
+        items.push({
+          id: `${matkulId || 'mk'}-m${i + 1}`,
+          judul: `Modul ${i + 1}`,
+          url: safeUrl,
+          previewUrl: resolveDrivePreviewUrl(safeUrl),
+          version: 'v1.0',
+          catatan: '',
+          updatedAt: '',
+          tags: [],
+          riwayat: [],
+        });
       }
       continue;
     }
 
     if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
       const judul =
-        sanitizeText(entry.judul || entry.nama || entry.title || entry.label || '', 80) ||
+        sanitizeText(entry.judul || entry.nama || entry.title || entry.label || '', 100) ||
         `Modul ${i + 1}`;
       const safeUrl =
         sanitizeHttpUrl(entry.link || entry.url || entry.href || entry.tautan || '', {
           httpsOnly: true,
         }) || '';
+      const version = sanitizeText(entry.versi || entry.version || 'v1.0', 20) || 'v1.0';
+      const catatan = sanitizeText(entry.catatan || entry.changelog || '', 180);
+      const updatedAt = sanitizeText(entry.updated_at || entry.updatedAt || '', 40);
+      const tags = Array.isArray(entry.tags)
+        ? entry.tags
+            .map((t) => sanitizeText(t, 28))
+            .filter(Boolean)
+            .slice(0, 5)
+        : [];
+      const riwayat = Array.isArray(entry.riwayat)
+        ? entry.riwayat
+            .filter((r) => r && typeof r === 'object')
+            .slice(0, 6)
+            .map((r, rIdx) => ({
+              version: sanitizeText(r.versi || r.version || `v0.${rIdx + 1}`, 20),
+              catatan: sanitizeText(r.catatan || r.changelog || '', 140),
+              tanggal: sanitizeText(r.tanggal || r.updated_at || '', 32),
+              url: sanitizeHttpUrl(r.link || r.url || '', { httpsOnly: true }) || '',
+            }))
+        : [];
+
       if (safeUrl || judul) {
-        items.push({ judul, url: safeUrl });
+        items.push({
+          id: sanitizeText(String(entry.id || `${matkulId || 'mk'}-m${i + 1}`), 64),
+          judul,
+          url: safeUrl,
+          previewUrl: resolveDrivePreviewUrl(safeUrl),
+          version,
+          catatan,
+          updatedAt,
+          tags,
+          riwayat,
+        });
       }
     }
   }
@@ -121,13 +188,14 @@ function normalizeMatkulRow(row) {
   const id = row.id ?? row.matkul_id;
   if (id === null || id === undefined) return null;
 
+  const strId = String(id);
   const sksNum = Number(row.sks);
   const smtNum = Number(row.semester);
-  const modulList = normalizeModulItems(row.modul);
+  const modulList = normalizeModulItems(row.modul, strId);
   const firstModulUrl = modulList.find((m) => m.url)?.url || '';
 
   return {
-    id: String(id),
+    id: strId,
     kode: sanitizeText(row.kode || row.kode_matkul || '', 40),
     nama: sanitizeText(row.nama || row.nama_matkul || row.matkul || 'Mata Kuliah', 160),
     sks: Number.isFinite(sksNum) && sksNum > 0 ? sksNum : 0,
@@ -224,10 +292,43 @@ function getTodayJakartaDay() {
   }
 }
 
+function getKnowledgeStorageKeys(scopeEmail) {
+  const scope = normalizeEmail(scopeEmail) || 'guest';
+  return {
+    bookmarksKey: `sifp013_kh_bookmarks_${scope}`,
+    recentKey: `sifp013_kh_recent_${scope}`,
+  };
+}
+
 export default function Matkul({ showAlert }) {
   const portalCtx = usePortalData();
   const aktifSmt = Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
-  const kodeKelasDinamis = PORTAL_IDENTITY.formatClassCode(aktifSmt);
+  const userEmail = portalCtx?.userEmail || '';
+  const isAdmin = Boolean(portalCtx?.isAdmin);
+  const daftarSemester = useMemo(() => {
+    const raw = Array.isArray(portalCtx?.daftarSemester)
+      ? portalCtx.daftarSemester
+          .map(Number)
+          .filter((n) => Number.isInteger(n) && n >= 1 && n <= 14)
+      : [aktifSmt];
+    return raw.length > 0 ? raw : [aktifSmt];
+  }, [portalCtx?.daftarSemester, aktifSmt]);
+
+  const knowledgeHubEnabled = Boolean(
+    typeof portalCtx?.isFiturAktif === 'function'
+      ? portalCtx.isFiturAktif('knowledge_hub')
+      : false
+  );
+  const smartRecsEnabled = Boolean(
+    typeof portalCtx?.isFiturAktif === 'function'
+      ? portalCtx.isFiturAktif('smart_recommendations')
+      : false
+  );
+
+  const { bookmarksKey, recentKey } = useMemo(
+    () => getKnowledgeStorageKeys(userEmail),
+    [userEmail]
+  );
 
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -238,10 +339,28 @@ export default function Matkul({ showAlert }) {
   );
   const [refreshing, setRefreshing] = useState(false);
 
+  const [pickedSmt, setPickedSmt] = useState(null);
+  const selectedSmt =
+    pickedSmt !== null && daftarSemester.includes(pickedSmt) ? pickedSmt : aktifSmt;
+  const kodeKelasDinamis = PORTAL_IDENTITY.formatClassCode(selectedSmt);
+
+  const [hubTab, setHubTab] = useState('matkul');
   const [selectedDay, setSelectedDay] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [copiedId, setCopiedId] = useState('');
+
+  // Knowledge Hub state (terisolasi per user, otomatis terhapus saat logout karena prefiks sifp013_)
+  const [bookmarkedDocIds, setBookmarkedDocIds] = useState(() => {
+    const raw = readStorageJson(bookmarksKey, []);
+    return Array.isArray(raw) ? raw.map(String) : [];
+  });
+  const [recentDocIds, setRecentDocIds] = useState(() => {
+    const raw = readStorageJson(recentKey, []);
+    return Array.isArray(raw) ? raw.map(String) : [];
+  });
+  const [docFilter, setDocFilter] = useState('all');
+  const [previewDoc, setPreviewDoc] = useState(null);
 
   const isMountedRef = useRef(true);
   const fetchSeqRef = useRef(0);
@@ -258,6 +377,37 @@ export default function Matkul({ showAlert }) {
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    const bm = readStorageJson(bookmarksKey, []);
+    const rc = readStorageJson(recentKey, []);
+    setBookmarkedDocIds(Array.isArray(bm) ? bm.map(String) : []);
+    setRecentDocIds(Array.isArray(rc) ? rc.map(String) : []);
+  }, [bookmarksKey, recentKey]);
+
+  useEffect(() => {
+    if (!knowledgeHubEnabled && hubTab !== 'matkul') {
+      setHubTab('matkul');
+    }
+  }, [knowledgeHubEnabled, hubTab]);
+
+  // Escape & scroll lock untuk Modal Preview PDF
+  useEffect(() => {
+    if (!previewDoc || typeof document === 'undefined') return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPreviewDoc(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [previewDoc]);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -419,14 +569,100 @@ export default function Matkul({ showAlert }) {
     [showAlert]
   );
 
+  const handleToggleBookmarkDoc = useCallback(
+    (docId) => {
+      const cleanId = String(docId || '').trim();
+      if (!cleanId) return;
+      triggerHaptic(8);
+      setBookmarkedDocIds((prev) => {
+        const exists = prev.includes(cleanId);
+        const next = exists
+          ? prev.filter((id) => id !== cleanId)
+          : [cleanId, ...prev].slice(0, 60);
+        writeStorageJson(bookmarksKey, next);
+        return next;
+      });
+    },
+    [bookmarksKey]
+  );
+
+  const handleOpenDoc = useCallback(
+    (doc) => {
+      if (!doc) return;
+      const cleanId = String(doc.id || '');
+      if (cleanId) {
+        setRecentDocIds((prev) => {
+          const next = [cleanId, ...prev.filter((id) => id !== cleanId)].slice(0, 20);
+          writeStorageJson(recentKey, next);
+          return next;
+        });
+      }
+      setPreviewDoc(doc);
+    },
+    [recentKey]
+  );
+
   const semesterMatkulList = useMemo(() => {
     const hasSemesterField = matkulList.some((m) => m.semester !== null);
     if (!hasSemesterField) return matkulList;
-    const matched = matkulList.filter(
-      (m) => m.semester === null || Number(m.semester) === Number(aktifSmt)
+    return matkulList.filter(
+      (m) => m.semester === null || Number(m.semester) === Number(selectedSmt)
     );
-    return matched.length > 0 ? matched : matkulList;
-  }, [matkulList, aktifSmt]);
+  }, [matkulList, selectedSmt]);
+
+  // Indeks dokumen materi Knowledge Hub (dari matkul.modul JSONB)
+  const allSemesterDocs = useMemo(() => {
+    const docs = [];
+    semesterMatkulList.forEach((mk) => {
+      (Array.isArray(mk.modul) ? mk.modul : []).forEach((mod) => {
+        docs.push({
+          ...mod,
+          matkulId: mk.id,
+          matkulNama: mk.nama,
+          dosen: mk.dosen,
+          semester: mk.semester || selectedSmt,
+        });
+      });
+    });
+    return docs;
+  }, [semesterMatkulList, selectedSmt]);
+
+  const bookmarkSet = useMemo(() => new Set(bookmarkedDocIds), [bookmarkedDocIds]);
+  const recentSet = useMemo(() => new Set(recentDocIds), [recentDocIds]);
+
+  const filteredDocs = useMemo(() => {
+    const q = deferredSearchQuery.trim().toLowerCase();
+    return allSemesterDocs.filter((doc) => {
+      if (docFilter === 'bookmarked' && !bookmarkSet.has(doc.id)) return false;
+      if (docFilter === 'recent' && !recentSet.has(doc.id)) return false;
+      if (!q) return true;
+      const hay = `${doc.judul} ${doc.matkulNama} ${doc.dosen} ${doc.version} ${doc.catatan} ${(
+        doc.tags || []
+      ).join(' ')}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [allSemesterDocs, docFilter, bookmarkSet, recentSet, deferredSearchQuery]);
+
+  // Rekomendasi materi terkait deterministik (Non-AI: kecocokan matkul/tag dari dokumen yang dibuka/dibookmark)
+  const relatedDocs = useMemo(() => {
+    if (!previewDoc) return [];
+    const previewTags = new Set((previewDoc.tags || []).map((t) => t.toLowerCase()));
+    return allSemesterDocs
+      .filter((d) => d.id !== previewDoc.id)
+      .map((d) => {
+        let score = 0;
+        if (d.matkulId === previewDoc.matkulId) score += 3;
+        if (Number(d.semester) === Number(previewDoc.semester)) score += 1;
+        (d.tags || []).forEach((t) => {
+          if (previewTags.has(t.toLowerCase())) score += 2;
+        });
+        return { doc: d, score };
+      })
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3)
+      .map((entry) => entry.doc);
+  }, [previewDoc, allSemesterDocs]);
 
   const stats = useMemo(() => {
     let totalSks = 0;
@@ -465,7 +701,8 @@ export default function Matkul({ showAlert }) {
         }
 
         if (q) {
-          const hay = `${m.nama} ${m.kode} ${m.dosen} ${m.hari} ${m.ruang}`.toLowerCase();
+          const modulsText = (m.modul || []).map((md) => md.judul).join(' ');
+          const hay = `${m.nama} ${m.kode} ${m.dosen} ${m.hari} ${m.ruang} ${modulsText}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
 
@@ -480,7 +717,7 @@ export default function Matkul({ showAlert }) {
       });
   }, [semesterMatkulList, selectedDay, deferredSearchQuery, todayName]);
 
-  const showModulStat = stats.totalSks === 0 && stats.totalModul > 0;
+  const showModulStat = stats.totalSks === 0 || knowledgeHubEnabled;
 
   return (
     <div className="max-w-4xl mx-auto space-y-5 animate-fade-in">
@@ -495,7 +732,9 @@ export default function Matkul({ showAlert }) {
               </span>
             </span>
             <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight mt-2">
-              Mata Kuliah
+              {knowledgeHubEnabled && hubTab === 'hub'
+                ? 'Academic Knowledge Hub'
+                : 'Mata Kuliah'}
             </h2>
           </div>
 
@@ -545,7 +784,7 @@ export default function Matkul({ showAlert }) {
           </div>
           <div className="bg-[#1B1F44] border border-[#373E85] rounded-xl px-3.5 py-2.5">
             <span className="text-[11px] text-[#C7D2FE] block font-semibold">
-              {showModulStat ? 'Modul' : 'SKS'}
+              {showModulStat ? 'Materi' : 'SKS'}
             </span>
             <span className="text-lg font-extrabold text-[#A5B4FC] tabular-nums">
               {showModulStat ? stats.totalModul : stats.totalSks}
@@ -562,8 +801,67 @@ export default function Matkul({ showAlert }) {
         </div>
       </div>
 
-      {/* Pencarian & Filter Hari (Zero-Reflow Direct Active Styling) */}
+      {/* Pencarian, Pemilih Semester & Mode Knowledge Hub (Feature-Flagged) */}
       <div className="surface-widget rounded-2xl p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          {/* Switcher Semester Dinamis */}
+          {daftarSemester.length > 1 && (
+            <div className="scroll-fade-x overflow-x-auto no-scrollbar">
+              <div className="segmented-control" role="group" aria-label="Pilih semester">
+                {daftarSemester.map((smt) => (
+                  <button
+                    key={smt}
+                    type="button"
+                    aria-pressed={Number(selectedSmt) === Number(smt)}
+                    onClick={() => setPickedSmt(smt)}
+                    className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-extrabold whitespace-nowrap transition-colors duration-150 cursor-pointer tabular-nums ${
+                      Number(selectedSmt) === Number(smt)
+                        ? 'bg-[var(--accent-royal)] text-white'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    SMT {smt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Tab Mode Knowledge Hub (hanya muncul bila feature flag knowledge_hub ON) */}
+          {knowledgeHubEnabled && (
+            <div className="segmented-control" role="tablist" aria-label="Mode tampilan">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={hubTab === 'matkul'}
+                onClick={() => setHubTab('matkul')}
+                className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                  hubTab === 'matkul'
+                    ? 'bg-[var(--accent-royal)] text-white'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Mata Kuliah</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={hubTab === 'hub'}
+                onClick={() => setHubTab('hub')}
+                className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer tabular-nums ${
+                  hubTab === 'hub'
+                    ? 'bg-[var(--accent-royal)] text-white'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <FolderKanban className="w-3.5 h-3.5" />
+                <span>Repositori ({allSemesterDocs.length})</span>
+              </button>
+            </div>
+          )}
+        </div>
+
         <div className="relative">
           <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -573,8 +871,12 @@ export default function Matkul({ showAlert }) {
             maxLength={100}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari matkul, dosen, hari, ruang..."
-            aria-label="Cari mata kuliah"
+            placeholder={
+              hubTab === 'hub'
+                ? 'Cari judul materi, mata kuliah, tag, versi...'
+                : 'Cari matkul, dosen, hari, ruang...'
+            }
+            aria-label={hubTab === 'hub' ? 'Cari dokumen materi' : 'Cari mata kuliah'}
             className="w-full min-h-[42px] pl-10 pr-10 py-2.5 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
           />
           {searchQuery && (
@@ -589,43 +891,201 @@ export default function Matkul({ showAlert }) {
           )}
         </div>
 
-        <div className="scroll-fade-x overflow-x-auto pb-1 px-0.5 no-scrollbar">
-          <div className="segmented-control" role="group" aria-label="Filter hari mata kuliah">
-            {DAY_TABS.map((day) => {
-              const active = selectedDay === day;
-              const label =
-                day === 'ALL'
-                  ? 'Semua'
-                  : day === 'TODAY'
-                  ? `Hari Ini${todayName ? ` (${todayName})` : ''}`
-                  : day;
+        {hubTab === 'matkul' ? (
+          <div className="scroll-fade-x overflow-x-auto pb-1 px-0.5 no-scrollbar">
+            <div className="segmented-control" role="group" aria-label="Filter hari mata kuliah">
+              {DAY_TABS.map((day) => {
+                const active = selectedDay === day;
+                const label =
+                  day === 'ALL'
+                    ? 'Semua'
+                    : day === 'TODAY'
+                    ? `Hari Ini${todayName ? ` (${todayName})` : ''}`
+                    : day;
 
-              return (
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSelectedDay(day)}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
+                      active
+                        ? 'bg-[var(--accent-royal)] text-white glow-density-active'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="segmented-control" role="group" aria-label="Filter dokumen materi">
+              {[
+                { id: 'all', label: 'Semua', count: allSemesterDocs.length },
+                {
+                  id: 'bookmarked',
+                  label: 'Bookmark',
+                  count: allSemesterDocs.filter((d) => bookmarkSet.has(d.id)).length,
+                },
+                {
+                  id: 'recent',
+                  label: 'Baru Dibuka',
+                  count: allSemesterDocs.filter((d) => recentSet.has(d.id)).length,
+                },
+              ].map((tab) => (
                 <button
-                  key={day}
+                  key={tab.id}
                   type="button"
-                  aria-pressed={active}
-                  onClick={() => setSelectedDay(day)}
-                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
-                    active
-                      ? 'bg-[var(--accent-royal)] text-white glow-density-active'
+                  aria-pressed={docFilter === tab.id}
+                  onClick={() => setDocFilter(tab.id)}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer tabular-nums ${
+                    docFilter === tab.id
+                      ? 'bg-[var(--accent-royal)] text-white'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  {label}
+                  <span>{tab.label}</span>
+                  {tab.count > 0 && <span className="text-[10px]">({tab.count})</span>}
                 </button>
-              );
-            })}
+              ))}
+            </div>
+
+            {isAdmin && (
+              <span className="text-[11px] text-[var(--text-muted)] font-semibold">
+                Kelola modul di Admin → Akademik
+              </span>
+            )}
           </div>
-        </div>
+        )}
       </div>
 
       <span className="sr-only" aria-live="polite">
-        {filteredMatkul.length} mata kuliah ditampilkan
+        {hubTab === 'hub'
+          ? `${filteredDocs.length} dokumen materi ditampilkan`
+          : `${filteredMatkul.length} mata kuliah ditampilkan`}
       </span>
 
-      {/* Grid Mata Kuliah */}
-      {loading ? (
+      {/* ==================== TAMPILAN 1: ACADEMIC KNOWLEDGE HUB (REPOSITORI MATERI) ==================== */}
+      {knowledgeHubEnabled && hubTab === 'hub' ? (
+        loading ? (
+          <div className="space-y-2.5" aria-hidden="true">
+            {[1, 2, 3].map((n) => (
+              <div key={n} className="h-20 rounded-2xl skeleton-shimmer" />
+            ))}
+          </div>
+        ) : filteredDocs.length === 0 ? (
+          <div className="empty-line-compact px-1">
+            <span className="inline-flex items-center gap-1.5">
+              <FileText className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+              <span>
+                {allSemesterDocs.length === 0
+                  ? `Belum ada materi tersimpan untuk Semester ${selectedSmt}.`
+                  : 'Materi tidak ditemukan pada filter ini.'}
+              </span>
+            </span>
+            {(searchQuery || docFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setDocFilter('all');
+                }}
+                className="btn-ghost min-h-[36px] px-3 py-1 text-xs"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {filteredDocs.map((doc) => {
+              const isBookmarked = bookmarkSet.has(doc.id);
+              const isRecent = recentSet.has(doc.id);
+
+              return (
+                <article
+                  key={doc.id}
+                  className="surface-widget rounded-2xl p-4 hover:border-[var(--accent-royal-border)] transition-colors duration-150 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="badge-indigo text-[10px] font-extrabold px-2 py-0.5 rounded-full">
+                        {doc.matkulNama}
+                      </span>
+                      <span className="badge-info text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                        {doc.version}
+                      </span>
+                      {doc.riwayat.length > 0 && (
+                        <span className="text-[10.5px] font-bold text-[var(--text-muted)] inline-flex items-center gap-0.5 tabular-nums">
+                          <History className="w-3 h-3" />
+                          <span>{doc.riwayat.length + 1} versi</span>
+                        </span>
+                      )}
+                      {isRecent && (
+                        <span className="text-[10px] font-bold text-[var(--accent-cyan)]">
+                          · Baru dibuka
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] leading-snug">
+                      {doc.judul}
+                    </h3>
+
+                    {doc.catatan && (
+                      <p className="text-xs text-[var(--text-secondary)] line-clamp-1">
+                        {doc.catatan}
+                      </p>
+                    )}
+
+                    {doc.tags.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {doc.tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[var(--surface-sub)] text-[var(--text-muted)] border border-[var(--border-widget)]"
+                          >
+                            #{tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      aria-pressed={isBookmarked}
+                      aria-label={isBookmarked ? 'Hapus bookmark materi' : 'Bookmark materi'}
+                      onClick={() => handleToggleBookmarkDoc(doc.id)}
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer ${
+                        isBookmarked ? 'badge-warning' : 'btn-ghost'
+                      }`}
+                    >
+                      <Bookmark
+                        className={`w-4 h-4 ${isBookmarked ? 'fill-current' : ''}`}
+                      />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleOpenDoc(doc)}
+                      className="btn-primary tactile-btn min-h-[40px] px-3.5 py-2 text-xs font-extrabold"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>{doc.previewUrl ? 'Preview PDF' : 'Detail'}</span>
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )
+      ) : loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5" aria-hidden="true">
           {[1, 2, 3, 4].map((n) => (
             <div key={n} className="surface-widget rounded-2xl p-5 space-y-3">
@@ -663,7 +1123,8 @@ export default function Matkul({ showAlert }) {
           {filteredMatkul.map((mk) => {
             const isToday =
               Boolean(todayName) && mk.hari.toLowerCase() === todayName.toLowerCase();
-            const modulCount = Array.isArray(mk.modul) ? mk.modul.length : 0;
+            const modulList = Array.isArray(mk.modul) ? mk.modul : [];
+            const modulCount = modulList.length;
 
             return (
               <article
@@ -763,6 +1224,36 @@ export default function Matkul({ showAlert }) {
                     )}
                   </div>
 
+                  {/* Daftar Materi Inline saat Knowledge Hub aktif */}
+                  {knowledgeHubEnabled && modulList.length > 0 && (
+                    <div className="space-y-1.5">
+                      {modulList.slice(0, 3).map((mod) => (
+                        <button
+                          key={mod.id}
+                          type="button"
+                          onClick={() =>
+                            handleOpenDoc({
+                              ...mod,
+                              matkulId: mk.id,
+                              matkulNama: mk.nama,
+                              dosen: mk.dosen,
+                              semester: mk.semester || selectedSmt,
+                            })
+                          }
+                          className="w-full surface-sub hover:border-[var(--accent-royal-border)] px-3 py-2 rounded-xl text-left flex items-center justify-between gap-2 text-xs transition-colors duration-150 cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-1.5 font-bold text-[var(--text-primary)] truncate">
+                            <FileText className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
+                            <span className="truncate">{mod.judul}</span>
+                          </span>
+                          <span className="text-[10px] font-mono font-bold text-[var(--text-muted)] shrink-0">
+                            {mod.version}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   {(mk.link_grup || mk.link_materi || mk.link_lms) && (
                     <div className="flex flex-wrap items-center gap-2">
                       {mk.link_grup && (
@@ -777,7 +1268,7 @@ export default function Matkul({ showAlert }) {
                         </a>
                       )}
 
-                      {mk.link_materi && (
+                      {mk.link_materi && !knowledgeHubEnabled && (
                         <a
                           href={mk.link_materi}
                           target="_blank"
@@ -808,6 +1299,185 @@ export default function Matkul({ showAlert }) {
           })}
         </div>
       )}
+
+      {/* Modal Preview PDF / Dokumen Aman (z-50 Portal — Patuh CSP vercel.json) */}
+      {previewDoc &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={previewDoc.judul}
+            data-portal-modal="true"
+            onClick={() => setPreviewDoc(null)}
+            className="fixed inset-0 z-50 portal-modal-backdrop flex items-end md:items-center justify-center p-0 md:p-6 animate-fade-in"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="mobile-bottom-sheet md:surface-overlay md:rounded-2xl md:border md:border-[var(--border-strong)] md:shadow-[var(--floating-shadow)] w-full max-w-3xl max-h-[90dvh] flex flex-col overflow-hidden animate-sheet-up md:animate-card-enter"
+            >
+              <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-widget)] flex items-center justify-between gap-3 shrink-0">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="badge-indigo text-[10px] font-extrabold px-2 py-0.5 rounded-full">
+                      {previewDoc.matkulNama}
+                    </span>
+                    <span className="badge-info text-[10px] font-mono font-bold px-2 py-0.5 rounded-full">
+                      {previewDoc.version}
+                    </span>
+                  </div>
+                  <h3 className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] truncate mt-1">
+                    {previewDoc.judul}
+                  </h3>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    aria-pressed={bookmarkSet.has(previewDoc.id)}
+                    aria-label="Bookmark dokumen"
+                    onClick={() => handleToggleBookmarkDoc(previewDoc.id)}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center cursor-pointer ${
+                      bookmarkSet.has(previewDoc.id) ? 'badge-warning' : 'btn-ghost'
+                    }`}
+                  >
+                    <Bookmark
+                      className={`w-4 h-4 ${
+                        bookmarkSet.has(previewDoc.id) ? 'fill-current' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {previewDoc.url && (
+                    <a
+                      href={previewDoc.url}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className="btn-primary tactile-btn min-h-[40px] px-3.5 py-2 text-xs"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Buka</span>
+                    </a>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setPreviewDoc(null)}
+                    aria-label="Tutup pratinjau dokumen"
+                    className="w-10 h-10 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-4 sm:p-5 overflow-y-auto overscroll-contain flex-1 space-y-4">
+                {previewDoc.previewUrl ? (
+                  <div className="rounded-xl overflow-hidden border border-[var(--border-widget)] bg-[var(--surface-sub)] aspect-[4/3] w-full">
+                    <iframe
+                      src={previewDoc.previewUrl}
+                      title={previewDoc.judul}
+                      sandbox="allow-scripts allow-same-origin allow-popups"
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
+                      className="w-full h-full border-0"
+                    />
+                  </div>
+                ) : (
+                  <div className="surface-sub rounded-xl p-5 text-center space-y-2.5">
+                    <FileText className="w-8 h-8 text-[var(--accent-cyan)] mx-auto" />
+                    <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)]">
+                      Pratinjau langsung tersedia untuk dokumen Google Drive.
+                    </p>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      Gunakan tombol <strong>Buka</strong> di atas untuk mengakses tautan materi
+                      secara aman di tab baru.
+                    </p>
+                  </div>
+                )}
+
+                {previewDoc.catatan && (
+                  <div className="surface-sub rounded-xl p-3.5 space-y-1">
+                    <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
+                      Catatan Versi {previewDoc.version}
+                    </span>
+                    <p className="text-xs text-[var(--text-secondary)]">{previewDoc.catatan}</p>
+                  </div>
+                )}
+
+                {/* Version History Materi */}
+                {previewDoc.riwayat.length > 0 && (
+                  <div className="surface-sub rounded-xl p-3.5 space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-[var(--text-primary)]">
+                      <Layers className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                      <span>Riwayat Versi</span>
+                    </div>
+                    <div className="divide-y divide-[var(--border-widget)] text-xs">
+                      {previewDoc.riwayat.map((rev, idx) => (
+                        <div
+                          key={`${rev.version}-${idx}`}
+                          className="py-2 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-mono font-bold text-[var(--accent-royal)] mr-2">
+                              {rev.version}
+                            </span>
+                            <span className="text-[var(--text-secondary)]">
+                              {rev.catatan || 'Revisi sebelumnya'}
+                            </span>
+                            {rev.tanggal && (
+                              <span className="text-[11px] text-[var(--text-muted)] ml-1.5">
+                                · {rev.tanggal}
+                              </span>
+                            )}
+                          </div>
+                          {rev.url && (
+                            <a
+                              href={rev.url}
+                              target="_blank"
+                              rel="noopener noreferrer nofollow"
+                              className="text-[var(--accent-royal)] font-bold hover:underline shrink-0"
+                            >
+                              Buka
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Rekomendasi Materi Terkait (Deterministik Non-AI) */}
+                {smartRecsEnabled && relatedDocs.length > 0 && (
+                  <div className="surface-sub rounded-xl p-3.5 space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-[var(--text-primary)]">
+                      <Sparkles className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                      <span>Materi Terkait</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {relatedDocs.map((rel) => (
+                        <button
+                          key={rel.id}
+                          type="button"
+                          onClick={() => handleOpenDoc(rel)}
+                          className="p-2.5 rounded-xl bg-[var(--surface-1)] border border-[var(--border-widget)] hover:border-[var(--accent-royal-border)] text-left space-y-1 transition-colors duration-150 cursor-pointer"
+                        >
+                          <p className="text-xs font-extrabold text-[var(--text-primary)] line-clamp-1">
+                            {rel.judul}
+                          </p>
+                          <p className="text-[10.5px] text-[var(--text-muted)] truncate">
+                            {rel.matkulNama} · {rel.version}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

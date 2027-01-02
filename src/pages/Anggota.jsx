@@ -14,7 +14,9 @@ import {
   PORTAL_EVENTS,
   PORTAL_IDENTITY,
   copyToClipboard,
+  createActionRateLimiter,
   createDebouncedFn,
+  maskNim,
   onPortalEvent,
   readSecureStorageJson,
   removeStorageKey,
@@ -34,6 +36,9 @@ import {
   Copy,
   Check,
   ChevronRight,
+  RefreshCw,
+  WifiOff,
+  BarChart3,
 } from 'lucide-react';
 
 const ANGGOTA_CACHE_KEY = 'sifp013_anggota_cache_v4';
@@ -130,16 +135,26 @@ function getInitials(name) {
 
 export default function Anggota({ showAlert }) {
   const portalCtx = usePortalData();
+  const isGuest = !portalCtx?.isAuthenticated;
   const aktifSmt = Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
   const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
+  const communityInsightsEnabled = Boolean(
+    typeof portalCtx?.isFiturAktif === 'function'
+      ? portalCtx.isFiturAktif('community_insights')
+      : false
+  );
 
   const initialCache = useMemo(() => readAnggotaCache(), []);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [mahasiswaList, setMahasiswaList] = useState(() => initialCache?.mahasiswaList || []);
   const [pengurusList, setPengurusList] = useState(() => initialCache?.pengurusList || []);
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
   const [statusFilter, setStatusFilter] = useState('all');
   const [loading, setLoading] = useState(() => !initialCache && isSupabaseConfigured);
+  const [refreshing, setRefreshing] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
   const [selectedProfile, setSelectedProfile] = useState(null);
 
@@ -148,6 +163,7 @@ export default function Anggota({ showAlert }) {
   const lastFetchRef = useRef(0);
   const pengurusRef = useRef(pengurusList);
   const copyTimerRef = useRef(null);
+  const refreshRateLimiterRef = useRef(createActionRateLimiter(1200));
 
   useEffect(() => {
     pengurusRef.current = pengurusList;
@@ -161,10 +177,29 @@ export default function Anggota({ showAlert }) {
     };
   }, []);
 
-  const fetchAnggota = useCallback(async () => {
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  const fetchAnggota = useCallback(async (isManual = false) => {
     if (!isSupabaseConfigured) {
-      if (isMountedRef.current) setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
       return;
+    }
+
+    if (isManual) {
+      if (!refreshRateLimiterRef.current.tryAcquire()) return;
+      setRefreshing(true);
     }
 
     const seq = ++fetchSeqRef.current;
@@ -224,14 +259,15 @@ export default function Anggota({ showAlert }) {
     } finally {
       if (isMountedRef.current && seq === fetchSeqRef.current) {
         setLoading(false);
+        if (isManual) setRefreshing(false);
       }
     }
   }, []);
 
   useEffect(() => {
-    fetchAnggota();
+    fetchAnggota(false);
 
-    const debouncedFetch = createDebouncedFn(fetchAnggota, 300);
+    const debouncedFetch = createDebouncedFn(() => fetchAnggota(false), 300);
 
     let cancelled = false;
     let channel = null;
@@ -263,7 +299,7 @@ export default function Anggota({ showAlert }) {
 
     const handleResume = () => {
       if (document.visibilityState === 'visible' && Date.now() - lastFetchRef.current > 15000) {
-        fetchAnggota();
+        fetchAnggota(false);
         if (channel) {
           supabase.removeChannel(channel);
           channel = setupChannel();
@@ -272,7 +308,7 @@ export default function Anggota({ showAlert }) {
     };
 
     const handlePullRefresh = () => {
-      void fetchAnggota();
+      void fetchAnggota(true);
     };
 
     const handleStorageSync = (e) => {
@@ -358,21 +394,30 @@ export default function Anggota({ showAlert }) {
     () =>
       pengurusList.map((p) => {
         const matchedMhs = mhsByNamaMap.get(p.nama?.trim().toLowerCase() || '');
+        const rawNim = matchedMhs?.nim || '';
         return {
           ...p,
           avatarUrl: sanitizeAvatarUrl(matchedMhs?.avatar_url),
-          nim: matchedMhs?.nim || '',
+          nim: isGuest ? maskNim(rawNim) : rawNim,
           nickname: matchedMhs?.nickname || '',
           username: matchedMhs?.username || '',
         };
       }),
-    [pengurusList, mhsByNamaMap]
+    [pengurusList, mhsByNamaMap, isGuest]
   );
 
-  const activeAccountCount = useMemo(
-    () => mahasiswaList.filter((m) => Boolean(m.hasAccount)).length,
-    [mahasiswaList]
-  );
+  const { activeAccountCount, unclaimedAccountCount, activationPct } = useMemo(() => {
+    let active = 0;
+    for (let i = 0; i < mahasiswaList.length; i += 1) {
+      if (mahasiswaList[i].hasAccount) active += 1;
+    }
+    const total = mahasiswaList.length;
+    return {
+      activeAccountCount: active,
+      unclaimedAccountCount: Math.max(0, total - active),
+      activationPct: total > 0 ? Math.round((active / total) * 100) : 0,
+    };
+  }, [mahasiswaList]);
 
   const filteredMhs = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
@@ -380,19 +425,18 @@ export default function Anggota({ showAlert }) {
       if (statusFilter === 'active' && !m.hasAccount) return false;
       if (statusFilter === 'unclaimed' && m.hasAccount) return false;
       if (!q) return true;
+      const searchableNim = isGuest ? maskNim(m.nim) : String(m.nim || '');
       return (
         (m.nama || '').toLowerCase().includes(q) ||
-        String(m.nim || '')
-          .toLowerCase()
-          .includes(q) ||
+        searchableNim.toLowerCase().includes(q) ||
         (m.username || '').toLowerCase().includes(q) ||
         (m.nickname || '').toLowerCase().includes(q)
       );
     });
-  }, [mahasiswaList, deferredSearch, statusFilter]);
+  }, [mahasiswaList, deferredSearch, statusFilter, isGuest]);
 
   const handleCopyDirectory = useCallback(() => {
-    if (filteredMhs.length === 0) return;
+    if (isGuest || filteredMhs.length === 0) return;
     const lines = [
       `*DIREKTORI MAHASISWA KELAS ${kodeKelas} (${filteredMhs.length} Anggota)*`,
       '',
@@ -402,13 +446,100 @@ export default function Anggota({ showAlert }) {
       }),
     ];
     triggerCopyFeedback('directory', lines.join('\n'));
-  }, [filteredMhs, kodeKelas, jabatanByNamaMap, triggerCopyFeedback]);
+  }, [isGuest, filteredMhs, kodeKelas, jabatanByNamaMap, triggerCopyFeedback]);
 
   const hasActiveFilter = Boolean(search.trim()) || statusFilter !== 'all';
 
   return (
     <div className="space-y-5 animate-fade-in">
-      {/* Struktur Pengurus */}
+      {!isOnline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="badge-warning px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2"
+        >
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>Offline. Menampilkan cache direktori terakhir.</span>
+        </div>
+      )}
+
+      {/* Community Insights (Feature-Flagged community_insights — agregat anonim, default OFF) */}
+      {communityInsightsEnabled && mahasiswaList.length > 0 && (
+        <section
+          aria-label="Statistik agregat komunitas kelas"
+          className="surface-widget rounded-2xl p-4 sm:p-5 space-y-3 animate-fade-in"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-8 h-8 rounded-lg badge-indigo flex items-center justify-center shrink-0">
+                <BarChart3 className="w-4 h-4" />
+              </span>
+              <h2 className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] truncate">
+                Wawasan Komunitas · {kodeKelas}
+              </h2>
+            </div>
+            <span className="badge-indigo text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
+              Eksperimental
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+            <div className="surface-sub rounded-xl p-3">
+              <span className="text-[10.5px] font-bold text-[var(--text-muted)] block">
+                Total Anggota
+              </span>
+              <span className="text-lg font-black text-[var(--text-primary)] tabular-nums block mt-0.5">
+                {mahasiswaList.length}
+              </span>
+            </div>
+            <div className="surface-sub rounded-xl p-3">
+              <span className="text-[10.5px] font-bold text-[var(--status-success-text)] block">
+                Akun Aktif
+              </span>
+              <span className="text-lg font-black text-[var(--text-primary)] tabular-nums block mt-0.5">
+                {activeAccountCount} ({activationPct}%)
+              </span>
+            </div>
+            <div className="surface-sub rounded-xl p-3">
+              <span className="text-[10.5px] font-bold text-[var(--status-warning-text)] block">
+                Belum Aktivasi
+              </span>
+              <span className="text-lg font-black text-[var(--text-primary)] tabular-nums block mt-0.5">
+                {unclaimedAccountCount}
+              </span>
+            </div>
+            <div className="surface-sub rounded-xl p-3">
+              <span className="text-[10.5px] font-bold text-[var(--accent-indigo)] block">
+                Pengurus
+              </span>
+              <span className="text-lg font-black text-[var(--text-primary)] tabular-nums block mt-0.5">
+                {pengurusList.length}
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div
+              role="progressbar"
+              aria-valuenow={activationPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label={`Tingkat aktivasi akun kelas ${activationPct} persen`}
+              className="w-full neu-track rounded-full h-2"
+            >
+              <div
+                className="h-2 rounded-full bg-[var(--accent-royal)] transition-[width] duration-300"
+                style={{ width: `${activationPct}%` }}
+              />
+            </div>
+            <p className="text-[10.5px] text-[var(--text-muted)]">
+              Statistik agregat kelas (non-individu dan tanpa pemeringkatan).
+            </p>
+          </div>
+        </section>
+      )}
+
+      {/* Struktur Pengurus (kontrol avatar & buka profil dipisah — bebas nested button) */}
       {pengurusEnriched.length > 0 && (
         <div className="surface-widget rounded-2xl overflow-hidden">
           <div
@@ -435,22 +566,24 @@ export default function Anggota({ showAlert }) {
               {pengurusEnriched.map((p, idx) => (
                 <div
                   key={`${p.jabatan}-${p.nama}-${idx}`}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() =>
-                    handleOpenProfile({
-                      nama: p.nama,
-                      nim: p.nim,
-                      nickname: p.nickname,
-                      username: p.username,
-                      avatar_url: p.avatarUrl,
-                      jabatan: p.jabatan,
-                    })
-                  }
-                  onKeyDown={(e) => {
-                    if (e.target !== e.currentTarget) return;
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
+                  className="surface-sub p-3.5 rounded-xl hover:border-[var(--accent-royal-border)] transition-colors duration-150 flex items-center gap-3"
+                >
+                  <SafeAvatar
+                    src={p.avatarUrl}
+                    alt={p.nama}
+                    previewName={p.nama}
+                    enablePreview
+                    className="w-10 h-10 rounded-full object-cover border border-[var(--accent-cyan-border)] shrink-0 bg-[var(--surface-1)]"
+                    fallback={
+                      <div className="w-10 h-10 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] font-extrabold text-xs flex items-center justify-center shrink-0">
+                        {getInitials(p.nama)}
+                      </div>
+                    }
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() =>
                       handleOpenProfile({
                         nama: p.nama,
                         nim: p.nim,
@@ -458,35 +591,21 @@ export default function Anggota({ showAlert }) {
                         username: p.username,
                         avatar_url: p.avatarUrl,
                         jabatan: p.jabatan,
-                      });
+                      })
                     }
-                  }}
-                  aria-label={`Lihat profil ${p.nama}, ${p.jabatan}`}
-                  className="group surface-sub p-4 rounded-xl hover:border-[var(--accent-royal-border)] transition-colors duration-150 flex items-center justify-between gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <SafeAvatar
-                      src={p.avatarUrl}
-                      alt={p.nama}
-                      previewName={p.nama}
-                      enablePreview
-                      className="w-10 h-10 rounded-full object-cover border border-[var(--accent-cyan-border)] shrink-0 bg-[var(--surface-1)]"
-                      fallback={
-                        <div className="w-10 h-10 rounded-full bg-[#0F172A] text-[#38BDF8] border border-[#25468A] font-extrabold text-xs flex items-center justify-center shrink-0">
-                          {getInitials(p.nama)}
-                        </div>
-                      }
-                    />
-                    <div className="min-w-0">
+                    aria-label={`Lihat profil ${p.nama}, ${p.jabatan}`}
+                    className="group flex-1 min-w-0 flex items-center justify-between gap-2 text-left rounded-lg py-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
+                  >
+                    <span className="min-w-0 block">
                       <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--status-warning-text)] block truncate">
                         {p.jabatan}
                       </span>
-                      <p className="font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] text-sm truncate mt-0.5 transition-colors duration-150">
+                      <span className="font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-royal)] text-sm truncate block mt-0.5 transition-colors duration-150">
                         {p.nama}
-                      </p>
-                    </div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] shrink-0" />
+                      </span>
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] shrink-0" />
+                  </button>
                 </div>
               ))}
             </div>
@@ -519,6 +638,20 @@ export default function Anggota({ showAlert }) {
                   <span>{activeAccountCount} Aktif</span>
                 </span>
               )}
+              <button
+                type="button"
+                onClick={() => fetchAnggota(true)}
+                disabled={refreshing || !isOnline}
+                aria-label="Segarkan direktori anggota"
+                title="Segarkan"
+                className="w-9 h-9 rounded-full bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border border-[var(--border-widget)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 ${
+                    refreshing ? 'animate-spin text-[var(--accent-royal)]' : ''
+                  }`}
+                />
+              </button>
             </div>
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
@@ -556,8 +689,12 @@ export default function Anggota({ showAlert }) {
                   maxLength={80}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari nama, @handle, NIM..."
-                  aria-label="Cari anggota berdasarkan nama, username, atau NIM"
+                  placeholder={isGuest ? 'Cari nama, @handle...' : 'Cari nama, @handle, NIM...'}
+                  aria-label={
+                    isGuest
+                      ? 'Cari anggota berdasarkan nama atau username'
+                      : 'Cari anggota berdasarkan nama, username, atau NIM'
+                  }
                   className="w-full min-h-[42px] pl-9 pr-10 py-2 bg-[var(--surface-sub)] focus:bg-[var(--surface-1)] border border-[var(--border-strong)] rounded-xl text-base sm:text-xs font-medium text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-royal-border)] focus:border-[var(--accent-royal)] transition-colors duration-150"
                 />
                 {search && (
@@ -572,7 +709,7 @@ export default function Anggota({ showAlert }) {
                 )}
               </div>
 
-              {filteredMhs.length > 0 && (
+              {!isGuest && filteredMhs.length > 0 && (
                 <button
                   type="button"
                   onClick={handleCopyDirectory}
@@ -655,16 +792,28 @@ export default function Anggota({ showAlert }) {
             </div>
           ) : (
             <div className="surface-sub overflow-x-auto rounded-2xl">
-              <table className="min-w-full divide-y divide-[var(--border-widget)]">
+              <table
+                aria-label="Direktori anggota kelas"
+                className="min-w-full divide-y divide-[var(--border-widget)]"
+              >
                 <thead className="bg-[var(--surface-sub)]">
                   <tr>
-                    <th className="px-4 py-3 text-left text-[11px] font-extrabold text-[var(--text-secondary)] uppercase w-14">
+                    <th
+                      scope="col"
+                      className="px-4 py-3 text-left text-[11px] font-extrabold text-[var(--text-secondary)] uppercase w-14"
+                    >
                       No
                     </th>
-                    <th className="px-4 py-3 text-left text-[11px] font-extrabold text-[var(--text-secondary)] uppercase">
+                    <th
+                      scope="col"
+                      className="px-4 py-3 text-left text-[11px] font-extrabold text-[var(--text-secondary)] uppercase"
+                    >
                       NIM
                     </th>
-                    <th className="px-4 py-3 text-left text-[11px] font-extrabold text-[var(--text-secondary)] uppercase">
+                    <th
+                      scope="col"
+                      className="px-4 py-3 text-left text-[11px] font-extrabold text-[var(--text-secondary)] uppercase"
+                    >
                       Nama
                     </th>
                   </tr>
@@ -673,10 +822,11 @@ export default function Anggota({ showAlert }) {
                   {filteredMhs.map((m, idx) => {
                     const jabatan = jabatanByNamaMap.get(m.nama?.trim().toLowerCase() || '');
                     const displayHandle = m.nickname || m.username;
+                    const visibleNim = isGuest ? maskNim(m.nim) : m.nim;
                     const nimCopyId = `nim-${m.id || idx}`;
                     const profilePayload = {
                       nama: m.nama,
-                      nim: m.nim,
+                      nim: visibleNim,
                       nickname: m.nickname,
                       username: m.username,
                       avatar_url: m.avatar_url,
@@ -686,58 +836,55 @@ export default function Anggota({ showAlert }) {
                     return (
                       <tr
                         key={m.id || idx}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => handleOpenProfile(profilePayload)}
-                        onKeyDown={(e) => {
-                          if (e.target !== e.currentTarget) return;
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            handleOpenProfile(profilePayload);
-                          }
-                        }}
-                        aria-label={`Lihat profil ${m.nama}`}
-                        className="group hover:bg-[var(--surface-widget)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:bg-[var(--accent-royal-soft)]"
+                        className="hover:bg-[var(--surface-widget)] transition-colors duration-150"
                       >
                         <td className="px-4 py-3 whitespace-nowrap text-xs font-medium text-[var(--text-muted)] tabular-nums">
                           {m.no ?? idx + 1}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap text-xs font-mono text-[var(--text-secondary)] tabular-nums">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              triggerCopyFeedback(nimCopyId, String(m.nim || ''));
-                            }}
-                            title="Salin NIM"
-                            aria-label={`Salin NIM ${m.nama}`}
-                            className="min-h-[36px] inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--accent-royal-soft)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] transition-colors duration-150 cursor-pointer"
-                          >
-                            <span>{m.nim || '-'}</span>
-                            {copiedKey === nimCopyId ? (
-                              <Check className="w-3 h-3 text-[var(--status-success-text)]" />
-                            ) : (
-                              <Copy className="w-3 h-3 text-[var(--text-muted)]" />
-                            )}
-                          </button>
+                          {isGuest || !m.nim ? (
+                            <span className="px-2 py-1 inline-block">
+                              {visibleNim || '-'}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => triggerCopyFeedback(nimCopyId, String(m.nim))}
+                              title="Salin NIM"
+                              aria-label={`Salin NIM ${m.nama}`}
+                              className="min-h-[36px] inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--accent-royal-soft)] text-[var(--text-secondary)] hover:text-[var(--accent-royal)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
+                            >
+                              <span>{visibleNim}</span>
+                              {copiedKey === nimCopyId ? (
+                                <Check className="w-3 h-3 text-[var(--status-success-text)]" />
+                              ) : (
+                                <Copy className="w-3 h-3 text-[var(--text-muted)]" />
+                              )}
+                            </button>
+                          )}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap text-sm font-bold text-[var(--text-primary)]">
-                          <div className="flex items-center justify-between gap-2.5">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <SafeAvatar
-                                src={m.avatar_url}
-                                alt={m.nama}
-                                previewName={m.nama}
-                                enablePreview
-                                className="w-8 h-8 rounded-full object-cover border border-[var(--border-widget)] shrink-0 bg-[var(--surface-1)]"
-                                fallback={
-                                  <div className="w-8 h-8 rounded-full bg-[#0F172A] border border-[#25468A] text-[#38BDF8] text-xs font-extrabold flex items-center justify-center shrink-0">
-                                    {getInitials(displayHandle || m.nama)}
-                                  </div>
-                                }
-                              />
+                          <div className="flex items-center gap-2.5">
+                            <SafeAvatar
+                              src={m.avatar_url}
+                              alt={m.nama}
+                              previewName={m.nama}
+                              enablePreview
+                              className="w-8 h-8 rounded-full object-cover border border-[var(--border-widget)] shrink-0 bg-[var(--surface-1)]"
+                              fallback={
+                                <div className="w-8 h-8 rounded-full bg-[#0F172A] border border-[#25468A] text-[#38BDF8] text-xs font-extrabold flex items-center justify-center shrink-0">
+                                  {getInitials(displayHandle || m.nama)}
+                                </div>
+                              }
+                            />
 
-                              <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenProfile(profilePayload)}
+                              aria-label={`Lihat profil ${m.nama}`}
+                              className="group flex-1 min-w-0 min-h-[36px] flex items-center justify-between gap-2 text-left rounded-lg px-1 -mx-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-royal)]"
+                            >
+                              <span className="flex flex-wrap items-center gap-1.5 min-w-0">
                                 <span className="group-hover:text-[var(--accent-royal)] transition-colors duration-150">
                                   {m.nama}
                                 </span>
@@ -758,10 +905,10 @@ export default function Anggota({ showAlert }) {
                                     className="w-2 h-2 rounded-full bg-[var(--status-success-text)] glow-dot-emerald inline-block"
                                   />
                                 )}
-                              </div>
-                            </div>
+                              </span>
 
-                            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] shrink-0" />
+                              <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent-royal)] shrink-0" />
+                            </button>
                           </div>
                         </td>
                       </tr>

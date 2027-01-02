@@ -18,6 +18,8 @@ import {
   PORTAL_IDENTITY,
   PORTAL_ROUTE_CONFIG,
   SAFE_ACCESS_DENIED_MESSAGES,
+  UI_PREFS_STORAGE_KEY,
+  applyUiPreferencesToDocument,
   buildSafeRoutePath,
   clearActiveSessionRoute,
   clearPendingForumThreadId,
@@ -28,15 +30,19 @@ import {
   createDebouncedFn,
   createThrottledFn,
   emitPortalEvent,
+  evaluateFeatureFlag,
   evaluateRouteAccess,
   getRouteSeoMeta,
   isPwaInstallInCooldown,
   isSupabaseAuthCallbackHash,
   logSafeSecurityEvent,
   normalizeEmail,
+  normalizeFeatureFlags,
   onPortalEvent,
   parseSafeRouteFromLocation,
   readSecureStorageJson,
+  readUiPreferences,
+  recordClientTelemetryError,
   recordPwaInstallDismiss,
   removeStorageKey,
   resolvePortalRouteId,
@@ -287,15 +293,7 @@ function syncPublicWebsiteJsonLd({ enabled, kodeKelas, description, canonicalUrl
 
 function readCachedFiturFlags() {
   const globalSnap = readSecureStorageJson(GLOBAL_CACHE_KEY, null);
-  const raw = globalSnap?.fiturKelas;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const clean = {};
-  Object.entries(raw).forEach(([key, val]) => {
-    if (!FORBIDDEN_KEYS.has(key) && typeof val === 'boolean') {
-      clean[key] = val;
-    }
-  });
-  return clean;
+  return normalizeFeatureFlags(globalSnap?.fiturKelas);
 }
 
 function readCachedForumThreadsForPalette() {
@@ -478,6 +476,10 @@ class PortalErrorBoundary extends Component {
 
   static getDerivedStateFromError() {
     return { hasError: true };
+  }
+
+  componentDidCatch(error) {
+    recordClientTelemetryError('error-boundary', error);
   }
 
   componentDidUpdate(prevProps) {
@@ -2346,6 +2348,48 @@ export default function App() {
     };
   }, []);
 
+  // Telemetry Error Monitoring V2.0 Alpha (teredaksi penuh dari PII/token/stack trace)
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const handleRuntimeError = (event) => {
+      recordClientTelemetryError('window-error', event?.error || event?.message || 'RuntimeError');
+    };
+    const handleUnhandledRejection = (event) => {
+      recordClientTelemetryError('unhandled-rejection', event?.reason || 'PromiseRejection');
+    };
+
+    window.addEventListener('error', handleRuntimeError);
+    window.addEventListener('unhandledrejection', handleUnhandledRejection);
+    return () => {
+      window.removeEventListener('error', handleRuntimeError);
+      window.removeEventListener('unhandledrejection', handleUnhandledRejection);
+    };
+  }, []);
+
+  // Sinkronisasi preferensi Adaptive UI V2.0 (accent, fontScale, motion, density) lintas-tab
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    applyUiPreferencesToDocument(readUiPreferences());
+
+    const unsubUiPrefs = onPortalEvent(PORTAL_EVENTS.UI_PREFS_UPDATED, (detail) => {
+      applyUiPreferencesToDocument(detail || readUiPreferences());
+    });
+
+    const handleUiPrefsStorage = (e) => {
+      if (e.key === UI_PREFS_STORAGE_KEY) {
+        applyUiPreferencesToDocument(readUiPreferences());
+      }
+    };
+
+    window.addEventListener('storage', handleUiPrefsStorage);
+    return () => {
+      unsubUiPrefs();
+      window.removeEventListener('storage', handleUiPrefsStorage);
+    };
+  }, []);
+
   // Jeda animasi CSS looping saat tab/PWA sedang tersembunyi (document.hidden)
   useEffect(() => {
     if (typeof document === 'undefined') return undefined;
@@ -2395,7 +2439,7 @@ export default function App() {
     };
   }, [pwaBannerReady, pwaInstallState.isInstalled, pwaInstallState.dismissed]);
 
-  // Sinkronisasi feature flags di lapisan App
+  // Sinkronisasi feature flags di lapisan App (terpusat via normalizeFeatureFlags)
   useEffect(() => {
     const syncFlagsFromCache = () => {
       setFiturFlags(readCachedFiturFlags());
@@ -2403,15 +2447,7 @@ export default function App() {
 
     const unsubFitur = onPortalEvent(PORTAL_EVENTS.FITUR_UPDATED, (detail) => {
       if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
-        setFiturFlags((prev) => {
-          const next = { ...prev };
-          Object.entries(detail).forEach(([k, v]) => {
-            if (!FORBIDDEN_KEYS.has(k) && typeof v === 'boolean') {
-              next[k] = v;
-            }
-          });
-          return next;
-        });
+        setFiturFlags((prev) => normalizeFeatureFlags({ ...prev, ...detail }));
       } else {
         syncFlagsFromCache();
       }
@@ -2431,10 +2467,7 @@ export default function App() {
   }, []);
 
   const isFiturAktifApp = useCallback(
-    (kode) => {
-      if (!kode || FORBIDDEN_KEYS.has(kode)) return true;
-      return fiturFlags[kode] !== false;
-    },
+    (kode) => evaluateFeatureFlag(fiturFlags, kode),
     [fiturFlags]
   );
 

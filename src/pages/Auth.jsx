@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
 import Login from './Login';
 import {
+  buildSafeRoutePath,
   isSupabaseAuthCallbackHash,
   sanitizePlainText,
   scrubAuthCallbackHash,
@@ -95,30 +96,30 @@ export default function Auth({
   onLoginSuccess,
 }) {
   const [callbackNotice, setCallbackNotice] = useState(() => parseSafeCallbackNotice());
+  const notifiedRef = useRef(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (callbackNotice?.text) {
+
+    if (callbackNotice?.text && !notifiedRef.current) {
       const cleanNotice = sanitizePlainText(callbackNotice.text, { maxLen: 180 });
       if (cleanNotice) {
+        notifiedRef.current = true;
         showAlert?.(cleanNotice, callbackNotice.type === 'error' ? 'error' : 'sukses');
       }
     }
 
-    const canonicalHash =
+    const targetRoute =
       initialMode === 'register' || initialMode === 'register-eksternal'
-        ? '#register'
-        : '#login';
+        ? initialMode
+        : 'login';
+    const canonicalUrl = buildSafeRoutePath(targetRoute);
 
     if (isSupabaseAuthCallbackHash(window.location.hash)) {
-      scrubAuthCallbackHash(canonicalHash);
+      scrubAuthCallbackHash(canonicalUrl);
     } else if (hasAuthCallbackQueryParams(window.location.search)) {
       try {
-        window.history.replaceState(
-          { route: canonicalHash.slice(1) },
-          '',
-          `/${canonicalHash}`
-        );
+        window.history.replaceState({ route: targetRoute }, '', canonicalUrl);
       } catch {
         // Abaikan jika browser membatasi history API
       }
@@ -126,6 +127,7 @@ export default function Auth({
   }, [callbackNotice, initialMode, showAlert]);
 
   const handleSuccess = useCallback(() => {
+    notifiedRef.current = false;
     setCallbackNotice(null);
     showAlert?.('Berhasil masuk.', 'sukses');
     onLoginSuccess?.();
@@ -155,9 +157,9 @@ export default function Auth({
               type="button"
               onClick={() => setCallbackNotice(null)}
               aria-label="Tutup pemberitahuan"
-              className="w-7 h-7 rounded-full hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors duration-150 cursor-pointer"
+              className="w-9 h-9 rounded-full hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors duration-150 cursor-pointer"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>

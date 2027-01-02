@@ -5,8 +5,12 @@ import Modal from './Modal';
 import SafeAvatar from './SafeAvatar';
 import ContributorBadge from './ContributorBadge';
 import {
+  PORTAL_EVENTS,
   PORTAL_IDENTITY,
+  buildSafeRoutePath,
+  maskNim,
   normalizeEmail,
+  onPortalEvent,
   sanitizeAvatarUrl,
   sanitizePlainText,
 } from '../utils/portalUtils';
@@ -32,12 +36,33 @@ import {
 } from 'lucide-react';
 
 const STATS_MEMORY_TTL_MS = 60 * 1000;
+const MAX_FALLBACK_THREADS = 200;
+const MAX_FALLBACK_COMMENTS = 1000;
+const EMPTY_MAP = Object.freeze({});
+const EMPTY_LIST = Object.freeze([]);
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 const STATS_CACHE = {
+  viewerKey: '',
   fetchedAt: 0,
   scoreMap: null,
   pengurusByName: {},
   rolesByEmail: {},
 };
+
+function resetStatsCache(nextViewerKey = '') {
+  STATS_CACHE.viewerKey = nextViewerKey;
+  STATS_CACHE.fetchedAt = 0;
+  STATS_CACHE.scoreMap = null;
+  STATS_CACHE.pengurusByName = {};
+  STATS_CACHE.rolesByEmail = {};
+}
+
+function getOwnValue(obj, key) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  if (!key || FORBIDDEN_KEYS.has(key)) return null;
+  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : null;
+}
 
 function getInitials(name) {
   const clean = sanitizePlainText(name || '', { maxLen: 60, preserveNewlines: false });
@@ -78,8 +103,8 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
   );
   const aktifSmt = Number(portalCtx?.aktifSmt) || PORTAL_IDENTITY.activeSemester;
   const kodeKelas = PORTAL_IDENTITY.formatClassCode(aktifSmt);
-  const mahasiswaMap = portalCtx?.mahasiswaMap || {};
-  const mahasiswaList = portalCtx?.mahasiswaList || [];
+  const mahasiswaMap = portalCtx?.mahasiswaMap || EMPTY_MAP;
+  const mahasiswaList = portalCtx?.mahasiswaList || EMPTY_LIST;
 
   const [fetchedStats, setFetchedStats] = useState(null);
   const [fetchedRoleLabel, setFetchedRoleLabel] = useState('');
@@ -93,6 +118,37 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
       isMountedRef.current = false;
     };
   }, []);
+
+  // Reset cache memori modul saat akun berubah atau logout untuk mencegah residu lintas-sesi
+  useEffect(() => {
+    const targetViewerKey = isGuest ? '' : viewerEmail;
+    if (STATS_CACHE.viewerKey !== targetViewerKey || isGuest) {
+      resetStatsCache(targetViewerKey);
+      setFetchedStats(null);
+      setFetchedRoleLabel('');
+    }
+  }, [isGuest, viewerEmail]);
+
+  // Invalidasi cache memori secara real-time saat forum, role, atau profil berubah
+  useEffect(() => {
+    const invalidate = () => {
+      resetStatsCache(isGuest ? '' : viewerEmail);
+      setFetchedStats(null);
+      setFetchedRoleLabel('');
+    };
+
+    const unsubForum = onPortalEvent(PORTAL_EVENTS.FORUM_UPDATED, invalidate);
+    const unsubRoles = onPortalEvent(PORTAL_EVENTS.ROLES_UPDATED, invalidate);
+    const unsubAnggota = onPortalEvent(PORTAL_EVENTS.ANGGOTA_UPDATED, invalidate);
+    const unsubProfile = onPortalEvent(PORTAL_EVENTS.PROFILE_UPDATED, invalidate);
+
+    return () => {
+      unsubForum();
+      unsubRoles();
+      unsubAnggota();
+      unsubProfile();
+    };
+  }, [isGuest, viewerEmail]);
 
   // Resolusi identitas target secara aman dari prop + PortalContext (mendukung userId, email, NIM, dan nama)
   const resolvedProfile = useMemo(() => {
@@ -115,8 +171,8 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
       mhsRecord =
         mahasiswaList.find((m) => String(m?.userId || '').trim() === rawUserId) || null;
     }
-    if (!mhsRecord && rawEmail && mahasiswaMap[rawEmail]) {
-      mhsRecord = mahasiswaMap[rawEmail];
+    if (!mhsRecord && rawEmail) {
+      mhsRecord = getOwnValue(mahasiswaMap, rawEmail);
     } else if (!mhsRecord && rawNim && Array.isArray(mahasiswaList)) {
       mhsRecord =
         mahasiswaList.find(
@@ -156,11 +212,12 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
     );
 
     const displayName = nickname || fullName;
-    const nim = sanitizePlainText(String(mhsRecord?.nim || rawNim || ''), {
+    const rawResolvedNim = sanitizePlainText(String(mhsRecord?.nim || rawNim || ''), {
       maxLen: 32,
       preserveNewlines: false,
     });
-    const isExternalNim = nim.toUpperCase().startsWith('EXT-');
+    const isExternalNim = rawResolvedNim.toUpperCase().startsWith('EXT-');
+    const nim = isExternalNim ? '' : isGuest ? maskNim(rawResolvedNim) : rawResolvedNim;
     const avatarUrl = sanitizeAvatarUrl(
       mhsRecord?.avatar_url || profile.avatar_url || profile.avatarUrl || ''
     );
@@ -178,35 +235,35 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
       fullName,
       nickname,
       displayName,
-      nim: isExternalNim ? '' : nim,
+      nim,
       avatarUrl,
       explicitRole,
       hasVerifiedAccount: Boolean(mhsRecord?.userId || rawUserId || email || isTargetMod),
       inlineStats: profile.stats && typeof profile.stats === 'object' ? profile.stats : null,
     };
-  }, [profile, mahasiswaMap, mahasiswaList, viewerEmail]);
+  }, [profile, mahasiswaMap, mahasiswaList, viewerEmail, isGuest]);
 
   const isAnonymousBlocked = Boolean(resolvedProfile?.isAnonymous && !viewerIsAdmin);
 
-  // Lookup statistik langsung dari prop scoreMap (nol kueri tambahan saat dari Forum)
+  // Bersihkan statistik sementara saat target profil berganti agar tidak sempat berkedip data lama
+  useEffect(() => {
+    setFetchedStats(null);
+    setFetchedRoleLabel('');
+  }, [resolvedProfile?.email, resolvedProfile?.fullName, resolvedProfile?.isAnonymous]);
+
+  // Lookup statistik langsung dari prop scoreMap (nol kueri tambahan saat dibuka dari Forum)
   const directStats = useMemo(() => {
     if (!resolvedProfile || isAnonymousBlocked) return null;
     if (resolvedProfile.inlineStats) return resolvedProfile.inlineStats;
     if (!scoreMap || typeof scoreMap !== 'object' || Array.isArray(scoreMap)) return null;
 
-    if (
-      resolvedProfile.email &&
-      Object.prototype.hasOwnProperty.call(scoreMap, resolvedProfile.email)
-    ) {
-      return scoreMap[resolvedProfile.email];
+    if (resolvedProfile.email) {
+      const byEmail = getOwnValue(scoreMap, resolvedProfile.email);
+      if (byEmail) return byEmail;
     }
 
     const nameKey = resolvedProfile.fullName.toLowerCase();
-    if (nameKey && Object.prototype.hasOwnProperty.call(scoreMap, nameKey)) {
-      return scoreMap[nameKey];
-    }
-
-    return null;
+    return nameKey ? getOwnValue(scoreMap, nameKey) : null;
   }, [resolvedProfile, isAnonymousBlocked, scoreMap]);
 
   // Fallback kueri ringan (khusus user login & non-anonim) bila modal dibuka dari luar Forum (mis. Anggota.jsx)
@@ -224,12 +281,16 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
       return undefined;
     }
 
+    const expectedViewerKey = viewerEmail;
+    if (STATS_CACHE.viewerKey !== expectedViewerKey) {
+      resetStatsCache(expectedViewerKey);
+    }
+
     const resolveFromCache = () => {
-      const cachedMap = STATS_CACHE.scoreMap;
-      if (needStats && cachedMap) {
+      if (needStats && STATS_CACHE.scoreMap) {
         const entry =
-          (resolvedProfile.email && cachedMap[resolvedProfile.email]) ||
-          cachedMap[resolvedProfile.fullName.toLowerCase()] ||
+          (resolvedProfile.email && getOwnValue(STATS_CACHE.scoreMap, resolvedProfile.email)) ||
+          getOwnValue(STATS_CACHE.scoreMap, resolvedProfile.fullName.toLowerCase()) ||
           null;
         setFetchedStats(
           entry || { points: 0, threadsCount: 0, repliesCount: 0, solvedCount: 0, likesCount: 0 }
@@ -237,15 +298,18 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
       }
       if (needRole) {
         const byPengurus =
-          STATS_CACHE.pengurusByName[resolvedProfile.fullName.toLowerCase()] || '';
+          getOwnValue(STATS_CACHE.pengurusByName, resolvedProfile.fullName.toLowerCase()) || '';
         const byRole =
-          (resolvedProfile.email && STATS_CACHE.rolesByEmail[resolvedProfile.email]) || '';
+          (resolvedProfile.email && getOwnValue(STATS_CACHE.rolesByEmail, resolvedProfile.email)) ||
+          '';
         setFetchedRoleLabel(byPengurus || byRole || '');
       }
     };
 
     const cacheFresh =
-      STATS_CACHE.scoreMap !== null && Date.now() - STATS_CACHE.fetchedAt < STATS_MEMORY_TTL_MS;
+      STATS_CACHE.viewerKey === expectedViewerKey &&
+      STATS_CACHE.scoreMap !== null &&
+      Date.now() - STATS_CACHE.fetchedAt < STATS_MEMORY_TTL_MS;
     if (cacheFresh) {
       resolveFromCache();
       setLoadingStats(false);
@@ -267,6 +331,8 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
             .select(
               'id, author_email, author_name, konten, upvotes, solution_comment_id, is_anonymous'
             )
+            .order('created_at', { ascending: false })
+            .limit(MAX_FALLBACK_THREADS)
         : Promise.resolve({ data: null }),
       needStats
         ? supabase
@@ -274,6 +340,8 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
             .select(
               'id, thread_id, author_email, author_name, konten, is_solution, agrees, is_anonymous'
             )
+            .order('created_at', { ascending: false })
+            .limit(MAX_FALLBACK_COMMENTS)
         : Promise.resolve({ data: null }),
       needRole
         ? supabase.from('pengaturan').select('data').eq('id', 'pengurus_kelas').maybeSingle()
@@ -284,6 +352,8 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
     ])
       .then(([threadsRes, commentsRes, pengurusRes, rolesRes]) => {
         if (cancelled || !isMountedRef.current) return;
+
+        STATS_CACHE.viewerKey = expectedViewerKey;
 
         if (needStats) {
           const threads =
@@ -309,7 +379,9 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
                 maxLen: 60,
                 preserveNewlines: false,
               });
-              if (nm && jb) nextPengurus[nm] = jb;
+              if (nm && !FORBIDDEN_KEYS.has(nm) && jb) {
+                nextPengurus[nm] = jb;
+              }
             });
           }
           STATS_CACHE.pengurusByName = nextPengurus;
@@ -322,7 +394,9 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
           rawRoles.forEach((r) => {
             const em = normalizeEmail(r?.user_email || '');
             const lbl = mapRoleLabel(r?.role);
-            if (em && lbl && !nextRoles[em]) nextRoles[em] = lbl;
+            if (em && !FORBIDDEN_KEYS.has(em) && lbl && !getOwnValue(nextRoles, em)) {
+              nextRoles[em] = lbl;
+            }
           });
           STATS_CACHE.rolesByEmail = nextRoles;
         }
@@ -339,7 +413,7 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, resolvedProfile, isAnonymousBlocked, isGuest, directStats, mahasiswaMap]);
+  }, [isOpen, resolvedProfile, isAnonymousBlocked, isGuest, viewerEmail, directStats, mahasiswaMap]);
 
   const effectiveStats = useMemo(() => {
     const src = directStats || fetchedStats || {};
@@ -370,7 +444,13 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
     } else if (typeof portalCtx?.navigateToRoute === 'function') {
       portalCtx.navigateToRoute('profil');
     } else if (typeof window !== 'undefined') {
-      window.location.hash = '#profil';
+      const profilPath = buildSafeRoutePath('profil');
+      try {
+        window.history.pushState({ route: 'profil' }, '', profilPath);
+        window.dispatchEvent(new PopStateEvent('popstate', { state: { route: 'profil' } }));
+      } catch {
+        window.location.assign(profilPath);
+      }
     }
   }, [onClose, onNavigateProfil, portalCtx]);
 
@@ -408,7 +488,7 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
         </div>
       ) : (
         <div className="space-y-4">
-          {/* Kartu Identitas Utama 100% Solid (Statis & Ringan) */}
+          {/* Kartu Identitas Utama Solid (Statis & Ringan) */}
           <div className="hero-pattern hero-glow-border rounded-2xl p-4 sm:p-5 text-white overflow-hidden">
             <div className="relative z-10 flex items-center gap-3.5">
               <SafeAvatar
@@ -600,7 +680,7 @@ const UserProfileCardModal = memo(function UserProfileCardModal({
               <button
                 type="button"
                 onClick={handleGoEditProfil}
-                className="btn-primary tactile-btn w-full py-2.5 text-xs font-extrabold"
+                className="btn-primary tactile-btn min-h-[42px] w-full py-2.5 text-xs font-extrabold"
               >
                 <Edit3 className="w-3.5 h-3.5" />
                 <span>Edit Profil</span>

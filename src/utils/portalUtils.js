@@ -15,6 +15,39 @@ export const PORTAL_IDENTITY = Object.freeze({
   },
 });
 
+export const PORTAL_RELEASE_META = Object.freeze({
+  version: '2.0.0-rc.1',
+  channel: 'rc',
+  aiScopeEnabled: false,
+});
+
+export const V1_FEATURE_FLAG_DEFAULTS = Object.freeze({
+  modul_forum: true,
+  modul_kegiatan: true,
+  modul_seminar: true,
+  modul_randomizer: true,
+  verifikasi_nim_eksternal: true,
+});
+
+export const V2_FEATURE_FLAG_DEFAULTS = Object.freeze({
+  knowledge_hub: false,
+  community_polling: false,
+  academic_analytics: false,
+  experimental_ui: false,
+  study_groups: false,
+  collaborative_notes: false,
+  smart_recommendations: false,
+  academic_yearbook: false,
+  study_focus_mode: false,
+  achievement_system: false,
+  community_insights: false,
+});
+
+export const FEATURE_FLAG_DEFAULTS = Object.freeze({
+  ...V1_FEATURE_FLAG_DEFAULTS,
+  ...V2_FEATURE_FLAG_DEFAULTS,
+});
+
 export const UPVOTE_BUTTON_CLASSES = Object.freeze({
   active:
     'bg-[var(--accent-royal)] text-white border-[var(--accent-royal)] glow-upvote-active',
@@ -52,6 +85,11 @@ export const PWA_DISMISS_AT_KEY = 'sifp013_pwa_dismissed_at';
 export const PWA_DISMISS_COUNT_KEY = 'sifp013_pwa_dismiss_count';
 export const FORUM_DENSITY_STORAGE_KEY = 'sifp013_forum_density';
 export const NOTICE_DISMISS_STORAGE_KEY = 'sifp013_notice_dismissed_v1';
+export const UI_PREFS_STORAGE_KEY = 'sifp013_ui_prefs_v1';
+export const OFFLINE_QUEUE_STORAGE_PREFIX = 'sifp013_offline_queue_v1_';
+
+const MAX_OFFLINE_QUEUE_ITEMS = 25;
+const flushingOfflineScopes = new Set();
 
 const LEGACY_PWA_DISMISS_AT_KEY = 'sifp013_pwa_install_dismissed_at';
 const PWA_COOLDOWN_FIRST_MS = 7 * 24 * 60 * 60 * 1000;
@@ -65,6 +103,9 @@ const PENDING_ROUTE_TTL_MS = 10 * 60 * 1000;
 const SENSITIVE_CACHE_PREFIXES = [
   'sifp013_',
   'sifp013_forum_draft_',
+  OFFLINE_QUEUE_STORAGE_PREFIX,
+  'beranda_dashboard_cache_',
+  'makrab_status_cache',
   'tugas_kuliah_cache',
   'tugas_done_',
 ];
@@ -75,8 +116,21 @@ const PRESERVED_UI_PREF_KEYS = new Set([
   LEGACY_PWA_DISMISS_AT_KEY,
   FORUM_DENSITY_STORAGE_KEY,
   NOTICE_DISMISS_STORAGE_KEY,
+  UI_PREFS_STORAGE_KEY,
 ]);
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const VALID_ACCENTS = new Set(['blue', 'cyan', 'indigo', 'emerald']);
+const VALID_FONT_SCALES = new Set(['normal', 'large']);
+const VALID_MOTIONS = new Set(['system', 'reduced']);
+const VALID_DENSITIES = new Set(['comfortable', 'compact']);
+
+export const DEFAULT_UI_PREFS = Object.freeze({
+  accent: 'blue',
+  fontScale: 'normal',
+  motion: 'system',
+  density: 'comfortable',
+});
 
 export const DEFAULT_PRODUCTION_ORIGINS = Object.freeze([
   'https://sifp013.vercel.app',
@@ -93,6 +147,8 @@ export const TRUSTED_AVATAR_CDN_HOSTS = Object.freeze(['i.ibb.co', 'i.ibb.co.com
 export const MAX_RANDOMIZER_HISTORY = 20;
 const MAX_RANDOMIZER_GROUPS = 50;
 const MAX_RANDOMIZER_MEMBERS_PER_GROUP = 100;
+const MAX_TELEMETRY_EVENTS = 20;
+const clientTelemetryBuffer = [];
 
 export const PORTAL_EVENTS = {
   PENGUMUMAN_UPDATED: 'sifp013-pengumuman-updated',
@@ -110,7 +166,123 @@ export const PORTAL_EVENTS = {
   RANDOMIZER_UPDATED: 'sifp013-randomizer-updated',
   FORUM_UPDATED: 'sifp013-forum-updated',
   KALENDER_UPDATED: 'sifp013-kalender-updated',
+  UI_PREFS_UPDATED: 'sifp013-ui-prefs-updated',
 };
+
+/**
+ * Normalisasi peta Feature Flags (5 flag V1.x default true, 11 flag V2.0/eksperimental default false).
+ */
+export function normalizeFeatureFlags(raw) {
+  const merged = { ...FEATURE_FLAG_DEFAULTS };
+  if (!raw) return merged;
+
+  if (Array.isArray(raw)) {
+    raw.forEach((item) => {
+      const key = sanitizePlainText(item?.kode || item?.id || '', {
+        maxLen: 64,
+        preserveNewlines: false,
+      });
+      if (key && !FORBIDDEN_JSON_KEYS.has(key) && typeof item?.aktif === 'boolean') {
+        merged[key] = item.aktif;
+      }
+    });
+    return merged;
+  }
+
+  if (typeof raw === 'object') {
+    if (Array.isArray(raw.items)) {
+      return normalizeFeatureFlags(raw.items);
+    }
+    if (raw.flags && typeof raw.flags === 'object' && !Array.isArray(raw.flags)) {
+      return normalizeFeatureFlags(raw.flags);
+    }
+    Object.entries(raw).forEach(([rawKey, val]) => {
+      const key = sanitizePlainText(rawKey, { maxLen: 64, preserveNewlines: false });
+      if (key && !FORBIDDEN_JSON_KEYS.has(key) && typeof val === 'boolean') {
+        merged[key] = val;
+      }
+    });
+  }
+
+  return merged;
+}
+
+/**
+ * Evaluasi fail-closed untuk flag V2.0/eksperimental dan tetap aman (true) untuk flag V1.x.
+ */
+export function evaluateFeatureFlag(flagMap, kode) {
+  const cleanKey = sanitizePlainText(kode || '', { maxLen: 64, preserveNewlines: false });
+  if (!cleanKey || FORBIDDEN_JSON_KEYS.has(cleanKey)) return false;
+
+  if (
+    flagMap &&
+    typeof flagMap === 'object' &&
+    !Array.isArray(flagMap) &&
+    typeof flagMap[cleanKey] === 'boolean'
+  ) {
+    return flagMap[cleanKey];
+  }
+
+  if (Object.prototype.hasOwnProperty.call(FEATURE_FLAG_DEFAULTS, cleanKey)) {
+    return FEATURE_FLAG_DEFAULTS[cleanKey];
+  }
+
+  return false;
+}
+
+/**
+ * Preferensi Adaptive UI V2.0 (non-PII, lulus WCAG 2.2 AA+).
+ */
+export function normalizeUiPreferences(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return {
+    accent: VALID_ACCENTS.has(src.accent) ? src.accent : DEFAULT_UI_PREFS.accent,
+    fontScale: VALID_FONT_SCALES.has(src.fontScale)
+      ? src.fontScale
+      : DEFAULT_UI_PREFS.fontScale,
+    motion: VALID_MOTIONS.has(src.motion) ? src.motion : DEFAULT_UI_PREFS.motion,
+    density: VALID_DENSITIES.has(src.density) ? src.density : DEFAULT_UI_PREFS.density,
+  };
+}
+
+export function readUiPreferences() {
+  return normalizeUiPreferences(readStorageJson(UI_PREFS_STORAGE_KEY, DEFAULT_UI_PREFS));
+}
+
+export function applyUiPreferencesToDocument(rawPrefs) {
+  if (typeof document === 'undefined') return normalizeUiPreferences(rawPrefs);
+  const prefs = normalizeUiPreferences(rawPrefs);
+  const root = document.documentElement;
+
+  if (prefs.accent === 'blue') {
+    root.removeAttribute('data-accent');
+  } else {
+    root.setAttribute('data-accent', prefs.accent);
+  }
+
+  if (prefs.fontScale === 'normal') {
+    root.removeAttribute('data-font-scale');
+  } else {
+    root.setAttribute('data-font-scale', prefs.fontScale);
+  }
+
+  if (prefs.motion === 'system') {
+    root.removeAttribute('data-motion');
+  } else {
+    root.setAttribute('data-motion', prefs.motion);
+  }
+
+  root.setAttribute('data-density', prefs.density);
+  return prefs;
+}
+
+export function writeUiPreferences(nextPrefs) {
+  const merged = normalizeUiPreferences({ ...readUiPreferences(), ...(nextPrefs || {}) });
+  writeStorageJson(UI_PREFS_STORAGE_KEY, merged);
+  applyUiPreferencesToDocument(merged);
+  emitPortalEvent(PORTAL_EVENTS.UI_PREFS_UPDATED, merged);
+  return merged;
+}
 
 /**
  * Sumber kebenaran tunggal (Single Source of Truth) untuk allowlist rute, RBAC & kebijakan indeks SEO.
@@ -313,6 +485,44 @@ export function logSafeSecurityEvent(eventType, detail = {}) {
   } catch {
     // Jangan pernah melempar error dari logger
   }
+}
+
+/**
+ * Ring buffer telemetry error klien (di memori saja, teredaksi total dari PII/token/stack trace).
+ */
+export function recordClientTelemetryError(source = 'runtime', errOrMsg = '') {
+  try {
+    const safeSource = sanitizePlainText(source || 'runtime', { maxLen: 36 }) || 'runtime';
+    const rawMsg =
+      typeof errOrMsg === 'string'
+        ? errOrMsg
+        : String(errOrMsg?.name || errOrMsg?.code || 'Error');
+    const redactedMsg = sanitizePlainText(rawMsg, { maxLen: 100 })
+      .replace(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi, '[redacted-email]')
+      .replace(/\b(?:bearer|eyJ[a-zA-Z0-9_-]+)\b/gi, '[redacted-token]');
+
+    clientTelemetryBuffer.push({
+      ts: Date.now(),
+      source: safeSource,
+      code: redactedMsg || 'Error',
+    });
+
+    if (clientTelemetryBuffer.length > MAX_TELEMETRY_EVENTS) {
+      clientTelemetryBuffer.splice(0, clientTelemetryBuffer.length - MAX_TELEMETRY_EVENTS);
+    }
+  } catch {
+    // Jangan pernah melempar error dari telemetry
+  }
+}
+
+export function readClientHealthSummary() {
+  return {
+    version: PORTAL_RELEASE_META.version,
+    channel: PORTAL_RELEASE_META.channel,
+    online: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+    errorCount: clientTelemetryBuffer.length,
+    recentErrors: clientTelemetryBuffer.slice(-5),
+  };
 }
 
 /**
@@ -658,7 +868,7 @@ export async function withTransientRetry(
 }
 
 /**
- * Validasi ketat parameter ID thread untuk deep-link (#forum?thread={id} / ?thread={id}).
+ * Validasi ketat parameter ID thread untuk deep-link (/forum?thread={id} / #forum?thread={id}).
  */
 export function sanitizeThreadIdParam(rawId) {
   if (typeof rawId !== 'string') return null;
@@ -1216,7 +1426,7 @@ export function consumePendingPostLoginRoute() {
 }
 
 /**
- * Menyimpan & memulihkan ID thread forum tertunda pasca-login (untuk deep-link #forum?thread={id}).
+ * Menyimpan & memulihkan ID thread forum tertunda pasca-login (untuk deep-link /forum?thread={id}).
  */
 export function savePendingForumThreadId(rawThreadId) {
   if (typeof window === 'undefined' || !window.sessionStorage) return;
@@ -1576,9 +1786,372 @@ export function readSecureStorageJson(key, fallback = null) {
   }
 }
 
+/* ==================== PWA 2.0: SERVICE WORKER BRIDGE, CACHE MANAGEMENT & OFFLINE DRAFT SYNC ==================== */
+
+function postSwMessage(payload, { timeoutMs = 2500 } = {}) {
+  if (
+    typeof window === 'undefined' ||
+    typeof navigator === 'undefined' ||
+    !('serviceWorker' in navigator) ||
+    !payload ||
+    typeof payload !== 'object'
+  ) {
+    return Promise.resolve(null);
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let timerId = null;
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timerId) window.clearTimeout(timerId);
+      resolve(result);
+    };
+
+    timerId = window.setTimeout(() => finish(null), Math.max(400, Number(timeoutMs) || 2500));
+
+    const sendToWorker = (worker) => {
+      if (!worker || typeof worker.postMessage !== 'function') {
+        finish(null);
+        return;
+      }
+      try {
+        if (typeof MessageChannel !== 'undefined') {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = (event) => {
+            try {
+              channel.port1.close();
+            } catch {
+              // Abaikan error penutupan port
+            }
+            finish(event?.data ?? null);
+          };
+          worker.postMessage(payload, [channel.port2]);
+        } else {
+          worker.postMessage(payload);
+          finish(null);
+        }
+      } catch {
+        finish(null);
+      }
+    };
+
+    if (navigator.serviceWorker.controller) {
+      sendToWorker(navigator.serviceWorker.controller);
+      return;
+    }
+
+    if (typeof navigator.serviceWorker.getRegistration === 'function') {
+      navigator.serviceWorker
+        .getRegistration()
+        .then((reg) => {
+          if (reg?.active) {
+            sendToWorker(reg.active);
+          } else {
+            finish(null);
+          }
+        })
+        .catch(() => finish(null));
+      return;
+    }
+
+    finish(null);
+  });
+}
+
 /**
- * Menghapus seluruh cache lokal & draf forum portal saat sesi berakhir (logout / ganti akun),
- * sambil mempertahankan preferensi antarmuka perangkat non-PII (haptic, density & cooldown PWA).
+ * Mengirim instruksi penghapusan cache sensitif (/index.html & cache non-allowlist) ke Service Worker.
+ */
+export async function clearPortalSwUserCaches() {
+  const res = await postSwMessage({ type: 'CLEAR_USER_CACHES' }, { timeoutMs: 1800 });
+  return Boolean(res && res.cleared === true);
+}
+
+/**
+ * Membaca ringkasan versi Service Worker & jumlah entri cache statis untuk menu Pengelolaan Cache PWA 2.0.
+ */
+export async function getPortalPwaCacheStats() {
+  const swStats = await postSwMessage({ type: 'GET_CACHE_STATS' });
+  if (swStats && typeof swStats === 'object') {
+    return {
+      supported: true,
+      version: sanitizePlainText(String(swStats.version || ''), { maxLen: 24 }) || null,
+      staticCache: sanitizePlainText(String(swStats.staticCache || ''), { maxLen: 64 }) || null,
+      entryCount: Math.max(0, Number(swStats.entryCount) || 0),
+      cacheCount: Math.max(0, Number(swStats.cacheCount) || 0),
+    };
+  }
+
+  if (typeof window !== 'undefined' && window.caches) {
+    try {
+      const names = await window.caches.keys();
+      let entryCount = 0;
+      for (let i = 0; i < names.length; i += 1) {
+        const cache = await window.caches.open(names[i]);
+        const keys = await cache.keys();
+        entryCount += keys.length;
+      }
+      return {
+        supported: true,
+        version: null,
+        staticCache: names[0] || null,
+        entryCount,
+        cacheCount: names.length,
+      };
+    } catch {
+      return { supported: false, version: null, staticCache: null, entryCount: 0, cacheCount: 0 };
+    }
+  }
+
+  return { supported: false, version: null, staticCache: null, entryCount: 0, cacheCount: 0 };
+}
+
+/**
+ * Membersihkan cache statis PWA secara aman (SW melakukan re-precache /offline.html otomatis).
+ */
+export async function clearPortalStaticPwaCache() {
+  const swRes = await postSwMessage({ type: 'CLEAR_STATIC_CACHE' }, { timeoutMs: 4000 });
+  if (swRes && typeof swRes === 'object' && swRes.cleared === true) {
+    return {
+      cleared: true,
+      version: sanitizePlainText(String(swRes.version || ''), { maxLen: 24 }) || null,
+    };
+  }
+
+  if (typeof window !== 'undefined' && window.caches) {
+    try {
+      const names = await window.caches.keys();
+      await Promise.all(
+        names
+          .filter((name) => name.startsWith('sifp013-'))
+          .map((name) => window.caches.delete(name))
+      );
+      return { cleared: true, version: null };
+    } catch {
+      return { cleared: false, version: null };
+    }
+  }
+
+  return { cleared: false, version: null };
+}
+
+function getOfflineQueueKey(scope = 'guest') {
+  const cleanScope =
+    normalizeEmail(scope) ||
+    sanitizePlainText(String(scope || ''), { maxLen: 48, preserveNewlines: false }) ||
+    'guest';
+  return `${OFFLINE_QUEUE_STORAGE_PREFIX}${cleanScope}`;
+}
+
+function sanitizeOfflineDraftItem(rawItem) {
+  if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) return null;
+  const clientId = sanitizePlainText(String(rawItem.clientId || ''), {
+    maxLen: 80,
+    preserveNewlines: false,
+  });
+  const kind = sanitizePlainText(String(rawItem.kind || ''), {
+    maxLen: 40,
+    preserveNewlines: false,
+  });
+  if (!clientId || !kind) return null;
+  if (!rawItem.payload || typeof rawItem.payload !== 'object' || Array.isArray(rawItem.payload)) {
+    return null;
+  }
+
+  let cleanPayload = null;
+  try {
+    cleanPayload = safeJsonParse(JSON.stringify(rawItem.payload));
+  } catch {
+    return null;
+  }
+  if (!cleanPayload || typeof cleanPayload !== 'object' || Array.isArray(cleanPayload)) {
+    return null;
+  }
+
+  const createdAt = Number(rawItem.createdAt);
+  const attempts = Number(rawItem.attempts);
+
+  return {
+    clientId,
+    kind,
+    payload: cleanPayload,
+    createdAt: Number.isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
+    attempts: Number.isInteger(attempts) && attempts >= 0 ? Math.min(20, attempts) : 0,
+    lastError: sanitizePlainText(String(rawItem.lastError || ''), {
+      maxLen: 120,
+      preserveNewlines: false,
+    }),
+  };
+}
+
+/**
+ * Membaca antrean draf offline terenkripsi XOR milik scope pengguna tertentu.
+ */
+export function readOfflineDraftQueue(scope = 'guest') {
+  const raw = readSecureStorageJson(getOfflineQueueKey(scope), []);
+  if (!Array.isArray(raw)) return [];
+  return raw.map(sanitizeOfflineDraftItem).filter(Boolean).slice(0, MAX_OFFLINE_QUEUE_ITEMS);
+}
+
+/**
+ * Menambahkan draf ke antrean sinkronisasi offline (terdeduplikasi berdasarkan clientId).
+ */
+export function enqueueOfflineDraft(scope = 'guest', draft = {}) {
+  const queueKey = getOfflineQueueKey(scope);
+  const fallbackId =
+    typeof window !== 'undefined' && typeof window.crypto?.randomUUID === 'function'
+      ? window.crypto.randomUUID()
+      : `draft-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  const cleanItem = sanitizeOfflineDraftItem({
+    clientId: draft?.clientId || fallbackId,
+    kind: draft?.kind || 'draft',
+    payload: draft?.payload,
+    createdAt: Date.now(),
+    attempts: 0,
+    lastError: '',
+  });
+
+  if (!cleanItem) {
+    return { queued: false, item: null, count: readOfflineDraftQueue(scope).length };
+  }
+
+  const prev = readOfflineDraftQueue(scope).filter(
+    (entry) => entry.clientId !== cleanItem.clientId
+  );
+  const next = [...prev, cleanItem].slice(-MAX_OFFLINE_QUEUE_ITEMS);
+  writeSecureStorageJson(queueKey, next);
+  return { queued: true, item: cleanItem, count: next.length };
+}
+
+/**
+ * Menghapus 1 entri draf dari antrean offline berdasarkan clientId.
+ */
+export function removeOfflineDraft(scope = 'guest', clientId = '') {
+  const targetId = sanitizePlainText(String(clientId || ''), {
+    maxLen: 80,
+    preserveNewlines: false,
+  });
+  const queueKey = getOfflineQueueKey(scope);
+  const prev = readOfflineDraftQueue(scope);
+  if (!targetId) return prev;
+  const next = prev.filter((entry) => entry.clientId !== targetId);
+  if (next.length === 0) {
+    removeStorageKey(queueKey);
+  } else {
+    writeSecureStorageJson(queueKey, next);
+  }
+  return next;
+}
+
+/**
+ * Mengirim ulang antrean draf offline secara sekuensial saat kembali online
+ * dengan lock anti double-submit dan guard agar wipe logout tidak tertimpa.
+ */
+export async function flushOfflineDraftQueue(
+  scope = 'guest',
+  submitterFn,
+  { maxAttempts = 3 } = {}
+) {
+  const queueKey = getOfflineQueueKey(scope);
+  if (
+    typeof submitterFn !== 'function' ||
+    (typeof navigator !== 'undefined' && navigator.onLine === false)
+  ) {
+    return {
+      skipped: true,
+      synced: 0,
+      failed: 0,
+      remaining: readOfflineDraftQueue(scope).length,
+    };
+  }
+
+  if (flushingOfflineScopes.has(queueKey)) {
+    return {
+      skipped: true,
+      synced: 0,
+      failed: 0,
+      remaining: readOfflineDraftQueue(scope).length,
+    };
+  }
+
+  const snapshot = readOfflineDraftQueue(scope);
+  if (snapshot.length === 0) {
+    return { skipped: false, synced: 0, failed: 0, remaining: 0 };
+  }
+
+  flushingOfflineScopes.add(queueKey);
+  const safeMaxAttempts = Math.max(1, Math.min(10, Number(maxAttempts) || 3));
+  let synced = 0;
+  let failed = 0;
+
+  try {
+    for (let i = 0; i < snapshot.length; i += 1) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
+
+      const item = snapshot[i];
+      if (item.attempts >= safeMaxAttempts) {
+        failed += 1;
+        continue;
+      }
+
+      try {
+        const res = await submitterFn(item);
+        const ok = res === true || (res && typeof res === 'object' && res.ok === true);
+        if (ok) {
+          synced += 1;
+          removeOfflineDraft(scope, item.clientId);
+        } else {
+          failed += 1;
+          const live = readOfflineDraftQueue(scope);
+          const idx = live.findIndex((entry) => entry.clientId === item.clientId);
+          if (idx !== -1) {
+            live[idx] = {
+              ...live[idx],
+              attempts: live[idx].attempts + 1,
+              lastError: sanitizePlainText(String(res?.error || 'Sinkronisasi ditolak.'), {
+                maxLen: 120,
+                preserveNewlines: false,
+              }),
+            };
+            writeSecureStorageJson(queueKey, live);
+          }
+        }
+      } catch (err) {
+        failed += 1;
+        const live = readOfflineDraftQueue(scope);
+        const idx = live.findIndex((entry) => entry.clientId === item.clientId);
+        if (idx !== -1) {
+          live[idx] = {
+            ...live[idx],
+            attempts: live[idx].attempts + 1,
+            lastError: sanitizePlainText(String(err?.message || 'Gangguan jaringan.'), {
+              maxLen: 120,
+              preserveNewlines: false,
+            }),
+          };
+          writeSecureStorageJson(queueKey, live);
+        }
+      }
+    }
+
+    return {
+      skipped: false,
+      synced,
+      failed,
+      remaining: readOfflineDraftQueue(scope).length,
+    };
+  } finally {
+    flushingOfflineScopes.delete(queueKey);
+  }
+}
+
+/**
+ * Menghapus seluruh cache lokal, antrean draf offline, badge aplikasi & cache privat SW
+ * saat sesi berakhir (logout / ganti akun), sambil mempertahankan preferensi antarmuka
+ * perangkat non-PII (haptic, density, UI prefs & cooldown PWA).
  */
 export function clearPortalSensitiveStorage() {
   if (typeof window === 'undefined') return;
@@ -1610,6 +2183,12 @@ export function clearPortalSensitiveStorage() {
     clearPendingPostLoginRoute();
     clearPendingForumThreadId();
     clearActiveSessionRoute();
+
+    if (typeof navigator !== 'undefined' && typeof navigator.clearAppBadge === 'function') {
+      navigator.clearAppBadge().catch(() => {});
+    }
+
+    void clearPortalSwUserCaches();
   } catch {
     // Abaikan error storage
   }

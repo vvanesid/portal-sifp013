@@ -5,12 +5,14 @@ import {
   PORTAL_EVENTS,
   PORTAL_IDENTITY,
   createDebouncedFn,
+  getWibDateInfo,
   normalizeEmail,
   onPortalEvent,
   readSecureStorageJson,
   readStorageJson,
   removeStorageKey,
   sanitizePlainText,
+  triggerHaptic,
   withTransientRetry,
   writeSecureStorageJson,
   writeStorageJson,
@@ -31,9 +33,14 @@ import {
   Clock,
   Dices,
   Eraser,
+  Flame,
+  History,
+  Layers,
   Loader2,
   LogIn,
   MessageSquare,
+  Moon,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -42,14 +49,24 @@ const NOTIF_CACHE_PREFIX = 'sifp013_portal_notif_v4_';
 const LEGACY_NOTIF_CACHE_PREFIX = 'sifp013_portal_notif_v3_';
 const HIDDEN_NOTIF_PREFIX = 'sifp013_hidden_notif_v2_';
 const LEGACY_HIDDEN_NOTIF_PREFIX = 'sifp013_hidden_notif_v1_';
+const NOTIF_PREFS_PREFIX = 'sifp013_notif_prefs_v1_';
 const DESKTOP_PUSH_PREF_KEY = 'sifp013_desktop_notif_enabled_v1';
 const PENDING_QUICK_MODAL_KEY = 'sifp013_pending_quick_modal';
 const MAX_CACHED_NOTIFS = 45;
+const HISTORY_PAGE_SIZE = 25;
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const STRICT_MODE_JOIN_DELAY_MS = 60;
 const EMPTY_TASKS = [];
 const EMPTY_MAP = {};
+
+const DEFAULT_NOTIF_PREFS = Object.freeze({
+  dndMode: 'off', // 'off' | 'night' (22:00-06:00 WIB) | 'on'
+  deliveryMode: 'instant', // 'instant' | 'digest'
+  priorityOnly: false,
+});
+
+const HIGH_PRIORITY_TYPES = new Set(['mention', 'solution', 'deadline', 'report']);
 
 const NOTIF_SELECT_COLUMNS =
   'id, category, type, recipient_email, sender_email, sender_name, title, message, target_tab, target_id, is_read, read_by, created_at';
@@ -76,6 +93,7 @@ const CATEGORY_TABS = [
   { id: 'forum', label: 'Forum' },
   { id: 'tugas', label: 'Tugas' },
   { id: 'jadwal', label: 'Jadwal' },
+  { id: 'pengumuman', label: 'Pengumuman' },
   { id: 'kegiatan', label: 'Kegiatan' },
 ];
 
@@ -105,6 +123,36 @@ const GENERIC_BOILERPLATE_PATTERNS = [
 
 function isValidEmailAddress(email) {
   return typeof email === 'string' && email.length <= 160 && SAFE_EMAIL_RE.test(email);
+}
+
+function normalizeNotifPrefs(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return {
+    dndMode: ['off', 'night', 'on'].includes(src.dndMode) ? src.dndMode : 'off',
+    deliveryMode: src.deliveryMode === 'digest' ? 'digest' : 'instant',
+    priorityOnly: Boolean(src.priorityOnly),
+  };
+}
+
+function readScopedNotifPrefs(cleanEmail) {
+  if (!cleanEmail) return DEFAULT_NOTIF_PREFS;
+  return normalizeNotifPrefs(readStorageJson(`${NOTIF_PREFS_PREFIX}${cleanEmail}`, DEFAULT_NOTIF_PREFS));
+}
+
+function evaluateDndActive(dndMode, nowMs) {
+  if (dndMode === 'on') return true;
+  if (dndMode === 'night') {
+    const { hour } = getWibDateInfo(nowMs);
+    return hour >= 22 || hour < 6;
+  }
+  return false;
+}
+
+function isHighPriorityNotif(notif) {
+  if (!notif) return false;
+  const cat = String(notif.category || '').toLowerCase();
+  const type = String(notif.type || '').toLowerCase();
+  return cat === 'pengumuman' || HIGH_PRIORITY_TYPES.has(type);
 }
 
 function sanitizeNotificationRecord(row) {
@@ -629,6 +677,7 @@ export default function NotificationBell({
   const legacyCacheKey = `${LEGACY_NOTIF_CACHE_PREFIX}${cleanEmail}`;
   const hiddenKey = `${HIDDEN_NOTIF_PREFIX}${cleanEmail}`;
   const legacyHiddenKey = `${LEGACY_HIDDEN_NOTIF_PREFIX}${cleanEmail}`;
+  const prefsKey = `${NOTIF_PREFS_PREFIX}${cleanEmail}`;
 
   const portalData = usePortalData();
   const mahasiswaMap = portalData?.mahasiswaMap || EMPTY_MAP;
@@ -641,6 +690,7 @@ export default function NotificationBell({
     : EMPTY_TASKS;
 
   const [open, setOpen] = useState(false);
+  const [prefsOpen, setPrefsOpen] = useState(false);
   const [bellRinging, setBellRinging] = useState(false);
   const [activeCategory, setActiveCategory] = useState(() => (isGuest ? 'tugas' : 'all'));
   const [onlyUnread, setOnlyUnread] = useState(false);
@@ -648,6 +698,8 @@ export default function NotificationBell({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [markingAll, setMarkingAll] = useState(false);
   const [markAllDone, setMarkAllDone] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
   const [loadingInitial, setLoadingInitial] = useState(
     () =>
       !isGuest &&
@@ -657,6 +709,7 @@ export default function NotificationBell({
   const [desktopPushEnabled, setDesktopPushEnabled] = useState(() =>
     Boolean(readStorageJson(DESKTOP_PUSH_PREF_KEY, false))
   );
+  const [notifPrefs, setNotifPrefs] = useState(() => readScopedNotifPrefs(cleanEmail));
 
   const [hiddenIds, setHiddenIds] = useState(() =>
     readScopedHiddenIds(cleanEmail, hiddenKey, legacyHiddenKey)
@@ -672,10 +725,17 @@ export default function NotificationBell({
   const fetchSeqRef = useRef(0);
   const isMountedRef = useRef(true);
   const markingAllRef = useRef(false);
+  const loadingMoreRef = useRef(false);
   const requestingPushRef = useRef(false);
   const desktopPushRef = useRef(desktopPushEnabled);
+  const notifPrefsRef = useRef(notifPrefs);
   const bellRingTimerRef = useRef(null);
   const markDoneTimerRef = useRef(null);
+
+  const isDndActive = useMemo(
+    () => !isGuest && evaluateDndActive(notifPrefs.dndMode, nowMs),
+    [isGuest, notifPrefs.dndMode, nowMs]
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -690,8 +750,34 @@ export default function NotificationBell({
     desktopPushRef.current = desktopPushEnabled;
   }, [desktopPushEnabled]);
 
+  useEffect(() => {
+    notifPrefsRef.current = notifPrefs;
+  }, [notifPrefs]);
+
+  useEffect(() => {
+    setNotifPrefs(readScopedNotifPrefs(cleanEmail));
+    setPrefsOpen(false);
+  }, [cleanEmail]);
+
+  const updateNotifPrefs = useCallback(
+    (patch) => {
+      if (isGuest || !cleanEmail) return;
+      triggerHaptic(8);
+      setNotifPrefs((prev) => {
+        const next = normalizeNotifPrefs({ ...prev, ...(patch || {}) });
+        writeStorageJson(prefsKey, next);
+        if (isSupabaseConfigured && navigator.onLine) {
+          supabase.auth.updateUser({ data: { notif_prefs: next } }).catch(() => {});
+        }
+        return next;
+      });
+    },
+    [isGuest, cleanEmail, prefsKey]
+  );
+
   const triggerBellPendulum = useCallback(() => {
     if (typeof document !== 'undefined' && document.hidden) return;
+    if (evaluateDndActive(notifPrefsRef.current?.dndMode, Date.now())) return;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     setBellRinging(false);
     window.requestAnimationFrame(() => {
@@ -703,7 +789,7 @@ export default function NotificationBell({
     }, 620);
   }, []);
 
-  // Ticker 60 detik saat tab terlihat untuk hitung mundur tenggat & waktu relatif
+  // Ticker 60 detik saat tab terlihat untuk hitung mundur tenggat, DND WIB & waktu relatif
   useEffect(() => {
     const tick = () => {
       if (!document.hidden) setNowMs(Date.now());
@@ -718,6 +804,7 @@ export default function NotificationBell({
 
   const closeDropdown = useCallback(({ returnFocus = false } = {}) => {
     setOpen(false);
+    setPrefsOpen(false);
     setFocusedIndex(-1);
     if (returnFocus) {
       window.requestAnimationFrame(() => {
@@ -732,6 +819,8 @@ export default function NotificationBell({
       if (next) {
         setNowMs(Date.now());
         triggerBellPendulum();
+      } else {
+        setPrefsOpen(false);
       }
       return next;
     });
@@ -757,8 +846,11 @@ export default function NotificationBell({
   );
 
   const triggerBrowserDesktopNotif = useCallback((notif) => {
+    const currentPrefs = notifPrefsRef.current || DEFAULT_NOTIF_PREFS;
     if (
       !desktopPushRef.current ||
+      evaluateDndActive(currentPrefs.dndMode, Date.now()) ||
+      currentPrefs.deliveryMode === 'digest' ||
       typeof window === 'undefined' ||
       !('Notification' in window) ||
       Notification.permission !== 'granted' ||
@@ -769,6 +861,7 @@ export default function NotificationBell({
 
     const safeNotif = sanitizeNotificationRecord(notif);
     if (!safeNotif) return;
+    if (currentPrefs.priorityOnly && !isHighPriorityNotif(safeNotif)) return;
 
     const badgeMeta = getNotifBadgeMeta(safeNotif);
     const title = `${badgeMeta.label}: ${safeNotif.title || `Portal ${PORTAL_IDENTITY.classCode}`}`;
@@ -891,20 +984,31 @@ export default function NotificationBell({
     lastFetchRef.current = Date.now();
 
     try {
-      const { data, error } = await withTransientRetry(() =>
-        supabase
-          .from('portal_notifications')
-          .select(NOTIF_SELECT_COLUMNS)
-          .or(`recipient_email.ilike."${cleanEmail}",recipient_email.ilike.all`)
-          .order('created_at', { ascending: false })
-          .limit(MAX_CACHED_NOTIFS)
-      );
+      const [notifRes, authRes] = await Promise.all([
+        withTransientRetry(() =>
+          supabase
+            .from('portal_notifications')
+            .select(NOTIF_SELECT_COLUMNS)
+            .or(`recipient_email.ilike."${cleanEmail}",recipient_email.ilike.all`)
+            .order('created_at', { ascending: false })
+            .limit(MAX_CACHED_NOTIFS)
+        ),
+        supabase.auth.getUser(),
+      ]);
 
       if (!isMountedRef.current || seq !== fetchSeqRef.current) return;
 
-      if (!error && Array.isArray(data)) {
-        const sanitizedList = data.map(sanitizeNotificationRecord).filter(Boolean);
+      const remotePrefs = authRes?.data?.user?.user_metadata?.notif_prefs;
+      if (remotePrefs && typeof remotePrefs === 'object') {
+        const normalized = normalizeNotifPrefs(remotePrefs);
+        setNotifPrefs(normalized);
+        writeStorageJson(prefsKey, normalized);
+      }
+
+      if (!notifRes.error && Array.isArray(notifRes.data)) {
+        const sanitizedList = notifRes.data.map(sanitizeNotificationRecord).filter(Boolean);
         setNotifications(sanitizedList);
+        setHasMoreHistory(notifRes.data.length >= MAX_CACHED_NOTIFS);
         persistNotifCache(sanitizedList);
       }
     } catch {
@@ -914,7 +1018,49 @@ export default function NotificationBell({
         setLoadingInitial(false);
       }
     }
-  }, [cleanEmail, persistNotifCache]);
+  }, [cleanEmail, prefsKey, persistNotifCache]);
+
+  const handleLoadMoreHistory = useCallback(async () => {
+    if (isGuest || !cleanEmail || !isSupabaseConfigured || loadingMoreRef.current) return;
+    const oldest = notifications[notifications.length - 1];
+    if (!oldest?.created_at) {
+      setHasMoreHistory(false);
+      return;
+    }
+
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+
+    try {
+      const { data, error } = await withTransientRetry(() =>
+        supabase
+          .from('portal_notifications')
+          .select(NOTIF_SELECT_COLUMNS)
+          .or(`recipient_email.ilike."${cleanEmail}",recipient_email.ilike.all`)
+          .lt('created_at', oldest.created_at)
+          .order('created_at', { ascending: false })
+          .limit(HISTORY_PAGE_SIZE)
+      );
+
+      if (!isMountedRef.current) return;
+      if (!error && Array.isArray(data)) {
+        const olderRows = data.map(sanitizeNotificationRecord).filter(Boolean);
+        setHasMoreHistory(data.length >= HISTORY_PAGE_SIZE);
+        if (olderRows.length > 0) {
+          setNotifications((prev) => {
+            const existingIds = new Set(prev.map((n) => String(n.id)));
+            const uniqueOlder = olderRows.filter((n) => !existingIds.has(String(n.id)));
+            return [...prev, ...uniqueOlder];
+          });
+        }
+      }
+    } catch {
+      // Abaikan gangguan transien saat memuat riwayat lama
+    } finally {
+      loadingMoreRef.current = false;
+      if (isMountedRef.current) setLoadingMore(false);
+    }
+  }, [isGuest, cleanEmail, notifications]);
 
   useEffect(() => {
     if (!cleanEmail) return undefined;
@@ -957,7 +1103,7 @@ export default function NotificationBell({
 
                   setNotifications((prev) => {
                     if (prev.some((n) => n.id === incoming.id)) return prev;
-                    const next = [incoming, ...prev].slice(0, MAX_CACHED_NOTIFS);
+                    const next = [incoming, ...prev];
                     persistNotifCache(next);
                     return next;
                   });
@@ -999,6 +1145,8 @@ export default function NotificationBell({
       } else if (e.key === hiddenKey) {
         const saved = readSecureStorageJson(hiddenKey, []);
         if (Array.isArray(saved)) setHiddenIds(saved.map(String));
+      } else if (e.key === prefsKey) {
+        setNotifPrefs(readScopedNotifPrefs(cleanEmail));
       } else if (e.key === DESKTOP_PUSH_PREF_KEY) {
         setDesktopPushEnabled(Boolean(readStorageJson(DESKTOP_PUSH_PREF_KEY, false)));
       }
@@ -1022,6 +1170,7 @@ export default function NotificationBell({
     cleanEmail,
     cacheKey,
     hiddenKey,
+    prefsKey,
     fetchNotifications,
     persistNotifCache,
     triggerBellPendulum,
@@ -1056,7 +1205,7 @@ export default function NotificationBell({
   }, [isGuest, notifications, hiddenIds]);
 
   const { totalUnread, unreadByCategory } = useMemo(() => {
-    const counts = { all: 0, forum: 0, tugas: 0, jadwal: 0, kegiatan: 0 };
+    const counts = { all: 0, forum: 0, tugas: 0, jadwal: 0, pengumuman: 0, kegiatan: 0 };
     if (isGuest) return { totalUnread: 0, unreadByCategory: counts };
 
     for (let i = 0; i < visibleNotifications.length; i += 1) {
@@ -1070,14 +1219,31 @@ export default function NotificationBell({
     return { totalUnread: counts.all, unreadByCategory: counts };
   }, [isGuest, visibleNotifications, cleanEmail]);
 
+  // Ringkasan Digest deterministik (Non-AI) untuk mode Ringkasan
+  const digestSummaryItems = useMemo(() => {
+    if (isGuest) return [];
+    return [
+      { id: 'forum', label: 'Forum', count: unreadByCategory.forum || 0 },
+      { id: 'tugas', label: 'Tugas', count: (unreadByCategory.tugas || 0) + liveUrgentCount },
+      { id: 'jadwal', label: 'Jadwal', count: unreadByCategory.jadwal || 0 },
+      { id: 'pengumuman', label: 'Pengumuman', count: unreadByCategory.pengumuman || 0 },
+      { id: 'kegiatan', label: 'Kegiatan', count: unreadByCategory.kegiatan || 0 },
+    ].filter((item) => item.count > 0);
+  }, [isGuest, unreadByCategory, liveUrgentCount]);
+
   const activeTaskCount = liveActiveTasks.length;
   const totalBellBadge = totalUnread + activeTaskCount;
 
-  // Sinkronisasi App Badging API (opsional aman, bersih saat dibaca/Mode Tamu)
+  // Sinkronisasi App Badging API (opsional aman, bersih saat dibaca/Mode Tamu/DND aktif)
   useEffect(() => {
     if (typeof navigator === 'undefined') return;
     try {
-      if (!isGuest && totalUnread > 0 && typeof navigator.setAppBadge === 'function') {
+      if (
+        !isGuest &&
+        !isDndActive &&
+        totalUnread > 0 &&
+        typeof navigator.setAppBadge === 'function'
+      ) {
         navigator.setAppBadge(totalUnread).catch(() => {});
       } else if (typeof navigator.clearAppBadge === 'function') {
         navigator.clearAppBadge().catch(() => {});
@@ -1085,18 +1251,20 @@ export default function NotificationBell({
     } catch {
       // Abaikan bila App Badging API tidak didukung
     }
-  }, [isGuest, totalUnread]);
+  }, [isGuest, isDndActive, totalUnread]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return undefined;
     const currentCleanTitle = document.title.replace(/^\(\d+\)\s*/, '');
     document.title =
-      !isGuest && totalUnread > 0 ? `(${totalUnread}) ${currentCleanTitle}` : currentCleanTitle;
+      !isGuest && !isDndActive && totalUnread > 0
+        ? `(${totalUnread}) ${currentCleanTitle}`
+        : currentCleanTitle;
 
     return () => {
       document.title = document.title.replace(/^\(\d+\)\s*/, '');
     };
-  }, [isGuest, totalUnread]);
+  }, [isGuest, isDndActive, totalUnread]);
 
   const { recentList, earlierList, flatFilteredList, readCountInView } = useMemo(() => {
     const filtered = visibleNotifications.filter((n) => {
@@ -1104,6 +1272,7 @@ export default function NotificationBell({
         activeCategory === 'all' || (n.category || 'forum').toLowerCase() === activeCategory;
       if (!catOk) return false;
       if (onlyUnread && isNotifReadByUser(n, cleanEmail)) return false;
+      if (notifPrefs.priorityOnly && !isHighPriorityNotif(n)) return false;
       return true;
     });
 
@@ -1129,7 +1298,14 @@ export default function NotificationBell({
       flatFilteredList: [...recent, ...earlier],
       readCountInView: readCount,
     };
-  }, [visibleNotifications, activeCategory, onlyUnread, cleanEmail, nowMs]);
+  }, [
+    visibleNotifications,
+    activeCategory,
+    onlyUnread,
+    notifPrefs.priorityOnly,
+    cleanEmail,
+    nowMs,
+  ]);
 
   const dispatchQuickModalForNonAdmin = useCallback(
     (modalType, notif) => {
@@ -1416,7 +1592,7 @@ export default function NotificationBell({
           ref={triggerButtonRef}
           type="button"
           onClick={handleToggleDropdown}
-          aria-label="Notifikasi"
+          aria-label={isDndActive ? 'Notifikasi (Mode Senyap aktif)' : 'Notifikasi'}
           aria-expanded={open}
           aria-haspopup="listbox"
           className={`bell-pendulum-trigger relative w-10 h-10 rounded-full flex items-center justify-center transition-colors duration-150 active:scale-95 cursor-pointer ${
@@ -1425,10 +1601,14 @@ export default function NotificationBell({
               : 'bg-transparent hover:bg-[var(--surface-sub)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
           }`}
         >
-          <Bell
-            className={`w-4 h-4 bell-pendulum-icon ${bellRinging ? 'bell-pendulum-active' : ''}`}
-          />
-          {totalBellBadge > 0 && (
+          {isDndActive ? (
+            <BellOff className="w-4 h-4 text-[var(--accent-indigo)]" />
+          ) : (
+            <Bell
+              className={`w-4 h-4 bell-pendulum-icon ${bellRinging ? 'bell-pendulum-active' : ''}`}
+            />
+          )}
+          {totalBellBadge > 0 && !isDndActive && (
             <span
               className={`absolute top-0.5 right-0.5 min-w-[17px] h-[17px] px-1 rounded-full text-[9.5px] font-black flex items-center justify-center ring-2 ring-[var(--surface-1)] tabular-nums ${
                 liveUrgentCount > 0
@@ -1442,17 +1622,23 @@ export default function NotificationBell({
         </button>
         {!open && (
           <span role="tooltip" className="nav-tooltip-bubble">
-            {liveUrgentCount > 0 ? `Notifikasi (${liveUrgentCount} mendesak)` : 'Notifikasi'}
+            {isDndActive
+              ? 'Mode Senyap (DND)'
+              : liveUrgentCount > 0
+              ? `Notifikasi (${liveUrgentCount} mendesak)`
+              : 'Notifikasi'}
           </span>
         )}
       </div>
 
       {open && (
-        <div className="portal-floating-layer surface-overlay fixed inset-x-3 top-[68px] sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2.5 sm:w-[404px] z-[40] rounded-2xl overflow-hidden menu-origin-tr">
+        <div className="portal-floating-layer surface-overlay fixed inset-x-3 top-[68px] sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2.5 sm:w-[412px] z-[40] rounded-2xl overflow-hidden menu-origin-tr">
           <div
             aria-hidden="true"
             className={`h-[2.5px] w-full bg-gradient-to-r ${
-              liveUrgentCount > 0
+              isDndActive
+                ? 'from-[#4F46E5] via-[#6366F1] to-[#818CF8]'
+                : liveUrgentCount > 0
                 ? 'from-[#E11D48] via-[#F59E0B] to-[#3B82F6]'
                 : 'from-[#2563EB] via-[#3B82F6] to-[#38BDF8]'
             }`}
@@ -1461,12 +1647,20 @@ export default function NotificationBell({
           {/* Header */}
           <div className="px-4 py-3 border-b border-[var(--border-widget)] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <Bell className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
+              {isDndActive ? (
+                <Moon className="w-4 h-4 text-[var(--accent-indigo)] shrink-0" />
+              ) : (
+                <Bell className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
+              )}
               <h4 className="text-xs font-extrabold text-[var(--text-primary)] uppercase tracking-wide truncate">
                 Notifikasi
               </h4>
               {!isGuest ? (
-                totalUnread > 0 ? (
+                isDndActive ? (
+                  <span className="badge-indigo text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
+                    DND
+                  </span>
+                ) : totalUnread > 0 ? (
                   <span className="badge-royal text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0 tabular-nums">
                     {totalUnread} Baru
                   </span>
@@ -1502,7 +1696,26 @@ export default function NotificationBell({
                   ) : (
                     <CheckCheck className="w-3.5 h-3.5" />
                   )}
-                  <span>{markAllDone ? 'Dibaca' : 'Tandai semua dibaca'}</span>
+                  <span className="hidden sm:inline">
+                    {markAllDone ? 'Dibaca' : 'Baca semua'}
+                  </span>
+                </button>
+              )}
+
+              {!isGuest && (
+                <button
+                  type="button"
+                  aria-expanded={prefsOpen}
+                  aria-label="Pengaturan notifikasi"
+                  title="Preferensi DND, Digest & Prioritas"
+                  onClick={() => setPrefsOpen((prev) => !prev)}
+                  className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors duration-150 cursor-pointer ${
+                    prefsOpen || isDndActive || notifPrefs.priorityOnly
+                      ? 'badge-royal'
+                      : 'bg-[var(--surface-sub)] hover:bg-[var(--bg-muted)] border-[var(--border-widget)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
                 </button>
               )}
 
@@ -1545,6 +1758,74 @@ export default function NotificationBell({
               </button>
             </div>
           </div>
+
+          {/* Panel Preferensi V2.0: DND WIB, Digest & Prioritas (sinkron antarperangkat) */}
+          {!isGuest && prefsOpen && (
+            <div className="px-3.5 py-3 bg-[var(--surface-sub)] border-b border-[var(--border-widget)] space-y-2.5 text-xs animate-fade-in">
+              <div className="space-y-1">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1">
+                  <Moon className="w-3 h-3 text-[var(--accent-indigo)]" />
+                  <span>Mode Senyap (Do Not Disturb)</span>
+                </span>
+                <div className="segmented-control grid grid-cols-3 w-full" role="group">
+                  {[
+                    { id: 'off', label: 'Nonaktif' },
+                    { id: 'night', label: 'Malam 22–06' },
+                    { id: 'on', label: 'Selalu' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={notifPrefs.dndMode === opt.id}
+                      onClick={() => updateNotifPrefs({ dndMode: opt.id })}
+                      className={`min-h-[32px] px-2 py-1 rounded-lg text-[10.5px] font-extrabold transition-colors duration-150 cursor-pointer ${
+                        notifPrefs.dndMode === opt.id
+                          ? 'bg-[var(--accent-royal)] text-white'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  aria-pressed={notifPrefs.deliveryMode === 'digest'}
+                  onClick={() =>
+                    updateNotifPrefs({
+                      deliveryMode:
+                        notifPrefs.deliveryMode === 'digest' ? 'instant' : 'digest',
+                    })
+                  }
+                  className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                    notifPrefs.deliveryMode === 'digest'
+                      ? 'badge-indigo'
+                      : 'bg-[var(--surface-1)] border-[var(--border-widget)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5 shrink-0" />
+                  <span>{notifPrefs.deliveryMode === 'digest' ? 'Mode Digest' : 'Langsung'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={notifPrefs.priorityOnly}
+                  onClick={() => updateNotifPrefs({ priorityOnly: !notifPrefs.priorityOnly })}
+                  className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer ${
+                    notifPrefs.priorityOnly
+                      ? 'badge-warning'
+                      : 'bg-[var(--surface-1)] border-[var(--border-widget)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  <Flame className="w-3.5 h-3.5 shrink-0" />
+                  <span>Prioritas Tinggi</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Bar Filter Kategori + Segmented Control Semua / Belum Dibaca (Tap Pill Glide) */}
           <div className="px-3 py-2 bg-[var(--surface-sub)] border-b border-[var(--border-widget)] space-y-2">
@@ -1637,12 +1918,39 @@ export default function NotificationBell({
             {totalFilteredCount} notifikasi ditampilkan
           </span>
 
-          {/* Konten Daftar: Tugas Aktif + Notifikasi */}
+          {/* Konten Daftar: Digest + Tugas Aktif + Notifikasi */}
           <div
             role="listbox"
             aria-label="Daftar Notifikasi"
             className="max-h-[370px] overflow-y-auto overscroll-contain bg-transparent"
           >
+            {/* Kartu Notification Digest (Deterministik Non-AI) */}
+            {!isGuest &&
+              notifPrefs.deliveryMode === 'digest' &&
+              digestSummaryItems.length > 0 && (
+                <div className="px-3.5 py-2.5 bg-[var(--accent-indigo-soft)] border-b border-[var(--accent-indigo-border)] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[10.5px] font-extrabold text-[var(--accent-indigo)]">
+                    <span className="inline-flex items-center gap-1">
+                      <Layers className="w-3.5 h-3.5" />
+                      <span>Ringkasan Digest</span>
+                    </span>
+                    <span className="tabular-nums">{totalUnread} belum dibaca</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {digestSummaryItems.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleSelectCategory(item.id)}
+                        className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--surface-1)] border border-[var(--border-widget)] text-[var(--text-primary)] hover:border-[var(--accent-royal)] transition-colors cursor-pointer tabular-nums"
+                      >
+                        {item.label}: {item.count}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
             {/* Strip Ringkas Tugas Aktif di Tab Semua (Auth) */}
             {!isGuest && activeCategory === 'all' && activeTaskCount > 0 && (
               <button
@@ -1751,7 +2059,13 @@ export default function NotificationBell({
                 <div className="empty-line-compact px-4 py-5 justify-center">
                   <span className="inline-flex items-center gap-1.5">
                     <Bell className="w-4 h-4 text-[var(--text-muted)]" />
-                    <span>{onlyUnread ? 'Semua sudah dibaca.' : 'Belum ada notifikasi.'}</span>
+                    <span>
+                      {notifPrefs.priorityOnly
+                        ? 'Tidak ada notifikasi prioritas tinggi.'
+                        : onlyUnread
+                        ? 'Semua sudah dibaca.'
+                        : 'Belum ada notifikasi.'}
+                    </span>
                   </span>
                 </div>
               )
@@ -1808,14 +2122,35 @@ export default function NotificationBell({
                     </div>
                   </div>
                 )}
+
+                {hasMoreHistory && (
+                  <div className="p-2.5 border-t border-[var(--border-widget)] flex justify-center">
+                    <button
+                      type="button"
+                      disabled={loadingMore}
+                      onClick={handleLoadMoreHistory}
+                      className="btn-ghost min-h-[36px] px-3.5 py-1.5 text-[11px] rounded-full"
+                    >
+                      {loadingMore ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <History className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
+                      )}
+                      <span>{loadingMore ? 'Memuat...' : 'Muat Riwayat Lebih Lama'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
           {/* Footer — Tanpa Teks Pintasan Keyboard */}
-          {!isGuest && totalFilteredCount > 0 && (
+          {!isGuest && (totalFilteredCount > 0 || notifPrefs.priorityOnly) && (
             <div className="px-3.5 py-2 bg-[var(--surface-sub)] border-t border-[var(--border-widget)] flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
-              <span className="font-semibold tabular-nums">{totalFilteredCount} item</span>
+              <span className="font-semibold tabular-nums">
+                {totalFilteredCount} item
+                {notifPrefs.priorityOnly ? ' · Prioritas' : ''}
+              </span>
               {readCountInView > 0 && (
                 <button
                   type="button"
